@@ -212,3 +212,31 @@ test('the launcher reopens an unsent session and its draft before the first turn
     await expect(page.getByTestId('chat-timeline').getByText('Draft for the release discussion', { exact: true })).toBeVisible();
   }
 });
+
+test('off-screen Notes cannot run a desktop keyboard command', async ({ authenticatedPage: page }) => {
+  test.skip(!!FULLSTACK, 'Counts calls at the browser fixture');
+  let dailyPosts = 0;
+  await page.route('**/api/notes/daily', route => {
+    if (route.request().method() === 'POST') dailyPosts++;
+    return json(route, 500, { error: 'Unexpected daily-note request' });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/settings?tab=appearance');
+  await page.getByLabel('Workspace layout').selectOption('desktop');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('searchbox').fill('notes');
+  await page.getByRole('button', { name: 'Open Notes beside', exact: true }).click();
+  const notes = page.getByRole('region', { name: 'Notes pane' });
+  await expect(notes.getByRole('heading', { name: 'Notes', exact: true })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(notes).toBeHidden();
+  await page.getByRole('main', { name: 'Page content' }).focus();
+  await page.keyboard.press('t');
+  expect(dailyPosts).toBe(0);
+  await page.getByRole('button', { name: 'Notes', exact: true }).click();
+  await expect(notes).toBeVisible();
+  await notes.getByRole('button', { name: 'Restore split view' }).focus();
+  await page.keyboard.press('t');
+  await expect.poll(() => dailyPosts).toBe(1);
+});

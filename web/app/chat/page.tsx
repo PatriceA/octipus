@@ -287,6 +287,9 @@ function ConversationWorkspace() {
   }, [openFilePath]);
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
   const [pendingDraft, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const clearPendingDraft = useCallback((id: string) => {
+    setPendingDraft(current => current === id ? null : current);
+  }, [setPendingDraft]);
   const creatingSession = useRef(false);
   const [maxTokenBudget, setMaxTokenBudget] = useState(0);
   const [retentionDays, setRetentionDays] = useState<number | undefined>(undefined);
@@ -382,6 +385,7 @@ function ConversationWorkspace() {
             pinned: s.pinned,
           }));
         setSessions(items);
+        setPendingDraft(current => items.some(item => item.id === current && item.messageCount > 0) ? null : current);
 
         // Sync token counts into session states
         for (const s of items) {
@@ -402,7 +406,7 @@ function ConversationWorkspace() {
       }
     }
     return [];
-  }, [updateSessionState]);
+  }, [updateSessionState, setPendingDraft]);
 
   // Load messages for a session
   const loadSessionMessages = useCallback(async (sessionId: string) => {
@@ -413,7 +417,11 @@ function ConversationWorkspace() {
     try {
       const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
         `/sessions/${sessionId}/messages?roles=user,assistant,system&limit=10000`, { retryRateLimit: false }
-      );
+      ).catch((error: unknown) => {
+        if (error instanceof ApiError && (error.status === 404 || error.status === 410)) clearPendingDraft(sessionId);
+        throw error;
+      });
+      if (data?.messages?.some(message => message.role === 'user' || message.role === 'assistant')) clearPendingDraft(sessionId);
       const msgs = data?.messages?.length
         ? data.messages.map((m) => ({
             id: m.id,
@@ -646,7 +654,7 @@ function ConversationWorkspace() {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
       }
     } finally { historyInFlightRef.current.delete(sessionId); }
-  }, [updateSessionState]);
+  }, [updateSessionState, clearPendingDraft]);
 
   // Initialize
   useEffect(() => {
@@ -755,7 +763,7 @@ function ConversationWorkspace() {
       // session live): reload the transcript.
       void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
-      if (message.sessionId === pendingDraft) setPendingDraft(null);
+      clearPendingDraft(message.sessionId);
       // The server took this tab's send (steered, queued, started): a later
       // error frame is not its refusal. Other events of the session are not
       // this answer — a running turn's stream can arrive before the refusal.
@@ -1681,7 +1689,7 @@ function ConversationWorkspace() {
   }, [sessionParam]);
 
   const deleteSession = async (id: string) => {
-    if (id === pendingDraft) setPendingDraft(null);
+    clearPendingDraft(id);
     // Track locally so polling doesn't resurrect the session
     deletedSessionsRef.current.add(id);
 
@@ -1908,7 +1916,7 @@ function ConversationWorkspace() {
       if (fileRefs) setAttachedFiles([]);
 
       const responseSid = result.sessionId || sid;
-      if (responseSid === pendingDraft) setPendingDraft(null);
+      if (responseSid) clearPendingDraft(responseSid);
       if (responseSid) {
         updateSessionState(responseSid, (prev) => ({
           ...prev,
@@ -2277,6 +2285,7 @@ function ConversationWorkspace() {
             onOpenFile={setOpenFilePath}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions}
+            historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
           />
         </InlineUiProvider>
 

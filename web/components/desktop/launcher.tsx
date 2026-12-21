@@ -184,6 +184,15 @@ export function WorkspaceDock() {
                 <button type="button" className="launcher-action" onClick={() => newItem('/notes')}><NotebookPen size={15} aria-hidden />New note</button>
               )}
             </div>}
+            {!!desktop?.hidden.length && <section aria-label="Off-screen panes" className="mb-2 border-b border-outline-variant/50 pb-2">
+              <h3 className="px-3 py-1 text-xs text-on-surface-variant">Off screen</h3>
+              {desktop.hidden.map(pane => {
+                const entry = entries.find(item => item.href === pane.href);
+                return entry && <button key={pane.id} type="button" className={row} onClick={() => { close(); desktop.focus(pane.id); }}>
+                  {entry.title}
+                </button>;
+              })}
+            </section>}
             {pinned.length > 0 && <div className="mb-2 border-b border-outline-variant/50 pb-2">
               {pinned.map(destinationLink)}
             </div>}

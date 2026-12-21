@@ -898,6 +898,7 @@ export interface TranscriptPosition {
 
 interface MessageTimelineProps {
   transcriptPositions?: Map<string, TranscriptPosition>;
+  historyReady?: boolean;
   /** Public room activity; answer deltas keep their existing audience. */
   companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
   companionAppearance?: CompanionAppearance;
@@ -953,6 +954,7 @@ export default function MessageTimeline({
   onOpenFile,
   sessionId,
   transcriptPositions,
+  historyReady,
   emptyLabel = 'Start a conversation',
   untrusted = false,
   companionName = 'Octipus',
@@ -1070,13 +1072,13 @@ export default function MessageTimeline({
   const restorePosition = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    if (pendingTop.current !== null && el.scrollHeight - el.clientHeight >= pendingTop.current) {
+    if (pendingTop.current !== null && (historyReady || el.scrollHeight - el.clientHeight >= pendingTop.current)) {
       el.scrollTop = pendingTop.current;
       pendingTop.current = null;
     } else if (isNearBottomRef.current) {
       scrollToBottom();
     }
-  }, [scrollToBottom]);
+  }, [historyReady, scrollToBottom]);
 
   useLayoutEffect(restorePosition, [timeline, streamingText, isLoading, restorePosition]);
 
@@ -1105,6 +1107,8 @@ export default function MessageTimeline({
       ref={scrollRef}
       data-testid="chat-timeline"
       onScroll={handleScroll}
+      onWheel={() => { pendingTop.current = null; }}
+      onPointerDown={() => { pendingTop.current = null; }}
       className="flex-1 overflow-y-auto px-4 py-4 relative"
     >
       <div ref={contentRef} className="space-y-1">

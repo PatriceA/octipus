@@ -80,7 +80,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   const conversation = useQuery({
     queryKey: ['desktop-companion-messages', workspaceId, id],
     queryFn: () => api.get<{ messages: { id: string; role: string; content: string }[] }>(
-      `/sessions/${encodeURIComponent(id!)}/messages?roles=user,assistant&limit=12`,
+      `/sessions/${encodeURIComponent(id!)}/messages?roles=user,assistant&page=true&limit=12`,
     ),
     enabled: open && !!id,
     refetchInterval: open ? 15000 : false,

@@ -75,9 +75,14 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
       && (activeWorkspace?.kind !== 'remote' || path === '/notes' || path === '/tasks' || path === '/notifications');
   };
   const panes = stored.filter(pane => available(pane.href));
+  const ordered = selected ? [...panes.filter(pane => pane.id === selected), ...panes.filter(pane => pane.id !== selected)] : panes;
   const cols = Math.max(1, Math.floor(dimensions.width / 570));
   const rows = Math.max(1, Math.floor(dimensions.height / 510));
   const capacity = dimensions.width < 700 ? 1 : Math.max(2, Math.min(6, cols * rows));
+
+  const validFocus = focus === 'main' || panes.some(pane => pane.id === focus) ? focus : null;
+  const shown = validFocus ? panes.filter(pane => pane.id === validFocus) : ordered.slice(0, capacity - 1);
+  const hidden = panes.filter(pane => !shown.some(item => item.id === pane.id));
 
   const update = (next: Pane[]) => { if (key) setPanes(key, next); };
   function open(href: string) {
@@ -90,7 +95,7 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
       return;
     }
     const pane = { id: crypto.randomUUID(), href, bounds: panes.length % 2 ? snapBounds.left : snapBounds.right };
-    const replace = panes[panes.length - 1];
+    const replace = shown.at(-1) ?? ordered[capacity - 2];
     if (replace && capacity > 1 && panes.length >= capacity - 1) {
       if (!window.confirm(`Replace ${pages[panePath(replace.href)!].title} with ${pages[path].title}?`)) return;
       update(stored.map(item => item.id === replace.id ? pane : item));
@@ -105,10 +110,6 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     setFocus(capacity === 1 ? id : null);
   }
 
-  const ordered = selected ? [...panes.filter(pane => pane.id === selected), ...panes.filter(pane => pane.id !== selected)] : panes;
-  const validFocus = focus === 'main' || panes.some(pane => pane.id === focus) ? focus : null;
-  const shown = validFocus ? panes.filter(pane => pane.id === validFocus) : ordered.slice(0, capacity - 1);
-  const hidden = panes.filter(pane => !shown.some(item => item.id === pane.id));
   const value = {
     panes: shown,
     hidden,
@@ -151,7 +152,7 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
   const pathname = panePath(location.pathname);
   const primaryTitle = pathname ? pages[pathname].title : location.pathname === '/' ? 'Desktop' : location.pathname === '/chat' ? 'Sessions' : 'Current page';
   return <div ref={containerRef} className="desktop-pane-grid" data-count={showing} data-floating={floating || undefined}>
-    <div hidden={desktop.activeFocus} className="desktop-pane">
+    <div hidden={desktop.activeFocus} className="desktop-pane" data-desktop-pane="primary">
       {showing > 1 && <div className="desktop-pane-bar">
         <span>{primaryTitle}</span>
         <select className="rounded border border-outline-variant bg-surface-container px-2 py-1" aria-label="Pane layout"
@@ -160,12 +161,12 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
         </select>
         <button type="button" aria-label="Focus current page" onClick={() => desktop.setFocus('main')}><Maximize size={15} aria-hidden /></button>
       </div>}
-      {desktop.hidden.length > 0 && showing === 1 && <div className="desktop-pane-bar">
+      {desktop.hidden.length > 0 && <div className="desktop-pane-bar">
         <span>Off screen</span>
         {desktop.hidden.map(pane => <button key={pane.id} type="button" onClick={() => desktop.focus(pane.id)}>
           {pages[panePath(pane.href)!].title}
         </button>)}
-        {desktop.capacity > 1 && <button type="button" aria-label="Restore split view" onClick={() => desktop.setFocus(null)}><Columns2 size={15} aria-hidden /></button>}
+        {desktop.focused && desktop.capacity > 1 && <button type="button" aria-label="Restore split view" onClick={() => desktop.setFocus(null)}><Columns2 size={15} aria-hidden /></button>}
       </div>}
       {children}
     </div>
@@ -235,7 +236,7 @@ function Tile({ pane, hidden, floating }: { pane: Pane; hidden: boolean; floatin
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
-  return <section ref={windowRef} hidden={hidden} className="desktop-pane" aria-label={`${title} pane`}
+  return <section ref={windowRef} hidden={hidden} className="desktop-pane" data-desktop-pane="side" aria-label={`${title} pane`}
     data-floating={floating || undefined} data-active={desktop.selected === pane.id || undefined}
     onPointerDown={() => { if (floating) desktop.setSelected(pane.id); }}
     onFocus={() => { if (floating) desktop.setSelected(pane.id); }}
