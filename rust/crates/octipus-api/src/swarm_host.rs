@@ -634,12 +634,20 @@ async fn run_child(
         let joined = format!("{system}\n\n{skills}");
         joined.trim().clone_into(&mut system);
     }
+    let memory = crate::meta_tools::memory_block(
+        &caller.db,
+        &caller.user_id,
+        caller.workspace_id.as_deref(),
+        Some(params.role),
+        &params.task_brief,
+    )
+    .await;
     if can_spawn {
         // `${systemPrompt}\n\n${guidance}`.trim()
         let joined = format!("{system}\n\n{}", role.delegation_guidance);
         joined.trim().clone_into(&mut system);
     }
-    let system = without_off_modules(&system, &modules, &caps_ref);
+    let system = without_off_modules(&system, &modules, &caps_ref) + &memory;
     let mut specs: Vec<ToolSpec> = worker_global_tools(&caps_ref)
         .iter()
         .chain(

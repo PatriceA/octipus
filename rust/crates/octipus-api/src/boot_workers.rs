@@ -770,6 +770,74 @@ async fn learning_maintenance_loop(state: Arc<AppState>) {
     }
 }
 
+// ── learning queue ─────────────────────────────────────────────────────────
+
+/// `startLearningQueue` (src/core/learning/queue.ts): every 15 s, claim each
+/// queued `learning` job and close it. Node's `processLearningJob` (evidence
+/// gathering, the background-model review, memory / lesson-note / skill
+/// filing) is not ported, and nothing in Rust can honour its audience rules.
+// ponytail: a claimed job whose session no longer belongs to its owner
+// closes as Node closes it; every other job closes `error`/`not_ported`, so
+// a manual check reports instead of sitting `queued` forever. Port
+// processor.ts + evidence.ts + review.ts + lesson-notes.ts to replace the
+// `error` branch.
+async fn learning_queue_loop(db: PgPool) {
+    let mut every = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        every.tick().await;
+        loop {
+            match drain_learning_job(&db).await {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(err) => {
+                    tracing::error!(%err, "Learning queue failed; queued checks remain durable");
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Claim and close one learning job; `false` when none was queued.
+async fn drain_learning_job(db: &PgPool) -> Result<bool, sqlx::Error> {
+    let claimed: Option<(String, bool)> = sqlx::query_as(
+        "WITH j AS (
+           UPDATE background_jobs SET status = 'running', started_at = now(), updated_at = now()
+            WHERE id = (SELECT id FROM background_jobs WHERE kind = 'learning' AND status = 'queued'
+                         ORDER BY seq LIMIT 1 FOR UPDATE SKIP LOCKED)
+              AND status = 'queued'
+        RETURNING id, user_id, workspace_id, payload)
+         SELECT j.id::text, EXISTS (SELECT 1 FROM sessions s
+                 WHERE s.id::text = j.payload->>'sessionId' AND s.user_id = j.user_id
+                   AND s.workspace_id IS NOT DISTINCT FROM j.workspace_id)
+           FROM j",
+    )
+    .fetch_optional(db)
+    .await?;
+    let Some((id, owned)) = claimed else {
+        return Ok(false);
+    };
+    let (stage, error) = if owned {
+        (
+            "not_ported",
+            "Learning reviews are not available on this backend yet",
+        )
+    } else {
+        ("failed", "Learning session ownership or workspace changed")
+    };
+    sqlx::query(
+        "UPDATE background_jobs SET status = 'error', stage = $2, error = $3,
+                result = '{\"outputs\":[]}'::jsonb, finished_at = now(), updated_at = now()
+          WHERE id = $1::uuid AND status = 'running'",
+    )
+    .bind(&id)
+    .bind(stage)
+    .bind(error)
+    .execute(db)
+    .await?;
+    Ok(true)
+}
+
 // ── deferred pipeline wake-ups ─────────────────────────────────────────────
 
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -1191,6 +1259,7 @@ pub fn start(state: &Arc<AppState>) -> Vec<JoinHandle<()>> {
         return Vec::new();
     };
     vec![
+        tokio::spawn(learning_queue_loop(db.clone())),
         tokio::spawn(index_backlog_loop(db)),
         tokio::spawn(learning_maintenance_loop(Arc::clone(state))),
         tokio::spawn(deferred_wakeups_loop(Arc::clone(state))),
