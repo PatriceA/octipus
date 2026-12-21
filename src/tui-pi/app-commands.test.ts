@@ -28,7 +28,7 @@ vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   isConnected() { return true; }
   disconnect() {}
 } }));
-vi.mock('@/core/gateway/cli-session', () => ({ readCliSession: () => null, clearCliSession: () => {} }));
+vi.mock('@/client/cli-session', () => ({ readCliSession: () => null, clearCliSession: () => {} }));
 
 const strip = (lines: string[]) => lines.join('\n').replace(/\x1b\[[0-9;]*m/g, '');
 type Input = (data: string) => unknown;

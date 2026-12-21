@@ -8,10 +8,10 @@
  * `unreadable` so the picker shows the server's text instead of an empty list.
  *
  * Models come as data from the gateway's `/model` (the caller's session
- * override and the enabled models they may use, `src/core/commands/model.ts`).
+ * override and the enabled models they may use, the Rust gateway's `/model` command).
  */
 import type { FuzzyListItem } from '@/tui-kit/fuzzy-list';
-import type { ModelOption, ModelOptions } from '@/core/commands/model';
+import type { ModelOption, ModelOptions } from '@/shared/model-options';
 
 export interface SessionRow { id: string; title: string; updatedAt: string; messages: number; channel?: string }
 

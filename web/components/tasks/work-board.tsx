@@ -4,9 +4,9 @@ import { Bot, ChevronDown, ChevronRight, Lock, LockOpen, MessageSquare, RefreshC
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
-import { TASK_CHECKOUT_TTL_MS } from '../../../src/core/tasks/checkout';
+import { TASK_CHECKOUT_TTL_MS } from '../../../src/shared/tasks/checkout';
 import type { RoleAgentRow, RoleAgentsView as RoleAgentsData } from '../../../src/shared/heartbeat';
-import type { TaskAssigneeKind } from '../../../src/core/tasks/status';
+import type { TaskAssigneeKind } from '../../../src/shared/tasks/status';
 
 /**
  * The work-board pieces of the tasks page (after Paperclip): who a task is

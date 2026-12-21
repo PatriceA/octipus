@@ -22,8 +22,8 @@ const HEAVY_PACKAGES = [
   /^@anthropic-ai\//, /^openai$/, /^@google\//, // model SDKs
   /^drizzle-orm/, /^@electric-sql\/pglite/, /^postgres$/, // the database
 ];
-/** Source trees the clients only reach on demand (voice, MCP status) or never (server internals). */
-const HEAVY_SOURCES = [/^src\/voice\//, /^src\/mcp\//, /^src\/db\//, /^src\/models\//, /^src\/core\/agent\//, /^src\/tools\//];
+/** Sources the clients only reach on demand (push-to-talk). */
+const HEAVY_SOURCES = [/^src\/tui-pi\/voice\.ts$/];
 
 async function staticGraph(entry: string): Promise<{ files: Set<string>; packages: Map<string, string> }> {
   const result = await build({
@@ -70,7 +70,7 @@ describe('what the terminal clients load before their first frame', () => {
     const { files, packages } = await staticGraph('src/tui-editor/index.ts');
     expect(files.has('src/tui-editor/editor/highlight-tree-sitter.ts')).toBe(true);
     expect(packages.has('web-tree-sitter')).toBe(false);
-    const { packages: direct } = await staticGraph('src/utils/logger.ts');
-    expect(direct.has('pino')).toBe(true);
+    const { packages: direct } = await staticGraph('src/shared/text-merge.ts');
+    expect(direct.has('node-diff3')).toBe(true);
   }, 30_000);
 });

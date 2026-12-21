@@ -1,0 +1,11 @@
+{
+  "checks": {
+    "length": 48,
+    "looksLikeApiToken": true
+  },
+  "description": "Personal API token (src/security/api-tokens.ts): \"octi_\" + base64url(random bytes); only sha256 hex of the plaintext is stored.",
+  "outputs": {
+    "plaintext": "octi_P3lEaKhuhQtA3ESWhVa2WrI_WWjudTWoXOuH54r6SGM",
+    "sha256": "c5244e7b2ef0017dc6b387373ed842a5a81edb5379a3e9a00682d39eaece1761"
+  }
+}

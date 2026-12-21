@@ -3,7 +3,7 @@
 import { CalendarDays, Clock, Flag, Hash, Plus, Repeat, Star, X } from 'lucide-react';
 import { forwardRef, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { parseQuickAdd, type ParsedQuickAdd, type QuickAddTokenKind, quickAddDueAt } from '../../../src/core/tasks/quick-add';
+import { parseQuickAdd, type ParsedQuickAdd, type QuickAddTokenKind, quickAddDueAt } from '../../../src/shared/tasks/quick-add';
 import { browserTimezone } from './model';
 import type { NewTodo } from './use-todos';
 

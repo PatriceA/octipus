@@ -1,0 +1,17 @@
+{
+  "description": "Session token (SessionManager.create: generateToken(32) = 32 random bytes as hex) and its cookie (src/api/session-cookie.ts). The server stores the session under kv key \"session:\" + sha256(token) hex and lists it under \"user-sessions:\" + userId.",
+  "inputs": {
+    "maxAgeSeconds": 604800,
+    "token": "95a5413596d96acc89af63909c80abdb4fa24b5b592e0515f16974ac62fb1ba8"
+  },
+  "outputs": {
+    "cacheKey": "session:1b05e694591241a5b7bdaa024a1a22ab829cc70078508b03b28f6003e58e536c",
+    "clearCookieHttp": "session_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+    "clearCookieHttps": "session_token=; HttpOnly; SameSite=Strict; Path=/; Secure; Max-Age=0",
+    "setCookieHttp": "session_token=95a5413596d96acc89af63909c80abdb4fa24b5b592e0515f16974ac62fb1ba8; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800",
+    "setCookieHttps": "session_token=95a5413596d96acc89af63909c80abdb4fa24b5b592e0515f16974ac62fb1ba8; HttpOnly; SameSite=Strict; Path=/; Secure; Max-Age=604800",
+    "setCookieNoMaxAge": "session_token=95a5413596d96acc89af63909c80abdb4fa24b5b592e0515f16974ac62fb1ba8; HttpOnly; SameSite=Strict; Path=/",
+    "tokenSha256": "1b05e694591241a5b7bdaa024a1a22ab829cc70078508b03b28f6003e58e536c",
+    "userSessionsKey": "user-sessions:00000000-0000-4000-8000-000000000001"
+  }
+}

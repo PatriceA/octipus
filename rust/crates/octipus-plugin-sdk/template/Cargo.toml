@@ -1,0 +1,25 @@
+[package]
+name = "{{project-name}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "{{project-name}}"
+path = "src/main.rs"
+
+[dependencies]
+octipus-plugin-sdk = { path = "{{sdk_path}}" }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+# Reproducible, small components: one codegen unit, no debug info.
+[profile.release]
+codegen-units = 1
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+debug = false
+
+# A plugin is its own workspace.
+[workspace]

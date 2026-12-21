@@ -1,0 +1,16 @@
+# Full Rust gate: `cargo nextest run --workspace --no-fail-fast` (see AGENTS.md, D10).
+# nextest runs every test in its own process, so in-binary `static SERIAL` locks
+# no longer serialize. Binaries that rely on one run one test at a time here.
+[test-groups]
+serial-parity = { max-threads = 1 }
+
+[profile.default]
+fail-fast = false
+# Benchmarks report timings, they gate nothing: run on demand with
+# `cargo nextest run --ignore-default-filter -E 'test(=shell_batch_benchmark)'`.
+default-filter = 'not (binary_id(octipus-tools::environment_runtime_parity) & test(=shell_batch_benchmark))'
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+[[profile.default.overrides]]
+filter = 'package(octipus-tools) & binary_id(/^octipus-tools::(browser_parity|cli_agent_run_parity|cli_agent_worker_parity|filesystem_parity|github_parity|github_space_parity|git_parity|google_workspace_parity|imagegen_parity|mail_parity|microsoft365_parity|vision_parity|visual_parity|voice_parity|websearch_parity)$/)'
+test-group = 'serial-parity'

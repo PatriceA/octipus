@@ -1,0 +1,193 @@
+diff --git a/docs/PLUGIN-PACKAGES.md b/docs/PLUGIN-PACKAGES.md
+index 62b1e63f..cdb033f0 100644
+--- a/docs/PLUGIN-PACKAGES.md
++++ b/docs/PLUGIN-PACKAGES.md
+@@ -75,6 +75,12 @@ way whatever runs it; `runtime` says what does:
+ |---|---|---|
+ | `package` (default) | An MCP server over stdio, in the sandbox ([How a package runs](#how-a-package-runs)) | An admin installs it and approves its content hash |
+ | `in-process` | A [trusted extension](PLUGINS.md#from-an-extension-octihook-trusted-extensions-only) loaded into the server process (`octi.*`): it can hook the agent loop, register tools and model providers | As for `package`, plus an explicit approval to run in the server process, recorded with the content hash |
++| `wasm` | A WebAssembly component (`wasm32-wasip2`) serving MCP over WASI stdio, run by the Rust backend under `wasmtime`; no OS sandbox runner needed. The Node server installs it but never starts it | As for `package` |
++
++A wasm plugin's manifest names its component in `entry` (a `.wasm` file, the
++package's only code file) and declares `tools` as a package does; `server` is
++refused, since the runtime starts the component. `network`, `maxProtection`,
++`settings` and `secrets` keep their `package` meaning.
+ 
+ An in-process plugin's manifest names its module instead of a server:
+ 
+diff --git a/src/plugins/packages/authoring/contract.ts b/src/plugins/packages/authoring/contract.ts
+index d77f408f..8ba2989f 100644
+--- a/src/plugins/packages/authoring/contract.ts
++++ b/src/plugins/packages/authoring/contract.ts
+@@ -92,6 +92,7 @@ const HOST_SCOPES: Record<PluginHostScope, string> = {
+ const RUNTIMES: Record<PluginRuntime, string> = {
+   package: 'An MCP server over stdio, in the sandbox. The only runtime an agent may install.',
+   'in-process': 'A module loaded into the server process. Never installable by an agent: an admin installs and approves it separately.',
++  wasm: 'A WebAssembly component (wasm32-wasip2) serving MCP over WASI stdio, sandboxed by the runtime. Runs only on the Rust backend; this server installs it but does not start it.',
+ };
+ 
+ /** The manifest's JSON schema, from the zod schema an install parses with. */
+diff --git a/src/plugins/packages/manifest-runtime.ts b/src/plugins/packages/manifest-runtime.ts
+index 38504815..ed8558b4 100644
+--- a/src/plugins/packages/manifest-runtime.ts
++++ b/src/plugins/packages/manifest-runtime.ts
+@@ -15,21 +15,30 @@
+  *   `settings` and `secrets` are refused too: nothing hands them to an
+  *   in-process module yet. Its name has no `-`, since its tools are named
+  *   `ext_<name>__<id>`.
++ * - `wasm`: a WebAssembly component (wasm32-wasip2) serving MCP over WASI
++ *   stdio, run by the Rust backend under wasmtime (decision D6 in
++ *   docs/plans/rust-port-plan.md). `entry` is required and names the `.wasm`
++ *   file; `tools` is required as for `package`; `server` is refused (the
++ *   runtime starts the component, no command). `network`, `maxProtection`,
++ *   `settings` and `secrets` keep their `package` meaning, enforced by the
++ *   runtime instead of an OS sandbox runner. This server accepts the manifest
++ *   but never starts it.
+  */
+ import { z } from 'zod';
+ import { PLUGIN_RUNTIMES } from '@/shared/plugin-package';
+ 
+ /**
+- * A relative path of plain segments to a JavaScript module: the plugin bundled
+- * into one ES module, imported from memory (./in-process-bundle.ts), where
+- * nothing strips TypeScript.
++ * A relative path of plain segments to the package's one code file: for
++ * `in-process` the plugin bundled into one ES module, imported from memory
++ * (./in-process-bundle.ts), where nothing strips TypeScript; for `wasm` the
++ * component. Which extension fits which runtime is checked in refineRuntime.
+  */
+-const ENTRY_RE = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/){0,10}[A-Za-z0-9_][A-Za-z0-9._-]*\.(?:js|mjs)$/;
++const ENTRY_RE = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]*\/){0,10}[A-Za-z0-9_][A-Za-z0-9._-]*\.(?:js|mjs|wasm)$/;
+ 
+ export const runtimeFields = {
+   runtime: z.enum(PLUGIN_RUNTIMES).optional(),
+   entry: z.string().max(300)
+-    .regex(ENTRY_RE, 'entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs')
++    .regex(ENTRY_RE, 'entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime "wasm" to the component (.wasm)')
+     .refine((e) => !e.split('/').some((seg) => seg === '.' || seg === '..'), 'entry: no . or .. segments')
+     .optional(),
+ };
+@@ -52,9 +61,17 @@ export function refineRuntime(m: RuntimeShape, ctx: z.RefinementCtx): void {
+   if ((m.runtime ?? 'package') === 'package') {
+     if (m.server === undefined) issue('server: required (how the host starts the package\'s MCP server)');
+     if (m.tools === undefined) issue('tools: required (declare at least one tool)');
+-    if (m.entry !== undefined) issue('entry: only for runtime "in-process"');
++    if (m.entry !== undefined) issue('entry: only for runtime "in-process" or "wasm"');
+     return;
+   }
++  if (m.runtime === 'wasm') {
++    if (m.entry === undefined) issue('entry: required for runtime "wasm" (the .wasm component)');
++    else if (!m.entry.endsWith('.wasm')) issue('entry: for runtime "wasm" a .wasm component');
++    if (m.server !== undefined) issue('server: a wasm plugin is started by the runtime, not a command; remove server');
++    if (m.tools === undefined) issue('tools: required (declare at least one tool)');
++    return;
++  }
++  if (m.entry !== undefined && m.entry.endsWith('.wasm')) issue('entry: for runtime "in-process" the bundled ES module (.mjs or .js)');
+   if (m.entry === undefined) issue('entry: required for runtime "in-process" (the module exporting the extension factory)');
+   if (m.name.includes('-')) issue('name: an in-process plugin\'s name is lower-case letters and digits (its tools are named ext_<name>__<id>)');
+   if (m.server !== undefined) issue('server: an in-process plugin starts no server; remove server');
+diff --git a/src/plugins/packages/manifest.test.ts b/src/plugins/packages/manifest.test.ts
+index 83e2e5af..0039d7d7 100644
+--- a/src/plugins/packages/manifest.test.ts
++++ b/src/plugins/packages/manifest.test.ts
+@@ -116,5 +116,17 @@ describe('plugin manifest', () => {
+       }
+       expect(problems({ ...IN_PROCESS, name: 'audit-log' })).toEqual([expect.stringMatching(/^name: an in-process plugin's name/)]);
+     });
++
++    test('wasm needs a .wasm entry and tools, refuses server, and keeps the package fields', () => {
++      const { server: _s, ...noServer } = FIXTURE;
++      const WASM = { ...noServer, name: 'echo-wasm', runtime: 'wasm', entry: 'echo.wasm' };
++      const m = parseManifest({ ...WASM, network: ['api.example.com'] });
++      expect([m.runtime, m.entry, m.server, Object.keys(m.tools ?? {}).length > 0, m.network]).toEqual(['wasm', 'echo.wasm', undefined, true, ['api.example.com']]);
++      expect(problems({ ...WASM, server: FIXTURE.server })).toEqual([expect.stringMatching(/^server: a wasm plugin/)]);
++      expect(problems({ ...WASM, entry: undefined })).toEqual([expect.stringMatching(/^entry: required for runtime "wasm"/)]);
++      expect(problems({ ...WASM, entry: 'dist/plugin.mjs' })).toEqual([expect.stringMatching(/^entry: for runtime "wasm"/)]);
++      expect(problems({ ...WASM, tools: undefined })).toEqual([expect.stringMatching(/^tools: required/)]);
++      expect(problems({ ...IN_PROCESS, entry: 'plugin.wasm' })).toEqual([expect.stringMatching(/^entry: for runtime "in-process"/)]);
++    });
+   });
+ });
+diff --git a/src/plugins/packages/marketplace.ts b/src/plugins/packages/marketplace.ts
+index 03dd5690..aede79ff 100644
+--- a/src/plugins/packages/marketplace.ts
++++ b/src/plugins/packages/marketplace.ts
+@@ -176,7 +176,7 @@ function pluginView(
+   // As this host would run it (./sandbox-policy.ts): a marketplace plugin always needs a sandbox runner.
+   const enforcement = hostEnforcement({ source: originSource(registry) });
+   const warnings: PluginGuidanceWarning[] = [
+-    ...(enforcement.refused && shown.permissions?.runtime !== 'in-process' ? [{ code: 'sandbox_unavailable', message: enforcement.refused }] : []),
++    ...(enforcement.refused && shown.permissions?.runtime !== 'in-process' && shown.permissions?.runtime !== 'wasm' ? [{ code: 'sandbox_unavailable', message: enforcement.refused }] : []),
+     ...(shown.permissions ? permissionsGuidance(shown.permissions) : [{ code: 'no_permissions_listed', message: 'This registry does not list what the package asks for (index v1); read its manifest after installing, before enabling it.' }]),
+     ...(newest.deprecated ? [{ code: 'deprecated', message: `Deprecated: ${newest.deprecated}` }] : []),
+     ...(installed && !sameSource ? [{ code: 'source_change', message: `The installed version came from ${installed.origin?.source ?? 'an install made before provenance was recorded'}; installing this one changes its source (you will be asked to confirm).` }] : []),
+diff --git a/src/plugins/packages/service.ts b/src/plugins/packages/service.ts
+index 7fcd5f66..a2f603a1 100644
+--- a/src/plugins/packages/service.ts
++++ b/src/plugins/packages/service.ts
+@@ -1427,6 +1427,7 @@ export function networkStatus(m: PluginManifest, origin?: Pick<PluginOrigin, 'so
+   if (pluginRuntime(m) === 'in-process') {
+     return { state: 'not_enforced', detail: 'Runs in the server process: no sandbox, so it has the server\'s network, files and data.' };
+   }
++  if (pluginRuntime(m) === 'wasm') return { state: 'refused', detail: WASM_NODE_PROBLEM };
+   // The host API counts as a host here: it is reached through the egress proxy (docs/PLUGIN-PACKAGES.md#host-api).
+   const hosts = [...(m.network ?? []), ...((m.host ?? []).length > 0 ? ['the Octipus host API'] : [])];
+   const plan = pluginSandboxPlan(origin, host);
+@@ -1603,6 +1604,7 @@ export async function checkBeforeStart(server: MCPServer): Promise<string | null
+ export async function checkPackageBeforeStart(name: string): Promise<string | null> {
+   const row = await findRow(name);
+   if (!row) return `Plugin package ${name} is not installed`;
++  if (pluginRuntime(row.manifest) === 'wasm') return WASM_NODE_PROBLEM;
+   if (pluginRuntime(row.manifest) === 'package') {
+     // A boundary: never started without its sandbox where one is required.
+     const plan = pluginSandboxPlan(row.origin);
+@@ -1712,6 +1714,9 @@ export async function checkPackageBeforeStart(name: string): Promise<string | nu
+  * In-process plugins have no server: the extension system loads and unloads
+  * them to match their rows (./in-process.ts).
+  */
++/** Why this (Node) server never starts a `wasm` plugin: only the Rust backend runs WebAssembly components (decision D6). */
++export const WASM_NODE_PROBLEM = 'Runtime "wasm" runs only on the Rust backend; this server keeps it installed but does not start it';
++
+ export async function syncPluginServers(): Promise<void> {
+   // What may run changed (an install, an approval, an uninstall): pages and their store ask again (./run-check.ts).
+   forgetRunChecks();
+@@ -1723,6 +1728,10 @@ export async function syncPluginServers(): Promise<void> {
+   const problems = new Map<string, string>();
+   for (const row of rows) {
+     if (pluginRuntime(row.manifest) === 'in-process') continue;
++    if (pluginRuntime(row.manifest) === 'wasm') {
++      problems.set(`${PLUGIN_SERVER_PREFIX}${row.name}`, WASM_NODE_PROBLEM);
++      continue;
++    }
+     try {
+       servers.push(await serverFor(row));
+     } catch (err) {
+diff --git a/src/shared/plugin-package.ts b/src/shared/plugin-package.ts
+index 827c915a..980dadcd 100644
+--- a/src/shared/plugin-package.ts
++++ b/src/shared/plugin-package.ts
+@@ -311,12 +311,14 @@ export interface PluginPackageView {
+ // ---------------------------------------------------------------------------
+ // Runtimes (docs/PLUGIN-PACKAGES.md#runtimes, docs/plans/plugins-everything.md
+ // phase 1): a package runs as a sandboxed MCP server (`package`, the default)
+-// or as a trusted extension loaded into the server process (`in-process`).
++// or as a trusted extension loaded into the server process (`in-process`),
++// or as a WebAssembly component (`wasm`, wasm32-wasip2) that only the Rust
++// backend runs (docs/plans/rust-port-plan.md decision D6).
+ // The fields below merge into the interfaces above.
+ // ---------------------------------------------------------------------------
+ 
+ /** How a plugin runs. */
+-export const PLUGIN_RUNTIMES = ['package', 'in-process'] as const;
++export const PLUGIN_RUNTIMES = ['package', 'in-process', 'wasm'] as const;
+ export type PluginRuntime = (typeof PLUGIN_RUNTIMES)[number];
+ 
+ export interface PluginManifest {
+@@ -326,6 +328,7 @@ export interface PluginManifest {
+    * For `in-process`: the module (`.ts`, `.js` or `.mjs`, relative to the
+    * package root) whose default export is the extension factory
+    * (`(octi) => void | Promise<void>`, docs/PLUGINS.md#from-an-extension-octihook-trusted-extensions-only).
++   * For `wasm`: the `.wasm` component, the package's only code file.
+    */
+   entry?: string;
+ }

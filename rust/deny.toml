@@ -1,0 +1,54 @@
+# cargo-deny policy for the Rust port. Run from rust/: `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Every RustSec advisory (vulnerability, unmaintained, unsound, yanked) fails
+# the check unless it is listed here with a reason.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    # chrono is unmaintained (no vulnerability). It is a non-optional
+    # dependency of rmcp, the MCP SDK the plan prescribes for octipus-mcp
+    # (section 4, phase 2d), and of schemars through it. Drop this entry when
+    # rmcp moves to jiff/time.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; unavoidable through rmcp" },
+    # smallstr is unmaintained (no vulnerability). It is a non-optional
+    # dependency of yrs 0.28.2 (latest), the only Yjs-wire-compatible CRDT for
+    # octipus-collab (item 4e). Owner approved this exception 2026-12-06.
+    # Drop this entry when yrs drops smallstr; recheck at the known-issues gate.
+    { id = "RUSTSEC-2026-0215", reason = "smallstr unmaintained; unavoidable through yrs" },
+]
+
+[licenses]
+# Permissive licenses compatible with the repository's MIT license. Only
+# licenses actually in the dependency graph are listed; add new ones on need.
+allow = [
+    "MIT",
+    "MIT-0",
+    # The PostgreSQL License (MIT-like): postgresql_embedded and its crates,
+    # which run the bundled server of STORAGE_MODE=embedded (decision D1).
+    "PostgreSQL",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    # webpki-roots (Mozilla's CA list as data), through wasmtime-wasi-http's
+    # outbound HTTPS for wasm plugins (item 977b51f7, decision D6).
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

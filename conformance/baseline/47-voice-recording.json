@@ -1,0 +1,4602 @@
+{
+ "crash": null,
+ "http": [
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/auth/register",
+   "request": {
+    "password": "<redacted>",
+    "username": "conformance_voice_admin"
+   },
+   "response": {
+    "email": null,
+    "expiresAt": "<time>",
+    "id": "<uuid:1>",
+    "isAdmin": true,
+    "returnTo": "/",
+    "user": {
+     "id": "<uuid:1>",
+     "isAdmin": true,
+     "username": "conformance_voice_admin"
+    },
+    "username": "conformance_voice_admin"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/modules",
+   "request": null,
+   "response": {
+    "capabilities": [
+     {
+      "id": "embedding",
+      "on": false,
+      "reason": "needs an embedding model",
+      "setupHref": "/topics",
+      "title": "Search & memory"
+     },
+     {
+      "id": "see",
+      "on": false,
+      "reason": "No model on this install can read images: the model doing the work cannot, no model is bound to the Vision lane, and the default model cannot either.",
+      "setupHref": "/topics",
+      "title": "Reading images"
+     },
+     {
+      "id": "ocr",
+      "on": false,
+      "reason": "No model can read scanned documents: nothing is bound to the OCR or Vision lane, and the default model cannot read images.",
+      "setupHref": "/topics",
+      "title": "Reading scanned documents"
+     },
+     {
+      "id": "draw",
+      "on": false,
+      "reason": "No model is bound to the Image generation lane.",
+      "setupHref": "/topics",
+      "title": "Image generation"
+     },
+     {
+      "id": "hear",
+      "on": false,
+      "reason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Speech to text"
+     },
+     {
+      "id": "speak",
+      "on": false,
+      "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Text to speech"
+     }
+    ],
+    "enabled": [],
+    "modules": [
+     {
+      "dependsOn": [],
+      "description": "Matters of business, the people and organisations involved, structured records and public forms.",
+      "id": "business",
+      "jobs": [],
+      "on": false,
+      "pages": [
+       "/cases",
+       "/contacts",
+       "/records",
+       "/forms"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/cases",
+       "/api/contacts",
+       "/api/record-types",
+       "/api/records",
+       "/api/forms"
+      ],
+      "title": "Cases, contacts and records",
+      "tools": [
+       "cases",
+       "records"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Mailboxes connected over IMAP or POP3, drafts, and sending over SMTP with approval: info@, a practice mailbox, the KIM address.",
+      "id": "mail",
+      "jobs": [
+       "mail-sync"
+      ],
+      "on": false,
+      "pages": [
+       "/mail"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/mail"
+      ],
+      "title": "Mail (IMAP, POP3, SMTP)",
+      "tools": [
+       "mail"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Folders on this machine (a scanner or fax drop) whose new files are filed into the documents.",
+      "id": "scan-folders",
+      "jobs": [
+       "scan-folders"
+      ],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/scan-folders"
+      ],
+      "title": "Scan folders",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "Levels 1-4 on documents, cases, records and mail, saying how sensitive they are. Off, levels are neither shown nor enforced.",
+      "id": "protection",
+      "jobs": [],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/protection"
+      ],
+      "title": "Protection levels",
+      "tools": [
+       "protection"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Context hooks: relevant knowledge passages and the notes index handed to every agent as it starts, and how well they are used.",
+      "id": "recall",
+      "jobs": [
+       "context-hooks"
+      ],
+      "on": false,
+      "pages": [
+       "/recall"
+      ],
+      "profiles": [
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/context-hooks"
+      ],
+      "title": "Recall",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "The Gmail or Outlook inbox of a connected account: triage, summaries, drafts, tasks from mail, and the heartbeat's watch for new mail.",
+      "id": "inbox",
+      "jobs": [
+       "inbox-watch",
+       "email-index",
+       "inbox-auto-triage",
+       "email-snooze"
+      ],
+      "on": false,
+      "pages": [
+       "/email",
+       "/calendar"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/email",
+       "/api/calendar"
+      ],
+      "title": "Email & calendar (Google, Microsoft 365)",
+      "tools": [
+       "email-processor"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Hosted dashboards, tables, feeds and pages agents build from live data, and saving a chat answer as one.",
+      "id": "artifacts",
+      "jobs": [
+       "artifacts-refresh",
+       "artifacts-cleanup"
+      ],
+      "on": false,
+      "pages": [
+       "/artifacts"
+      ],
+      "profiles": [
+       "product",
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/artifacts",
+       "/a",
+       "/__artifacts__",
+       "/octipus-artifact-client.js"
+      ],
+      "title": "Live artifacts",
+      "tools": [
+       "artifacts",
+       "artifacts_toolbox"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Profiles of the people, pets and organisations in your life, the profiles tool, and the profile context agents get about you and the people you name.",
+      "id": "people",
+      "jobs": [
+       "profile-context"
+      ],
+      "on": false,
+      "pages": [
+       "/profiles"
+      ],
+      "profiles": [
+       "company",
+       "product"
+      ],
+      "requiredBy": [],
+      "routes": [],
+      "title": "People and profiles",
+      "tools": [
+       "profiles"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Speech to text and text to speech in the chat and the mobile app, and phone calls through a telephony provider.",
+      "id": "voice",
+      "jobs": [],
+      "on": false,
+      "pages": [],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/voice",
+       "/voice"
+      ],
+      "title": "Voice and phone calls",
+      "tools": [
+       "voice"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Telegram, Slack, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.",
+      "id": "channels",
+      "jobs": [
+       "channels-listen"
+      ],
+      "on": false,
+      "pages": [
+       "/link-account",
+       "/admin/group-channels",
+       "/admin/destinations"
+      ],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/auth/channel-bindings",
+       "/api/auth/link",
+       "/api/me/group-channels",
+       "/api/channels",
+       "/api/admin/group-channels",
+       "/api/admin/notification-destinations"
+      ],
+      "title": "Chat channels",
+      "tools": [
+       "messaging"
+      ]
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/modules/enable",
+   "request": {
+    "ids": [
+     "voice"
+    ]
+   },
+   "response": {
+    "capabilities": [
+     {
+      "id": "embedding",
+      "on": false,
+      "reason": "needs an embedding model",
+      "setupHref": "/topics",
+      "title": "Search & memory"
+     },
+     {
+      "id": "see",
+      "on": false,
+      "reason": "No model on this install can read images: the model doing the work cannot, no model is bound to the Vision lane, and the default model cannot either.",
+      "setupHref": "/topics",
+      "title": "Reading images"
+     },
+     {
+      "id": "ocr",
+      "on": false,
+      "reason": "No model can read scanned documents: nothing is bound to the OCR or Vision lane, and the default model cannot read images.",
+      "setupHref": "/topics",
+      "title": "Reading scanned documents"
+     },
+     {
+      "id": "draw",
+      "on": false,
+      "reason": "No model is bound to the Image generation lane.",
+      "setupHref": "/topics",
+      "title": "Image generation"
+     },
+     {
+      "id": "hear",
+      "on": false,
+      "reason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Speech to text"
+     },
+     {
+      "id": "speak",
+      "on": false,
+      "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Text to speech"
+     }
+    ],
+    "enabled": [
+     "voice"
+    ],
+    "modules": [
+     {
+      "dependsOn": [],
+      "description": "Matters of business, the people and organisations involved, structured records and public forms.",
+      "id": "business",
+      "jobs": [],
+      "on": false,
+      "pages": [
+       "/cases",
+       "/contacts",
+       "/records",
+       "/forms"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/cases",
+       "/api/contacts",
+       "/api/record-types",
+       "/api/records",
+       "/api/forms"
+      ],
+      "title": "Cases, contacts and records",
+      "tools": [
+       "cases",
+       "records"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Mailboxes connected over IMAP or POP3, drafts, and sending over SMTP with approval: info@, a practice mailbox, the KIM address.",
+      "id": "mail",
+      "jobs": [
+       "mail-sync"
+      ],
+      "on": false,
+      "pages": [
+       "/mail"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/mail"
+      ],
+      "title": "Mail (IMAP, POP3, SMTP)",
+      "tools": [
+       "mail"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Folders on this machine (a scanner or fax drop) whose new files are filed into the documents.",
+      "id": "scan-folders",
+      "jobs": [
+       "scan-folders"
+      ],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/scan-folders"
+      ],
+      "title": "Scan folders",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "Levels 1-4 on documents, cases, records and mail, saying how sensitive they are. Off, levels are neither shown nor enforced.",
+      "id": "protection",
+      "jobs": [],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/protection"
+      ],
+      "title": "Protection levels",
+      "tools": [
+       "protection"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Context hooks: relevant knowledge passages and the notes index handed to every agent as it starts, and how well they are used.",
+      "id": "recall",
+      "jobs": [
+       "context-hooks"
+      ],
+      "on": false,
+      "pages": [
+       "/recall"
+      ],
+      "profiles": [
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/context-hooks"
+      ],
+      "title": "Recall",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "The Gmail or Outlook inbox of a connected account: triage, summaries, drafts, tasks from mail, and the heartbeat's watch for new mail.",
+      "id": "inbox",
+      "jobs": [
+       "inbox-watch",
+       "email-index",
+       "inbox-auto-triage",
+       "email-snooze"
+      ],
+      "on": false,
+      "pages": [
+       "/email",
+       "/calendar"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/email",
+       "/api/calendar"
+      ],
+      "title": "Email & calendar (Google, Microsoft 365)",
+      "tools": [
+       "email-processor"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Hosted dashboards, tables, feeds and pages agents build from live data, and saving a chat answer as one.",
+      "id": "artifacts",
+      "jobs": [
+       "artifacts-refresh",
+       "artifacts-cleanup"
+      ],
+      "on": false,
+      "pages": [
+       "/artifacts"
+      ],
+      "profiles": [
+       "product",
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/artifacts",
+       "/a",
+       "/__artifacts__",
+       "/octipus-artifact-client.js"
+      ],
+      "title": "Live artifacts",
+      "tools": [
+       "artifacts",
+       "artifacts_toolbox"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Profiles of the people, pets and organisations in your life, the profiles tool, and the profile context agents get about you and the people you name.",
+      "id": "people",
+      "jobs": [
+       "profile-context"
+      ],
+      "on": false,
+      "pages": [
+       "/profiles"
+      ],
+      "profiles": [
+       "company",
+       "product"
+      ],
+      "requiredBy": [],
+      "routes": [],
+      "title": "People and profiles",
+      "tools": [
+       "profiles"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Speech to text and text to speech in the chat and the mobile app, and phone calls through a telephony provider.",
+      "id": "voice",
+      "jobs": [],
+      "on": true,
+      "pages": [],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/voice",
+       "/voice"
+      ],
+      "title": "Voice and phone calls",
+      "tools": [
+       "voice"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Telegram, Slack, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.",
+      "id": "channels",
+      "jobs": [
+       "channels-listen"
+      ],
+      "on": false,
+      "pages": [
+       "/link-account",
+       "/admin/group-channels",
+       "/admin/destinations"
+      ],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/auth/channel-bindings",
+       "/api/auth/link",
+       "/api/me/group-channels",
+       "/api/channels",
+       "/api/admin/group-channels",
+       "/api/admin/notification-destinations"
+      ],
+      "title": "Chat channels",
+      "tools": [
+       "messaging"
+      ]
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": {},
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": {},
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/profiles/active",
+   "request": {
+    "name": ""
+   },
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/profiles/active",
+   "request": {
+    "name": ""
+   },
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/profiles/Conformance%20Narrator/clip",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/profiles/Conformance%20Narrator/clip",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/engines",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/engines",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/use",
+   "request": {
+    "direction": "tts",
+    "engine": "kokoro"
+   },
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/use",
+   "request": {
+    "direction": "tts",
+    "engine": "kokoro"
+   },
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/server",
+   "request": {
+    "direction": "tts",
+    "endpoint": "http://127.0.0.1:9/v1",
+    "modelId": "fixture"
+   },
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/server",
+   "request": {
+    "direction": "tts",
+    "endpoint": "http://127.0.0.1:9/v1",
+    "modelId": "fixture"
+   },
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": {},
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": {},
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/install",
+   "request": {
+    "engine": "whisper"
+   },
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/install",
+   "request": {
+    "engine": "whisper"
+   },
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/calls",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/calls",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/telephony/health",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/telephony/health",
+   "request": null,
+   "response": {
+    "error": "Admin access required"
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/transcribe",
+   "request": {
+    "audio": ""
+   },
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "text": "hello"
+   },
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/voices",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/status",
+   "request": null,
+   "response": {
+    "error": "Authentication required"
+   },
+   "status": 401
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/status",
+   "request": null,
+   "response": {
+    "language": "en",
+    "localWhisper": false,
+    "mobileVoice": true,
+    "sttAvailable": false,
+    "sttEnabled": false,
+    "sttEngine": null,
+    "sttExternal": false,
+    "sttLocal": false,
+    "sttModel": null,
+    "sttReason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice.",
+    "ttsAvailable": false,
+    "ttsEnabled": false,
+    "ttsEngine": null,
+    "ttsModel": null,
+    "ttsProvider": null,
+    "ttsReason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice."
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/status",
+   "request": null,
+   "response": {
+    "language": "en",
+    "localWhisper": false,
+    "mobileVoice": true,
+    "sttAvailable": false,
+    "sttEnabled": false,
+    "sttExternal": false,
+    "sttLocal": false,
+    "sttReason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice.",
+    "ttsAvailable": false,
+    "ttsEnabled": false,
+    "ttsReason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice."
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/voices",
+   "request": null,
+   "response": {
+    "active": "",
+    "model": null,
+    "profiles": [],
+    "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+    "voices": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/voices",
+   "request": null,
+   "response": {
+    "active": "",
+    "model": null,
+    "profiles": [],
+    "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+    "voices": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/engines",
+   "request": null,
+   "response": {
+    "catalog": [
+     {
+      "direction": "stt",
+      "installable": true,
+      "kind": "whisper",
+      "label": "whisper.cpp",
+      "local": true,
+      "note": "On this machine, no Python. Built from source here: needs git, cmake and a compiler."
+     },
+     {
+      "direction": "stt",
+      "installable": true,
+      "kind": "fasterwhisper",
+      "label": "faster-whisper",
+      "local": true,
+      "note": "On this machine, free, private. Any Whisper model, including large-v3-turbo. Needs uv and ffmpeg.",
+      "sizes": [
+       {
+        "download": "~75 MB",
+        "id": "tiny",
+        "note": "fastest, lowest accuracy",
+        "ram": "~1 GB"
+       },
+       {
+        "download": "~145 MB",
+        "id": "base",
+        "note": "fast, low accuracy",
+        "ram": "~1 GB"
+       },
+       {
+        "download": "~480 MB",
+        "id": "small",
+        "note": "recommended — big accuracy jump, realtime on CPU",
+        "ram": "~2 GB"
+       },
+       {
+        "download": "~1.5 GB",
+        "id": "medium",
+        "note": "near-best; realtime only on a fast multi-core CPU",
+        "ram": "~5 GB"
+       },
+       {
+        "download": "~1.6 GB",
+        "id": "<id:2>",
+        "note": "near large-v3 accuracy at several times the speed; best with a GPU",
+        "ram": "~6 GB"
+       },
+       {
+        "download": "~3 GB",
+        "id": "large",
+        "note": "best; needs a GPU or very fast CPU for realtime",
+        "ram": "~10 GB"
+       }
+      ]
+     },
+     {
+      "direction": "stt",
+      "installable": false,
+      "kind": "mistral",
+      "label": "Voxtral (Mistral)",
+      "local": false,
+      "note": "Cloud. Uses your Mistral key; streams live."
+     },
+     {
+      "direction": "stt",
+      "installable": false,
+      "kind": "openai",
+      "label": "OpenAI",
+      "local": false,
+      "note": "Cloud. Uses your OpenAI key; streams live."
+     },
+     {
+      "direction": "tts",
+      "installable": true,
+      "kind": "kokoro",
+      "label": "Kokoro",
+      "local": true,
+      "note": "On this machine, natural voices in nine languages. ~340 MB model (ONNX + voices), ~1 GB RAM. Needs uv."
+     },
+     {
+      "direction": "tts",
+      "installable": false,
+      "kind": "piper",
+      "label": "Piper",
+      "local": true,
+      "note": "On this machine, very small. You install the piper binary and a voice file yourself."
+     },
+     {
+      "direction": "tts",
+      "installable": false,
+      "kind": "mistral",
+      "label": "Voxtral (Mistral)",
+      "local": false,
+      "note": "Cloud. Uses your Mistral key; streams live."
+     },
+     {
+      "direction": "tts",
+      "installable": false,
+      "kind": "openai",
+      "label": "OpenAI",
+      "local": false,
+      "note": "Cloud. Uses your OpenAI key; streams live."
+     }
+    ],
+    "engines": [],
+    "hear": {
+     "available": false,
+     "engine": null,
+     "local": false,
+     "model": null,
+     "reason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice."
+    },
+    "host": {
+     "ffmpeg": true,
+     "uv": false
+    },
+    "jobs": [],
+    "speak": {
+     "available": false,
+     "engine": null,
+     "local": false,
+     "model": null,
+     "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice."
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/calls",
+   "request": null,
+   "response": {
+    "calls": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/telephony/health",
+   "request": null,
+   "response": {
+    "configured": false,
+    "provider": null
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/transcribe",
+   "request": {},
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "text": ""
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "format": "jpeg",
+    "text": "hello"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "text": "```ts\nconst x = 1;\n```"
+   },
+   "response": {
+    "error": "Nothing to say: the text is only markup, code or sources."
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/transcribe",
+   "request": {
+    "audio": "",
+    "model": "whisper"
+   },
+   "response": {
+    "error": "Only an admin may choose the transcription engine."
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "model": "openai",
+    "text": "hello"
+   },
+   "response": {
+    "error": "Only an admin may choose the speech engine."
+   },
+   "status": 403
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/speak",
+   "request": {
+    "sessionId": "<uuid:3>",
+    "text": "hello"
+   },
+   "response": {
+    "error": "Session not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/transcribe",
+   "request": {
+    "audio": "",
+    "sessionId": "<uuid:3>"
+   },
+   "response": {
+    "error": "Session not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/voice/profiles/invalid!",
+   "request": {},
+   "response": {
+    "error": "A voice profile name is 1–60 letters, digits, spaces, dots, dashes or underscores."
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": {
+    "speed": 3
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": {
+    "active": true,
+    "description": "Public note",
+    "instructions": "Private instructions",
+    "refText": "Private reference",
+    "speed": 1.1,
+    "voice": "alloy"
+   },
+   "response": {
+    "profile": {
+     "description": "Public note",
+     "hasClip": false,
+     "instructions": "Private instructions",
+     "name": "Conformance Narrator",
+     "speed": 1.1,
+     "voice": "alloy"
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/voices",
+   "request": null,
+   "response": {
+    "active": "Conformance Narrator",
+    "model": null,
+    "profiles": [
+     {
+      "description": "Public note",
+      "hasClip": false,
+      "name": "Conformance Narrator",
+      "voice": "alloy"
+     }
+    ],
+    "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+    "voices": []
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/profiles/Conformance%20Narrator/clip",
+   "request": null,
+   "response": {
+    "error": "No reference clip"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": {
+    "clip": null,
+    "description": "Updated note",
+    "voice": "alloy"
+   },
+   "response": {
+    "profile": {
+     "description": "Updated note",
+     "hasClip": false,
+     "name": "Conformance Narrator",
+     "voice": "alloy"
+    }
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/profiles/active",
+   "request": {
+    "name": "missing-profile"
+   },
+   "response": {
+    "error": "No voice profile named \"missing-profile\"."
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/profiles/active",
+   "request": {
+    "name": ""
+   },
+   "response": {
+    "active": ""
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": null,
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/profiles/Conformance%20Narrator",
+   "request": null,
+   "response": {
+    "error": "No such voice profile"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/use",
+   "request": {
+    "direction": "video",
+    "engine": "kokoro"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/use",
+   "request": {
+    "direction": "stt",
+    "engine": "kokoro"
+   },
+   "response": {
+    "error": "No speech-to-text engine \"kokoro\""
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/server",
+   "request": {
+    "direction": "tts",
+    "endpoint": "file:///etc/passwd",
+    "modelId": "fixture"
+   },
+   "response": {
+    "error": "The endpoint must be an http or https URL."
+   },
+   "status": 400
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/server",
+   "request": {
+    "direction": "tts",
+    "endpoint": "http://127.0.0.1:9/v1",
+    "modelId": "fixture",
+    "name": "conformance speech"
+   },
+   "response": {
+    "bound": "primary",
+    "lane": "speech",
+    "model": "conformance speech"
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": {
+    "speech": {
+     "formats": [
+      "wav"
+     ],
+     "streams": false,
+     "voice": "alloy"
+    }
+   },
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": {
+    "speech": {
+     "sampleRate": 1
+    }
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "PATCH",
+   "path": "/api/voice/engines/missing-engine",
+   "request": {},
+   "response": {
+    "error": "No such speech engine"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": null,
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "DELETE",
+   "path": "/api/voice/engines/conformance%20speech",
+   "request": null,
+   "response": {
+    "error": "No such speech engine"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/install",
+   "request": {
+    "engine": "piper"
+   },
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/engines/install",
+   "request": {},
+   "response": {
+    "error": "Invalid request data"
+   },
+   "status": 422
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/webhook/audio/<hex>",
+   "request": null,
+   "response": {
+    "error": "Not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/voice/webhook/audio/not-a-clip",
+   "request": null,
+   "response": {
+    "error": "Not found"
+   },
+   "status": 404
+  },
+  {
+   "contentType": "application/xml",
+   "method": "POST",
+   "path": "/api/voice/webhook/twilio",
+   "request": {},
+   "response": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Hangup/></Response>",
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/webhook/twilio/status",
+   "request": {},
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/xml",
+   "method": "POST",
+   "path": "/api/voice/webhook/telnyx",
+   "request": {},
+   "response": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Hangup/></Response>",
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/webhook/telnyx/status",
+   "request": {},
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/xml",
+   "method": "POST",
+   "path": "/api/voice/webhook/plivo",
+   "request": {},
+   "response": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Hangup/></Response>",
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/webhook/plivo/status",
+   "request": {},
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/xml",
+   "method": "POST",
+   "path": "/api/voice/webhook/unknown",
+   "request": {},
+   "response": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Hangup/></Response>",
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "POST",
+   "path": "/api/voice/webhook/unknown/status",
+   "request": {},
+   "response": {
+    "ok": true
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "GET",
+   "path": "/api/modules",
+   "request": null,
+   "response": {
+    "capabilities": [
+     {
+      "id": "embedding",
+      "on": false,
+      "reason": "needs an embedding model",
+      "setupHref": "/topics",
+      "title": "Search & memory"
+     },
+     {
+      "id": "see",
+      "on": false,
+      "reason": "No model on this install can read images: the model doing the work cannot, no model is bound to the Vision lane, and the default model cannot either.",
+      "setupHref": "/topics",
+      "title": "Reading images"
+     },
+     {
+      "id": "ocr",
+      "on": false,
+      "reason": "No model can read scanned documents: nothing is bound to the OCR or Vision lane, and the default model cannot read images.",
+      "setupHref": "/topics",
+      "title": "Reading scanned documents"
+     },
+     {
+      "id": "draw",
+      "on": false,
+      "reason": "No model is bound to the Image generation lane.",
+      "setupHref": "/topics",
+      "title": "Image generation"
+     },
+     {
+      "id": "hear",
+      "on": false,
+      "reason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Speech to text"
+     },
+     {
+      "id": "speak",
+      "on": false,
+      "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Text to speech"
+     }
+    ],
+    "enabled": [
+     "voice"
+    ],
+    "modules": [
+     {
+      "dependsOn": [],
+      "description": "Matters of business, the people and organisations involved, structured records and public forms.",
+      "id": "business",
+      "jobs": [],
+      "on": false,
+      "pages": [
+       "/cases",
+       "/contacts",
+       "/records",
+       "/forms"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/cases",
+       "/api/contacts",
+       "/api/record-types",
+       "/api/records",
+       "/api/forms"
+      ],
+      "title": "Cases, contacts and records",
+      "tools": [
+       "cases",
+       "records"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Mailboxes connected over IMAP or POP3, drafts, and sending over SMTP with approval: info@, a practice mailbox, the KIM address.",
+      "id": "mail",
+      "jobs": [
+       "mail-sync"
+      ],
+      "on": false,
+      "pages": [
+       "/mail"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/mail"
+      ],
+      "title": "Mail (IMAP, POP3, SMTP)",
+      "tools": [
+       "mail"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Folders on this machine (a scanner or fax drop) whose new files are filed into the documents.",
+      "id": "scan-folders",
+      "jobs": [
+       "scan-folders"
+      ],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/scan-folders"
+      ],
+      "title": "Scan folders",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "Levels 1-4 on documents, cases, records and mail, saying how sensitive they are. Off, levels are neither shown nor enforced.",
+      "id": "protection",
+      "jobs": [],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/protection"
+      ],
+      "title": "Protection levels",
+      "tools": [
+       "protection"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Context hooks: relevant knowledge passages and the notes index handed to every agent as it starts, and how well they are used.",
+      "id": "recall",
+      "jobs": [
+       "context-hooks"
+      ],
+      "on": false,
+      "pages": [
+       "/recall"
+      ],
+      "profiles": [
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/context-hooks"
+      ],
+      "title": "Recall",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "The Gmail or Outlook inbox of a connected account: triage, summaries, drafts, tasks from mail, and the heartbeat's watch for new mail.",
+      "id": "inbox",
+      "jobs": [
+       "inbox-watch",
+       "email-index",
+       "inbox-auto-triage",
+       "email-snooze"
+      ],
+      "on": false,
+      "pages": [
+       "/email",
+       "/calendar"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/email",
+       "/api/calendar"
+      ],
+      "title": "Email & calendar (Google, Microsoft 365)",
+      "tools": [
+       "email-processor"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Hosted dashboards, tables, feeds and pages agents build from live data, and saving a chat answer as one.",
+      "id": "artifacts",
+      "jobs": [
+       "artifacts-refresh",
+       "artifacts-cleanup"
+      ],
+      "on": false,
+      "pages": [
+       "/artifacts"
+      ],
+      "profiles": [
+       "product",
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/artifacts",
+       "/a",
+       "/__artifacts__",
+       "/octipus-artifact-client.js"
+      ],
+      "title": "Live artifacts",
+      "tools": [
+       "artifacts",
+       "artifacts_toolbox"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Profiles of the people, pets and organisations in your life, the profiles tool, and the profile context agents get about you and the people you name.",
+      "id": "people",
+      "jobs": [
+       "profile-context"
+      ],
+      "on": false,
+      "pages": [
+       "/profiles"
+      ],
+      "profiles": [
+       "company",
+       "product"
+      ],
+      "requiredBy": [],
+      "routes": [],
+      "title": "People and profiles",
+      "tools": [
+       "profiles"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Speech to text and text to speech in the chat and the mobile app, and phone calls through a telephony provider.",
+      "id": "voice",
+      "jobs": [],
+      "on": true,
+      "pages": [],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/voice",
+       "/voice"
+      ],
+      "title": "Voice and phone calls",
+      "tools": [
+       "voice"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Telegram, Slack, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.",
+      "id": "channels",
+      "jobs": [
+       "channels-listen"
+      ],
+      "on": false,
+      "pages": [
+       "/link-account",
+       "/admin/group-channels",
+       "/admin/destinations"
+      ],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/auth/channel-bindings",
+       "/api/auth/link",
+       "/api/me/group-channels",
+       "/api/channels",
+       "/api/admin/group-channels",
+       "/api/admin/notification-destinations"
+      ],
+      "title": "Chat channels",
+      "tools": [
+       "messaging"
+      ]
+     }
+    ]
+   },
+   "status": 200
+  },
+  {
+   "contentType": "application/json",
+   "method": "PUT",
+   "path": "/api/modules/voice",
+   "request": {
+    "on": false
+   },
+   "response": {
+    "capabilities": [
+     {
+      "id": "embedding",
+      "on": false,
+      "reason": "needs an embedding model",
+      "setupHref": "/topics",
+      "title": "Search & memory"
+     },
+     {
+      "id": "see",
+      "on": false,
+      "reason": "No model on this install can read images: the model doing the work cannot, no model is bound to the Vision lane, and the default model cannot either.",
+      "setupHref": "/topics",
+      "title": "Reading images"
+     },
+     {
+      "id": "ocr",
+      "on": false,
+      "reason": "No model can read scanned documents: nothing is bound to the OCR or Vision lane, and the default model cannot read images.",
+      "setupHref": "/topics",
+      "title": "Reading scanned documents"
+     },
+     {
+      "id": "draw",
+      "on": false,
+      "reason": "No model is bound to the Image generation lane.",
+      "setupHref": "/topics",
+      "title": "Image generation"
+     },
+     {
+      "id": "hear",
+      "on": false,
+      "reason": "Speech to text is not configured on this install: it needs a speech-to-text engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Speech to text"
+     },
+     {
+      "id": "speak",
+      "on": false,
+      "reason": "Text to speech is not configured on this install: it needs a text-to-speech engine. An admin sets it up under Settings → Voice.",
+      "setupHref": "/settings?tab=voice",
+      "title": "Text to speech"
+     }
+    ],
+    "enabled": [],
+    "modules": [
+     {
+      "dependsOn": [],
+      "description": "Matters of business, the people and organisations involved, structured records and public forms.",
+      "id": "business",
+      "jobs": [],
+      "on": false,
+      "pages": [
+       "/cases",
+       "/contacts",
+       "/records",
+       "/forms"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/cases",
+       "/api/contacts",
+       "/api/record-types",
+       "/api/records",
+       "/api/forms"
+      ],
+      "title": "Cases, contacts and records",
+      "tools": [
+       "cases",
+       "records"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Mailboxes connected over IMAP or POP3, drafts, and sending over SMTP with approval: info@, a practice mailbox, the KIM address.",
+      "id": "mail",
+      "jobs": [
+       "mail-sync"
+      ],
+      "on": false,
+      "pages": [
+       "/mail"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/mail"
+      ],
+      "title": "Mail (IMAP, POP3, SMTP)",
+      "tools": [
+       "mail"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Folders on this machine (a scanner or fax drop) whose new files are filed into the documents.",
+      "id": "scan-folders",
+      "jobs": [
+       "scan-folders"
+      ],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/scan-folders"
+      ],
+      "title": "Scan folders",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "Levels 1-4 on documents, cases, records and mail, saying how sensitive they are. Off, levels are neither shown nor enforced.",
+      "id": "protection",
+      "jobs": [],
+      "on": false,
+      "pages": [],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/protection"
+      ],
+      "title": "Protection levels",
+      "tools": [
+       "protection"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Context hooks: relevant knowledge passages and the notes index handed to every agent as it starts, and how well they are used.",
+      "id": "recall",
+      "jobs": [
+       "context-hooks"
+      ],
+      "on": false,
+      "pages": [
+       "/recall"
+      ],
+      "profiles": [
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/context-hooks"
+      ],
+      "title": "Recall",
+      "tools": []
+     },
+     {
+      "dependsOn": [],
+      "description": "The Gmail or Outlook inbox of a connected account: triage, summaries, drafts, tasks from mail, and the heartbeat's watch for new mail.",
+      "id": "inbox",
+      "jobs": [
+       "inbox-watch",
+       "email-index",
+       "inbox-auto-triage",
+       "email-snooze"
+      ],
+      "on": false,
+      "pages": [
+       "/email",
+       "/calendar"
+      ],
+      "profiles": [
+       "company"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/email",
+       "/api/calendar"
+      ],
+      "title": "Email & calendar (Google, Microsoft 365)",
+      "tools": [
+       "email-processor"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Hosted dashboards, tables, feeds and pages agents build from live data, and saving a chat answer as one.",
+      "id": "artifacts",
+      "jobs": [
+       "artifacts-refresh",
+       "artifacts-cleanup"
+      ],
+      "on": false,
+      "pages": [
+       "/artifacts"
+      ],
+      "profiles": [
+       "product",
+       "research"
+      ],
+      "requiredBy": [],
+      "routes": [
+       "/api/artifacts",
+       "/a",
+       "/__artifacts__",
+       "/octipus-artifact-client.js"
+      ],
+      "title": "Live artifacts",
+      "tools": [
+       "artifacts",
+       "artifacts_toolbox"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Profiles of the people, pets and organisations in your life, the profiles tool, and the profile context agents get about you and the people you name.",
+      "id": "people",
+      "jobs": [
+       "profile-context"
+      ],
+      "on": false,
+      "pages": [
+       "/profiles"
+      ],
+      "profiles": [
+       "company",
+       "product"
+      ],
+      "requiredBy": [],
+      "routes": [],
+      "title": "People and profiles",
+      "tools": [
+       "profiles"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Speech to text and text to speech in the chat and the mobile app, and phone calls through a telephony provider.",
+      "id": "voice",
+      "jobs": [],
+      "on": false,
+      "pages": [],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/voice",
+       "/voice"
+      ],
+      "title": "Voice and phone calls",
+      "tools": [
+       "voice"
+      ]
+     },
+     {
+      "dependsOn": [],
+      "description": "Telegram, Slack, Teams and WhatsApp: talk to Octipus from your chats, get its messages there, and group channels.",
+      "id": "channels",
+      "jobs": [
+       "channels-listen"
+      ],
+      "on": false,
+      "pages": [
+       "/link-account",
+       "/admin/group-channels",
+       "/admin/destinations"
+      ],
+      "profiles": [],
+      "requiredBy": [],
+      "routes": [
+       "/api/auth/channel-bindings",
+       "/api/auth/link",
+       "/api/me/group-channels",
+       "/api/channels",
+       "/api/admin/group-channels",
+       "/api/admin/notification-destinations"
+      ],
+      "title": "Chat channels",
+      "tools": [
+       "messaging"
+      ]
+     }
+    ]
+   },
+   "status": 200
+  }
+ ],
+ "provider": [],
+ "scenario": "voice-recording",
+ "tests": [
+  {
+   "error": null,
+   "name": "register isolated voice admin and seed member session",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "enable voice module",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /profiles/Conformance Narrator anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PUT /profiles/Conformance Narrator member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /profiles/Conformance Narrator anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /profiles/Conformance Narrator member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /profiles/active anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /profiles/active member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /profiles/Conformance Narrator/clip anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /profiles/Conformance Narrator/clip member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /engines anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /engines member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /engines/use anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /engines/use member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /engines/server anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /engines/server member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PATCH /engines/conformance speech anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "PATCH /engines/conformance speech member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /engines/conformance speech anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "DELETE /engines/conformance speech member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /engines/install anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "POST /engines/install member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /calls anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /calls member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /telephony/health anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "GET /telephony/health member denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "/transcribe anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "/speak anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "/voices anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "/status anonymous denied",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voice status admin",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voice status member",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voices admin",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voices member",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "speech engines overview",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "calls initially empty",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "telephony not configured",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "transcribe missing audio",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "speak empty text",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "speak text limit",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "speak format schema",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "speak markup only",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "member cannot pick transcription engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "member cannot pick speech engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "/speak unknown session hidden",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "/transcribe unknown session hidden",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "profile invalid name",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "profile speed schema",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "save profile",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "member profile list redacts install configuration",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "profile without reference clip",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "replace profile",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "active unknown profile",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "active default voice",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "delete profile",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "delete absent profile",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "engine direction schema",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "engine incompatible direction",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "server endpoint protocol",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "register local speech server",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "patch engine settings",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "patch engine schema",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "patch unknown engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "delete engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "delete absent engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "installer rejects unsupported engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "installer requires engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "unknown audio clip public",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "malformed audio clip public",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "twilio webhook without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "twilio status without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "telnyx webhook without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "telnyx status without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "plivo webhook without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "plivo status without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "unknown webhook without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "unknown status without provider config",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voice WS missing auth",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voice WS invalid auth",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voice conversation requires session",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "voice dictation rejects missing engine",
+   "passed": true
+  },
+  {
+   "error": null,
+   "name": "carrier media rejects missing stream token",
+   "passed": true
+  }
+ ],
+ "unmatched": [],
+ "ws": [
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 4001
+     },
+     "dir": "close"
+    }
+   ],
+   "path": "/voice"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 4001
+     },
+     "dir": "close"
+    }
+   ],
+   "path": "/voice"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 4002
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "message": "A conversation needs the chat session it belongs to (?session=).",
+      "type": "error"
+     },
+     "dir": "in"
+    }
+   ],
+   "path": "/voice"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 4002
+     },
+     "dir": "close"
+    },
+    {
+     "data": {
+      "message": "\"missing-engine\" is not a speech-to-text engine on this install.",
+      "type": "error"
+     },
+     "dir": "in"
+    }
+   ],
+   "path": "/voice"
+  },
+  {
+   "frames": [
+    {
+     "data": {
+      "code": 4001
+     },
+     "dir": "close"
+    }
+   ],
+   "path": "/voice/media/twilio"
+  }
+ ],
+ "db": {
+  "agent_approvals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agent_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "agents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "api_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_agent_refresh": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_snapshots": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_data_sources": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_exports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_share_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_transforms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_versions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifact_widgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "artifacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "audit_log": {
+   "count": 52,
+   "sha": "83439934c1dcf88e",
+   "rows": [
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:129>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:130>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:132>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:134>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:135>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:136>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:137>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "DELETE",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:138>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:139>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:140>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:141>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/voice/engines/conformance%20speech",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:142>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PATCH",
+      "path": "/api/voice/engines/missing-engine",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:143>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/modules/enable",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:144>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "modules",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/install",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:145>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/install",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:146>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/install",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:147>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/install",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:148>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/server",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:149>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/server",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:150>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/server",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:151>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/server",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:152>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/use",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:153>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/use",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:154>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/use",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:155>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/engines/use",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:156>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/profiles/active",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:157>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/profiles/active",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:158>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/profiles/active",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:159>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/profiles/active",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:160>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:161>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:162>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:163>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:164>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:165>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:166>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/speak",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:167>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/transcribe",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:168>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/transcribe",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:169>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/transcribe",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:170>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "POST",
+      "path": "/api/voice/transcribe",
+      "principalKind": "user",
+      "status": 404
+     },
+     "id": "<uuid:171>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/modules/voice",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:172>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "modules",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "anonymous",
+      "status": 401
+     },
+     "id": "<uuid:173>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": null,
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:174>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:175>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 200
+     },
+     "id": "<uuid:176>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/voice/profiles/Conformance%20Narrator",
+      "principalKind": "user",
+      "status": 403
+     },
+     "id": "<uuid:177>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:133>",
+     "workspace_id": null
+    },
+    {
+     "action": "api_request",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "duration": "<num>",
+      "method": "PUT",
+      "path": "/api/voice/profiles/invalid!",
+      "principalKind": "user",
+      "status": 400
+     },
+     "id": "<uuid:178>",
+     "ip_address": "127.0.0.1",
+     "resource_id": null,
+     "resource_type": "voice",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "credential_created",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "credentialType": "<redacted>",
+      "name": "custom-openai_api_key",
+      "scope": "system"
+     },
+     "id": "<uuid:1>",
+     "ip_address": null,
+     "resource_id": "<uuid:2>",
+     "resource_type": "credential",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "system",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "enabled": [
+       "voice"
+      ],
+      "key": "modules.enabled",
+      "turnedOn": [
+       "voice"
+      ]
+     },
+     "id": "<uuid:179>",
+     "ip_address": null,
+     "resource_id": "modules.enabled",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "settings_changed",
+     "channel_type": null,
+     "created_at": "<time>",
+     "details": {
+      "enabled": [],
+      "key": "modules.enabled",
+      "module": "voice",
+      "on": false
+     },
+     "id": "<uuid:180>",
+     "ip_address": null,
+     "resource_id": "modules.enabled",
+     "resource_type": "setting",
+     "session_id": null,
+     "user_agent": null,
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    },
+    {
+     "action": "user_created",
+     "channel_type": "web",
+     "created_at": "<time>",
+     "details": {
+      "isAdmin": true,
+      "selfRegistered": true,
+      "username": "conformance_voice_admin"
+     },
+     "id": "<uuid:181>",
+     "ip_address": "127.0.0.1",
+     "resource_id": "<uuid:131>",
+     "resource_type": "user",
+     "session_id": null,
+     "user_agent": "node",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "background_jobs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "capabilities": {
+   "count": 42,
+   "sha": "8fd2d9533402e326"
+  },
+  "case_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_deliveries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_identities": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "channel_link_codes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cleanup_audit_log": {
+   "count": 1,
+   "sha": "93646c8144dbfe01"
+  },
+  "compaction_entries": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_activations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_admission_mutex": {
+   "count": 1,
+   "sha": "425341e2863ac4fa"
+  },
+  "companion_claim_mutex": {
+   "count": 1,
+   "sha": "9da8faab72ddb588"
+  },
+  "companion_claims": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_goals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_incidents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_instructions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_reports": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_session_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_settings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_stage_reservations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "companion_wakes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "conformance_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "contacts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_hooks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "context_turns": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "cost_log": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "docker_project_owners": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "documents": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_channel_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_handled": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_index_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_snoozes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "email_triage_labels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "embeddings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "eval_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "federation_instances": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "file_leases": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "form_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channel_rooms": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "group_channels": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "heartbeat_checks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hidden_skills": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_executions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hook_thread_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "hooks": {
+   "count": 1,
+   "sha": "5955259dfe70a084",
+   "rows": [
+    {
+     "action": "spawn_agent",
+     "action_config": {
+      "agentPrompt": "Prepare my daily briefing for today. Use only what tools actually return; skip any section whose integration is not connected, and say so in one line instead of inventing content.\n\n0. While I was away: a \"While you were away\" block precedes this message with what finished, failed or is waiting on me since yesterday. Lead with it — approvals and failures first — and do not re-query what it already lists.\n1. To-dos: list_tasks with view \"next\" — it returns active tasks already ranked (in progress, overdue, due today, high priority, new from email/research, due this week, backlog, then waiting on other tasks) with a reason each. Show the top items in that order with their reasons; do not re-sort them, and leave the waiting ones out unless nothing else is left.\n2. Calendar: if a calendar tool is available, today's events with times; flag conflicts and anything without an agenda.\n3. Inbox: if a mail tool is available, unread mail since yesterday — the ones that need a reply or a decision, grouped by sender. Do not summarize newsletters.\n4. Code: if GitHub is available, my open pull requests (review state, failing checks) and issues assigned to me.\n5. Notifications: anything unread that needs me.\n\nFinish with \"Next three\": the three actions I should take first today, one line each, with the reason. Keep the whole briefing scannable — bullets, not paragraphs.",
+      "awayDigestHours": 24,
+      "notifyRoot": true,
+      "orchestrated": true
+     },
+     "conditions": [],
+     "cooldown_ms": "<num>",
+     "created_at": "<time>",
+     "description": "Weekday-morning digest: to-dos, calendar, inbox, code, notifications — and the three things to do first.",
+     "execution_count": 0,
+     "id": "<uuid:182>",
+     "is_enabled": true,
+     "last_error": null,
+     "last_executed_at": null,
+     "max_executions": null,
+     "metadata": {},
+     "name": "Daily Briefing",
+     "next_run_at": "<time>",
+     "priority": 0,
+     "session_id": null,
+     "trigger": "schedule",
+     "trigger_config": {
+      "cronExpression": "0 8 * * 1-5",
+      "timezone": "UTC"
+     },
+     "updated_at": "<time>",
+     "user_id": "<uuid:131>",
+     "workspace_id": null
+    }
+   ]
+  },
+  "impersonation_sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "index_backlog": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "inline_ui_blocks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "knowledge_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_accounts": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "mail_raw": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "memories": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "messages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "model_config": {
+   "count": 1,
+   "sha": "e6409b818d59b93f"
+  },
+  "monitors": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_edit_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "note_revisions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notification_destinations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "notifications": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "org_sso_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "organizations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "permission_requests": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_checkpoints": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_edges": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "pipeline_templates": {
+   "count": 3,
+   "sha": "52e05637235e10fa"
+  },
+  "pipelines": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plan_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_items": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_listing_pins": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_marketplace_keys": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_packages": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_registry_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_revocations": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_store_usage": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "plugin_update_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "profiles": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "push_tokens": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "record_types": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "records": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "recurring_tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "remote_spaces": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "retention_policies": {
+   "count": 6,
+   "sha": "554f15878102e07b"
+  },
+  "roles": {
+   "count": 16,
+   "sha": "933b63288b011b7d"
+  },
+  "room_feedback": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_modes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "room_reads": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "run_events": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folder_files": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "scan_folders": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "sessions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "settings": {
+   "count": 12,
+   "sha": "946199ee308147df",
+   "rows": [
+    {
+     "category": "api",
+     "created_at": "<time>",
+     "default_value": "600",
+     "description": "Per-user API-call ceiling per window (default maxApiCallsPerMinute). Counts all /api/* calls incl. dashboard polling; ~10 req/s. Lower per-user via /admin/quotas for multi-tenant.",
+     "id": "<uuid:67>",
+     "is_secret": false,
+     "key": "api.rateLimitMax",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "1000000",
+     "value_type": "number"
+    },
+    {
+     "category": "artifacts",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "HMAC key for artifact-scoped JWTs. Auto-generated on first boot — you don't need to set this. Rotate (clear + save to regenerate on next boot) to invalidate all in-flight embed tokens.",
+     "id": "<uuid:68>",
+     "is_secret": true,
+     "key": "artifacts.tokenSecret",
+     "updated_at": "<time>",
+     "updated_by": "system:bootstrap",
+     "value": "<hex>",
+     "value_type": "string"
+    },
+    {
+     "category": "artifacts",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "Sha256 of /octipus-artifact-client.js, pinned in the embed CSP. Read from web/public/octipus-artifact-client.sha256.txt (the file this server serves) and stored at boot; this value is used only when that file is missing.",
+     "id": "<uuid:69>",
+     "is_secret": false,
+     "key": "artifacts.sdkSha256",
+     "updated_at": "<time>",
+     "updated_by": "system:bootstrap",
+     "value": "<hex>",
+     "value_type": "string"
+    },
+    {
+     "category": "general",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:70>",
+     "is_secret": false,
+     "key": "_system.voiceLanesMigrated",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<ts>",
+     "value_type": "string"
+    },
+    {
+     "category": "general",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:71>",
+     "is_secret": false,
+     "key": "_system.envMigrated",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<ts>",
+     "value_type": "string"
+    },
+    {
+     "category": "litellm",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "LiteLLM proxy URL",
+     "id": "<uuid:72>",
+     "is_secret": false,
+     "key": "litellm.proxyUrl",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<provider>/v1",
+     "value_type": "string"
+    },
+    {
+     "category": "logging",
+     "created_at": "<time>",
+     "default_value": "info",
+     "description": "Log level (trace|debug|info|warn|error|fatal)",
+     "id": "<uuid:73>",
+     "is_secret": false,
+     "key": "logging.level",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "warn",
+     "value_type": "string"
+    },
+    {
+     "category": "modules",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:183>",
+     "is_secret": false,
+     "key": "modules.enabled",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:131>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "string_array"
+    },
+    {
+     "category": "ollama",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "Ollama service URL (leave empty if not using Ollama)",
+     "id": "<uuid:74>",
+     "is_secret": false,
+     "key": "ollama.url",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<provider>",
+     "value_type": "string"
+    },
+    {
+     "category": "voice",
+     "created_at": "<time>",
+     "default_value": "",
+     "description": "The voice profile replies, voice notes and phone calls are spoken in (Settings → Voice → Voices); empty = the speech engine's own default voice",
+     "id": "<uuid:184>",
+     "is_secret": false,
+     "key": "voice.profile",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:131>",
+     "value": "",
+     "value_type": "string"
+    },
+    {
+     "category": "voice",
+     "created_at": "<time>",
+     "default_value": null,
+     "description": null,
+     "id": "<uuid:185>",
+     "is_secret": false,
+     "key": "voice.profiles",
+     "updated_at": "<time>",
+     "updated_by": "<uuid:131>",
+     "value": {
+      "$json": []
+     },
+     "value_type": "json"
+    },
+    {
+     "category": "workspace",
+     "created_at": "<time>",
+     "default_value": "<work>/home/.octipus/workspace",
+     "description": "Workspace root directory",
+     "id": "<uuid:75>",
+     "is_secret": false,
+     "key": "workspace.rootPath",
+     "updated_at": "<time>",
+     "updated_by": "system",
+     "value": "<work>/workspace",
+     "value_type": "string"
+    }
+   ]
+  },
+  "skill_permissions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_proposals": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_registry_installs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_selections": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "skill_topic_assignments": {
+   "count": 53,
+   "sha": "7091d24ddfb90d41"
+  },
+  "skills": {
+   "count": 23,
+   "sha": "b5eb26997cbae1fe"
+  },
+  "space_member_notices": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "space_memory": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "spend_budgets": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "swarm_nodes": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_comments": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_lists": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_note_links": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "task_user_state": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tasks": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "tool_actions": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "topics_config": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "trajectory_runs": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_model_bindings": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "user_quotas": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "users": {
+   "count": 2,
+   "sha": "a7d930ceb5996a1f",
+   "rows": [
+    {
+     "channel_bindings": [],
+     "created_at": "<time>",
+     "deactivated_by": null,
+     "email": null,
+     "id": "<uuid:131>",
+     "install_models": true,
+     "is_active": true,
+     "is_admin": true,
+     "kind": "local",
+     "last_login_at": null,
+     "org_id": null,
+     "passkey_credentials": [],
+     "password_hash": "<redacted>",
+     "preferences": {},
+     "remote_instance_id": null,
+     "remote_user_ref": null,
+     "totp_enabled": false,
+     "totp_secret": null,
+     "updated_at": "<time>",
+     "username": "conformance_voice_admin"
+    },
+    {
+     "channel_bindings": [],
+     "created_at": "<time>",
+     "deactivated_by": null,
+     "email": null,
+     "id": "<uuid:133>",
+     "install_models": true,
+     "is_active": true,
+     "is_admin": false,
+     "kind": "local",
+     "last_login_at": null,
+     "org_id": null,
+     "passkey_credentials": [],
+     "password_hash": null,
+     "preferences": {},
+     "remote_instance_id": null,
+     "remote_user_ref": null,
+     "totp_enabled": false,
+     "totp_secret": null,
+     "updated_at": "<time>",
+     "username": "conformance_bob"
+    }
+   ]
+  },
+  "vault": {
+   "count": 1,
+   "sha": "d13f8459a14da504"
+  },
+  "verification_evidence": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_invites": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_members": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspace_repos": {
+   "count": 0,
+   "sha": "4f53cda18c2baa0c"
+  },
+  "workspaces": {
+   "count": 2,
+   "sha": "f65d4484a661fe17",
+   "rows": [
+    {
+     "agent_edit_mode": "suggest",
+     "agent_funding": "unattended",
+     "archived_at": null,
+     "created_at": "<time>",
+     "created_by": null,
+     "files_dir": "default",
+     "id": "<uuid:186>",
+     "is_default": true,
+     "kind": "personal",
+     "metadata": {},
+     "name": "Default",
+     "slug": "default",
+     "sponsor_models": [],
+     "sponsor_user_id": null,
+     "updated_at": "<time>",
+     "user_id": "<uuid:133>"
+    },
+    {
+     "agent_edit_mode": "suggest",
+     "agent_funding": "unattended",
+     "archived_at": null,
+     "created_at": "<time>",
+     "created_by": null,
+     "files_dir": "default",
+     "id": "<uuid:187>",
+     "is_default": true,
+     "kind": "personal",
+     "metadata": {},
+     "name": "Default",
+     "slug": "default",
+     "sponsor_models": [],
+     "sponsor_user_id": null,
+     "updated_at": "<time>",
+     "user_id": "<uuid:131>"
+    }
+   ]
+  }
+ }
+}

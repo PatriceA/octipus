@@ -1,0 +1,3667 @@
+{
+ "messageSets": {
+  "rich": [
+   {
+    "role": "system",
+    "content": "Install tier: shared rules.",
+    "cacheBreak": true
+   },
+   {
+    "role": "system",
+    "content": "You are Octipus, a careful assistant.\nFollow the rules.\n\nCURRENT DATE/TIME: Wednesday 2026-11-25 11:37"
+   },
+   {
+    "role": "user",
+    "content": "Look at this",
+    "media": [
+     {
+      "kind": "image",
+      "path": "/tmp/a.png",
+      "mimeType": "image/png",
+      "source": "user",
+      "data": "iVBORw0KGgo="
+     },
+     {
+      "kind": "audio",
+      "path": "/tmp/a.mp3",
+      "mimeType": "audio/mpeg",
+      "source": "user",
+      "data": "SUQzBAA="
+     },
+     {
+      "kind": "image",
+      "path": "/tmp/b.png",
+      "mimeType": "image/png",
+      "source": "user"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "<think>plan quietly</think>Checking the weather and time.",
+    "reasoningContent": "I should call two tools.",
+    "toolCalls": [
+     {
+      "id": "call|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|end",
+      "name": "get_weather",
+      "arguments": {
+       "zeta": 1,
+       "city": "Berlin",
+       "units": {
+        "temp": "C",
+        "b": true
+       }
+      }
+     },
+     {
+      "id": "call_time_1",
+      "name": "get_time",
+      "arguments": {
+       "zone": "UTC"
+      }
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": "sunny, 24C",
+    "toolCallId": "call|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|end",
+    "name": "get_weather"
+   },
+   {
+    "role": "tool",
+    "content": "orphan",
+    "toolCallId": "nobody",
+    "name": "ghost"
+   },
+   {
+    "role": "user",
+    "content": "And now?"
+   },
+   {
+    "role": "assistant",
+    "content": "It is noon.",
+    "reasoningContent": "easy"
+   },
+   {
+    "role": "user",
+    "content": "Thanks, one more check"
+   }
+  ],
+  "anthReplay": [
+   {
+    "role": "system",
+    "content": "You are Octipus, a careful assistant.\nFollow the rules.\n\nCURRENT DATE/TIME: Wednesday 2026-11-25 11:37"
+   },
+   {
+    "role": "user",
+    "content": "weather?"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "toolCalls": [
+     {
+      "id": "toolu_01",
+      "name": "get_weather",
+      "arguments": {
+       "city": "Berlin"
+      }
+     }
+    ],
+    "providerRaw": {
+     "anthropicContent": [
+      {
+       "type": "thinking",
+       "thinking": "need weather",
+       "signature": "sig=="
+      },
+      {
+       "type": "tool_use",
+       "id": "toolu_01",
+       "name": "get_weather",
+       "input": {
+        "city": "Berlin"
+       }
+      }
+     ]
+    }
+   },
+   {
+    "role": "tool",
+    "content": "sunny",
+    "toolCallId": "toolu_01",
+    "name": "get_weather"
+   }
+  ],
+  "leadingCall": [
+   {
+    "role": "assistant",
+    "content": "",
+    "toolCalls": [
+     {
+      "id": "",
+      "name": "get_time",
+      "arguments": "{\"zone\":\"UTC\"}"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": "12:00",
+    "toolCallId": "",
+    "name": "get_time"
+   },
+   {
+    "role": "user",
+    "content": "ok"
+   }
+  ],
+  "orReplay": [
+   {
+    "role": "user",
+    "content": "hi"
+   },
+   {
+    "role": "assistant",
+    "content": "hello",
+    "providerRaw": {
+     "openrouterModel": "anthropic/claude-sonnet-5",
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "t",
+       "index": 0
+      }
+     ]
+    }
+   },
+   {
+    "role": "assistant",
+    "content": "other",
+    "providerRaw": {
+     "openrouterModel": "other/model",
+     "reasoning": "r"
+    }
+   },
+   {
+    "role": "user",
+    "content": "again"
+   }
+  ],
+  "gemReplay": [
+   {
+    "role": "user",
+    "content": "hi"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "toolCalls": [
+     {
+      "id": "g1",
+      "name": "get_time",
+      "arguments": {
+       "zone": "UTC"
+      }
+     }
+    ],
+    "providerRaw": {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "id": "g1",
+       "type": "function",
+       "function": {
+        "name": "get_time",
+        "arguments": "{\"zone\":\"UTC\"}"
+       },
+       "thought_signature": "SIG"
+      }
+     ]
+    }
+   },
+   {
+    "role": "tool",
+    "content": "12:00",
+    "toolCallId": "g1"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "toolCalls": [
+     {
+      "id": "",
+      "name": "get_weather",
+      "arguments": {
+       "city": "Paris"
+      }
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": "   "
+   }
+  ],
+  "jsNumbers": [
+   {
+    "role": "user",
+    "content": "weather?"
+   },
+   {
+    "role": "assistant",
+    "content": "",
+    "toolCalls": [
+     {
+      "id": "call_js",
+      "name": "get_weather",
+      "arguments": {
+       "z": 1.0,
+       "10": "ten",
+       "01": "lead",
+       "2": {
+        "b": 2.5,
+        "1": true,
+        "arr": [
+         1.0,
+         -0.0,
+         1e+21,
+         1e-07,
+         1e-06,
+         1.5e+300,
+         123456789012345680000,
+         0.16704177856445312,
+         -12.394485473632812
+        ]
+       },
+       "4294967295": "max",
+       "4294967294": "idx",
+       "big": 12345678901234567890
+      }
+     },
+     {
+      "id": "call_js2",
+      "name": "get_time",
+      "arguments": "{\"n\":1.0,\"5\":\"x\",\"m\":[2.50,0.167041778564453125]}"
+     }
+    ]
+   },
+   {
+    "role": "tool",
+    "content": "sunny",
+    "toolCallId": "call_js",
+    "name": "get_weather"
+   },
+   {
+    "role": "tool",
+    "content": "12:00",
+    "toolCallId": "call_js2",
+    "name": "get_time"
+   }
+  ]
+ },
+ "toolSets": {
+  "std": [
+   {
+    "type": "function",
+    "function": {
+     "name": "get_weather",
+     "description": "Weather for a city",
+     "parameters": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+       "city": {
+        "type": "string",
+        "default": "Berlin"
+       },
+       "days": {
+        "type": "integer"
+       },
+       "tags": {
+        "type": "array"
+       }
+      },
+      "required": [
+       "city"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "get_time",
+     "description": "Current time",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "zone": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "zone"
+      ],
+      "additionalProperties": false
+     },
+     "strict": true
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "rare_tool",
+     "description": "Rarely used",
+     "parameters": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "openai gpt-4o json_schema extra",
+   "kind": "body",
+   "provider": "openai",
+   "options": {
+    "model": "gpt-4o",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "toolChoice": "required",
+    "extraBody": {
+     "prompt_cache_retention": "24h",
+     "stream": "ignored"
+    }
+   }
+  },
+  {
+   "name": "openai o3 omits temperature",
+   "kind": "body",
+   "provider": "openai",
+   "options": {
+    "model": "o3-mini",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "none"
+   }
+  },
+  {
+   "name": "openai gpt-5 completion tokens",
+   "kind": "body",
+   "provider": "openai",
+   "options": {
+    "model": "gpt-5.6",
+    "messages": "rich",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   }
+  },
+  {
+   "name": "openai gpt-5-chat keeps temperature",
+   "kind": "body",
+   "provider": "openai",
+   "options": {
+    "model": "gpt-5-chat-latest",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   }
+  },
+  {
+   "name": "anthropic native session cache",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "session",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "sharedToolCount": 1
+   }
+  },
+  {
+   "name": "anthropic native human pacing deferred tools",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-opus-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePacing": "human",
+    "deferredTools": [
+     "rare_tool"
+    ],
+    "sharedToolCount": 1,
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "anthropic native cache off",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-haiku-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "off",
+    "historyCache": false
+   }
+  },
+  {
+   "name": "anthropic native replayed thinking",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "anthReplay",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "extraBody": {
+     "thinking": {
+      "type": "adaptive"
+     }
+    }
+   }
+  },
+  {
+   "name": "anthropic native leading call anchor",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "leadingCall",
+    "maxTokens": 0,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   }
+  },
+  {
+   "name": "anthropic compat fallback",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   },
+   "env": {
+    "ANTHROPIC_NATIVE_MESSAGES": "0"
+   }
+  },
+  {
+   "name": "custom anthropic non-claude",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "options": {
+    "model": "llama-3-gw",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 1.7,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version"
+   ]
+  },
+  {
+   "name": "custom anthropic claude",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "sharedToolCount": 2
+   }
+  },
+  {
+   "name": "deepseek reasoner coerces required",
+   "kind": "body",
+   "provider": "deepseek",
+   "options": {
+    "model": "deepseek-reasoner",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "deepseek chat",
+   "kind": "body",
+   "provider": "deepseek",
+   "options": {
+    "model": "deepseek-chat",
+    "messages": "leadingCall",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 1,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required"
+   }
+  },
+  {
+   "name": "mistral magistral reasoning echo",
+   "kind": "body",
+   "provider": "mistral",
+   "options": {
+    "model": "magistral-medium-latest",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    },
+    "extraBody": {
+     "prompt_cache_key": "overridden"
+    }
+   }
+  },
+  {
+   "name": "mistral plain cache off",
+   "kind": "body",
+   "provider": "mistral",
+   "options": {
+    "model": "mistral-large-latest",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "off"
+   }
+  },
+  {
+   "name": "grok conv id",
+   "kind": "body",
+   "provider": "grok",
+   "options": {
+    "model": "grok-4",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "openrouter claude cache",
+   "kind": "body",
+   "provider": "openrouter",
+   "options": {
+    "model": "anthropic/claude-sonnet-5",
+    "messages": "orReplay",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "openrouter explicit provider",
+   "kind": "body",
+   "provider": "openrouter",
+   "options": {
+    "model": "deepseek/deepseek-v4",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "extraBody": {
+     "provider": {
+      "only": [
+       "deepinfra"
+      ]
+     },
+     "user": "me"
+    }
+   }
+  },
+  {
+   "name": "openrouter no tools no session",
+   "kind": "body",
+   "provider": "openrouter",
+   "options": {
+    "model": "z-ai/glm-5",
+    "messages": "rich",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "historyCache": false
+   }
+  },
+  {
+   "name": "moonshot",
+   "kind": "body",
+   "provider": "moonshot",
+   "options": {
+    "model": "kimi-k2",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "zai",
+   "kind": "body",
+   "provider": "zai",
+   "options": {
+    "model": "glm-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "meta",
+   "kind": "body",
+   "provider": "meta",
+   "options": {
+    "model": "llama-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "gemini rich",
+   "kind": "body",
+   "provider": "gemini",
+   "options": {
+    "model": "gemini-3-pro",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "gemini replay",
+   "kind": "body",
+   "provider": "gemini",
+   "options": {
+    "model": "gemini-3-pro",
+    "messages": "gemReplay",
+    "tools": "std",
+    "maxTokens": 512,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   }
+  },
+  {
+   "name": "ollama v1",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "extraBody": {
+     "keep_alive": "1h"
+    }
+   }
+  },
+  {
+   "name": "ollama native think false",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 1,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "extraBody": {
+     "think": false,
+     "options": {
+      "seed": 7
+     }
+    }
+   }
+  },
+  {
+   "name": "ollama native json",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "ollama native pinned context",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "ollama": {
+    "contextLength": 65536,
+    "keepAlive": "5m"
+   }
+  },
+  {
+   "name": "deepseek whole reasoning",
+   "kind": "response",
+   "provider": "deepseek",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"Answer.\", \"reasoning_content\": \"Because.\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "deepseek stream reasoning",
+   "kind": "response",
+   "provider": "deepseek",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"Be\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"cause.\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Ans\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"wer.\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "deepseek whole dsml leak recovered",
+   "kind": "response",
+   "provider": "deepseek",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"<｜｜DSML｜｜tool_calls>\\n<｜｜DSML｜｜invoke name=\\\"get_weather\\\">\\n<｜｜DSML｜｜parameter name=\\\"city\\\" string=\\\"true\\\">Berlin</｜｜DSML｜｜parameter>\\n<｜｜DSML｜｜parameter name=\\\"days\\\" string=\\\"false\\\">3</｜｜DSML｜｜parameter>\\n</｜｜DSML｜｜invoke>\\n</｜｜DSML｜｜tool_calls>\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "deepseek stream dsml leak recovered",
+   "kind": "response",
+   "provider": "deepseek",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"<｜｜DSML｜｜tool_calls>\\n<｜｜DSML｜｜invoke nam\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"e=\\\"get_weather\\\">\\n<｜｜DSML｜｜parameter name=\\\"city\\\" string=\\\"true\\\">Berlin</｜｜DSML｜｜parameter>\\n<｜｜DSML｜｜parameter name=\\\"days\\\" string=\\\"false\\\">3</｜｜DSML｜｜parameter>\\n</｜｜DSML｜｜invoke>\\n</｜｜DSML｜｜tool_calls>\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "deepseek whole unrecoverable leak",
+   "kind": "response",
+   "provider": "deepseek",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"<｜tool▁calls▁begin｜>garbage\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ollama v1 whole reasoning",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"Hi.\", \"reasoning\": \"thinking hard\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ollama v1 stream reasoning",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"one \"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"two\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Hi.\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "rustDeviation": {
+    "issue": 14,
+    "reasoningContent": "one two"
+   }
+  },
+  {
+   "name": "ollama native stream thinking",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": true,
+   "reply": "{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\", \"thinking\": \"hmm\"}, \"done\": false}\n{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"Hi.\"}, \"done\": false}\n{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"done\": true, \"done_reason\": \"stop\", \"prompt_eval_count\": 4, \"eval_count\": 2}\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "ollama": {
+    "contextLength": 65536
+   }
+  },
+  {
+   "name": "ollama native whole thinking not surfaced",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": false,
+   "reply": "{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"Hi.\", \"thinking\": \"hmm\"}, \"done\": true, \"prompt_eval_count\": 4, \"eval_count\": 2}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "ollama": {
+    "contextLength": 65536
+   }
+  },
+  {
+   "name": "anthropic whole thinking providerRaw",
+   "kind": "response",
+   "provider": "anthropic",
+   "stream": false,
+   "reply": "{\"id\": \"msg_1\", \"type\": \"message\", \"role\": \"assistant\", \"model\": \"claude-x\", \"stop_reason\": \"tool_use\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"plan\", \"signature\": \"sig1\"}, {\"type\": \"text\", \"text\": \"Let me check.\"}, {\"type\": \"tool_use\", \"id\": \"toolu_9\", \"name\": \"get_weather\", \"input\": {\"city\": \"Berlin\"}}], \"usage\": {\"input_tokens\": 20, \"output_tokens\": 7, \"cache_read_input_tokens\": 5, \"output_tokens_details\": {\"thinking_tokens\": 3}}}",
+   "options": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "anthropic stream thinking providerRaw",
+   "kind": "response",
+   "provider": "anthropic",
+   "stream": true,
+   "reply": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_2\", \"model\": \"claude-x\", \"usage\": {\"input_tokens\": 20, \"output_tokens\": 1}}}\n\nevent: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"pl\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"thinking_delta\", \"thinking\": \"an\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"signature_delta\", \"signature\": \"sig2\"}}\n\nevent: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\nevent: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 1, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"text_delta\", \"text\": \"Let me \"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 1, \"delta\": {\"type\": \"text_delta\", \"text\": \"check.\"}}\n\nevent: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 1}\n\nevent: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 2, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_8\", \"name\": \"get_weather\", \"input\": {}}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"{\\\"city\\\":\"}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 2, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"\\\"Berlin\\\"}\"}}\n\nevent: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 2}\n\nevent: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 9}}\n\nevent: message_stop\ndata: {\"type\": \"message_stop\"}\n\n",
+   "options": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "anthropic stream zero-argument call",
+   "kind": "response",
+   "provider": "anthropic",
+   "stream": true,
+   "reply": "event: message_start\ndata: {\"type\": \"message_start\", \"message\": {\"id\": \"msg_3\", \"model\": \"claude-x\", \"usage\": {\"input_tokens\": 2, \"output_tokens\": 1}}}\n\nevent: content_block_start\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"tool_use\", \"id\": \"toolu_7\", \"name\": \"get_time\", \"input\": {}}}\n\nevent: content_block_delta\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"input_json_delta\", \"partial_json\": \"\"}}\n\nevent: content_block_stop\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\nevent: message_delta\ndata: {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"tool_use\"}, \"usage\": {\"output_tokens\": 3}}\n\n",
+   "options": {
+    "model": "claude-x",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "rustDeviation": {
+    "issue": 13,
+    "result": {
+     "content": "",
+     "toolCalls": [
+      {
+       "id": "toolu_7",
+       "name": "get_time",
+       "arguments": {}
+      }
+     ],
+     "finishReason": "tool_calls",
+     "model": "claude-x",
+     "requestId": "msg_3",
+     "reasoningContent": null,
+     "providerRaw": {
+      "anthropicContent": [
+       {
+        "type": "tool_use",
+        "id": "toolu_7",
+        "name": "get_time",
+        "input": {}
+       }
+      ]
+     },
+     "usage": {
+      "inputTokens": 2,
+      "outputTokens": 3,
+      "totalTokens": 5,
+      "available": true
+     }
+    }
+   }
+  },
+  {
+   "name": "openrouter whole reasoning",
+   "kind": "response",
+   "provider": "openrouter",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"Hi.\", \"reasoning\": \"r\", \"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"r\", \"index\": 0}]}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}, \"provider\": \"DeepInfra\"}",
+   "options": {
+    "model": "z-ai/glm-5",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openrouter stream reasoning details",
+   "kind": "response",
+   "provider": "openrouter",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"a\", \"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"a\", \"index\": 0}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning\": \"b\", \"reasoning_details\": [{\"type\": \"reasoning.text\", \"text\": \"b\", \"index\": 0}, {\"type\": \"reasoning.encrypted\", \"data\": \"X\", \"id\": \"e1\"}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Hi.\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "z-ai/glm-5",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "gemini stream thought signature",
+   "kind": "response",
+   "provider": "gemini",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"id\": \"g1\", \"type\": \"function\", \"function\": {\"name\": \"get_time\", \"arguments\": \"{\\\"zone\\\":\"}, \"thought_signature\": \"SIG\"}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"tool_calls\": [{\"index\": 0, \"function\": {\"arguments\": \"\\\"UTC\\\"}\"}}]}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"tool_calls\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "gemini whole tool call providerRaw",
+   "kind": "response",
+   "provider": "gemini",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": null, \"tool_calls\": [{\"id\": \"g2\", \"type\": \"function\", \"function\": {\"name\": \"get_time\", \"arguments\": \"{\\\"zone\\\":\\\"UTC\\\"}\"}, \"extra_content\": {\"google\": {\"thought_signature\": \"S\"}}}]}, \"finish_reason\": \"tool_calls\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "moonshot stream reasoning",
+   "kind": "response",
+   "provider": "moonshot",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"r1\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"reasoning_content\": \"r2\", \"content\": \"Hi.\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "moonshot whole empty reasoning",
+   "kind": "response",
+   "provider": "moonshot",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"Hi.\", \"reasoning_content\": \"\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "mistral whole reasoning",
+   "kind": "response",
+   "provider": "mistral",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"Hi.\", \"reasoning_content\": \"why\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openai stream json thinking leak stripped",
+   "kind": "response",
+   "provider": "openai",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"{\\\"thought\\\":\\\"hmm\\\"}\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"actual\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "gpt-4o",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openai stream json mode keeps thinking json",
+   "kind": "response",
+   "provider": "openai",
+   "stream": true,
+   "reply": "data: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"{\\\"thought\\\":\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"\\\"hmm\\\"}\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"r1\", \"object\": \"chat.completion.chunk\", \"model\": \"m-up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "gpt-4o",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ],
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "collect vector 0",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "{\"thoug"
+    },
+    {
+     "content": "ht\":\"x\"}"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 1",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "  {\"thinkin"
+    },
+    {
+     "content": "g\":\"plan\"}  "
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 2",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "{\"thought\":\"reason\""
+    },
+    {
+     "content": ",\"action\":\"search\"}"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 3",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "{\"data\":1,\"t"
+    },
+    {
+     "content": "hought\":\"x\"}"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 4",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "{\"thought\":"
+    },
+    {
+     "content": "\"hmm\"}actual"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 5",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "{\"thought\": "
+    },
+    {
+     "content": "\"<channel|>{"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 6",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "the answ"
+    },
+    {
+     "content": "er is 42"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 7",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "<｜｜DSML｜｜tool_calls>\n<｜｜DSML｜｜invoke name=\"get_weather\">\n<｜｜DSML｜｜parameter name=\"city\" string=\"true\">Berlin</｜｜DSML｜｜"
+    },
+    {
+     "content": "parameter>\n<｜｜DSML｜｜parameter name=\"days\" string=\"false\">3</｜｜DSML｜｜parameter>\n</｜｜DSML｜｜invoke>\n</｜｜DSML｜｜tool_calls>"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 8",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "<｜｜DSML｜｜invoke name=\"t\">\n<｜｜DSML｜｜parameter name=\"n\" string=\"false\">3</｜｜DSML｜｜parameter>\n<｜｜DSML｜｜parameter name=\"b\" str"
+    },
+    {
+     "content": "ing=\"false\">true</｜｜DSML｜｜parameter>\n<｜｜DSML｜｜parameter name=\"x\" string=\"false\">null</｜｜DSML｜｜parameter>\n</｜｜DSML｜｜invoke>"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 9",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>filesystem__re"
+    },
+    {
+     "content": "ad_file\n```json\n{\"path\": \"/tmp/x\"}\n```\n<｜tool▁call▁end｜><｜tool▁calls▁end｜>"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 10",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "<｜tool▁call▁begin｜>function<｜tool▁sep｜>x\n``"
+    },
+    {
+     "content": "`json\n{\"path\": \"/tmp/y\n```\n<｜tool▁call▁end｜>"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 11",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "<｜tool_call"
+    },
+    {
+     "content": "s_begin｜>..."
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 12",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "I would normally invok"
+    },
+    {
+     "content": "e the tool, but cannot."
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect vector 13",
+   "kind": "collect",
+   "provider": "deepseek",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "content": "```json\n{\"tool_"
+    },
+    {
+     "content": "calls\": []}\n```"
+    },
+    {
+     "finishReason": "stop"
+    }
+   ]
+  },
+  {
+   "name": "collect reasoning concatenated, providerRaw merged",
+   "kind": "collect",
+   "provider": "ollama",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "reasoningContent": "first"
+    },
+    {
+     "reasoningContent": "second"
+    },
+    {
+     "providerRaw": {
+      "a": 1,
+      "b": {
+       "x": 1
+      }
+     }
+    },
+    {
+     "providerRaw": {
+      "b": {
+       "y": 2
+      },
+      "c": 3
+     }
+    },
+    {
+     "content": "x",
+     "model": "m2",
+     "requestId": "q"
+    },
+    {
+     "finishReason": "length"
+    }
+   ],
+   "rustDeviation": {
+    "issue": 14,
+    "reasoningContent": "firstsecond"
+   }
+  },
+  {
+   "name": "collect id-less fragments",
+   "kind": "collect",
+   "provider": "ollama",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "chunks": [
+    {
+     "toolCallDelta": {
+      "id": "",
+      "name": "a",
+      "arguments": "{\"p\":"
+     }
+    },
+    {
+     "toolCallDelta": {
+      "id": "",
+      "arguments": "1}"
+     }
+    },
+    {
+     "toolCallDelta": {
+      "id": "",
+      "name": "b",
+      "arguments": "{}"
+     }
+    }
+   ]
+  },
+  {
+   "name": "openai gpt-4o json_schema extra js-number arguments",
+   "kind": "body",
+   "provider": "openai",
+   "options": {
+    "model": "gpt-4o",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "toolChoice": "required",
+    "extraBody": {
+     "prompt_cache_retention": "24h",
+     "stream": "ignored"
+    }
+   }
+  },
+  {
+   "name": "anthropic compat fallback js-number arguments",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   },
+   "env": {
+    "ANTHROPIC_NATIVE_MESSAGES": "0"
+   }
+  },
+  {
+   "name": "deepseek chat js-number arguments",
+   "kind": "body",
+   "provider": "deepseek",
+   "options": {
+    "model": "deepseek-chat",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 1,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required"
+   }
+  },
+  {
+   "name": "mistral plain cache off js-number arguments",
+   "kind": "body",
+   "provider": "mistral",
+   "options": {
+    "model": "mistral-large-latest",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "off"
+   }
+  },
+  {
+   "name": "grok conv id js-number arguments",
+   "kind": "body",
+   "provider": "grok",
+   "options": {
+    "model": "grok-4",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "openrouter explicit provider js-number arguments",
+   "kind": "body",
+   "provider": "openrouter",
+   "options": {
+    "model": "deepseek/deepseek-v4",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "extraBody": {
+     "provider": {
+      "only": [
+       "deepinfra"
+      ]
+     },
+     "user": "me"
+    }
+   }
+  },
+  {
+   "name": "moonshot js-number arguments",
+   "kind": "body",
+   "provider": "moonshot",
+   "options": {
+    "model": "kimi-k2",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "zai js-number arguments",
+   "kind": "body",
+   "provider": "zai",
+   "options": {
+    "model": "glm-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "meta js-number arguments",
+   "kind": "body",
+   "provider": "meta",
+   "options": {
+    "model": "llama-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "gemini rich js-number arguments",
+   "kind": "body",
+   "provider": "gemini",
+   "options": {
+    "model": "gemini-3-pro",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "ollama v1 js-number arguments",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "extraBody": {
+     "keep_alive": "1h"
+    }
+   }
+  },
+  {
+   "name": "ollama native pinned context js-number arguments",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "ollama": {
+    "contextLength": 65536,
+    "keepAlive": "5m"
+   }
+  },
+  {
+   "name": "anthropic native session cache js-number arguments",
+   "kind": "body",
+   "provider": "anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "jsNumbers",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "session",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "sharedToolCount": 1
+   }
+  },
+  {
+   "name": "ollama native whole js-number arguments",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": false,
+   "reply": "{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\", \"tool_calls\": [{\"function\": {\"name\": \"get_weather\", \"arguments\": {\"z\": 1.0, \"10\": \"ten\", \"01\": \"lead\", \"2\": {\"b\": 2.5, \"1\": true, \"arr\": [1.0, -0.0, 1e+21, 1e-07, 1e-06, 1.5e+300, 123456789012345680000]}, \"4294967295\": \"max\", \"4294967294\": \"idx\", \"big\": 12345678901234567890}}}]}, \"done\": true, \"prompt_eval_count\": 4, \"eval_count\": 2}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "ollama": {
+    "contextLength": 65536
+   }
+  },
+  {
+   "name": "ollama native stream js-number arguments",
+   "kind": "response",
+   "provider": "ollama",
+   "stream": true,
+   "reply": "{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\", \"tool_calls\": [{\"function\": {\"name\": \"get_weather\", \"arguments\": {\"z\": 1.0, \"10\": \"ten\", \"01\": \"lead\", \"2\": {\"b\": 2.5, \"1\": true, \"arr\": [1.0, -0.0, 1e+21, 1e-07, 1e-06, 1.5e+300, 123456789012345680000]}, \"4294967295\": \"max\", \"4294967294\": \"idx\", \"big\": 12345678901234567890}}}]}, \"done\": false}\n{\"model\": \"qwen\", \"message\": {\"role\": \"assistant\", \"content\": \"\"}, \"done\": true, \"done_reason\": \"stop\", \"prompt_eval_count\": 4, \"eval_count\": 2}\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "ollama": {
+    "contextLength": 65536
+   }
+  },
+  {
+   "name": "custom-openai bearer",
+   "kind": "body",
+   "provider": "custom-openai",
+   "options": {
+    "model": "llama-3.3-70b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "responseFormat": {
+     "type": "json_object"
+    },
+    "extraBody": {
+     "seed": 7
+    }
+   },
+   "headers": [
+    "authorization"
+   ]
+  },
+  {
+   "name": "custom-openai header auth path override extra headers",
+   "kind": "body",
+   "provider": "custom-openai",
+   "options": {
+    "model": "llama-3.3-70b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required"
+   },
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "api-key"
+    },
+    "pathOverride": "/openai/v2/chat/completions",
+    "extraHeaders": {
+     "X-Tenant": "t1"
+    }
+   },
+   "headers": [
+    "api-key",
+    "authorization",
+    "x-tenant"
+   ]
+  },
+  {
+   "name": "custom-openai query auth bare path",
+   "kind": "body",
+   "provider": "custom-openai",
+   "options": {
+    "model": "llama-3.3-70b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key"
+    },
+    "pathOverride": "/custom/path"
+   },
+   "headers": [
+    "authorization"
+   ]
+  },
+  {
+   "name": "custom-openai claude gateway",
+   "kind": "body",
+   "provider": "custom-openai",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required"
+   },
+   "headers": [
+    "authorization"
+   ]
+  },
+  {
+   "name": "custom-anthropic header auth path override extra headers",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "x-api-key"
+    },
+    "pathOverride": "/anthropic/v1/messages",
+    "extraHeaders": {
+     "anthropic-version": "2024-01-01",
+     "X-Tenant": "t1"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ]
+  },
+  {
+   "name": "custom-anthropic query auth",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "options": {
+    "model": "glm-4.6",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "api_key"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version"
+   ]
+  },
+  {
+   "name": "custom-anthropic bearer header named authorization",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "options": {
+    "model": "glm-4.6",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "Authorization"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key"
+   ]
+  },
+  {
+   "name": "custom-gemini rich",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "options": {
+    "model": "gemini-3-pro",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_schema",
+     "json_schema": {
+      "name": "out",
+      "schema": {
+       "type": "object",
+       "properties": {
+        "a": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "extraBody": {
+     "think": false,
+     "safetySettings": [
+      {
+       "category": "HARM_CATEGORY_HATE_SPEECH",
+       "threshold": "BLOCK_NONE"
+      }
+     ]
+    }
+   },
+   "headers": [
+    "authorization"
+   ]
+  },
+  {
+   "name": "custom-gemini query auth replay",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "options": {
+    "model": "gemini-2.5-flash-lite",
+    "messages": "gemReplay",
+    "tools": "std",
+    "maxTokens": 512,
+    "stopSequences": [],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "none"
+   },
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key"
+    },
+    "extraHeaders": {
+     "X-Goog-User-Project": "p1"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-goog-user-project"
+   ]
+  },
+  {
+   "name": "custom-gemini header auth path override",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "options": {
+    "model": "gemma-4-27b",
+    "messages": "rich",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "extraBody": {
+     "responseMimeType": "text/x.enum",
+     "thinkingConfig": {
+      "thinkingBudget": 0
+     }
+    }
+   },
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "x-goog-api-key"
+    },
+    "pathOverride": "/v1/models/gemma:generateContent"
+   },
+   "headers": [
+    "authorization",
+    "x-goog-api-key"
+   ]
+  },
+  {
+   "name": "custom-gemini tool results and model replay",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "options": {
+    "model": "gemini-2.5-pro",
+    "messages": [
+     {
+      "role": "system",
+      "content": "sys"
+     },
+     {
+      "role": "user",
+      "content": "q"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+       {
+        "id": "a",
+        "name": "get_time",
+        "arguments": {
+         "zone": "UTC"
+        }
+       }
+      ],
+      "providerRaw": {
+       "content": {
+        "role": "model",
+        "parts": [
+         {
+          "functionCall": {
+           "name": "get_time",
+           "args": {
+            "zone": "UTC"
+           }
+          },
+          "thoughtSignature": "SIG"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "role": "tool",
+      "content": "[1,2]",
+      "toolCallId": "a",
+      "name": "get_time"
+     },
+     {
+      "role": "tool",
+      "content": "not json",
+      "toolCallId": "a",
+      "name": "get_time"
+     },
+     {
+      "role": "assistant",
+      "content": "done"
+     },
+     {
+      "role": "assistant",
+      "content": ""
+     },
+     {
+      "role": "user",
+      "content": ""
+     }
+    ],
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1"
+   },
+   "headers": []
+  },
+  {
+   "name": "litellm deepseek reasoner",
+   "kind": "body",
+   "provider": "litellm",
+   "options": {
+    "model": "deepseek-reasoner",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "responseFormat": {
+     "type": "json_object"
+    }
+   },
+   "headers": [
+    "authorization"
+   ]
+  },
+  {
+   "name": "litellm claude",
+   "kind": "body",
+   "provider": "litellm",
+   "options": {
+    "model": "anthropic/claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "toolChoice": "required",
+    "extraBody": {
+     "metadata": {
+      "tag": "x"
+     }
+    }
+   }
+  },
+  {
+   "name": "litellm claude cache off",
+   "kind": "body",
+   "provider": "litellm",
+   "options": {
+    "model": "claude-sonnet-5-5",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "cachePolicy": "off"
+   }
+  },
+  {
+   "name": "ollama v1 endpoint override",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "endpoint": "http://ollama-2.test"
+   }
+  },
+  {
+   "name": "ollama native endpoint override",
+   "kind": "body",
+   "provider": "ollama",
+   "options": {
+    "model": "qwen3:14b",
+    "messages": "rich",
+    "tools": "std",
+    "maxTokens": 512,
+    "temperature": 0.4,
+    "topP": 0.9,
+    "stopSequences": [
+     "END"
+    ],
+    "sessionId": "sess-1",
+    "userId": "user-1",
+    "cacheScope": "root:g1",
+    "endpoint": "http://ollama-2.test",
+    "extraBody": {
+     "think": false
+    }
+   }
+  },
+  {
+   "name": "custom-gemini whole tool calls providerRaw",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "stream": false,
+   "reply": "{\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"Let me check. \"}, {\"functionCall\": {\"name\": \"get_time\", \"args\": {\"zone\": \"UTC\"}}, \"thoughtSignature\": \"SIG1\"}, {\"functionCall\": {\"id\": \"fc-9\", \"name\": \"get_weather\", \"args\": \"{\\\"city\\\":\\\"Rome\\\"}\"}}, {\"functionCall\": {\"name\": \"get_time\", \"args\": {\"zone\": \"CET\"}}}]}, \"finishReason\": \"STOP\"}], \"usageMetadata\": {\"promptTokenCount\": 12, \"candidatesTokenCount\": 5, \"thoughtsTokenCount\": 3, \"totalTokenCount\": 20}, \"modelVersion\": \"gemini-2.5-pro-002\"}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini whole text max tokens",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "stream": false,
+   "reply": "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"cut\"}]}, \"finishReason\": \"MAX_TOKENS\"}]}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini whole no candidates",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "stream": false,
+   "reply": "{\"candidates\": []}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini stream thought signatures",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "stream": true,
+   "reply": "data: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"Hel\"}]}}]}\n\ndata: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"lo\"}, {\"functionCall\": {\"name\": \"get_time\", \"args\": {\"zone\": \"UTC\"}, \"thoughtSignature\": \"S1\"}}]}}]}\n\ndata: {\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"functionCall\": {\"id\": \"x7\", \"name\": \"get_weather\", \"args\": {\"city\": \"Oslo\"}}, \"thoughtSignature\": \"S2\"}, {\"functionCall\": {\"name\": \"get_weather\"}}]}, \"finishReason\": \"STOP\"}], \"usageMetadata\": {\"promptTokenCount\": 4, \"candidatesTokenCount\": 2, \"totalTokenCount\": 6}}\n\ndata: not json\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini stream safety",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "stream": true,
+   "reply": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"no\"}]}, \"finishReason\": \"SAFETY\"}], \"usageMetadata\": {\"promptTokenCount\": 2}}\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai whole no choices",
+   "kind": "response",
+   "provider": "custom-openai",
+   "stream": false,
+   "reply": "{\"id\": \"c1\", \"model\": \"m\", \"choices\": []}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai whole think kept",
+   "kind": "response",
+   "provider": "custom-openai",
+   "stream": false,
+   "reply": "{\"id\": \"c1\", \"model\": \"m\", \"choices\": [{\"message\": {\"content\": \"<think>x</think>  answer  \"}, \"finish_reason\": \"stop\"}]}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm whole think stripped reasoning",
+   "kind": "response",
+   "provider": "litellm",
+   "stream": false,
+   "reply": "{\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"message\": {\"content\": \"<think>hidden</think>  The answer.  \", \"reasoning_content\": \"why\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 2, \"total_tokens\": 5}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm whole json thinking leak",
+   "kind": "response",
+   "provider": "litellm",
+   "stream": false,
+   "reply": "{\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"message\": {\"content\": \"{\\\"thought\\\":\\\"hmm\\\"}\\nFinal.\"}, \"finish_reason\": \"stop\"}]}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm whole dsml leak recovered",
+   "kind": "response",
+   "provider": "litellm",
+   "stream": false,
+   "reply": "{\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"message\": {\"content\": \"<｜｜DSML｜｜tool_calls>\\n<｜｜DSML｜｜invoke name=\\\"get_weather\\\">\\n<｜｜DSML｜｜parameter name=\\\"city\\\" string=\\\"true\\\">Berlin</｜｜DSML｜｜parameter>\\n<｜｜DSML｜｜parameter name=\\\"days\\\" string=\\\"false\\\">3</｜｜DSML｜｜parameter>\\n</｜｜DSML｜｜invoke>\\n</｜｜DSML｜｜tool_calls>\"}, \"finish_reason\": \"stop\"}]}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm whole unrecoverable leak",
+   "kind": "response",
+   "provider": "litellm",
+   "stream": false,
+   "reply": "{\"id\": \"r1\", \"object\": \"chat.completion\", \"model\": \"m-up\", \"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"<｜tool▁calls▁begin｜>garbage\"}, \"finish_reason\": \"stop\"}], \"usage\": {\"prompt_tokens\": 10, \"completion_tokens\": 5, \"total_tokens\": 15}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm stream split think tags",
+   "kind": "response",
+   "provider": "litellm",
+   "stream": true,
+   "reply": "data: {\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Hi <thi\"}}]}\n\ndata: {\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"nk>secret</th\"}}]}\n\ndata: {\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"ink> there <\"}}]}\n\ndata: {\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"b>\"}, \"finish_reason\": \"stop\"}]}\n\ndata: {\"id\": \"c1\", \"model\": \"up\", \"choices\": [], \"usage\": {\"prompt_tokens\": 3, \"completion_tokens\": 4, \"total_tokens\": 7}}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm stream unclosed think",
+   "kind": "response",
+   "provider": "litellm",
+   "stream": true,
+   "reply": "data: {\"id\": \"c1\", \"model\": \"up\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"a<think>never closed\"}}]}\n\ndata: [DONE]\n\n",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "gemini whole error message",
+   "kind": "response",
+   "provider": "gemini",
+   "stream": false,
+   "reply": "[{\"error\": {\"code\": 400, \"message\": \"API key not valid. Please pass a valid API key.\", \"status\": \"INVALID_ARGUMENT\"}}]",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 400
+  },
+  {
+   "name": "gemini whole error plain body",
+   "kind": "response",
+   "provider": "gemini",
+   "stream": false,
+   "reply": "upstream exploded",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 503
+  },
+  {
+   "name": "gemini whole error without message",
+   "kind": "response",
+   "provider": "gemini",
+   "stream": false,
+   "reply": "{\"error\": {\"code\": 500}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 500
+  },
+  {
+   "name": "gemini stream error keeps sdk wording",
+   "kind": "response",
+   "provider": "gemini",
+   "stream": true,
+   "reply": "{\"error\": {\"message\": \"quota\"}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 429
+  },
+  {
+   "name": "custom-anthropic error message",
+   "kind": "response",
+   "provider": "custom-anthropic",
+   "stream": false,
+   "reply": "{\"type\": \"error\", \"error\": {\"type\": \"authentication_error\", \"message\": \"invalid x-api-key\"}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 401
+  },
+  {
+   "name": "custom-anthropic stream error top-level message",
+   "kind": "response",
+   "provider": "custom-anthropic",
+   "stream": true,
+   "reply": "{\"message\": \"overloaded\"}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 500
+  },
+  {
+   "name": "custom-anthropic error empty body",
+   "kind": "response",
+   "provider": "custom-anthropic",
+   "stream": false,
+   "reply": "",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 502
+  },
+  {
+   "name": "custom-gemini error array",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "stream": false,
+   "reply": "[{\"error\": {\"message\": \"model not found\"}}]",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 404
+  },
+  {
+   "name": "openrouter whole 429 upstream",
+   "kind": "response",
+   "provider": "openrouter",
+   "stream": false,
+   "reply": "{\"error\": {\"code\": 429, \"message\": \"Provider returned error\", \"metadata\": {\"raw\": \"anthropic is rate-limited upstream\", \"provider_name\": \"Anthropic\"}}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 429
+  },
+  {
+   "name": "openrouter whole 429 plain",
+   "kind": "response",
+   "provider": "openrouter",
+   "stream": false,
+   "reply": "{\"error\": {\"code\": 429, \"message\": \"Rate limit exceeded: free-models-per-day\"}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 429
+  },
+  {
+   "name": "openrouter whole 402",
+   "kind": "response",
+   "provider": "openrouter",
+   "stream": false,
+   "reply": "{\"error\": {\"code\": 402, \"message\": \"Insufficient credits\"}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 402
+  },
+  {
+   "name": "openrouter stream 429 keeps sdk wording",
+   "kind": "response",
+   "provider": "openrouter",
+   "stream": true,
+   "reply": "{\"error\": {\"code\": 429, \"message\": \"Rate limit exceeded\"}}",
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   },
+   "status": 429
+  },
+  {
+   "name": "custom-openai rejects missing header name",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "header"
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai rejects missing query name",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": ""
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai query encoding and existing query",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key name/&"
+    },
+    "pathOverride": "/gateway?tenant=qa",
+    "extraHeaders": {
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic rejects missing header name",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "header"
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic rejects missing query name",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": ""
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic query encoding and existing query",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key name/&"
+    },
+    "pathOverride": "/gateway?tenant=qa",
+    "extraHeaders": {
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini rejects missing header name",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "custom": {
+    "auth": {
+     "type": "header"
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini rejects missing query name",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": ""
+    }
+   },
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini query encoding and existing query",
+   "kind": "body",
+   "provider": "custom-gemini",
+   "custom": {
+    "auth": {
+     "type": "query",
+     "paramName": "key name/&"
+    },
+    "pathOverride": "/gateway?tenant=qa",
+    "extraHeaders": {
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "anthropic-version",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-openai credential overrides same-name extra header",
+   "kind": "body",
+   "provider": "custom-openai",
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "x-api-key"
+    },
+    "extraHeaders": {
+     "x-api-key": "ignored",
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic credential overrides same-name extra header",
+   "kind": "body",
+   "provider": "custom-anthropic",
+   "custom": {
+    "auth": {
+     "type": "header",
+     "headerName": "x-api-key"
+    },
+    "extraHeaders": {
+     "x-api-key": "ignored",
+     "X-Tenant": "isolated"
+    }
+   },
+   "headers": [
+    "authorization",
+    "x-api-key",
+    "x-tenant"
+   ],
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "gemini error truncates at 300 UTF16 units",
+   "kind": "response",
+   "provider": "gemini",
+   "reply": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+   "status": 503,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-anthropic error truncates at 300 UTF16 units",
+   "kind": "response",
+   "provider": "custom-anthropic",
+   "reply": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+   "status": 503,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini error truncates at 300 UTF16 units",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀tail",
+   "status": 503,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini rejects empty candidates",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "{\"candidates\": []}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini maps max token finish",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "{\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"partial\"}]}, \"finishReason\": \"MAX_TOKENS\"}]}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "custom-gemini empty tool args",
+   "kind": "response",
+   "provider": "custom-gemini",
+   "reply": "{\"candidates\": [{\"content\": {\"parts\": [{\"functionCall\": {\"name\": \"f\", \"args\": null}}]}, \"finishReason\": \"STOP\"}]}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openrouter 402 metadata raw wins",
+   "kind": "response",
+   "provider": "openrouter",
+   "reply": "{\"error\": {\"message\": \"outer\", \"metadata\": {\"raw\": \"raw quota\"}}}",
+   "status": 402,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "openrouter 429 empty metadata falls back",
+   "kind": "response",
+   "provider": "openrouter",
+   "reply": "{\"error\": {\"message\": \"outer\", \"metadata\": {\"raw\": \"\", \"provider_name\": \"\"}}}",
+   "status": 429,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm json mode keeps thinking object",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "{\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"message\": {\"content\": \"  {\\\"thought\\\":\\\"keep\\\"}  \"}, \"finish_reason\": \"stop\"}]}",
+   "status": 200,
+   "stream": false,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ],
+    "responseFormat": {
+     "type": "json_object"
+    }
+   }
+  },
+  {
+   "name": "litellm stream literal less-than prefix",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "data: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"a<\"}}]}\n\ndata: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"b>tail\"}}]}\n\ndata: [DONE]\n\n",
+   "status": 200,
+   "stream": true,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm stream consecutive think blocks",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "data: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"<think>one</think>\"}}]}\n\ndata: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"<think>two</think>answer\"}}]}\n\ndata: [DONE]\n\n",
+   "status": 200,
+   "stream": true,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  },
+  {
+   "name": "litellm stream split unclosed think",
+   "kind": "response",
+   "provider": "litellm",
+   "reply": "data: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"visible<th\"}}]}\n\ndata: {\"id\": \"qa\", \"model\": \"m\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"ink>secret\"}}]}\n\ndata: [DONE]\n\n",
+   "status": 200,
+   "stream": true,
+   "options": {
+    "model": "m",
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,153 @@
+From 40e8de70f78f2a5bb6b36d18ab7e9a014c008493 Mon Sep 17 00:00:00 2001
+From: PatriceA <patrice@example.com>
+Date: Sat, 5 Dec 2026 12:36:24 +0100
+Subject: [PATCH] Fix lane teardown sibling matching and snapshot git path
+ namespaces
+
+Review of 4a-1 found two defects in code imported from upstream #620.
+Lane teardown matched a worktree path anywhere inside a process cwd or
+argument, so a process in a sibling directory (`lane-a~`, `lane-a copy`)
+or under another parent with the same tail (`/backup/wt/lane-a`) was
+killed. The cwd is now compared as an exact path, and argument matches
+need a boundary before and after the worktree path.
+
+The workspace snapshot compared `git diff --name-only` paths, which are
+relative to the repository top, with `git ls-files` paths, which are
+relative to the snapshot root. With a root below the top the dirty set
+never matched, so a real edit was exempted as an mtime-only rewrite.
+`--relative` puts both lists in the root's namespace.
+
+Regression tests reproduce both cases and fail without the fix.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/core/agent/lane-teardown.test.ts      | 22 ++++++++++++++++++++++
+ src/core/agent/lane-teardown.ts           | 18 +++++++++++++++---
+ src/core/agent/workspace-snapshot.test.ts | 17 +++++++++++++++++
+ src/core/agent/workspace-snapshot.ts      |  6 ++++--
+ 4 files changed, 58 insertions(+), 5 deletions(-)
+
+diff --git a/src/core/agent/lane-teardown.test.ts b/src/core/agent/lane-teardown.test.ts
+index 0e959a93..5bf2fe4a 100644
+--- a/src/core/agent/lane-teardown.test.ts
++++ b/src/core/agent/lane-teardown.test.ts
+@@ -86,6 +86,28 @@ describe('laneEnv', () => {
+     expect(refersTo('/wt/lane-a', '/wt/lane-a')).toBe(true);
+     expect(refersTo('--root=/wt/lane-a/src', '/wt/lane-a')).toBe(true);
+     expect(refersTo('/wt/lane-ab', '/wt/lane-a')).toBe(false);
++    expect(refersTo('sh -c "cd /wt/lane-a && npm test"', '/wt/lane-a')).toBe(true);
++    // Review reproductions: siblings and the same tail under another parent.
++    expect(refersTo('/wt/lane-a~', '/wt/lane-a')).toBe(false);
++    expect(refersTo('/wt/lane-a+old/x', '/wt/lane-a')).toBe(false);
++    expect(refersTo('/wt/lane-a@2', '/wt/lane-a')).toBe(false);
++    expect(refersTo('/backup/wt/lane-a', '/wt/lane-a')).toBe(false);
++    expect(refersTo('/backup/wt/lane-a/src', '/wt/lane-a')).toBe(false);
++  });
++
++  test('a process whose cwd is a sibling of the worktree is not the lane\'s', async () => {
++    const signalled: number[] = [];
++    await teardownLane({ itemId: randomUUID(), worktreePath: '/wt/lane-a' }, {
++      docker: noDocker, kill: pid => { signalled.push(pid); }, alive: () => false,
++      listProcesses: () => [
++        { pid: 999_001, cwd: '/wt/lane-a', argv: [] },
++        { pid: 999_002, cwd: '/wt/lane-a/rust', argv: [] },
++        { pid: 999_003, cwd: '/wt/lane-a copy', argv: [] },
++        { pid: 999_004, cwd: '/wt/lane-a~', argv: [] },
++        { pid: 999_005, cwd: '/backup/wt/lane-a', argv: [] },
++      ],
++    });
++    expect(signalled).toEqual([999_001, 999_002]);
+   });
+ });
+ 
+diff --git a/src/core/agent/lane-teardown.ts b/src/core/agent/lane-teardown.ts
+index 0234446d..6b4a1ede 100644
+--- a/src/core/agent/lane-teardown.ts
++++ b/src/core/agent/lane-teardown.ts
+@@ -41,15 +41,27 @@ export interface TeardownDeps {
+   graceMs?: number;
+ }
+ 
+-/** True when `text` names `dir` itself or something inside it (not `dir-other`). */
++/**
++ * True when `text` names `dir` itself or something inside it, as a whole path:
++ * not a sibling (`dir-other`, `dir copy`, `dir~`) and not the same tail under
++ * another parent (`/backup/dir`). `dir` may start the text or follow `=`, `:`,
++ * whitespace or a quote (`--root=dir`, `sh -c "cd dir && …"`); it must end the
++ * text or be followed by `/`, whitespace, a quote or `:;,)`.
++ * ponytail: a sibling whose name continues with a space still matches inside a shell string; argv cannot say where a path ends.
++ */
+ export function refersTo(text: string, dir: string): boolean {
++  if (!dir) return false;
+   for (let at = text.indexOf(dir); at >= 0; at = text.indexOf(dir, at + 1)) {
++    const prev = text[at - 1];
+     const next = text[at + dir.length];
+-    if (next === undefined || !/[A-Za-z0-9._-]/.test(next)) return true;
++    if ((prev === undefined || /[\s"'=:]/.test(prev)) && (next === undefined || /[/\s"':;,)]/.test(next))) return true;
+   }
+   return false;
+ }
+ 
++/** A process cwd is one exact path: inside `dir` or not, no argv heuristics. */
++const cwdIn = (cwd: string, dir: string) => cwd === dir || cwd.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
++
+ function readProc(pid: number): LaneProcess | null {
+   try {
+     const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+@@ -142,7 +154,7 @@ export async function teardownLane(lane: { itemId: string; worktreePath?: string
+   try {
+     const dir = lane.worktreePath ? resolve(lane.worktreePath) : null;
+     const pids = (deps.listProcesses ?? procProcesses)()
+-      .filter(proc => proc.laneId === lane.itemId || (dir && (refersTo(proc.cwd, dir) || proc.argv.some(arg => refersTo(arg, dir)))))
++      .filter(proc => proc.laneId === lane.itemId || (dir && (cwdIn(proc.cwd, dir) || proc.argv.some(arg => refersTo(arg, dir)))))
+       .map(proc => proc.pid);
+     result.killed = await killAll(pids, deps);
+   } catch (err) {
+diff --git a/src/core/agent/workspace-snapshot.test.ts b/src/core/agent/workspace-snapshot.test.ts
+index d7cefbae..52bb5c91 100644
+--- a/src/core/agent/workspace-snapshot.test.ts
++++ b/src/core/agent/workspace-snapshot.test.ts
+@@ -334,6 +334,23 @@ describe('gitignored output', () => {
+     expect(countChangedFiles(before, await snapshotWorkspace(root))).toBe(1);
+   });
+ 
++  test('a tracked edit counts when the snapshot root is a subdirectory of the work tree', async () => {
++    // `git diff` names paths from the repository top, `ls-files` from the cwd:
++    // compared unaligned, `sub/lib.rs` (dirty) never matched `lib.rs` (clean)
++    // and a real edit was exempted as an mtime-only rewrite.
++    execFileSync('git', ['init', '-q', root]);
++    const sub = join(root, 'sub');
++    await mkdir(sub);
++    await writeFile(join(sub, 'lib.rs'), 'fn main() {}');
++    execFileSync('git', ['-C', root, 'add', '.']);
++    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init']);
++    await writeFile(join(sub, 'lib.rs'), 'fn main() { edited() }');
++    const before = await snapshotWorkspace(sub);
++    await writeFile(join(sub, 'lib.rs'), 'fn main() { edited_again() }');
++    await touchLater(join(sub, 'lib.rs'));
++    expect(countChangedFiles(before, await snapshotWorkspace(sub))).toBe(1);
++  });
++
+   test('outside a git work tree nothing is exempted', async () => {
+     const before = await snapshotWorkspace(root);
+     await mkdir(join(root, 'target'));
+diff --git a/src/core/agent/workspace-snapshot.ts b/src/core/agent/workspace-snapshot.ts
+index e0c27836..2aad0ba7 100644
+--- a/src/core/agent/workspace-snapshot.ts
++++ b/src/core/agent/workspace-snapshot.ts
+@@ -326,8 +326,10 @@ async function gitCleanTracked(root: string): Promise<{ head?: string; clean?: s
+     const git = (args: string[]) => execFileAsync('git', ['-C', root, ...args], { maxBuffer: 64 * 1024 * 1024 });
+     const head = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+     // `git diff HEAD` re-hashes a file whose stat changed, so a byte-identical
+-    // rewrite is not listed; staged and unstaged edits both are.
+-    const dirty = new Set((await git(['diff', '--name-only', '-z', 'HEAD'])).stdout.split('\0').filter(Boolean));
++    // rewrite is not listed; staged and unstaged edits both are. `--relative`
++    // puts its paths in the same namespace as `ls-files` (relative to `root`,
++    // not the repository top) when `root` is a subdirectory of the work tree.
++    const dirty = new Set((await git(['diff', '--name-only', '--relative', '-z', 'HEAD'])).stdout.split('\0').filter(Boolean));
+     const clean = (await git(['ls-files', '-z'])).stdout.split('\0').filter((p) => p && !dirty.has(p));
+     return { head, clean };
+   } catch {
+-- 
+2.56.0
+

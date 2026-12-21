@@ -1,0 +1,1066 @@
+[
+  [
+    {
+      "name": "analyze_page",
+      "description": "Navigate to a URL, take a screenshot, and analyze the UI with the assigned vision model. Returns elements, visual/functional/accessibility issues, and improvement suggestions.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Page URL to analyze"
+          },
+          "context": {
+            "type": "string",
+            "description": "Optional context describing what to check for (e.g. \"verify the login button is prominent\")"
+          },
+          "fullPage": {
+            "type": "boolean",
+            "description": "Capture the entire scrollable page",
+            "default": false
+          },
+          "browserType": {
+            "type": "string",
+            "description": "chromium | firefox | webkit",
+            "default": "chromium"
+          }
+        },
+        "required": [
+          "url"
+        ]
+      },
+      "action": "analyze"
+    },
+    {
+      "name": "compare_pages",
+      "description": "Capture screenshots of two URLs and compare them with the vision model. Use for regression checks, A/B comparison, or before/after validation.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "urlA": {
+            "type": "string",
+            "description": "First URL"
+          },
+          "urlB": {
+            "type": "string",
+            "description": "Second URL"
+          },
+          "browserType": {
+            "type": "string",
+            "description": "chromium | firefox | webkit",
+            "default": "chromium"
+          }
+        },
+        "required": [
+          "urlA",
+          "urlB"
+        ]
+      },
+      "action": "analyze"
+    }
+  ],
+  {
+    "session": true
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "description": "A fixture page",
+      "elements": [
+        {
+          "selector": "#btn",
+          "description": "button",
+          "purpose": "press",
+          "state": "normal"
+        }
+      ],
+      "issues": [],
+      "suggestions": [
+        "more contrast"
+      ],
+      "accessibility": {
+        "score": 90,
+        "issues": []
+      }
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "description": "A fixture page",
+      "elements": [
+        {
+          "selector": "#btn",
+          "description": "button",
+          "purpose": "press",
+          "state": "normal"
+        }
+      ],
+      "issues": [],
+      "suggestions": [
+        "more contrast"
+      ],
+      "accessibility": {
+        "score": 90,
+        "issues": []
+      }
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot. Context: check the button\n\n[Image: <image/png 1920x3321 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "description": "Unable to analyze screenshot",
+      "elements": [],
+      "issues": [],
+      "suggestions": [],
+      "accessibility": {
+        "score": 0,
+        "issues": []
+      }
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "description": "Unable to analyze screenshot",
+      "elements": [],
+      "issues": [],
+      "suggestions": [],
+      "accessibility": {
+        "score": 0,
+        "issues": []
+      }
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "0": "a",
+      "1": "b",
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "description": "Unable to analyze screenshot",
+      "elements": [],
+      "issues": [],
+      "suggestions": [],
+      "accessibility": {
+        "score": 0,
+        "issues": []
+      }
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "overridden",
+      "width": 1,
+      "height": 1080,
+      "backend": "playwright"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "provider down",
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      }
+    ]
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "backend": "playwright",
+      "similarity": 80,
+      "differences": [],
+      "summary": "close"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a visual regression testing expert comparing two screenshots.\nIdentify differences between the images and assess their impact.\n\nRespond in JSON format:\n{\n  \"similarity\": 0-100,\n  \"differences\": [{\"region\": {\"x\": 0, \"y\": 0, \"width\": 100, \"height\": 100}, \"description\": \"what changed\", \"severity\": \"major|minor|cosmetic\"}],\n  \"summary\": \"brief summary of changes\"\n}"
+          },
+          {
+            "role": "user",
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ffffff>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "backend": "playwright"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a visual regression testing expert comparing two screenshots.\nIdentify differences between the images and assess their impact.\n\nRespond in JSON format:\n{\n  \"similarity\": 0-100,\n  \"differences\": [{\"region\": {\"x\": 0, \"y\": 0, \"width\": 100, \"height\": 100}, \"description\": \"what changed\", \"severity\": \"major|minor|cosmetic\"}],\n  \"summary\": \"brief summary of changes\"\n}"
+          },
+          {
+            "role": "user",
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ffffff>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "backend": "playwright",
+      "similarity": 0,
+      "differences": [],
+      "summary": "Unable to compare screenshots"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a visual regression testing expert comparing two screenshots.\nIdentify differences between the images and assess their impact.\n\nRespond in JSON format:\n{\n  \"similarity\": 0-100,\n  \"differences\": [{\"region\": {\"x\": 0, \"y\": 0, \"width\": 100, \"height\": 100}, \"description\": \"what changed\", \"severity\": \"major|minor|cosmetic\"}],\n  \"summary\": \"brief summary of changes\"\n}"
+          },
+          {
+            "role": "user",
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ffffff>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      }
+    ]
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/late",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "late": 1
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ff0000>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "backend": "playwright",
+      "late": 2
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a visual regression testing expert comparing two screenshots.\nIdentify differences between the images and assess their impact.\n\nRespond in JSON format:\n{\n  \"similarity\": 0-100,\n  \"differences\": [{\"region\": {\"x\": 0, \"y\": 0, \"width\": 100, \"height\": 100}, \"description\": \"what changed\", \"severity\": \"major|minor|cosmetic\"}],\n  \"summary\": \"brief summary of changes\"\n}"
+          },
+          {
+            "role": "user",
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 1920x1080 #ff0000>]\n[Image 2: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/late"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/late"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/slow"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/slow"
+      }
+    ]
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "error": "Missing required parameter: url"
+    },
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "error": "Missing required parameter: urlB"
+    },
+    "calls": [],
+    "ext": []
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "No model on this install can read images: the model doing the work cannot, no model is bound to the Vision lane, and the default model cannot either.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "No model on this install can read images: the model doing the work cannot, no model is bound to the Vision lane, and the default model cannot either.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "Protection level 4 keeps this local.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "ok": true
+    },
+    "calls": [
+      {
+        "model": "gpt-def",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      }
+    ]
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: Localhost URLs are not allowed",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: Disallowed scheme: file:",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: Invalid URL",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: IP 10.0.0.1 is in a private/reserved range",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: IP 127.0.0.2 is in a private/reserved range",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "page.goto: net::ERR_CONNECTION_REFUSED at http://127.0.0.1/",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: IP 127.0.0.2 is in a private/reserved range",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "log": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://rebind.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.2",
+        "host": "rebind.test:{P}",
+        "path": "/page2"
+      }
+    ]
+  },
+  {
+    "session": true
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "Network access to denied.test:{P} (http) is denied by the operator's egress policy for tool visual — global rule 1 (deny denied.test). Do not retry this host; use an allowed source or ask the user.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "Network access to denied.test:{P} (http) is denied by the operator's egress policy for tool visual — global rule 1 (deny denied.test). Do not retry this host; use an allowed source or ask the user.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "Network access refused by the egress proxy: Egress policy denies denied.test:{P} (global rule 1 (deny denied.test)). Do not retry this host; use an allowed source or ask the user.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/?img=http://denied.test:{P}/pixel.png",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "ok": 1
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "http://site.test:{P}/page2",
+      "width": 1920,
+      "height": 1080,
+      "backend": "playwright",
+      "ok": 2
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 1920x1080 #ffffff>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/?img=http://denied.test:{P}/pixel.png"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/redirect?to=/page2"
+      },
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/redirect?to=http://denied.test:{P}/page2"
+      }
+    ]
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "analyze",
+    "error": "Network access to other.test:{P} (http) is denied by the operator's egress policy for tool visual — default (deny). Do not retry this host; use an allowed source or ask the user.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "Network access refused by the egress proxy: Egress policy denies other.test:{P} (default (deny)). Do not retry this host; use an allowed source or ask the user.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "log": [
+      {
+        "addr": "127.0.0.1",
+        "host": "site.test:{P}",
+        "path": "/redirect?to=http://other.test:{P}/"
+      }
+    ]
+  },
+  {
+    "session": true
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "Visual capture unavailable: Playwright browsers not installed (run `npx playwright install`) and the Browser Extension is not connected.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "connected": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "https://ext.example/",
+      "width": 0,
+      "height": 0,
+      "backend": "browser-ext",
+      "seen": "ext"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 30x20 #00aa00>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": [
+      {
+        "command": "navigate",
+        "params": {
+          "url": "http://site.test:{P}/"
+        }
+      },
+      {
+        "command": "screenshot",
+        "params": {}
+      }
+    ]
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "backend": "browser-ext",
+      "similarity": 100
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a visual regression testing expert comparing two screenshots.\nIdentify differences between the images and assess their impact.\n\nRespond in JSON format:\n{\n  \"similarity\": 0-100,\n  \"differences\": [{\"region\": {\"x\": 0, \"y\": 0, \"width\": 100, \"height\": 100}, \"description\": \"what changed\", \"severity\": \"major|minor|cosmetic\"}],\n  \"summary\": \"brief summary of changes\"\n}"
+          },
+          {
+            "role": "user",
+            "content": "Compare these two screenshots. The first image is the \"before\" state and the second is the \"after\" state. Identify any visual differences.\n\n[Image 1: <image/png 30x20 #00aa00>]\n[Image 2: <image/png 30x20 #00aa00>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": [
+      {
+        "command": "navigate",
+        "params": {
+          "url": "http://site.test:{P}/"
+        }
+      },
+      {
+        "command": "screenshot",
+        "params": {}
+      },
+      {
+        "command": "navigate",
+        "params": {
+          "url": "http://site.test:{P}/page2"
+        }
+      },
+      {
+        "command": "screenshot",
+        "params": {}
+      }
+    ]
+  },
+  {
+    "action": "analyze",
+    "error": "URL blocked: IP 127.0.0.2 is in a private/reserved range",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "session": true
+  },
+  {
+    "env": true
+  },
+  {
+    "action": "analyze",
+    "error": "Network access to denied.test:{P} (http) is denied by the operator's egress policy for tool visual — global rule 1 (deny denied.test). Do not retry this host; use an allowed source or ask the user.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "action": "analyze",
+    "error": "Visual capture through the Browser Extension cannot be judged by the egress policy, and security.egressPolicy.requireEnforcement is set. Install the Playwright browsers instead.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "session": true
+  },
+  {
+    "action": "analyze",
+    "result": {
+      "url": "https://ext.example/",
+      "width": 0,
+      "height": 0,
+      "backend": "browser-ext"
+    },
+    "calls": [
+      {
+        "model": "gpt-4o",
+        "messages": [
+          {
+            "role": "system",
+            "content": "You are a UI/UX expert analyzing web application screenshots.\nProvide detailed analysis including:\n1. Overall description of the UI\n2. Identified elements and their purposes\n3. Any visual or functional issues\n4. Accessibility concerns\n5. Improvement suggestions\n\nRespond in JSON format with this structure:\n{\n  \"description\": \"Overall description\",\n  \"elements\": [{\"selector\": \"css selector\", \"description\": \"what it is\", \"purpose\": \"what it does\", \"state\": \"normal|error|disabled|loading|hidden\"}],\n  \"issues\": [{\"type\": \"error|warning|info\", \"category\": \"visual|functional|accessibility|performance\", \"description\": \"issue description\", \"selector\": \"affected element\", \"suggestion\": \"how to fix\"}],\n  \"suggestions\": [\"improvement suggestions\"],\n  \"accessibility\": {\"score\": 0-100, \"issues\": [{\"type\": \"issue type\", \"description\": \"description\", \"wcagLevel\": \"A|AA|AAA\"}]}\n}"
+          },
+          {
+            "role": "user",
+            "content": "Analyze this screenshot and identify any issues or areas for improvement.\n\n[Image: <image/png 30x20 #00aa00>]"
+          }
+        ],
+        "temperature": 0.3
+      }
+    ],
+    "ext": [
+      {
+        "command": "navigate",
+        "params": {
+          "url": "http://site.test:{P}/page2"
+        }
+      },
+      {
+        "command": "screenshot",
+        "params": {}
+      }
+    ]
+  },
+  {
+    "connected": false
+  },
+  {
+    "action": "analyze",
+    "error": "Visual capture unavailable: Playwright browsers not installed (run `npx playwright install`) and the Browser Extension is not connected.",
+    "calls": [],
+    "ext": []
+  },
+  {
+    "log": []
+  }
+]

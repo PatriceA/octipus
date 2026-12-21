@@ -1,0 +1,1967 @@
+{
+  "answers": [
+    {
+      "action": "read",
+      "result": {
+        "accounts": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000002",
+            "label": "Second",
+            "address": "me2@octipus.test",
+            "protocol": "pop3",
+            "canSend": false,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          },
+          {
+            "id": "a0000000-0000-4000-8000-000000000001",
+            "label": "Work",
+            "address": "me@octipus.test",
+            "protocol": "imap",
+            "canSend": true,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          },
+          {
+            "id": "a0000000-0000-4000-8000-000000000006",
+            "label": "Zeta",
+            "address": "zeta@octipus.test",
+            "protocol": "pop3",
+            "canSend": true,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "accounts": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000001",
+            "label": "Work",
+            "address": "me@octipus.test",
+            "protocol": "imap",
+            "canSend": true,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          },
+          {
+            "id": "a0000000-0000-4000-8000-000000000006",
+            "label": "Zeta",
+            "address": "zeta@octipus.test",
+            "protocol": "pop3",
+            "canSend": true,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "accounts": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000001",
+            "label": "Work",
+            "address": "me@octipus.test",
+            "protocol": "imap",
+            "canSend": true,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "accounts": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000004",
+            "label": "Info",
+            "address": "info@octipus.test",
+            "protocol": "pop3",
+            "canSend": true,
+            "enabled": true,
+            "lastSyncAt": "2020-11-27T08:00:00.123Z",
+            "lastError": null
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "accounts": []
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "accountId": "a0000000-0000-4000-8000-000000000002",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "a_c second",
+            "preview": "",
+            "date": "2020-11-21T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000009",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "dup@example.org"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Tie",
+            "preview": "",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            },
+            "to": [
+              {
+                "address": "me@octipus.test"
+              }
+            ],
+            "subject": "Quarterly 50% report",
+            "preview": "Numbers attached",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 1,
+            "protectionLevel": 3
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000012",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "abc",
+            "preview": "100 percent",
+            "date": "2020-11-12T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000005",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Grüße aus Köln",
+            "preview": "",
+            "date": "2020-11-22T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "accountId": "a0000000-0000-4000-8000-000000000002",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "a_c second",
+            "preview": "",
+            "date": "2020-11-21T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000009",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "dup@example.org"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Tie",
+            "preview": "",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            },
+            "to": [
+              {
+                "address": "me@octipus.test"
+              }
+            ],
+            "subject": "Quarterly 50% report",
+            "preview": "Numbers attached",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 1,
+            "protectionLevel": 3
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000005",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Grüße aus Köln",
+            "preview": "",
+            "date": "2020-11-22T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "accountId": "a0000000-0000-4000-8000-000000000002",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "a_c second",
+            "preview": "",
+            "date": "2020-11-21T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000009",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "dup@example.org"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Tie",
+            "preview": "",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            },
+            "to": [
+              {
+                "address": "me@octipus.test"
+              }
+            ],
+            "subject": "Quarterly 50% report",
+            "preview": "Numbers attached",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 1,
+            "protectionLevel": 3
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000012",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "abc",
+            "preview": "100 percent",
+            "date": "2020-11-12T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000008",
+            "accountId": "a0000000-0000-4000-8000-000000000006",
+            "status": "failed",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "reject@example.org"
+              }
+            ],
+            "subject": "Message 8",
+            "preview": "",
+            "date": "2020-11-08T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000007",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "name": null,
+                "address": "nn@example.org"
+              }
+            ],
+            "subject": "Null name",
+            "preview": "",
+            "date": "2020-11-07T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "accountId": "a0000000-0000-4000-8000-000000000002",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "a_c second",
+            "preview": "",
+            "date": "2020-11-21T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            },
+            "to": [
+              {
+                "address": "me@octipus.test"
+              }
+            ],
+            "subject": "Quarterly 50% report",
+            "preview": "Numbers attached",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 1,
+            "protectionLevel": 3
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            },
+            "to": [
+              {
+                "address": "me@octipus.test"
+              }
+            ],
+            "subject": "Quarterly 50% report",
+            "preview": "Numbers attached",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 1,
+            "protectionLevel": 3
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000012",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "abc",
+            "preview": "100 percent",
+            "date": "2020-11-12T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000009",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "address": "dup@example.org"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Tie",
+            "preview": "",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000001",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "received",
+            "from": {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            },
+            "to": [
+              {
+                "address": "me@octipus.test"
+              }
+            ],
+            "subject": "Quarterly 50% report",
+            "preview": "Numbers attached",
+            "date": "2020-11-20T10:00:00.500Z",
+            "unread": true,
+            "attachments": 1,
+            "protectionLevel": 3
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": []
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": []
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000002",
+            "accountId": "a0000000-0000-4000-8000-000000000002",
+            "status": "received",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "a_c second",
+            "preview": "",
+            "date": "2020-11-21T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": []
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000005",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Grüße aus Köln",
+            "preview": "",
+            "date": "2020-11-22T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000007",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "name": null,
+                "address": "nn@example.org"
+              }
+            ],
+            "subject": "Null name",
+            "preview": "",
+            "date": "2020-11-07T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000011",
+            "accountId": "a0000000-0000-4000-8000-000000000004",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Second space draft",
+            "preview": "",
+            "date": "2020-11-11T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000006",
+            "accountId": "a0000000-0000-4000-8000-000000000004",
+            "status": "draft",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Space draft",
+            "preview": "",
+            "date": "2020-11-06T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000004",
+            "accountId": "a0000000-0000-4000-8000-000000000004",
+            "status": "received",
+            "from": {
+              "name": "Kunde",
+              "address": "kunde@example.org"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Space hello",
+            "preview": "",
+            "date": "2020-11-04T10:00:00.500Z",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 1
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": []
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "id": "b0000000-0000-4000-8000-000000000001",
+        "accountId": "a0000000-0000-4000-8000-000000000001",
+        "status": "received",
+        "from": {
+          "name": "Alice Example",
+          "address": "alice@example.org"
+        },
+        "to": [
+          {
+            "address": "me@octipus.test"
+          }
+        ],
+        "subject": "Quarterly 50% report",
+        "preview": "Numbers attached",
+        "date": "2020-11-20T10:00:00.500Z",
+        "unread": true,
+        "attachments": [
+          {
+            "filename": "q3.pdf",
+            "contentType": "application/pdf",
+            "size": 1234
+          }
+        ],
+        "protectionLevel": 3,
+        "cc": [
+          {
+            "address": "bob@example.org"
+          },
+          {
+            "name": "Me",
+            "address": "ME@octipus.test"
+          }
+        ],
+        "replyTo": [],
+        "text": "Hi,\nnumbers attached.\n\nAlice",
+        "error": null
+      }
+    },
+    {
+      "action": "read",
+      "error": "Message not found"
+    },
+    {
+      "action": "read",
+      "error": "Message not found"
+    },
+    {
+      "action": "read",
+      "error": "Message not found"
+    },
+    {
+      "action": "read",
+      "error": "Message not found"
+    },
+    {
+      "action": "read",
+      "result": {
+        "id": "b0000000-0000-4000-8000-000000000004",
+        "accountId": "a0000000-0000-4000-8000-000000000004",
+        "status": "received",
+        "from": {
+          "name": "Kunde",
+          "address": "kunde@example.org"
+        },
+        "to": [
+          {
+            "address": "ok@example.org"
+          }
+        ],
+        "subject": "Space hello",
+        "preview": "",
+        "date": "2020-11-04T10:00:00.500Z",
+        "unread": false,
+        "attachments": [],
+        "protectionLevel": 1,
+        "cc": [],
+        "replyTo": [],
+        "text": "Body 4",
+        "error": null
+      }
+    },
+    {
+      "action": "read",
+      "error": "Message not found"
+    },
+    {
+      "action": "draft",
+      "result": {
+        "draft": {
+          "id": "<new 1>",
+          "accountId": "a0000000-0000-4000-8000-000000000001",
+          "status": "draft",
+          "from": {
+            "name": "Jörg Müller",
+            "address": "me@octipus.test"
+          },
+          "to": [
+            {
+              "name": "Alice Example",
+              "address": "alice@example.org"
+            }
+          ],
+          "subject": "Re: Quarterly 50% report",
+          "preview": "Thanks! 2020-11-20 10:00 UTC, Alice Example <alice@example.org>: > Hi, > numbers attached. > > Alice",
+          "date": "<now>",
+          "unread": false,
+          "attachments": 0,
+          "protectionLevel": 3
+        },
+        "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+      }
+    },
+    {
+      "action": "draft",
+      "result": {
+        "draft": {
+          "id": "<new 2>",
+          "accountId": "a0000000-0000-4000-8000-000000000001",
+          "status": "draft",
+          "from": {
+            "name": "Jörg Müller",
+            "address": "me@octipus.test"
+          },
+          "to": [
+            {
+              "name": "Jane Doe",
+              "address": "jane@y.de"
+            },
+            {
+              "address": "a@b.de"
+            }
+          ],
+          "subject": "Hi",
+          "preview": "x y z",
+          "date": "<now>",
+          "unread": false,
+          "attachments": 0,
+          "protectionLevel": 2
+        },
+        "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+      }
+    },
+    {
+      "action": "draft",
+      "result": {
+        "draft": {
+          "id": "<new 3>",
+          "accountId": "a0000000-0000-4000-8000-000000000006",
+          "status": "draft",
+          "from": {
+            "name": "Zeta \"Z\"",
+            "address": "zeta@octipus.test"
+          },
+          "to": [
+            {
+              "address": "z@y.de"
+            }
+          ],
+          "subject": "",
+          "preview": "",
+          "date": "<now>",
+          "unread": false,
+          "attachments": 0,
+          "protectionLevel": 3
+        },
+        "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+      }
+    },
+    {
+      "action": "draft",
+      "error": "Name the account to send from (account_id, from list_mail_accounts) or a message to reply to (reply_to)"
+    },
+    {
+      "action": "draft",
+      "error": "Name the account to send from (account_id, from list_mail_accounts) or a message to reply to (reply_to)"
+    },
+    {
+      "action": "draft",
+      "error": "Your role (viewer) cannot write in this space"
+    },
+    {
+      "action": "draft",
+      "result": {
+        "draft": {
+          "id": "<new 4>",
+          "accountId": "a0000000-0000-4000-8000-000000000004",
+          "status": "draft",
+          "from": {
+            "address": "info@octipus.test"
+          },
+          "to": [
+            {
+              "address": "c@d.de"
+            }
+          ],
+          "subject": "",
+          "preview": "space",
+          "date": "<now>",
+          "unread": false,
+          "attachments": 0,
+          "protectionLevel": 1
+        },
+        "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+      }
+    },
+    {
+      "action": "draft",
+      "result": {
+        "draft": {
+          "id": "<new 5>",
+          "accountId": "a0000000-0000-4000-8000-000000000004",
+          "status": "draft",
+          "from": {
+            "address": "info@octipus.test"
+          },
+          "to": [
+            {
+              "name": "Kunde",
+              "address": "kunde@example.org"
+            }
+          ],
+          "subject": "Re: Space hello",
+          "preview": "re 2020-11-04 10:00 UTC, Kunde <kunde@example.org>: > Body 4",
+          "date": "<now>",
+          "unread": false,
+          "attachments": 0,
+          "protectionLevel": 1
+        },
+        "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+      }
+    },
+    {
+      "action": "draft",
+      "error": "Name the account to send from (account_id, from list_mail_accounts) or a message to reply to (reply_to)"
+    },
+    {
+      "action": "send",
+      "result": {
+        "sent": true,
+        "id": "b0000000-0000-4000-8000-000000000005"
+      }
+    },
+    {
+      "action": "send",
+      "error": "Not sent: This message is not a draft"
+    },
+    {
+      "action": "send",
+      "result": {
+        "sent": true,
+        "id": "b0000000-0000-4000-8000-000000000007"
+      }
+    },
+    {
+      "action": "send",
+      "error": "Not sent: 550 5.1.1 Recipient address rejected: User unknown"
+    },
+    {
+      "action": "send",
+      "error": "Not sent: Draft not found"
+    },
+    {
+      "action": "send",
+      "error": "Not sent: Draft not found"
+    },
+    {
+      "action": "send",
+      "error": "Your role (viewer) cannot write in this space"
+    },
+    {
+      "action": "send",
+      "result": {
+        "sent": true,
+        "id": "b0000000-0000-4000-8000-000000000006"
+      }
+    },
+    {
+      "action": "send",
+      "error": "Not sent: Draft not found"
+    },
+    {
+      "action": "read",
+      "result": {
+        "messages": [
+          {
+            "id": "b0000000-0000-4000-8000-000000000007",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "sent",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "name": null,
+                "address": "nn@example.org"
+              }
+            ],
+            "subject": "Null name",
+            "preview": "",
+            "date": "<now>",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          },
+          {
+            "id": "b0000000-0000-4000-8000-000000000005",
+            "accountId": "a0000000-0000-4000-8000-000000000001",
+            "status": "sent",
+            "from": {
+              "address": "me@octipus.test"
+            },
+            "to": [
+              {
+                "address": "ok@example.org"
+              }
+            ],
+            "subject": "Grüße aus Köln",
+            "preview": "",
+            "date": "<now>",
+            "unread": false,
+            "attachments": 0,
+            "protectionLevel": 4
+          }
+        ]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "date": "2020-11-20T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": true,
+      "snippet": "Numbers attached",
+      "subject": "Quarterly 50% report",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Hi,\nnumbers attached.\n\nAlice",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": "<r0@example.org>",
+      "updated_at": "<now>",
+      "attachments": [
+        {
+          "size": 1234,
+          "filename": "q3.pdf",
+          "contentType": "application/pdf"
+        }
+      ],
+      "in_reply_to": null,
+      "cc_addresses": [
+        {
+          "address": "bob@example.org"
+        },
+        {
+          "name": "Me",
+          "address": "ME@octipus.test"
+        }
+      ],
+      "filing_error": null,
+      "from_address": {
+        "name": "Alice Example",
+        "address": "alice@example.org"
+      },
+      "to_addresses": [
+        {
+          "address": "me@octipus.test"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": 3,
+      "filed_attachments": [],
+      "message_id_header": "<m1@example.org>"
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "date": "2020-11-21T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": false,
+      "snippet": "",
+      "subject": "a_c second",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 2",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000002",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777772",
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "date": "2020-11-03T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": false,
+      "snippet": "",
+      "subject": "Not yours",
+      "user_id": "22222222-2222-4222-8222-222222222222",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 3",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000003",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000004",
+      "date": "2020-11-04T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": false,
+      "snippet": "",
+      "subject": "Space hello",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 4",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000004",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "name": "Kunde",
+        "address": "kunde@example.org"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777773",
+      "plugin_source": null,
+      "protection_level": 1,
+      "filed_attachments": [],
+      "message_id_header": "<m4@example.org>"
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000005",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "sent",
+      "unread": false,
+      "snippet": "",
+      "subject": "Grüße aus Köln",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "11111111-1111-4111-8111-111111111111",
+      "body_html": null,
+      "body_text": "Hällo Dana,\n.leading dot\nbis bald",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [
+        {
+          "name": "Dana Ö",
+          "address": "dana@example.org"
+        }
+      ],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": "<uuid@octipus.test>"
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000006",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "sent",
+      "unread": false,
+      "snippet": "",
+      "subject": "Space draft",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "22222222-2222-4222-8222-222222222222",
+      "body_html": null,
+      "body_text": "Body 6",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000004",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777773",
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": "<uuid@octipus.test>"
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000007",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "sent",
+      "unread": false,
+      "snippet": "",
+      "subject": "Null name",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "11111111-1111-4111-8111-111111111111",
+      "body_html": null,
+      "body_text": "Body 7",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "name": null,
+          "address": "nn@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": "<uuid@octipus.test>"
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000008",
+      "date": "2020-11-08T10:00:00.5+00:00",
+      "size": 0,
+      "error": "550 5.1.1 Recipient address rejected: User unknown",
+      "status": "failed",
+      "unread": false,
+      "snippet": "",
+      "subject": "Message 8",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "11111111-1111-4111-8111-111111111111",
+      "body_html": null,
+      "body_text": "Body 8",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000006",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "reject@example.org"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777771",
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000009",
+      "date": "2020-11-20T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": true,
+      "snippet": "",
+      "subject": "Tie",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 9",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "dup@example.org"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000010",
+      "date": "2020-11-10T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": false,
+      "snippet": "",
+      "subject": "Channel talk",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 10",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000005",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000011",
+      "date": "2020-11-11T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "draft",
+      "unread": false,
+      "snippet": "",
+      "subject": "Second space draft",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 11",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000004",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777773",
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "b0000000-0000-4000-8000-000000000012",
+      "date": "2020-11-12T10:00:00.5+00:00",
+      "size": 0,
+      "error": null,
+      "status": "received",
+      "unread": false,
+      "snippet": "100 percent",
+      "subject": "abc",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": null,
+      "body_html": null,
+      "body_text": "Body 12",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "2020-01-01T00:00:00+00:00",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "ok@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": null,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "<new 1>",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "draft",
+      "unread": false,
+      "snippet": "Thanks! 2020-11-20 10:00 UTC, Alice Example <alice@example.org>: > Hi, > numbers attached. > > Alice",
+      "subject": "Re: Quarterly 50% report",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "11111111-1111-4111-8111-111111111111",
+      "body_html": null,
+      "body_text": "Thanks!\n\n2020-11-20 10:00 UTC, Alice Example <alice@example.org>:\n> Hi,\n> numbers attached.\n> \n> Alice",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "<now>",
+      "references": "<r0@example.org> <m1@example.org>",
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": "<m1@example.org>",
+      "cc_addresses": [
+        {
+          "address": "bob@example.org"
+        }
+      ],
+      "filing_error": null,
+      "from_address": {
+        "name": "Jörg Müller",
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "name": "Alice Example",
+          "address": "alice@example.org"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": 3,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "<new 2>",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "draft",
+      "unread": false,
+      "snippet": "x y z",
+      "subject": "Hi",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "11111111-1111-4111-8111-111111111111",
+      "body_html": null,
+      "body_text": "x  y\n z",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000001",
+      "created_at": "<now>",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "name": "Jörg Müller",
+        "address": "me@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "name": "Jane Doe",
+          "address": "jane@y.de"
+        },
+        {
+          "address": "a@b.de"
+        }
+      ],
+      "workspace_id": null,
+      "plugin_source": null,
+      "protection_level": 2,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "<new 3>",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "draft",
+      "unread": false,
+      "snippet": "",
+      "subject": "",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "11111111-1111-4111-8111-111111111111",
+      "body_html": null,
+      "body_text": "",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000006",
+      "created_at": "<now>",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "name": "Zeta \"Z\"",
+        "address": "zeta@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "z@y.de"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777771",
+      "plugin_source": null,
+      "protection_level": 3,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "<new 4>",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "draft",
+      "unread": false,
+      "snippet": "space",
+      "subject": "",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "22222222-2222-4222-8222-222222222222",
+      "body_html": null,
+      "body_text": "space",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000004",
+      "created_at": "<now>",
+      "references": null,
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": null,
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "info@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "address": "c@d.de"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777773",
+      "plugin_source": null,
+      "protection_level": 1,
+      "filed_attachments": [],
+      "message_id_header": null
+    },
+    {
+      "id": "<new 5>",
+      "date": "<now>",
+      "size": 0,
+      "error": null,
+      "status": "draft",
+      "unread": false,
+      "snippet": "re 2020-11-04 10:00 UTC, Kunde <kunde@example.org>: > Body 4",
+      "subject": "Re: Space hello",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "reply_to": [],
+      "author_id": "22222222-2222-4222-8222-222222222222",
+      "body_html": null,
+      "body_text": "re\n\n2020-11-04 10:00 UTC, Kunde <kunde@example.org>:\n> Body 4",
+      "remote_id": null,
+      "account_id": "a0000000-0000-4000-8000-000000000004",
+      "created_at": "<now>",
+      "references": "<m4@example.org>",
+      "updated_at": "<now>",
+      "attachments": [],
+      "in_reply_to": "<m4@example.org>",
+      "cc_addresses": [],
+      "filing_error": null,
+      "from_address": {
+        "address": "info@octipus.test"
+      },
+      "to_addresses": [
+        {
+          "name": "Kunde",
+          "address": "kunde@example.org"
+        }
+      ],
+      "workspace_id": "77777777-7777-4777-8777-777777777773",
+      "plugin_source": null,
+      "protection_level": 1,
+      "filed_attachments": [],
+      "message_id_header": null
+    }
+  ],
+  "sessions": [
+    "55555555-5555-4555-8555-555555555551 4",
+    "55555555-5555-4555-8555-555555555552 4",
+    "55555555-5555-4555-8555-555555555553 -"
+  ],
+  "received": [
+    {
+      "flags": [
+        "\\Seen"
+      ],
+      "kind": "imap-append",
+      "mailbox": "Gesendet",
+      "message": {
+        "body": "Body 7\n",
+        "headers": [
+          [
+            "From",
+            "Jörg Müller <me@octipus.test>"
+          ],
+          [
+            "To",
+            "nn@example.org"
+          ],
+          [
+            "Subject",
+            "Null name"
+          ],
+          [
+            "Message-ID",
+            "<uuid@octipus.test>"
+          ],
+          [
+            "Date",
+            "<date>"
+          ],
+          [
+            "Content-Transfer-Encoding",
+            "7bit"
+          ],
+          [
+            "MIME-Version",
+            "1.0"
+          ],
+          [
+            "Content-Type",
+            "text/plain; charset=utf-8"
+          ]
+        ]
+      },
+      "user": "me"
+    },
+    {
+      "flags": [
+        "\\Seen"
+      ],
+      "kind": "imap-append",
+      "mailbox": "Gesendet",
+      "message": {
+        "body": "Hällo Dana,\n.leading dot\nbis bald\n",
+        "headers": [
+          [
+            "From",
+            "Jörg Müller <me@octipus.test>"
+          ],
+          [
+            "To",
+            "ok@example.org"
+          ],
+          [
+            "Cc",
+            "Dana Ö <dana@example.org>"
+          ],
+          [
+            "Subject",
+            "Grüße aus Köln"
+          ],
+          [
+            "Message-ID",
+            "<uuid@octipus.test>"
+          ],
+          [
+            "Date",
+            "<date>"
+          ],
+          [
+            "Content-Transfer-Encoding",
+            "quoted-printable"
+          ],
+          [
+            "MIME-Version",
+            "1.0"
+          ],
+          [
+            "Content-Type",
+            "text/plain; charset=utf-8"
+          ]
+        ]
+      },
+      "user": "me"
+    },
+    {
+      "from": "info@octipus.test",
+      "kind": "smtp",
+      "message": {
+        "body": "Body 6\n",
+        "headers": [
+          [
+            "From",
+            "info@octipus.test"
+          ],
+          [
+            "To",
+            "ok@example.org"
+          ],
+          [
+            "Subject",
+            "Space draft"
+          ],
+          [
+            "Message-ID",
+            "<uuid@octipus.test>"
+          ],
+          [
+            "Date",
+            "<date>"
+          ],
+          [
+            "Content-Transfer-Encoding",
+            "7bit"
+          ],
+          [
+            "MIME-Version",
+            "1.0"
+          ],
+          [
+            "Content-Type",
+            "text/plain; charset=utf-8"
+          ]
+        ]
+      },
+      "to": [
+        "ok@example.org"
+      ],
+      "user": "me-smtp"
+    },
+    {
+      "from": "me@octipus.test",
+      "kind": "smtp",
+      "message": {
+        "body": "Body 7\n",
+        "headers": [
+          [
+            "From",
+            "Jörg Müller <me@octipus.test>"
+          ],
+          [
+            "To",
+            "nn@example.org"
+          ],
+          [
+            "Subject",
+            "Null name"
+          ],
+          [
+            "Message-ID",
+            "<uuid@octipus.test>"
+          ],
+          [
+            "Date",
+            "<date>"
+          ],
+          [
+            "Content-Transfer-Encoding",
+            "7bit"
+          ],
+          [
+            "MIME-Version",
+            "1.0"
+          ],
+          [
+            "Content-Type",
+            "text/plain; charset=utf-8"
+          ]
+        ]
+      },
+      "to": [
+        "nn@example.org"
+      ],
+      "user": "me-smtp"
+    },
+    {
+      "from": "me@octipus.test",
+      "kind": "smtp",
+      "message": {
+        "body": "Hällo Dana,\n.leading dot\nbis bald\n",
+        "headers": [
+          [
+            "From",
+            "Jörg Müller <me@octipus.test>"
+          ],
+          [
+            "To",
+            "ok@example.org"
+          ],
+          [
+            "Cc",
+            "Dana Ö <dana@example.org>"
+          ],
+          [
+            "Subject",
+            "Grüße aus Köln"
+          ],
+          [
+            "Message-ID",
+            "<uuid@octipus.test>"
+          ],
+          [
+            "Date",
+            "<date>"
+          ],
+          [
+            "Content-Transfer-Encoding",
+            "quoted-printable"
+          ],
+          [
+            "MIME-Version",
+            "1.0"
+          ],
+          [
+            "Content-Type",
+            "text/plain; charset=utf-8"
+          ]
+        ]
+      },
+      "to": [
+        "ok@example.org",
+        "dana@example.org"
+      ],
+      "user": "me-smtp"
+    }
+  ]
+}

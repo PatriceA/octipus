@@ -44,6 +44,21 @@ labels reflect blast radius, not contract guarantees.
   variable is set; test containers started with the `run_test_container` tool
   are labelled automatically.
 
+### Rust port
+
+- **Rust CLI shell guard:** Reject empty or whitespace-only hook commands
+  before launching guarded Claude Code or Codex CLI runs.
+- **Rust CLI session compatibility:** Use the legacy clear marker when the
+  conversation generation is null, matching Node's session-reuse checks.
+- **Rust GitHub tools:** Create each space's temporary tool home with private
+  `0700` permissions instead of default directory permissions. Credential files remain
+  private and the home is removed after the command finishes.
+- **Rust front configuration (Phase 1a):** Preserve literal dollar expressions
+  and Node-style quoted values in env files, resolve relative `ENV_FILE` paths
+  against the working directory, and redact malformed file contents from errors.
+  Secret length checks use JavaScript UTF-16 semantics; upstream origins reject
+  embedded credentials without echoing them.
+
 ## v0.8.0 — The final Node.js release (2026-12-02)
 
 **0.8.0 closes the Node.js backend line.** The next backend is being ported to

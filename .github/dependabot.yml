@@ -53,18 +53,6 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
 
-  # Published MCP server package.
-  - package-ecosystem: npm
-    directory: /mcp-server
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    ignore:
-      # Zod 3→4 has breaking changes; coordinate with the root package upgrade.
-      - dependency-name: "zod"
-        update-types: ["version-update:semver-major"]
-
   # Tauri desktop shell (Rust).
   - package-ecosystem: cargo
     directory: /web/src-tauri

@@ -1,0 +1,1120 @@
+{
+  "verify": [
+    {
+      "provider": "twilio",
+      "label": "valid",
+      "headers": {
+        "x-twilio-signature": "hAM6WJOydLsy8Rst/8kYpiFx+ok="
+      },
+      "body": "CallSid=CA1&From=%2B4917612345&To=%2B4969000&CallStatus=ringing&Direction=inbound",
+      "url": "https://octipus.example/api/voice/webhook/twilio?x=1",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "twilio",
+      "label": "tampered body",
+      "headers": {
+        "x-twilio-signature": "hAM6WJOydLsy8Rst/8kYpiFx+ok="
+      },
+      "body": "CallSid=CA1&From=%2B4917612345&To=%2B4969000&CallStatus=ringing&Direction=inbound&Extra=1",
+      "url": "https://octipus.example/api/voice/webhook/twilio?x=1",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "twilio",
+      "label": "other url",
+      "headers": {
+        "x-twilio-signature": "hAM6WJOydLsy8Rst/8kYpiFx+ok="
+      },
+      "body": "CallSid=CA1&From=%2B4917612345&To=%2B4969000&CallStatus=ringing&Direction=inbound",
+      "url": "https://octipus.example/api/voice/webhook/twilio?x=1&y=2",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "twilio",
+      "label": "wrong token",
+      "headers": {
+        "x-twilio-signature": "d27gChB3/7AkKwGv+skPrx9SJTA="
+      },
+      "body": "CallSid=CA1&From=%2B4917612345&To=%2B4969000&CallStatus=ringing&Direction=inbound",
+      "url": "https://octipus.example/api/voice/webhook/twilio?x=1",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "twilio",
+      "label": "missing header",
+      "headers": {},
+      "body": "CallSid=CA1&From=%2B4917612345&To=%2B4969000&CallStatus=ringing&Direction=inbound",
+      "url": "https://octipus.example/api/voice/webhook/twilio?x=1",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "plivo",
+      "label": "valid",
+      "headers": {
+        "x-plivo-signature-v3": "hTE+7hEFgQXOkcEi2F/2Oax9jEL6VDEve4PYsL40UyU=",
+        "x-plivo-signature-v3-nonce": "n-valid-1"
+      },
+      "body": "CallUUID=pu-1&From=4917612345&To=4969000&CallStatus=ringing&Direction=inbound&Event=StartApp",
+      "url": "https://octipus.example/api/voice/webhook/plivo",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "plivo",
+      "label": "replayed",
+      "headers": {
+        "x-plivo-signature-v3": "hTE+7hEFgQXOkcEi2F/2Oax9jEL6VDEve4PYsL40UyU=",
+        "x-plivo-signature-v3-nonce": "n-valid-1"
+      },
+      "body": "CallUUID=pu-1&From=4917612345&To=4969000&CallStatus=ringing&Direction=inbound&Event=StartApp",
+      "url": "https://octipus.example/api/voice/webhook/plivo",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "plivo",
+      "label": "one of several",
+      "headers": {
+        "x-plivo-signature-v3": "bogus, etpBIfErlM7tbY+x2ugGrmSbCo1GZacxbLFjVLVG4G0=",
+        "x-plivo-signature-v3-nonce": "n-multi-1"
+      },
+      "body": "CallUUID=pu-1&From=4917612345&To=4969000&CallStatus=ringing&Direction=inbound&Event=StartApp",
+      "url": "https://octipus.example/api/voice/webhook/plivo",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "plivo",
+      "label": "tampered body",
+      "headers": {
+        "x-plivo-signature-v3": "IoVaKnf5Op+RxEirlMONiYu64dK57XSVD9Y8o2zOM50=",
+        "x-plivo-signature-v3-nonce": "n-tamper-1"
+      },
+      "body": "CallUUID=pu-1&From=4917612345&To=4969000&CallStatus=ringing&Direction=inbound&Event=StartApp&X=1",
+      "url": "https://octipus.example/api/voice/webhook/plivo",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "plivo",
+      "label": "other url",
+      "headers": {
+        "x-plivo-signature-v3": "VeXkWgArnyxHQHUgS+cQRBpDQl2qa3qCaZz0qBoGhhg=",
+        "x-plivo-signature-v3-nonce": "n-url-1"
+      },
+      "body": "CallUUID=pu-1&From=4917612345&To=4969000&CallStatus=ringing&Direction=inbound&Event=StartApp",
+      "url": "https://octipus.example/api/voice/webhook/plivo?a=1",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "plivo",
+      "label": "get params signed",
+      "headers": {
+        "x-plivo-signature-v3": "i+R5WxHmZ96WLpBUDvXd8FGhv6/eDRQ/IfnVzmBLxCo=",
+        "x-plivo-signature-v3-nonce": "n-get-1"
+      },
+      "body": "CallUUID=pu-1&From=4917612345&To=4969000&CallStatus=ringing&Direction=inbound&Event=StartApp",
+      "url": "https://octipus.example/api/voice/webhook/plivo?b=2&a=1",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "telnyx",
+      "label": "valid raw key",
+      "publicKey": "OHnJs3wtjs2xOCWsqgNgw+BTmODKHxSjPXNLc+awUcc=",
+      "headers": {
+        "telnyx-signature-ed25519": "VgEmOIvDTdGw/6ZIuybEjHcI95hE+lne7+B09q+KQ1z+KYVj6AgNTmTLd/pRPacZS1mz0rxDwIfWVvc0n69lCg==",
+        "telnyx-timestamp": "1765000000"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"incoming\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "telnyx",
+      "label": "valid spki key",
+      "publicKey": "MCowBQYDK2VwAyEAOHnJs3wtjs2xOCWsqgNgw+BTmODKHxSjPXNLc+awUcc=",
+      "headers": {
+        "telnyx-signature-ed25519": "VgEmOIvDTdGw/6ZIuybEjHcI95hE+lne7+B09q+KQ1z+KYVj6AgNTmTLd/pRPacZS1mz0rxDwIfWVvc0n69lCg==",
+        "telnyx-timestamp": "1765000000"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"incoming\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "telnyx",
+      "label": "stale",
+      "publicKey": "OHnJs3wtjs2xOCWsqgNgw+BTmODKHxSjPXNLc+awUcc=",
+      "headers": {
+        "telnyx-signature-ed25519": "LCDjeNZMpgMPiXetzTQ19UwBXVWqnW0budt0tPz7bfBm1kFybJGpOkBmZC0V4t+T53yYLjpPec5KBedRYsf6BQ==",
+        "telnyx-timestamp": "1764999699"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"incoming\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "telnyx",
+      "label": "edge of window",
+      "publicKey": "OHnJs3wtjs2xOCWsqgNgw+BTmODKHxSjPXNLc+awUcc=",
+      "headers": {
+        "telnyx-signature-ed25519": "d8VeGDjOKpBf0gl9r9ENxPiTzI2xDwlKz25r8GW7PG+avIyBVX+lDTBcpniw3ppc2UEUF5xFBq1tJXH78/nBCg==",
+        "telnyx-timestamp": "1764999700"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"incoming\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": true
+    },
+    {
+      "provider": "telnyx",
+      "label": "tampered",
+      "publicKey": "OHnJs3wtjs2xOCWsqgNgw+BTmODKHxSjPXNLc+awUcc=",
+      "headers": {
+        "telnyx-signature-ed25519": "VgEmOIvDTdGw/6ZIuybEjHcI95hE+lne7+B09q+KQ1z+KYVj6AgNTmTLd/pRPacZS1mz0rxDwIfWVvc0n69lCg==",
+        "telnyx-timestamp": "1765000000"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"outgoing\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "telnyx",
+      "label": "no key",
+      "publicKey": null,
+      "headers": {
+        "telnyx-signature-ed25519": "VgEmOIvDTdGw/6ZIuybEjHcI95hE+lne7+B09q+KQ1z+KYVj6AgNTmTLd/pRPacZS1mz0rxDwIfWVvc0n69lCg==",
+        "telnyx-timestamp": "1765000000"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"incoming\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": false
+    },
+    {
+      "provider": "telnyx",
+      "label": "bad key",
+      "publicKey": "AAAA",
+      "headers": {
+        "telnyx-signature-ed25519": "VgEmOIvDTdGw/6ZIuybEjHcI95hE+lne7+B09q+KQ1z+KYVj6AgNTmTLd/pRPacZS1mz0rxDwIfWVvc0n69lCg==",
+        "telnyx-timestamp": "1765000000"
+      },
+      "body": "{\"data\":{\"event_type\":\"call.initiated\",\"payload\":{\"call_control_id\":\"v3:1\",\"direction\":\"incoming\",\"from\":\"+4917612345\",\"to\":\"+4969000\"}}}",
+      "url": "",
+      "now": 1765000000000,
+      "ok": false
+    }
+  ],
+  "parse": [
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA1",
+        "From": "+4917612345",
+        "To": "+4969000",
+        "CallStatus": "ringing",
+        "Direction": "inbound",
+        "StirVerstat": "TN-Validation-Passed-A"
+      },
+      "event": {
+        "type": "incoming",
+        "callId": "CA1",
+        "aliases": [],
+        "direction": "inbound",
+        "from": "+4917612345",
+        "to": "+4969000",
+        "callerVerified": true
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA2",
+        "From": "+1",
+        "To": "+2",
+        "CallStatus": "ringing",
+        "Direction": "outbound-api"
+      },
+      "event": {
+        "type": "ringing",
+        "callId": "CA2",
+        "aliases": [],
+        "direction": "outbound",
+        "from": "+1",
+        "to": "+2",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA3",
+        "CallStatus": "in-progress",
+        "Direction": "inbound",
+        "SpeechResult": "  hello there "
+      },
+      "event": {
+        "type": "speech",
+        "callId": "CA3",
+        "aliases": [],
+        "direction": "inbound",
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "speech": "hello there"
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA4",
+        "CallStatus": "in-progress"
+      },
+      "event": {
+        "type": "answered",
+        "callId": "CA4",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA5",
+        "CallStatus": "completed",
+        "StirVerstat": "TN-Validation-Passed-B"
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "CA5",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "ended"
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA6",
+        "CallStatus": "no-answer"
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "CA6",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "no-answer"
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA7",
+        "CallStatus": "queued"
+      },
+      "event": {
+        "type": "ringing",
+        "callId": "CA7",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {
+        "CallSid": "CA8",
+        "CallStatus": "canceled"
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "CA8",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "ended"
+      }
+    },
+    {
+      "provider": "twilio",
+      "fields": {},
+      "event": {
+        "type": "other",
+        "callId": "",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-1",
+        "From": "49176",
+        "To": "4969",
+        "CallStatus": "ringing",
+        "Direction": "inbound",
+        "StirVerification": "Verified"
+      },
+      "event": {
+        "type": "incoming",
+        "callId": "pu-1",
+        "aliases": [],
+        "direction": "inbound",
+        "from": "49176",
+        "to": "4969",
+        "callerVerified": true
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-2",
+        "RequestUUID": "rq-2",
+        "ALegRequestUUID": "al-2",
+        "Direction": "outbound",
+        "Event": "StartApp"
+      },
+      "event": {
+        "type": "answered",
+        "callId": "pu-2",
+        "aliases": [
+          "rq-2",
+          "al-2"
+        ],
+        "direction": "outbound",
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-3",
+        "Direction": "inbound",
+        "Event": "StartApp",
+        "STIRVerification": "Not Verified"
+      },
+      "event": {
+        "type": "incoming",
+        "callId": "pu-3",
+        "aliases": [],
+        "direction": "inbound",
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-4",
+        "Speech": " ja bitte "
+      },
+      "event": {
+        "type": "speech",
+        "callId": "pu-4",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "speech": "ja bitte"
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-5",
+        "Event": "Hangup",
+        "CallStatus": "busy"
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "pu-5",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "busy"
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-6",
+        "Event": "Hangup"
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "pu-6",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "ended"
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-7",
+        "Event": "Ring",
+        "Direction": "outbound"
+      },
+      "event": {
+        "type": "ringing",
+        "callId": "pu-7",
+        "aliases": [],
+        "direction": "outbound",
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "plivo",
+      "fields": {
+        "CallUUID": "pu-8",
+        "CallStatus": "completed"
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "pu-8",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "ended"
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.initiated",
+          "payload": {
+            "call_control_id": "v3:1",
+            "direction": "incoming",
+            "from": "+4917612345",
+            "to": "+4969000"
+          }
+        }
+      },
+      "event": {
+        "type": "incoming",
+        "callId": "v3:1",
+        "aliases": [],
+        "direction": "inbound",
+        "from": "+4917612345",
+        "to": "+4969000",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.initiated",
+          "payload": {
+            "call_control_id": "v3:2",
+            "direction": "outgoing",
+            "shaken_stir_attestation": "A",
+            "shaken_stir_validated": true
+          }
+        }
+      },
+      "event": {
+        "type": "ringing",
+        "callId": "v3:2",
+        "aliases": [],
+        "direction": "outbound",
+        "from": "",
+        "to": "",
+        "callerVerified": true
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.answered",
+          "payload": {
+            "call_control_id": "v3:3"
+          }
+        }
+      },
+      "event": {
+        "type": "answered",
+        "callId": "v3:3",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.transcription",
+          "payload": {
+            "call_control_id": "v3:4",
+            "transcription_data": {
+              "transcript": " hi ",
+              "is_final": true
+            }
+          }
+        }
+      },
+      "event": {
+        "type": "speech",
+        "callId": "v3:4",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "speech": "hi"
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.transcription",
+          "payload": {
+            "call_control_id": "v3:5",
+            "transcription_data": {
+              "transcript": "hi",
+              "is_final": false
+            }
+          }
+        }
+      },
+      "event": {
+        "type": "other",
+        "callId": "v3:5",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.speak.ended",
+          "payload": {
+            "call_control_id": "v3:6",
+            "client_state": "aGFuZ3Vw"
+          }
+        }
+      },
+      "event": {
+        "type": "spoken",
+        "callId": "v3:6",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.playback.ended",
+          "payload": {
+            "call_control_id": "v3:7",
+            "client_state": "c3RyZWFt"
+          }
+        }
+      },
+      "event": {
+        "type": "spoken",
+        "callId": "v3:7",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.speak.ended",
+          "payload": {
+            "call_control_id": "v3:8",
+            "client_state": "garbage!"
+          }
+        }
+      },
+      "event": {
+        "type": "spoken",
+        "callId": "v3:8",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.hangup",
+          "payload": {
+            "call_control_id": "v3:9",
+            "hangup_cause": "USER_BUSY"
+          }
+        }
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "v3:9",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "busy"
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.hangup",
+          "payload": {
+            "call_control_id": "v3:10",
+            "hangup_cause": "normal_clearing"
+          }
+        }
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "v3:10",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "ended"
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.hangup",
+          "payload": {
+            "call_control_id": "v3:11",
+            "hangup_cause": "timeout"
+          }
+        }
+      },
+      "event": {
+        "type": "hangup",
+        "callId": "v3:11",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false,
+        "status": "no-answer"
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": {
+          "event_type": "call.bridged",
+          "payload": {
+            "call_control_id": "v3:12"
+          }
+        }
+      },
+      "event": {
+        "type": "other",
+        "callId": "v3:12",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    },
+    {
+      "provider": "telnyx",
+      "fields": {
+        "data": "nope"
+      },
+      "event": {
+        "type": "other",
+        "callId": "",
+        "aliases": [],
+        "from": "",
+        "to": "",
+        "callerVerified": false
+      }
+    }
+  ],
+  "flows": [
+    {
+      "provider": "twilio",
+      "label": "policy disabled",
+      "settings": {},
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallSid": "twilio-flow-0",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Reject/>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "twilio",
+      "label": "allowlist miss",
+      "settings": {
+        "voice.inboundPolicy": "allowlist",
+        "voice.inboundAllowFrom": [
+          "+49222"
+        ]
+      },
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallSid": "twilio-flow-1",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Reject/>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "twilio",
+      "label": "open, german, speech fails, hangup",
+      "settings": {
+        "voice.inboundPolicy": "open",
+        "voice.language": "de"
+      },
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallSid": "twilio-flow-2",
+          "To": "+4969000"
+        },
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallSid": "twilio-flow-2",
+          "To": "+4969000"
+        },
+        {
+          "SpeechResult": "Hallo",
+          "CallStatus": "in-progress",
+          "CallSid": "twilio-flow-2",
+          "To": "+4969000"
+        },
+        {
+          "CallStatus": "completed",
+          "CallSid": "twilio-flow-2",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"de-DE\" enhanced=\"true\">\n    <Say language=\"de-DE\">Hallo, wie kann ich Ihnen helfen?</Say>\n  </Gather>\n  <Say language=\"de-DE\">Das habe ich nicht verstanden. Sind Sie noch da?</Say>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"de-DE\" enhanced=\"true\">\n    <Say language=\"de-DE\">Bitte sprechen Sie, ich höre zu.</Say>\n  </Gather>\n  <Hangup/>\n</Response>"
+        },
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>"
+        },
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"de-DE\" enhanced=\"true\">\n    <Say language=\"de-DE\">Das konnte ich gerade nicht verarbeiten. Können Sie es bitte wiederholen?</Say>\n  </Gather>\n  <Say language=\"de-DE\">Das habe ich nicht verstanden. Sind Sie noch da?</Say>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"de-DE\" enhanced=\"true\">\n    <Say language=\"de-DE\">Bitte sprechen Sie, ich höre zu.</Say>\n  </Gather>\n  <Hangup/>\n</Response>"
+        },
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>"
+        }
+      ]
+    },
+    {
+      "provider": "twilio",
+      "label": "allowlist hit, streaming",
+      "settings": {
+        "voice.inboundPolicy": "allowlist",
+        "voice.inboundAllowFrom": [
+          "+49222"
+        ],
+        "voice.streaming": "true"
+      },
+      "publicBase": "https://octipus.example/",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49222",
+          "CallSid": "twilio-flow-3",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Say language=\"en-US\">Hello, how can I help you?</Say>\n  <Connect>\n    <Stream url=\"wss://octipus.example/voice/media/twilio?token=TOKEN\" />\n  </Connect>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "twilio",
+      "label": "unknown call answered",
+      "settings": {},
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "in-progress",
+          "Direction": "outbound-api",
+          "CallSid": "twilio-flow-4",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Hangup/>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "twilio",
+      "label": "unknown call status",
+      "settings": {},
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "busy",
+          "CallSid": "twilio-flow-5",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>"
+        }
+      ]
+    },
+    {
+      "provider": "plivo",
+      "label": "policy disabled",
+      "settings": {},
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallUUID": "plivo-flow-0",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Hangup reason=\"rejected\"/>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "plivo",
+      "label": "allowlist miss",
+      "settings": {
+        "voice.inboundPolicy": "allowlist",
+        "voice.inboundAllowFrom": [
+          "+49222"
+        ]
+      },
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallUUID": "plivo-flow-1",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Hangup reason=\"rejected\"/>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "plivo",
+      "label": "open, german, speech fails, hangup",
+      "settings": {
+        "voice.inboundPolicy": "open",
+        "voice.language": "de"
+      },
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallUUID": "plivo-flow-2",
+          "To": "+4969000"
+        },
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49111",
+          "CallUUID": "plivo-flow-2",
+          "To": "+4969000"
+        },
+        {
+          "Speech": "Hallo",
+          "CallStatus": "in-progress",
+          "CallUUID": "plivo-flow-2",
+          "To": "+4969000"
+        },
+        {
+          "CallStatus": "completed",
+          "Event": "Hangup",
+          "CallUUID": "plivo-flow-2",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <GetInput action=\"https://octipus.example/api/voice/webhook/plivo\" method=\"POST\" inputType=\"speech\" language=\"de-DE\" executionTimeout=\"10\">\n    <Speak language=\"de-DE\">Hallo, wie kann ich Ihnen helfen?</Speak>\n  </GetInput>\n  <Speak language=\"de-DE\">Das habe ich nicht verstanden. Sind Sie noch da?</Speak>\n  <GetInput action=\"https://octipus.example/api/voice/webhook/plivo\" method=\"POST\" inputType=\"speech\" language=\"de-DE\" executionTimeout=\"10\">\n    <Speak language=\"de-DE\">Bitte sprechen Sie, ich höre zu.</Speak>\n  </GetInput>\n  <Hangup/>\n</Response>"
+        },
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>"
+        },
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <GetInput action=\"https://octipus.example/api/voice/webhook/plivo\" method=\"POST\" inputType=\"speech\" language=\"de-DE\" executionTimeout=\"10\">\n    <Speak language=\"de-DE\">Das konnte ich gerade nicht verarbeiten. Können Sie es bitte wiederholen?</Speak>\n  </GetInput>\n  <Speak language=\"de-DE\">Das habe ich nicht verstanden. Sind Sie noch da?</Speak>\n  <GetInput action=\"https://octipus.example/api/voice/webhook/plivo\" method=\"POST\" inputType=\"speech\" language=\"de-DE\" executionTimeout=\"10\">\n    <Speak language=\"de-DE\">Bitte sprechen Sie, ich höre zu.</Speak>\n  </GetInput>\n  <Hangup/>\n</Response>"
+        },
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>"
+        }
+      ]
+    },
+    {
+      "provider": "plivo",
+      "label": "allowlist hit, streaming",
+      "settings": {
+        "voice.inboundPolicy": "allowlist",
+        "voice.inboundAllowFrom": [
+          "+49222"
+        ],
+        "voice.streaming": "true"
+      },
+      "publicBase": "https://octipus.example/",
+      "steps": [
+        {
+          "CallStatus": "ringing",
+          "Direction": "inbound",
+          "From": "+49222",
+          "CallUUID": "plivo-flow-3",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Speak language=\"en-US\">Hello, how can I help you?</Speak>\n  <Stream bidirectional=\"true\" keepCallAlive=\"true\" contentType=\"audio/x-mulaw;rate=8000\">wss://octipus.example/voice/media/plivo?token=TOKEN</Stream>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "plivo",
+      "label": "unknown call answered",
+      "settings": {},
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "in-progress",
+          "Direction": "outbound",
+          "Event": "StartApp",
+          "CallUUID": "plivo-flow-4",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Hangup/>\n</Response>"
+        }
+      ]
+    },
+    {
+      "provider": "plivo",
+      "label": "unknown call status",
+      "settings": {},
+      "publicBase": "",
+      "steps": [
+        {
+          "CallStatus": "busy",
+          "Event": "Hangup",
+          "CallUUID": "plivo-flow-5",
+          "To": "+4969000"
+        }
+      ],
+      "replies": [
+        {
+          "contentType": "application/xml",
+          "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>"
+        }
+      ]
+    }
+  ]
+}

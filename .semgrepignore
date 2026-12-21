@@ -10,4 +10,4 @@ dist/
 *.min.js
 
 # Drizzle-generated SQL migrations.
-src/db/migrations/
+rust/crates/octipus-db/migrations/

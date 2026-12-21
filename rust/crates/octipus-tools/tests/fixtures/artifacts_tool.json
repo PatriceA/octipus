@@ -1,0 +1,1735 @@
+{
+  "node": {
+    "answers": [
+      {
+        "result": {
+          "artifacts": [
+            {
+              "id": "a8000000-0000-4000-8000-000000000008",
+              "slug": "purge-me",
+              "title": "Purge me",
+              "type": "html",
+              "visibility": "public",
+              "url": "https://octi.test/__artifacts__/a/purge-me/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a8000000-0000-4000-8000-000000000008",
+              "shareUrl": "https://octi.test/__artifacts__/a/purge-me",
+              "updatedAt": "2020-01-08T00:00:00.000Z"
+            },
+            {
+              "id": "a7000000-0000-4000-8000-000000000007",
+              "slug": "empty",
+              "title": "Empty",
+              "type": "news",
+              "visibility": "signed",
+              "url": "https://octi.test/__artifacts__/a/empty/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a7000000-0000-4000-8000-000000000007",
+              "shareUrl": "https://octi.test/artifacts/view?id=a7000000-0000-4000-8000-000000000007",
+              "updatedAt": "2020-01-07T00:00:00.000Z"
+            },
+            {
+              "id": "a6000000-0000-4000-8000-000000000006",
+              "slug": "taken",
+              "title": "Mine",
+              "type": "table",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/taken/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a6000000-0000-4000-8000-000000000006",
+              "shareUrl": "https://octi.test/artifacts/view?id=a6000000-0000-4000-8000-000000000006",
+              "updatedAt": "2020-01-06T00:00:00.000Z"
+            },
+            {
+              "id": "a1000000-0000-4000-8000-000000000001",
+              "slug": "report",
+              "title": "Report",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/report/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+              "shareUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+              "updatedAt": "2020-01-01T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "error": "invalid slug (lowercase/digits/dashes, 1-64 chars)"
+        }
+      },
+      {
+        "error": "Live artifacts need a workspace, and this agent has none (context.workspaceId is unset). Run it from a signed-in session in a workspace."
+      },
+      {
+        "result": {
+          "error": "refresh_instruction is longer than 4000 characters"
+        }
+      },
+      {
+        "result": {
+          "error": "slug \"taken\" is already the public link of an artifact in another workspace; a public artifact needs a slug of its own. Retry with slug \"taken-2\" (free).",
+          "code": "public_slug_taken",
+          "slug": "taken",
+          "suggested_slug": "taken-2"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 1>",
+          "slug": "dash",
+          "visibility": "public",
+          "embedUrl": "https://octi.test/__artifacts__/a/dash/embed",
+          "outerUrl": "https://octi.test/__artifacts__/a/dash",
+          "appUrl": "https://octi.test/artifacts/view?id=<new 1>",
+          "shareUrl": "https://octi.test/__artifacts__/a/dash",
+          "sourceIds": [
+            "<new 2>",
+            "<new 3>"
+          ],
+          "warnings": [
+            "Template references {{data.missing}} but no source(s) with those names were created — the page will render blank. Call add_artifact_data_source for each missing name, or rewrite the template.",
+            "Sources [extra] are attached but unused by the template."
+          ],
+          "message": "Artifact \"Dash\" created"
+        }
+      },
+      {
+        "result": {
+          "error": "source \"a\": unknown toolbox tool \"art_collect_nope\" — call art_toolbox_search to discover valid ids"
+        }
+      },
+      {
+        "result": {
+          "error": "source \"w\": tool \"art_widget_table\" is a widget tool, not a collector"
+        }
+      },
+      {
+        "result": {
+          "error": "source \"h\": tool_id is only valid with kind=\"toolbox\""
+        }
+      },
+      {
+        "result": {
+          "error": "source \"t\": kind=\"toolbox\" requires tool_id"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 4>",
+          "slug": "plain",
+          "visibility": "private",
+          "embedUrl": "https://octi.test/__artifacts__/a/plain/embed",
+          "outerUrl": "https://octi.test/__artifacts__/a/plain",
+          "appUrl": "https://octi.test/artifacts/view?id=<new 4>",
+          "shareUrl": "https://octi.test/artifacts/view?id=<new 4>",
+          "sourceIds": [],
+          "warnings": [
+            "visibility is \"private\" — share the in-app appUrl (the outerUrl returns 404 to anonymous viewers). Pass visibility:\"public\" for an anon-shareable link."
+          ],
+          "message": "Artifact \"Plain\" created"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 5>",
+          "slug": "styled",
+          "visibility": "signed",
+          "embedUrl": "https://octi.test/__artifacts__/a/styled/embed",
+          "outerUrl": "https://octi.test/__artifacts__/a/styled",
+          "appUrl": "https://octi.test/artifacts/view?id=<new 5>",
+          "shareUrl": "https://octi.test/artifacts/view?id=<new 5>",
+          "sourceIds": [],
+          "warnings": [],
+          "message": "Artifact \"Styled\" created"
+        }
+      },
+      {
+        "result": {
+          "error": "Missing required parameters: title, type"
+        }
+      },
+      {
+        "result": {
+          "id": "a1000000-0000-4000-8000-000000000001",
+          "visibility": "workspace",
+          "warnings": [],
+          "message": "Artifact updated"
+        }
+      },
+      {
+        "result": {
+          "id": "a1000000-0000-4000-8000-000000000001",
+          "visibility": "workspace",
+          "warnings": [
+            "Template references {{data.nope}} but no source with that name exists on this artifact — the page will render blank until you add it."
+          ],
+          "message": "Artifact updated"
+        }
+      },
+      {
+        "result": {
+          "id": "a1000000-0000-4000-8000-000000000001",
+          "visibility": "workspace",
+          "warnings": [],
+          "message": "Artifact updated"
+        }
+      },
+      {
+        "result": {
+          "id": "a1000000-0000-4000-8000-000000000001",
+          "visibility": "public",
+          "warnings": [],
+          "message": "Artifact updated"
+        }
+      },
+      {
+        "result": {
+          "error": "slug \"taken\" is already the public link of an artifact in another workspace; a public artifact needs a slug of its own. Its slug cannot change: create a public copy under a free slug (e.g. \"taken-2\"), or keep this one non-public.",
+          "code": "public_slug_taken",
+          "slug": "taken",
+          "suggested_slug": "taken-2"
+        }
+      },
+      {
+        "result": {
+          "id": "a6000000-0000-4000-8000-000000000006",
+          "visibility": "signed",
+          "warnings": [],
+          "message": "Artifact updated"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "id": "a6000000-0000-4000-8000-000000000006",
+          "visibility": "signed",
+          "warnings": [],
+          "message": "Artifact updated"
+        }
+      },
+      {
+        "result": {
+          "error": "kind=\"toolbox\" requires tool_id (use art_toolbox_search to find a collector)"
+        }
+      },
+      {
+        "result": {
+          "error": "unknown toolbox tool \"art_collect_nope\" — call art_toolbox_search to discover valid ids"
+        }
+      },
+      {
+        "result": {
+          "error": "tool \"art_widget_table\" is a widget tool, not a collector — sources require family=\"collect\""
+        }
+      },
+      {
+        "result": {
+          "error": "tool_id is only valid when kind=\"toolbox\" (got kind=\"http\")"
+        }
+      },
+      {
+        "result": {
+          "error": "refresh_seconds must be a number ≥ 30"
+        }
+      },
+      {
+        "result": {
+          "error": "refresh_seconds must be a number ≥ 30"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 6>",
+          "name": "feed2",
+          "kind": "rss",
+          "toolId": null,
+          "message": "Data source attached"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 7>",
+          "name": "box",
+          "kind": "toolbox",
+          "toolId": "art_collect_rss",
+          "message": "Data source attached"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "error": "Missing required parameter: kind"
+        }
+      },
+      {
+        "result": {
+          "error": "source not found"
+        }
+      },
+      {
+        "result": {
+          "ok": true,
+          "message": "Data source removed"
+        }
+      },
+      {
+        "result": {
+          "error": "source not found"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 8>",
+          "name": "top",
+          "message": "Transform attached"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 9>",
+          "name": "first",
+          "message": "Transform attached"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 10>",
+          "slot": "tbl",
+          "message": "Widget attached"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 11>",
+          "slot": "kpi",
+          "message": "Widget attached"
+        }
+      },
+      {
+        "result": {
+          "error": "export_id must match [a-zA-Z0-9_-]+"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 12>",
+          "exportId": "csv_1",
+          "downloadUrl": "https://octi.test/__artifacts__/a/report/export/csv_1",
+          "message": "Export registered"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 13>",
+          "exportId": "md",
+          "downloadUrl": "https://octi.test/__artifacts__/a/report/export/md",
+          "message": "Export registered"
+        }
+      },
+      {
+        "result": {
+          "artifact": {
+            "id": "a1000000-0000-4000-8000-000000000001",
+            "slug": "report",
+            "title": "Report v2",
+            "type": "html",
+            "visibility": "public",
+            "workspaceId": "aaaaaaaa-0000-4000-8000-000000000001",
+            "currentVersionId": "<new 14>",
+            "embedUrl": "https://octi.test/__artifacts__/a/report/embed",
+            "outerUrl": "https://octi.test/__artifacts__/a/report",
+            "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+            "shareUrl": "https://octi.test/__artifacts__/a/report",
+            "createdAt": "2020-01-01T00:00:00.000Z",
+            "updatedAt": "<time>"
+          },
+          "version": {
+            "id": "<new 14>",
+            "html_template": "<i data-octi-h=\"h1\">x</i>",
+            "css": "p{margin:0}",
+            "change_summary": "",
+            "created_at": "<time>"
+          },
+          "sources": [
+            {
+              "id": "<new 7>",
+              "name": "box",
+              "kind": "toolbox",
+              "tool_id": "art_collect_rss",
+              "config": {
+                "server": "not-a-plugin"
+              },
+              "refresh_seconds": 300,
+              "last_status": "pending",
+              "last_error": null,
+              "last_run_at": null
+            },
+            {
+              "id": "<new 6>",
+              "name": "feed2",
+              "kind": "rss",
+              "tool_id": null,
+              "config": {
+                "url": "https://example.invalid/2"
+              },
+              "refresh_seconds": 45,
+              "last_status": "pending",
+              "last_error": null,
+              "last_run_at": null
+            }
+          ],
+          "transforms": [
+            {
+              "id": "<new 9>",
+              "name": "first",
+              "tool_id": "art_transform_sort",
+              "input_name": "feed2",
+              "params": {},
+              "position": 0
+            },
+            {
+              "id": "<new 8>",
+              "name": "top",
+              "tool_id": "art_transform_top_n",
+              "input_name": "feed2",
+              "params": {
+                "n": 3
+              },
+              "position": 2
+            }
+          ],
+          "widgets": [
+            {
+              "id": "<new 11>",
+              "slot": "kpi",
+              "tool_id": "art_widget_kpi_card",
+              "bind": {},
+              "params": {},
+              "position": -1
+            },
+            {
+              "id": "<new 10>",
+              "slot": "tbl",
+              "tool_id": "art_widget_table",
+              "bind": {
+                "rows": "top.items"
+              },
+              "params": {
+                "span": 2
+              },
+              "position": 0
+            }
+          ],
+          "exports": [
+            {
+              "id": "<new 12>",
+              "export_id": "csv_1",
+              "tool_id": "art_export_csv",
+              "bind": {
+                "rows": "top.items"
+              },
+              "params": {}
+            },
+            {
+              "id": "<new 13>",
+              "export_id": "md",
+              "tool_id": "art_export_markdown",
+              "bind": {},
+              "params": {
+                "title": "T"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "ok": true,
+          "message": "Transform removed"
+        }
+      },
+      {
+        "result": {
+          "ok": true,
+          "message": "Transform removed"
+        }
+      },
+      {
+        "result": {
+          "ok": true,
+          "message": "Widget removed"
+        }
+      },
+      {
+        "result": {
+          "ok": true,
+          "message": "Export removed"
+        }
+      },
+      {
+        "result": {
+          "artifact": {
+            "id": "a1000000-0000-4000-8000-000000000001",
+            "slug": "report",
+            "title": "Report v2",
+            "type": "html",
+            "visibility": "public",
+            "workspaceId": "aaaaaaaa-0000-4000-8000-000000000001",
+            "currentVersionId": "<new 14>",
+            "embedUrl": "https://octi.test/__artifacts__/a/report/embed",
+            "outerUrl": "https://octi.test/__artifacts__/a/report",
+            "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+            "shareUrl": "https://octi.test/__artifacts__/a/report",
+            "createdAt": "2020-01-01T00:00:00.000Z",
+            "updatedAt": "<time>"
+          },
+          "version": {
+            "id": "<new 14>",
+            "html_template": "<i data-octi-h=\"h1\">x</i>",
+            "css": "p{margin:0}",
+            "change_summary": "",
+            "created_at": "<time>"
+          },
+          "sources": [
+            {
+              "id": "<new 7>",
+              "name": "box",
+              "kind": "toolbox",
+              "tool_id": "art_collect_rss",
+              "config": {
+                "server": "not-a-plugin"
+              },
+              "refresh_seconds": 300,
+              "last_status": "pending",
+              "last_error": null,
+              "last_run_at": null
+            },
+            {
+              "id": "<new 6>",
+              "name": "feed2",
+              "kind": "rss",
+              "tool_id": null,
+              "config": {
+                "url": "https://example.invalid/2"
+              },
+              "refresh_seconds": 45,
+              "last_status": "pending",
+              "last_error": null,
+              "last_run_at": null
+            }
+          ],
+          "transforms": [
+            {
+              "id": "<new 8>",
+              "name": "top",
+              "tool_id": "art_transform_top_n",
+              "input_name": "feed2",
+              "params": {
+                "n": 3
+              },
+              "position": 2
+            }
+          ],
+          "widgets": [
+            {
+              "id": "<new 10>",
+              "slot": "tbl",
+              "tool_id": "art_widget_table",
+              "bind": {
+                "rows": "top.items"
+              },
+              "params": {
+                "span": 2
+              },
+              "position": 0
+            }
+          ],
+          "exports": [
+            {
+              "id": "<new 12>",
+              "export_id": "csv_1",
+              "tool_id": "art_export_csv",
+              "bind": {
+                "rows": "top.items"
+              },
+              "params": {}
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "artifact": {
+            "id": "a7000000-0000-4000-8000-000000000007",
+            "slug": "empty",
+            "title": "Empty",
+            "type": "news",
+            "visibility": "signed",
+            "workspaceId": "aaaaaaaa-0000-4000-8000-000000000001",
+            "currentVersionId": null,
+            "embedUrl": "https://octi.test/__artifacts__/a/empty/embed",
+            "outerUrl": "https://octi.test/__artifacts__/a/empty",
+            "appUrl": "https://octi.test/artifacts/view?id=a7000000-0000-4000-8000-000000000007",
+            "shareUrl": "https://octi.test/artifacts/view?id=a7000000-0000-4000-8000-000000000007",
+            "createdAt": "2020-01-07T00:00:00.000Z",
+            "updatedAt": "2020-01-07T00:00:00.000Z"
+          },
+          "version": null,
+          "sources": [],
+          "transforms": [],
+          "widgets": [],
+          "exports": []
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "error": "slug or id is required"
+        }
+      },
+      {
+        "result": {
+          "error": "slug or id is required"
+        }
+      },
+      {
+        "result": {
+          "refreshed": 0,
+          "results": []
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "id": "a7000000-0000-4000-8000-000000000007",
+          "message": "Artifact \"Empty\" deleted (purged in 30 days)"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "id": "a8000000-0000-4000-8000-000000000008",
+          "purged": true,
+          "message": "Artifact \"Purge me\" purged"
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "result": {
+          "artifacts": [
+            {
+              "id": "a6000000-0000-4000-8000-000000000006",
+              "slug": "taken",
+              "title": "",
+              "type": "table",
+              "visibility": "signed",
+              "url": "https://octi.test/__artifacts__/a/taken/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a6000000-0000-4000-8000-000000000006",
+              "shareUrl": "https://octi.test/artifacts/view?id=a6000000-0000-4000-8000-000000000006",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "a1000000-0000-4000-8000-000000000001",
+              "slug": "report",
+              "title": "Report v2",
+              "type": "html",
+              "visibility": "public",
+              "url": "https://octi.test/__artifacts__/a/report/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+              "shareUrl": "https://octi.test/__artifacts__/a/report",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 5>",
+              "slug": "styled",
+              "title": "Styled",
+              "type": "rss",
+              "visibility": "signed",
+              "url": "https://octi.test/__artifacts__/a/styled/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 5>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 5>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 4>",
+              "slug": "plain",
+              "title": "Plain",
+              "type": "table",
+              "visibility": "private",
+              "url": "https://octi.test/__artifacts__/a/plain/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 4>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 4>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 15>",
+              "slug": "half-4",
+              "title": "Half 4",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half-4/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 15>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 15>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 16>",
+              "slug": "half-3",
+              "title": "Half 3",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half-3/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 16>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 16>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 17>",
+              "slug": "half-2",
+              "title": "Half 2",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half-2/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 17>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 17>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 18>",
+              "slug": "half",
+              "title": "Half",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 18>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 18>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 1>",
+              "slug": "dash",
+              "title": "Dash",
+              "type": "dashboard",
+              "visibility": "public",
+              "url": "https://octi.test/__artifacts__/a/dash/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 1>",
+              "shareUrl": "https://octi.test/__artifacts__/a/dash",
+              "updatedAt": "<time>"
+            }
+          ]
+        }
+      },
+      {
+        "error": "Your role (viewer) cannot write in this space"
+      },
+      {
+        "error": "Your role (viewer) cannot write in this space"
+      },
+      {
+        "result": {
+          "artifact": {
+            "id": "a5000000-0000-4000-8000-000000000005",
+            "slug": "space-page",
+            "title": "Space page",
+            "type": "dashboard",
+            "visibility": "workspace",
+            "workspaceId": "aaaaaaaa-0000-4000-8000-000000000003",
+            "currentVersionId": null,
+            "embedUrl": "https://octi.test/__artifacts__/a/space-page/embed",
+            "outerUrl": "https://octi.test/__artifacts__/a/space-page",
+            "appUrl": "https://octi.test/artifacts/view?id=a5000000-0000-4000-8000-000000000005",
+            "shareUrl": "https://octi.test/artifacts/view?id=a5000000-0000-4000-8000-000000000005",
+            "createdAt": "2020-01-05T00:00:00.000Z",
+            "updatedAt": "2020-01-05T00:00:00.000Z"
+          },
+          "version": null,
+          "sources": [],
+          "transforms": [],
+          "widgets": [],
+          "exports": []
+        }
+      },
+      {
+        "result": {
+          "artifacts": [
+            {
+              "id": "a5000000-0000-4000-8000-000000000005",
+              "slug": "space-page",
+              "title": "Space page",
+              "type": "dashboard",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/space-page/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a5000000-0000-4000-8000-000000000005",
+              "shareUrl": "https://octi.test/artifacts/view?id=a5000000-0000-4000-8000-000000000005",
+              "updatedAt": "2020-01-05T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "error": "a mcp data source runs as your personal agent, so it is not available on an artifact in a shared space"
+        }
+      },
+      {
+        "result": {
+          "error": "refresh_instruction: agent refresh runs as your personal agent, so it is not available on an artifact in a shared space"
+        }
+      },
+      {
+        "result": {
+          "error": "source \"t\": a tool data source runs as your personal agent, so it is not available on an artifact in a shared space"
+        }
+      },
+      {
+        "result": {
+          "id": "<new 19>",
+          "slug": "space-new",
+          "visibility": "public",
+          "embedUrl": "https://octi.test/__artifacts__/a/space-new/embed",
+          "outerUrl": "https://octi.test/__artifacts__/a/space-new",
+          "appUrl": "https://octi.test/artifacts/view?id=<new 19>",
+          "shareUrl": "https://octi.test/__artifacts__/a/space-new",
+          "sourceIds": [],
+          "warnings": [],
+          "message": "Artifact \"Space new\" created"
+        }
+      },
+      {
+        "result": {
+          "artifacts": []
+        }
+      },
+      {
+        "result": {
+          "error": "not found"
+        }
+      },
+      {
+        "error": "Personal repositories cannot write into a shared workspace; use contentRepos(principal) with the space principal"
+      },
+      {
+        "error": "Not a workspace id: nope"
+      },
+      {
+        "result": {
+          "artifacts": [
+            {
+              "id": "a6000000-0000-4000-8000-000000000006",
+              "slug": "taken",
+              "title": "",
+              "type": "table",
+              "visibility": "signed",
+              "url": "https://octi.test/__artifacts__/a/taken/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a6000000-0000-4000-8000-000000000006",
+              "shareUrl": "https://octi.test/artifacts/view?id=a6000000-0000-4000-8000-000000000006",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "a1000000-0000-4000-8000-000000000001",
+              "slug": "report",
+              "title": "Report v2",
+              "type": "html",
+              "visibility": "public",
+              "url": "https://octi.test/__artifacts__/a/report/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+              "shareUrl": "https://octi.test/__artifacts__/a/report",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 5>",
+              "slug": "styled",
+              "title": "Styled",
+              "type": "rss",
+              "visibility": "signed",
+              "url": "https://octi.test/__artifacts__/a/styled/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 5>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 5>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 15>",
+              "slug": "half-4",
+              "title": "Half 4",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half-4/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 15>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 15>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 16>",
+              "slug": "half-3",
+              "title": "Half 3",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half-3/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 16>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 16>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 17>",
+              "slug": "half-2",
+              "title": "Half 2",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half-2/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 17>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 17>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 18>",
+              "slug": "half",
+              "title": "Half",
+              "type": "html",
+              "visibility": "workspace",
+              "url": "https://octi.test/__artifacts__/a/half/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 18>",
+              "shareUrl": "https://octi.test/artifacts/view?id=<new 18>",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "<new 1>",
+              "slug": "dash",
+              "title": "Dash",
+              "type": "dashboard",
+              "visibility": "public",
+              "url": "https://octi.test/__artifacts__/a/dash/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=<new 1>",
+              "shareUrl": "https://octi.test/__artifacts__/a/dash",
+              "updatedAt": "<time>"
+            },
+            {
+              "id": "a2000000-0000-4000-8000-000000000002",
+              "slug": "secret",
+              "title": "Secret",
+              "type": "html",
+              "visibility": "private",
+              "url": "https://octi.test/__artifacts__/a/secret/embed",
+              "appUrl": "https://octi.test/artifacts/view?id=a2000000-0000-4000-8000-000000000002",
+              "shareUrl": "https://octi.test/artifacts/view?id=a2000000-0000-4000-8000-000000000002",
+              "updatedAt": "2020-01-02T00:00:00.000Z"
+            }
+          ]
+        }
+      },
+      {
+        "result": {
+          "error": "Tool 'artifacts__nope' not found"
+        }
+      }
+    ],
+    "rows": {
+      "artifacts": [
+        {
+          "slug": "dash",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Dash",
+          "type": "dashboard",
+          "visibility": "public",
+          "deleted": false,
+          "current": "initial"
+        },
+        {
+          "slug": "empty",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": null,
+          "title": "Empty",
+          "type": "news",
+          "visibility": "signed",
+          "deleted": true,
+          "current": null
+        },
+        {
+          "slug": "gone",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": null,
+          "title": "Gone",
+          "type": "html",
+          "visibility": "workspace",
+          "deleted": true,
+          "current": null
+        },
+        {
+          "slug": "half",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Half",
+          "type": "html",
+          "visibility": "workspace",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "half-2",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Half 2",
+          "type": "html",
+          "visibility": "workspace",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "half-3",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Half 3",
+          "type": "html",
+          "visibility": "workspace",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "half-4",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Half 4",
+          "type": "html",
+          "visibility": "workspace",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "plain",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Plain",
+          "type": "table",
+          "visibility": "private",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "report",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": null,
+          "title": "Report v2",
+          "type": "html",
+          "visibility": "public",
+          "deleted": false,
+          "current": ""
+        },
+        {
+          "slug": "secret",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "22222222-2222-4222-8222-222222222222",
+          "agent": null,
+          "title": "Secret",
+          "type": "html",
+          "visibility": "private",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "styled",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Styled",
+          "type": "rss",
+          "visibility": "signed",
+          "deleted": false,
+          "current": "initial"
+        },
+        {
+          "slug": "taken",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": null,
+          "title": "",
+          "type": "table",
+          "visibility": "signed",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "taken",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000002",
+          "by": "22222222-2222-4222-8222-222222222222",
+          "agent": null,
+          "title": "Elsewhere",
+          "type": "html",
+          "visibility": "public",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "space-new",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000003",
+          "by": "11111111-1111-4111-8111-111111111111",
+          "agent": "agent-1",
+          "title": "Space new",
+          "type": "html",
+          "visibility": "public",
+          "deleted": false,
+          "current": null
+        },
+        {
+          "slug": "space-page",
+          "ws": "aaaaaaaa-0000-4000-8000-000000000003",
+          "by": "22222222-2222-4222-8222-222222222222",
+          "agent": null,
+          "title": "Space page",
+          "type": "dashboard",
+          "visibility": "workspace",
+          "deleted": false,
+          "current": null
+        }
+      ],
+      "versions": [
+        {
+          "slug": "dash",
+          "html_template": "<p>{{data.feed.title}} {{ data.missing.x }}</p>",
+          "css": "p{color:blue}",
+          "change_summary": "initial",
+          "schema_json": "{}",
+          "by": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "slug": "report",
+          "html_template": "<button data-octi-h=\"h0\">Go</button> {{data.feed.title}}",
+          "css": "b{color:red}",
+          "change_summary": "first",
+          "schema_json": "{}",
+          "by": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "slug": "report",
+          "html_template": "<button data-octi-h=\"h0\">Go</button> {{data.feed.title}}",
+          "css": "p{margin:0}",
+          "change_summary": "",
+          "schema_json": "{}",
+          "by": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "slug": "report",
+          "html_template": "<p>{{data.feed.x}} {{data.nope}}</p>",
+          "css": "p{margin:0}",
+          "change_summary": "rewrite",
+          "schema_json": "{}",
+          "by": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "slug": "report",
+          "html_template": "<i data-octi-h=\"h1\">x</i>",
+          "css": "p{margin:0}",
+          "change_summary": "",
+          "schema_json": "{}",
+          "by": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "slug": "styled",
+          "html_template": "",
+          "css": "a{}",
+          "change_summary": "initial",
+          "schema_json": "{}",
+          "by": "11111111-1111-4111-8111-111111111111"
+        }
+      ],
+      "sources": [
+        {
+          "slug": "dash",
+          "id": "<new 3>",
+          "name": "extra",
+          "kind": "http",
+          "tool_id": null,
+          "config_json": {
+            "url": "https://example.invalid"
+          },
+          "refresh_seconds": 60,
+          "principal_id": "11111111-1111-4111-8111-111111111111",
+          "last_status": "pending"
+        },
+        {
+          "slug": "dash",
+          "id": "<new 2>",
+          "name": "feed",
+          "kind": "toolbox",
+          "tool_id": "art_collect_rss",
+          "config_json": {
+            "url": "https://example.invalid/rss"
+          },
+          "refresh_seconds": 300,
+          "principal_id": "11111111-1111-4111-8111-111111111111",
+          "last_status": "pending"
+        },
+        {
+          "slug": "report",
+          "id": "<new 7>",
+          "name": "box",
+          "kind": "toolbox",
+          "tool_id": "art_collect_rss",
+          "config_json": {
+            "server": "not-a-plugin"
+          },
+          "refresh_seconds": 300,
+          "principal_id": "11111111-1111-4111-8111-111111111111",
+          "last_status": "pending"
+        },
+        {
+          "slug": "report",
+          "id": "<new 6>",
+          "name": "feed2",
+          "kind": "rss",
+          "tool_id": null,
+          "config_json": {
+            "url": "https://example.invalid/2"
+          },
+          "refresh_seconds": 45,
+          "principal_id": "11111111-1111-4111-8111-111111111111",
+          "last_status": "pending"
+        },
+        {
+          "slug": "taken",
+          "id": "c2000000-0000-4000-8000-000000000002",
+          "name": "other",
+          "kind": "http",
+          "tool_id": null,
+          "config_json": {},
+          "refresh_seconds": 300,
+          "principal_id": "11111111-1111-4111-8111-111111111111",
+          "last_status": "pending"
+        }
+      ],
+      "transforms": [
+        {
+          "slug": "report",
+          "name": "top",
+          "tool_id": "art_transform_top_n",
+          "input_name": "feed2",
+          "params_json": {
+            "n": 3
+          },
+          "position": 2
+        }
+      ],
+      "widgets": [
+        {
+          "slug": "report",
+          "slot": "tbl",
+          "tool_id": "art_widget_table",
+          "bind_json": {
+            "rows": "top.items"
+          },
+          "params_json": {
+            "span": 2
+          },
+          "position": 0
+        }
+      ],
+      "exports": [
+        {
+          "slug": "report",
+          "export_id": "csv_1",
+          "tool_id": "art_export_csv",
+          "bind_json": {
+            "rows": "top.items"
+          },
+          "params_json": {}
+        }
+      ],
+      "refresh": [
+        {
+          "slug": "dash",
+          "owner": "11111111-1111-4111-8111-111111111111",
+          "instruction": "Summarise the feed.",
+          "instruction_set_by": "agent"
+        }
+      ]
+    },
+    "bundles": [
+      "a1000000-0000-4000-8000-000000000001/<new 20>",
+      "a1000000-0000-4000-8000-000000000001/f1000000-0000-4000-8000-000000000001"
+    ]
+  },
+  "schemas": {
+    "schemas": [
+      {
+        "name": "create_live_artifact",
+        "description": "Create a persistent hosted artifact (dashboard, news feed, RSS reader, table). Returns `{ embedUrl, outerUrl, appUrl, shareUrl, visibility, warnings }`. `shareUrl` is the link to hand the user: `outerUrl` for `public`, in-app `appUrl` for `workspace` / `private` / `signed`. Signed external sharing requires a share-link token; never hand out a bare signed outerUrl. RECOMMENDED FLOW (toolbox-first — no hand-authored HTML): (a) `art_toolbox_search` / `art_toolbox_describe` to pick collector + widget + export tool ids; (b) call this with `sources: [{ name, kind: \"toolbox\", tool_id, config }]` and leave `html_template` empty; (c) after create, call `add_artifact_transform` / `add_artifact_widget` / `add_artifact_export` to fill in the page — widgets without a template render via the default CSS grid; (d) call `art_toolbox_validate` BEFORE add_* calls to fail fast on bad wiring. IMPORTANT: (1) If you DO pass `html_template` with `{{data.<name>.…}}` placeholders, every `<name>` MUST exist in `sources[]` or in a transform attached later. (2) Default `visibility` is `workspace`, which means the public URL returns 404 to anyone not signed in. Pass `visibility: \"public\"` for a shareable link or `\"signed\"` for share-token only. (3) After create, the page only auto-refreshes when at least one viewer has loaded it recently — open the `outerUrl` to confirm the first render. (4) Interactive pages work: `<script>` blocks and `onclick=\"…\"` handlers in `html_template` are compiled into a CSP-pinned bundle served with the page. Third-party/CDN `<script src>` is not allowed — inline the code. (5) If you author `html_template` or `css` BY HAND, call `art_toolbox_design` first — it returns the product palette, type scale and layout rules. Without it hand-authored pages come out looking like a generic default, which is the most common complaint about this feature.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {
+              "type": "string",
+              "description": "URL slug (lowercase, digits, dashes, 1-64 chars)"
+            },
+            "title": {
+              "type": "string",
+              "description": "Display title"
+            },
+            "type": {
+              "type": "string",
+              "description": "Artifact type",
+              "enum": [
+                "dashboard",
+                "table",
+                "rss",
+                "news",
+                "html"
+              ]
+            },
+            "visibility": {
+              "type": "string",
+              "description": "`private` (only creator), `workspace` (default — anonymous URL returns 404), `signed` (requires share token), `public` (anyone with URL).",
+              "enum": [
+                "private",
+                "workspace",
+                "signed",
+                "public"
+              ]
+            },
+            "html_template": {
+              "type": "string",
+              "description": "Template body. Use `{{data.<sourceName>.<path>}}` to bind to a data source — every `<sourceName>` referenced must appear in `sources[]`."
+            },
+            "css": {
+              "type": "string",
+              "description": "Optional CSS"
+            },
+            "sources": {
+              "type": "array",
+              "description": "Initial data sources. PREFERRED: pass `{ name, kind: \"toolbox\", tool_id: \"<art_collect_*>\", config: <params>, refresh_seconds? }` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. DEPRECATED inline kinds (kept for back-compat, do not author new artifacts with these): `http` / `rss` / `tool` / `mcp` / `skill_query` with config matching the legacy shape — see docs/ARTIFACTS.md. Example: `[{ \"name\": \"feed\", \"kind\": \"toolbox\", \"tool_id\": \"art_collect_rss\", \"config\": { \"url\": \"https://hnrss.org/frontpage\" } }]`. For widgets (table/list/charts/diagrams) and exports (csv/json/markdown), attach AFTER create with `add_artifact_widget` / `add_artifact_export` so you do not have to author HTML by hand.",
+              "items": {
+                "type": "object"
+              }
+            },
+            "refresh_instruction": {
+              "type": "string",
+              "description": "Optional. The instruction an agent re-runs later to regenerate this page with current information (e.g. \"Summarise the five most-discussed Rust releases this week as a table with links\"). The refresh agent gets ONLY this text (not the current page) and read-only web search, and must reply with a complete ```html page. It is stored as \"set by agent\" for the owner to review; it runs only when the owner clicks \"Refresh with agent\" or sets a schedule on the artifact page, as the owner and on their budget. Write it self-contained: say what to look up, how to lay the page out, and what to leave out."
+            }
+          },
+          "required": [
+            "slug",
+            "title",
+            "type"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "update_live_artifact",
+        "description": "Update an artifact. Body changes (template/css) create a new version. For most edits prefer the granular tools — add/remove sources, transforms, widgets, exports — which preserve the existing version and snapshot history. Use this tool when you genuinely need a new HTML template version. Same template/source coupling applies as `create_live_artifact` — if you reference a new `{{data.<name>.…}}`, attach the source first via `add_artifact_data_source`.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "title": {
+              "type": "string",
+              "description": "New title"
+            },
+            "visibility": {
+              "type": "string",
+              "description": "`private` | `workspace` (anonymous URL 404s) | `signed` | `public`",
+              "enum": [
+                "private",
+                "workspace",
+                "signed",
+                "public"
+              ]
+            },
+            "html_template": {
+              "type": "string",
+              "description": "New template body. Must reference only `{{data.<name>.…}}` sources that already exist (see list_live_artifacts → sources, or call add_artifact_data_source first)."
+            },
+            "css": {
+              "type": "string",
+              "description": "New CSS"
+            },
+            "change_summary": {
+              "type": "string",
+              "description": "Short description of the change"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "add_artifact_data_source",
+        "description": "Attach a data source to an artifact. The `name` you pick is what templates and transforms bind to (`{{data.<name>.…}}` / `inputName: \"<name>\"`). PREFERRED: `kind: \"toolbox\"` + `tool_id` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. Legacy inline kinds (`http`/`rss`/`tool`/`mcp`/`skill_query`) still work for back-compat but should not be used for new sources.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "name": {
+              "type": "string",
+              "description": "Source name (unique per artifact). Must match the `{{data.<name>.…}}` placeholders in the artifact template, and `inputName` in any transform that feeds off it."
+            },
+            "kind": {
+              "type": "string",
+              "description": "Source kind. Prefer `toolbox` and set `tool_id`.",
+              "enum": [
+                "toolbox",
+                "tool",
+                "http",
+                "rss",
+                "mcp",
+                "skill_query"
+              ]
+            },
+            "tool_id": {
+              "type": "string",
+              "description": "Required when `kind = \"toolbox\"`. Registered collector id, e.g. `art_collect_http_json`, `art_collect_rss`, `art_collect_html_scrape`. Discover via `art_toolbox_list({ family: \"collect\" })`."
+            },
+            "config": {
+              "type": "object",
+              "description": "Source params. toolbox: whatever the collector takes — call `art_toolbox_describe({ id: tool_id })` for the parameter schema and a worked example. http: `{ url, method?, headers? }`. rss: `{ url }` (returns `items[]` with title/link/pubDate/summary). tool: `{ tool, params? }`. mcp: `{ server, tool, params? }`. skill_query: `{ skill, prompt }`."
+            },
+            "refresh_seconds": {
+              "type": "number",
+              "description": "Refresh interval in seconds (default 300, minimum 30). Refresh only runs while the artifact has recent viewers."
+            }
+          },
+          "required": [
+            "artifact_id",
+            "name",
+            "kind"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "remove_artifact_data_source",
+        "description": "Detach a data source.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "source_id": {
+              "type": "string",
+              "description": "Source id"
+            }
+          },
+          "required": [
+            "artifact_id",
+            "source_id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "delete_live_artifact",
+        "description": "Soft-delete an artifact (cleanup task purges after 30d). Pass purge_now=true to drop it immediately.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "purge_now": {
+              "type": "boolean",
+              "description": "Skip soft-delete and remove immediately"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "list_live_artifacts",
+        "description": "List all live artifacts in the current workspace.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": []
+        },
+        "permissionAction": "read"
+      },
+      {
+        "name": "get_live_artifact",
+        "description": "Read the full pipeline spec of one artifact in the current workspace. Pass `slug` (preferred) or `id`. Returns the artifact metadata together with its current `sources`, `transforms`, `widgets`, `exports`, and the active version body (`html_template`, `css`). Use this BEFORE `art_toolbox_validate` when validating an existing artifact — feed the returned arrays back to the validator verbatim. Returns `{ error: \"not found\" }` when slug/id does not resolve in the workspace.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "slug": {
+              "type": "string",
+              "description": "Artifact slug (preferred — stable, user-facing)"
+            },
+            "id": {
+              "type": "string",
+              "description": "Artifact UUID (alternative to slug)"
+            }
+          },
+          "required": []
+        },
+        "permissionAction": "read"
+      },
+      {
+        "name": "refresh_live_artifact",
+        "description": "Force-refresh all sources of an artifact.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Artifact id"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "add_artifact_transform",
+        "description": "Attach a toolbox transform to an artifact. The transform runs at render time over the named upstream source/transform output. Use art_toolbox_search to find a transform id.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "name": {
+              "type": "string",
+              "description": "Unique transform name (data-bus key). Must be a valid identifier."
+            },
+            "tool_id": {
+              "type": "string",
+              "description": "Toolbox transform id, e.g. `art_transform_group_count`."
+            },
+            "input_name": {
+              "type": "string",
+              "description": "Upstream source or transform name to feed in."
+            },
+            "params": {
+              "type": "object",
+              "description": "Transform-specific parameters."
+            },
+            "position": {
+              "type": "number",
+              "description": "Lower runs earlier. Default 0."
+            }
+          },
+          "required": [
+            "artifact_id",
+            "name",
+            "tool_id",
+            "input_name"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "remove_artifact_transform",
+        "description": "Detach a transform by name.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "name": {
+              "type": "string",
+              "description": "Transform name to remove"
+            }
+          },
+          "required": [
+            "artifact_id",
+            "name"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "add_artifact_widget",
+        "description": "Attach a toolbox widget instance. The widget renders into a `<x-widget id=\"<slot>\"/>` placeholder in the template, or into the default CSS-grid layout when no template is set. `bind` maps widget param names to data-bus paths like `\"issues.items\"`.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "slot": {
+              "type": "string",
+              "description": "Unique slot id (matches `<x-widget id=\"...\"/>`). Pattern [a-zA-Z0-9_-]+."
+            },
+            "tool_id": {
+              "type": "string",
+              "description": "Toolbox widget id, e.g. `art_widget_table`."
+            },
+            "bind": {
+              "type": "object",
+              "description": "Map of widget-param-name → data-bus path, e.g. `{ rows: \"issues.items\" }`."
+            },
+            "params": {
+              "type": "object",
+              "description": "Static widget params merged with resolved binds. Set `span` (1-4) to influence the default layout column span."
+            },
+            "position": {
+              "type": "number",
+              "description": "Order in the default layout. Default 0."
+            }
+          },
+          "required": [
+            "artifact_id",
+            "slot",
+            "tool_id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "remove_artifact_widget",
+        "description": "Detach a widget by slot.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "slot": {
+              "type": "string",
+              "description": "Widget slot to remove"
+            }
+          },
+          "required": [
+            "artifact_id",
+            "slot"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "add_artifact_export",
+        "description": "Register a download exporter on an artifact. Exposes `GET /a/:slug/export/<export_id>`; data is built fresh from sources + transforms on every request. `bind` maps the exporter's param names to data-bus paths.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "export_id": {
+              "type": "string",
+              "description": "Public id used in the URL. Pattern [a-zA-Z0-9_-]+."
+            },
+            "tool_id": {
+              "type": "string",
+              "description": "Toolbox export id, e.g. `art_export_csv`."
+            },
+            "bind": {
+              "type": "object",
+              "description": "Map of export-param-name → data-bus path, e.g. `{ rows: \"issues.items\" }`."
+            },
+            "params": {
+              "type": "object",
+              "description": "Static params merged with resolved binds (filename, columns, etc)."
+            }
+          },
+          "required": [
+            "artifact_id",
+            "export_id",
+            "tool_id"
+          ]
+        },
+        "permissionAction": "write"
+      },
+      {
+        "name": "remove_artifact_export",
+        "description": "Remove a registered export by public id.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "artifact_id": {
+              "type": "string",
+              "description": "Artifact id"
+            },
+            "export_id": {
+              "type": "string",
+              "description": "Public export id"
+            }
+          },
+          "required": [
+            "artifact_id",
+            "export_id"
+          ]
+        },
+        "permissionAction": "write"
+      }
+    ],
+    "permissions": [
+      {
+        "action": "read",
+        "description": "List + inspect artifacts",
+        "defaultLevel": "ALLOW"
+      },
+      {
+        "action": "write",
+        "description": "Create / update artifacts and sources",
+        "defaultLevel": "ASK"
+      }
+    ]
+  }
+}

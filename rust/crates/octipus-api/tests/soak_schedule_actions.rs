@@ -1,0 +1,533 @@
+//! Phase 6 soak (2e2e9836): every action Node's `executeAction` runs on a
+//! `schedule` hook runs natively in Rust, so `OCTIPUS_CRON_OWNER=rust` starts
+//! on a real database. Each test seeds due schedule hooks, fires them with
+//! [`cron::tick`] and checks the rows Node writes: `hook_executions`,
+//! `hooks` (`last_error`, `session_id`, counters), `notifications`,
+//! `sessions`, `agents` and `cost_log`. Model calls go to a fake
+//! OpenAI-compatible server. Needs Docker; the container is removed on drop.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+mod common;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::response::IntoResponse;
+use chrono::Utc;
+use octipus_api::pipeline::Native;
+use octipus_api::{AppState, cron, router, schedule_actions};
+use octipus_core::config::Env;
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const ALICE: &str = "11111111-1111-4111-8111-1111111110a1";
+const BOB: &str = "22222222-2222-4222-8222-2222222220b2";
+const DAILY: &str = r#"{"cronExpression":"30 9 * * *","timezone":"UTC"}"#;
+
+/// Answers every chat call with "done"; records the request bodies.
+async fn fake_model() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let rec = Arc::clone(&seen);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+            let rec = Arc::clone(&rec);
+            async move {
+                rec.lock().unwrap().push(body.clone());
+                let usage = json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
+                if body["stream"] == json!(true) {
+                    let chunk = |delta: Value, fin: Value| json!({"id": "c", "object": "chat.completion.chunk", "created": 0,
+                        "model": body["model"], "choices": [{"index": 0, "delta": delta, "finish_reason": fin}]});
+                    let mut tail = chunk(json!({}), Value::Null);
+                    tail["choices"] = json!([]);
+                    tail["usage"] = usage;
+                    let text: String = [
+                        chunk(json!({"role": "assistant", "content": "done"}), Value::Null),
+                        chunk(json!({}), json!("stop")),
+                        tail,
+                    ]
+                    .iter()
+                    .map(|c| format!("data: {c}\n\n"))
+                    .chain(std::iter::once("data: [DONE]\n\n".to_owned()))
+                    .collect();
+                    ([("content-type", "text/event-stream")], text).into_response()
+                } else {
+                    axum::Json(json!({"id": "c", "object": "chat.completion", "created": 0, "model": body["model"],
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+                        "usage": usage}))
+                    .into_response()
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (root, seen)
+}
+
+async fn exec(pool: &PgPool, sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn users(pool: &PgPool) {
+    exec(
+        pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin, is_active) VALUES
+               ('{ALICE}', 'alice', false, true), ('{BOB}', 'bob', false, true);"
+        ),
+    )
+    .await;
+}
+
+/// The install the actions run on, bound for the cron tick.
+fn bound_state(pool: &PgPool) -> Arc<AppState> {
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into()])
+            .with_native(Native::new(
+                pool.clone(),
+                HashMap::from([(
+                    "MASTER_KEY".to_owned(),
+                    "test-only-master-key-0123456789abcdef".to_owned(),
+                )]),
+            )),
+    );
+    let _ = router(Arc::clone(&state));
+    schedule_actions::bind(&state);
+    state
+}
+
+/// A due schedule hook of `user`.
+async fn hook(pool: &PgPool, user: &str, name: &str, action: &str, config: &Value) -> String {
+    sqlx::query_scalar(
+        "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled, next_run_at)
+         VALUES ($1::uuid, $2, 'schedule', $3::jsonb, $4::action_type, $5::jsonb, true, now() - interval '1 minute')
+         RETURNING id::text",
+    )
+    .bind(user)
+    .bind(name)
+    .bind(DAILY)
+    .bind(action)
+    .bind(config.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// Claim and fire everything due, waiting for every run.
+async fn fire(pool: &PgPool) {
+    let env = Arc::new(Env::new());
+    for run in cron::tick(pool, &env, Utc::now()).await.unwrap() {
+        tokio::time::timeout(Duration::from_mins(2), run)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+/// `(status, error, result)` of the hook's only execution.
+async fn execution(pool: &PgPool, id: &str) -> (String, Option<String>, Value) {
+    let (status, error, result): (String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT status::text, error, result::text FROM hook_executions WHERE hook_id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let result = result.map_or(Value::Null, |r| serde_json::from_str(&r).unwrap());
+    (status, error, result)
+}
+
+/// The hook's `last_error` and its `schedule_failed` notification bodies.
+async fn failure(pool: &PgPool, id: &str) -> (Option<String>, Vec<String>) {
+    let last: Option<String> =
+        sqlx::query_scalar("SELECT last_error FROM hooks WHERE id = $1::uuid")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let notes: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM notifications WHERE type = 'schedule_failed' AND metadata->>'hookId' = $1",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    (last, notes)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_schedule_action_passes_the_cron_preflight() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    hook(&pool, ALICE, "n", "notify", &json!({"notifyOwner": true})).await;
+    hook(
+        &pool,
+        ALICE,
+        "s",
+        "spawn_agent",
+        &json!({"agentPrompt": "x", "orchestrated": true}),
+    )
+    .await;
+    hook(
+        &pool,
+        ALICE,
+        "d",
+        "spawn_agent",
+        &json!({"agentPrompt": "x"}),
+    )
+    .await;
+    hook(
+        &pool,
+        ALICE,
+        "t",
+        "execute_tool",
+        &json!({"toolId": "tasks", "toolAction": "list_tasks"}),
+    )
+    .await;
+    hook(
+        &pool,
+        ALICE,
+        "m",
+        "webhook",
+        &json!({"module": "mail", "webhookUrl": "https://example.com"}),
+    )
+    .await;
+    hook(
+        &pool,
+        ALICE,
+        "w",
+        "n8n_workflow",
+        &json!({"workflowId": "1"}),
+    )
+    .await;
+    assert_eq!(cron::non_native_hooks(&pool).await.unwrap(), []);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn notify_hooks_deliver_and_record_like_node() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    let no_link = hook(
+        &pool,
+        ALICE,
+        "no-link",
+        "notify",
+        &json!({"notifyOwner": true}),
+    )
+    .await;
+    let foreign = hook(
+        &pool,
+        ALICE,
+        "foreign",
+        "notify",
+        &json!({"notifyChannels": ["telegram:999"]}),
+    )
+    .await;
+    let none = hook(
+        &pool,
+        ALICE,
+        "none",
+        "notify",
+        &json!({"notifyChannels": [], "notifyMessage": "hi"}),
+    )
+    .await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO channel_identities (user_id, channel_type, external_id, external_handle, verified_at)
+             VALUES ('{BOB}', 'telegram', '42', 'bob_h', now());"
+        ),
+    )
+    .await;
+    let owner = hook(
+        &pool,
+        BOB,
+        "owner",
+        "notify",
+        &json!({"notifyOwner": true, "notifyMessage": "{{schedule.hookName}} ran"}),
+    )
+    .await;
+    let web = hook(
+        &pool,
+        BOB,
+        "web",
+        "notify",
+        &json!({"notifyChannels": [format!("webchat:{BOB}"), format!("webchat:{ALICE}")]}),
+    )
+    .await;
+    fire(&pool).await;
+
+    let not_allowed = "is not linked to you and not an approved shared destination; ask an admin to add it under Admin → Notification destinations";
+    let no_link_err = "No channels linked to your account. Link a channel in Settings → Channels.";
+    assert_eq!(
+        execution(&pool, &no_link).await,
+        ("error".into(), Some(no_link_err.into()), Value::Null)
+    );
+    assert_eq!(
+        failure(&pool, &no_link).await,
+        (Some(no_link_err.into()), vec![no_link_err.to_owned()])
+    );
+
+    let foreign_err = format!("telegram:999 {not_allowed}");
+    assert_eq!(
+        execution(&pool, &foreign).await,
+        (
+            "error".into(),
+            Some(foreign_err.clone()),
+            json!({"skipped": ["telegram:999"]})
+        )
+    );
+    let none_err =
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.";
+    assert_eq!(execution(&pool, &none).await.1.as_deref(), Some(none_err));
+
+    // Bob's linked Telegram chat: this install has no Telegram adapter.
+    let owner_err = "telegram:bob_h: Channel not registered: telegram";
+    assert_eq!(
+        execution(&pool, &owner).await,
+        (
+            "error".into(),
+            Some(owner_err.into()),
+            json!({"results": [{"channel": "telegram:bob_h", "success": false, "error": "Channel not registered: telegram"}]})
+        )
+    );
+    assert_eq!(failure(&pool, &owner).await.1, vec![owner_err.to_owned()]);
+
+    // In-app: only the owner's own web chat, and only with the chat page open.
+    let open = format!("No open chat page for user: {BOB}");
+    let web_err = format!("webchat:{BOB}: {open}; webchat:{ALICE} {not_allowed}");
+    assert_eq!(
+        execution(&pool, &web).await,
+        (
+            "error".into(),
+            Some(web_err),
+            json!({"results": [{"channel": format!("webchat:{BOB}"), "success": false, "error": open}],
+                   "skipped": [format!("webchat:{ALICE}")]})
+        )
+    );
+    let counts: Vec<i32> =
+        sqlx::query_scalar("SELECT execution_count FROM hooks ORDER BY created_at")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(counts, [1; 5], "every run reserved once");
+    let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM channel_deliveries")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        queued, 0,
+        "an unregistered platform is not queued for retry"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spawn_agent_hooks_run_root_and_direct_turns() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    let (root, chats) = fake_model().await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true)",
+    )
+    .bind(format!("{root}/v1"))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+                 "dataPolicy": {"hosting": "cloud"}}).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let _state = bound_state(&pool);
+    let orch = hook(
+        &pool,
+        ALICE,
+        "orch",
+        "spawn_agent",
+        &json!({"agentPrompt": "Summarise for {{schedule.hookName}}", "orchestrated": true, "notifyRoot": true}),
+    )
+    .await;
+    let direct = hook(
+        &pool,
+        ALICE,
+        "direct",
+        "spawn_agent",
+        &json!({"agentPrompt": "You are the {{schedule.hookName}} worker"}),
+    )
+    .await;
+    let ro = hook(
+        &pool,
+        ALICE,
+        "ro",
+        "spawn_agent",
+        &json!({"agentPrompt": "x", "readOnly": true}),
+    )
+    .await;
+    fire(&pool).await;
+
+    // Orchestrated: a root turn in the hook's own (minted, persisted) session.
+    let (status, error, result) = execution(&pool, &orch).await;
+    assert_eq!((status.as_str(), error), ("success", None), "{result}");
+    assert_eq!(result["response"], json!("done"));
+    assert_eq!(result["orchestrated"], json!(true));
+    assert_eq!(result["outcome"], json!("success"));
+    let session: String =
+        sqlx::query_scalar("SELECT session_id::text FROM hooks WHERE id = $1::uuid")
+            .bind(&orch)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (channel, owner): (String, String) =
+        sqlx::query_as("SELECT channel_type, user_id::text FROM sessions WHERE id = $1::uuid")
+            .bind(&session)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((channel.as_str(), owner.as_str()), ("hook", ALICE));
+    let costs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM cost_log WHERE session_id = $1::uuid")
+            .bind(&session)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(costs >= 1, "the root turn's model call is costed");
+    assert_eq!(failure(&pool, &orch).await, (None, vec![]));
+
+    // Direct: a General worker whose system prompt is the rendered prompt.
+    let (status, error, result) = execution(&pool, &direct).await;
+    assert_eq!((status.as_str(), error), ("success", None), "{result}");
+    let agent = result["agentId"].as_str().unwrap().to_owned();
+    let deadline = tokio::time::Instant::now() + Duration::from_mins(1);
+    loop {
+        let s: Option<String> = sqlx::query_scalar("SELECT status::text FROM agents WHERE id = $1")
+            .bind(&agent)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+        if s.as_deref() == Some("completed") {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "direct worker status {s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    {
+        let bodies = chats.lock().unwrap();
+        let text: Vec<String> = bodies.iter().map(Value::to_string).collect();
+        assert!(
+            text.iter().any(|b| b.contains("Summarise for orch")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter().any(|b| b.contains("You are the direct worker")),
+            "{text:?}"
+        );
+    }
+
+    // A direct read-only spawn is refused before any session is minted.
+    let ro_err = "A read-only hook runs through the root agent: set \"orchestrated\": true (Route through rootAgent).";
+    assert_eq!(execution(&pool, &ro).await.1.as_deref(), Some(ro_err));
+    let minted: Option<String> =
+        sqlx::query_scalar("SELECT session_id::text FROM hooks WHERE id = $1::uuid")
+            .bind(&ro)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(minted, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn execute_tool_and_module_automations_run_natively() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    exec(
+        &pool,
+        &format!("INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES ('{ALICE}', 'tasks', 'write', 'ALLOW');"),
+    )
+    .await;
+    let _state = bound_state(&pool);
+    let ok = hook(
+        &pool,
+        ALICE,
+        "tool-ok",
+        "execute_tool",
+        &json!({"toolId": "tasks", "toolAction": "create_task", "toolParams": {"title": "From {{schedule.hookName}}"}}),
+    )
+    .await;
+    let missing = hook(
+        &pool,
+        ALICE,
+        "missing",
+        "execute_tool",
+        &json!({"toolId": "tasks"}),
+    )
+    .await;
+    let unknown = hook(
+        &pool,
+        ALICE,
+        "unknown",
+        "execute_tool",
+        &json!({"toolId": "nope", "toolAction": "x"}),
+    )
+    .await;
+    let unknown_fn = hook(
+        &pool,
+        ALICE,
+        "unknown-fn",
+        "execute_tool",
+        &json!({"toolId": "tasks", "toolAction": "nope"}),
+    )
+    .await;
+    let off_tool = hook(
+        &pool,
+        ALICE,
+        "off-tool",
+        "execute_tool",
+        &json!({"toolId": "mail", "toolAction": "list"}),
+    )
+    .await;
+    let off_module = hook(
+        &pool,
+        ALICE,
+        "off-module",
+        "webhook",
+        &json!({"module": "mail", "webhookUrl": "https://example.com"}),
+    )
+    .await;
+    fire(&pool).await;
+
+    let (status, error, _) = execution(&pool, &ok).await;
+    assert_eq!((status.as_str(), error), ("success", None));
+    let title: String = sqlx::query_scalar("SELECT title FROM tasks WHERE user_id = $1::uuid")
+        .bind(ALICE)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(title, "From tool-ok");
+    for (id, want) in [
+        (&missing, "Tool ID and action required".to_owned()),
+        (&unknown, "Tool not found: nope".to_owned()),
+        (&unknown_fn, "Tool not found: tasks.nope".to_owned()),
+        (
+            &off_tool,
+            "The Mail (IMAP, POP3, SMTP) module is switched off on this install, so its tools are not available. Do not retry; an admin turns it on in Settings → Modules.".to_owned(),
+        ),
+        (
+            &off_module,
+            "The Mail (IMAP, POP3, SMTP) module is switched off on this install, so this automation does not run.".to_owned(),
+        ),
+    ] {
+        let (status, error, _) = execution(&pool, id).await;
+        assert_eq!((status.as_str(), error.as_deref()), ("error", Some(want.as_str())));
+        assert_eq!(failure(&pool, id).await.0.as_deref(), Some(want.as_str()));
+    }
+}

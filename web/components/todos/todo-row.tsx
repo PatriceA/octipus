@@ -4,7 +4,7 @@ import { Bell, CalendarDays, Check, FileText, GripVertical, Lock, NotebookPen, R
 import { forwardRef, type ReactNode } from 'react';
 import { AssigneeChip } from '@/components/tasks/work-board';
 import { cn } from '@/lib/utils';
-import { isActiveStatus } from '../../../src/core/tasks/status';
+import { isActiveStatus } from '../../../src/shared/tasks/status';
 import { dueText, type Todo } from './model';
 
 /** The round checkbox: a real button with a 40px hit area around a 20px ring. */

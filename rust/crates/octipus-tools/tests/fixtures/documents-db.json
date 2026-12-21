@@ -1,0 +1,792 @@
+{
+  "answers": [
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd6",
+            "originalName": "f.md",
+            "protectionLevel": 1,
+            "mimeType": "text/markdown",
+            "size": 9,
+            "category": null,
+            "status": "completed",
+            "summary": null,
+            "createdAt": "2020-01-06T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+            "originalName": "c.txt",
+            "protectionLevel": 3,
+            "mimeType": "text/plain",
+            "size": 6,
+            "category": "invoices",
+            "status": "failed",
+            "summary": "third",
+            "createdAt": "2020-01-03T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+            "originalName": "b.txt",
+            "protectionLevel": 4,
+            "mimeType": "text/plain",
+            "size": 5,
+            "category": "contracts",
+            "status": "queued",
+            "summary": null,
+            "createdAt": "2020-01-02T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "originalName": "a.pdf",
+            "protectionLevel": 2,
+            "mimeType": "application/pdf",
+            "size": 120,
+            "category": "invoices",
+            "status": "completed",
+            "summary": "first",
+            "createdAt": "2020-01-01T00:00:00.123Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd6",
+            "originalName": "f.md",
+            "protectionLevel": 1,
+            "mimeType": "text/markdown",
+            "size": 9,
+            "category": null,
+            "status": "completed",
+            "summary": null,
+            "createdAt": "2020-01-06T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+            "originalName": "b.txt",
+            "protectionLevel": 4,
+            "mimeType": "text/plain",
+            "size": 5,
+            "category": "contracts",
+            "status": "queued",
+            "summary": null,
+            "createdAt": "2020-01-02T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "originalName": "a.pdf",
+            "protectionLevel": 2,
+            "mimeType": "application/pdf",
+            "size": 120,
+            "category": "invoices",
+            "status": "completed",
+            "summary": "first",
+            "createdAt": "2020-01-01T00:00:00.123Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+            "originalName": "c.txt",
+            "protectionLevel": 3,
+            "mimeType": "text/plain",
+            "size": 6,
+            "category": "invoices",
+            "status": "failed",
+            "summary": "third",
+            "createdAt": "2020-01-03T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd6",
+            "originalName": "f.md",
+            "protectionLevel": 1,
+            "mimeType": "text/markdown",
+            "size": 9,
+            "category": null,
+            "status": "completed",
+            "summary": null,
+            "createdAt": "2020-01-06T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+            "originalName": "c.txt",
+            "protectionLevel": 3,
+            "mimeType": "text/plain",
+            "size": 6,
+            "category": "invoices",
+            "status": "failed",
+            "summary": "third",
+            "createdAt": "2020-01-03T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+            "originalName": "b.txt",
+            "protectionLevel": 4,
+            "mimeType": "text/plain",
+            "size": 5,
+            "category": "contracts",
+            "status": "queued",
+            "summary": null,
+            "createdAt": "2020-01-02T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "originalName": "a.pdf",
+            "protectionLevel": 2,
+            "mimeType": "application/pdf",
+            "size": 120,
+            "category": "invoices",
+            "status": "completed",
+            "summary": "first",
+            "createdAt": "2020-01-01T00:00:00.123Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+            "originalName": "c.txt",
+            "protectionLevel": 3,
+            "mimeType": "text/plain",
+            "size": 6,
+            "category": "invoices",
+            "status": "failed",
+            "summary": "third",
+            "createdAt": "2020-01-03T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "originalName": "a.pdf",
+            "protectionLevel": 2,
+            "mimeType": "application/pdf",
+            "size": 120,
+            "category": "invoices",
+            "status": "completed",
+            "summary": "first",
+            "createdAt": "2020-01-01T00:00:00.123Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+            "originalName": "b.txt",
+            "protectionLevel": 4,
+            "mimeType": "text/plain",
+            "size": 5,
+            "category": "contracts",
+            "status": "queued",
+            "summary": null,
+            "createdAt": "2020-01-02T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd5",
+            "originalName": "e.txt",
+            "protectionLevel": 4,
+            "mimeType": "text/plain",
+            "size": 8,
+            "category": "invoices",
+            "status": "completed",
+            "summary": null,
+            "createdAt": "2020-01-05T00:00:00.000Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd6",
+            "originalName": "f.md",
+            "protectionLevel": 1,
+            "mimeType": "text/markdown",
+            "size": 9,
+            "category": null,
+            "status": "completed",
+            "summary": null,
+            "createdAt": "2020-01-06T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+            "originalName": "c.txt",
+            "protectionLevel": 3,
+            "mimeType": "text/plain",
+            "size": 6,
+            "category": "invoices",
+            "status": "failed",
+            "summary": "third",
+            "createdAt": "2020-01-03T00:00:00.000Z"
+          },
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "originalName": "a.pdf",
+            "protectionLevel": 2,
+            "mimeType": "application/pdf",
+            "size": 120,
+            "category": "invoices",
+            "status": "completed",
+            "summary": "first",
+            "createdAt": "2020-01-01T00:00:00.123Z"
+          }
+        ]
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [],
+        "message": "No documents found."
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+        "originalName": "a.pdf",
+        "protectionLevel": 2,
+        "mimeType": "application/pdf",
+        "size": 120,
+        "category": "invoices",
+        "status": "completed",
+        "ocrText": "ocr one",
+        "summary": "first",
+        "storagePath": "/d/a",
+        "createdAt": "2020-01-01T00:00:00.123Z",
+        "processedAt": "2020-01-01T00:05:00.987Z",
+        "metadata": {
+          "pages": 3,
+          "nested": {
+            "b": [
+              1,
+              2.5,
+              null
+            ]
+          },
+          "filePath": "/x/a.pdf"
+        }
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+        "originalName": "a.pdf",
+        "protectionLevel": 2,
+        "mimeType": "application/pdf",
+        "size": 120,
+        "category": "invoices",
+        "status": "completed",
+        "ocrText": "ocr one",
+        "summary": "first",
+        "storagePath": "/d/a",
+        "createdAt": "2020-01-01T00:00:00.123Z",
+        "processedAt": "2020-01-01T00:05:00.987Z",
+        "metadata": {
+          "pages": 3,
+          "nested": {
+            "b": [
+              1,
+              2.5,
+              null
+            ]
+          },
+          "filePath": "/x/a.pdf"
+        }
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "error": "Document not found."
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "error": "Document not found."
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "error": "Document not found."
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+        "originalName": "b.txt",
+        "protectionLevel": 4,
+        "mimeType": "text/plain",
+        "size": 5,
+        "category": "contracts",
+        "status": "queued",
+        "ocrText": null,
+        "summary": null,
+        "storagePath": "/d/b",
+        "createdAt": "2020-01-02T00:00:00.000Z",
+        "processedAt": null,
+        "metadata": {}
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "error": "Document not found."
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "error": "Missing required parameter: id"
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [
+          {
+            "id": "k1",
+            "abstract": "one",
+            "similarity": "0.900",
+            "sourceId": "doc:dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "filePath": "/x"
+          },
+          {
+            "id": "k3",
+            "abstract": "three",
+            "similarity": "0.700",
+            "sourceId": "doc:dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+            "filePath": "/x"
+          },
+          {
+            "id": "k4",
+            "abstract": "one again",
+            "similarity": "0.600",
+            "sourceId": "doc:dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "filePath": "/x"
+          }
+        ],
+        "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [
+          {
+            "id": "k8",
+            "abstract": "low",
+            "similarity": "0.500",
+            "sourceId": "doc:dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "filePath": "/x"
+          }
+        ],
+        "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [
+          {
+            "id": "k5",
+            "abstract": "gone",
+            "similarity": "0.500",
+            "sourceId": "doc:dddddddd-dddd-4ddd-8ddd-dddddddddd99",
+            "filePath": "/x"
+          }
+        ],
+        "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [
+          {
+            "id": "k6",
+            "abstract": "bad",
+            "similarity": "0.500",
+            "sourceId": "doc:not-a-uuid",
+            "filePath": "/x"
+          }
+        ],
+        "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [
+          {
+            "id": "k7",
+            "abstract": "upper",
+            "similarity": "0.500",
+            "sourceId": "doc:DDDDDDDD-DDDD-4DDD-8DDD-DDDDDDDDDDD1",
+            "filePath": "/x"
+          }
+        ],
+        "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [
+          {
+            "id": "k9",
+            "abstract": "only a note",
+            "similarity": "0.400",
+            "sourceId": "note:n2",
+            "filePath": "/x"
+          }
+        ],
+        "hint": "Use get_document with the document ID (from sourceId, format \"doc:<uuid>\") to get full details."
+      }
+    },
+    {
+      "action": "search",
+      "result": {
+        "results": [],
+        "message": "No matching documents found."
+      }
+    },
+    {
+      "action": "search",
+      "error": "search backend down"
+    },
+    {
+      "action": "export",
+      "result": {
+        "documentId": "<new 1>",
+        "filename": "Q3 report.docx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "size": 28,
+        "downloadUrl": "/api/documents/<new 1>/raw?download=1",
+        "format": "docx"
+      }
+    },
+    {
+      "action": "export",
+      "result": {
+        "documentId": "<new 2>",
+        "filename": "Export.xlsx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "size": 22,
+        "downloadUrl": "/api/documents/<new 2>/raw?download=1",
+        "format": "xlsx"
+      }
+    },
+    {
+      "action": "export",
+      "result": {
+        "documentId": "<new 3>",
+        "filename": "Ünïcode ✓ x.docx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "size": 31,
+        "downloadUrl": "/api/documents/<new 3>/raw?download=1",
+        "format": "docx"
+      }
+    },
+    {
+      "action": "export",
+      "result": {
+        "error": "Nothing to export — no tables in the markdown"
+      }
+    },
+    {
+      "action": "export",
+      "error": "renderer crashed"
+    },
+    {
+      "action": "export",
+      "result": {
+        "error": "Unknown format \"pdf\" — use docx or xlsx"
+      }
+    },
+    {
+      "action": "export",
+      "result": {
+        "error": "markdown is empty — pass the document body"
+      }
+    },
+    {
+      "action": "read",
+      "result": {
+        "documents": [
+          {
+            "id": "<new 3>",
+            "originalName": "Ünïcode ✓ x.docx",
+            "protectionLevel": 4,
+            "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size": 31,
+            "category": "Exports",
+            "status": "completed",
+            "summary": null,
+            "createdAt": "<now>"
+          },
+          {
+            "id": "<new 2>",
+            "originalName": "Export.xlsx",
+            "protectionLevel": 4,
+            "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "size": 22,
+            "category": "Exports",
+            "status": "completed",
+            "summary": null,
+            "createdAt": "<now>"
+          },
+          {
+            "id": "<new 1>",
+            "originalName": "Q3 report.docx",
+            "protectionLevel": 4,
+            "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "size": 28,
+            "category": "Exports",
+            "status": "completed",
+            "summary": "quarter",
+            "createdAt": "<now>"
+          }
+        ]
+      }
+    }
+  ],
+  "documents": [
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+      "size": 120,
+      "status": "completed",
+      "summary": "first",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "invoices",
+      "filename": "a",
+      "metadata": {
+        "pages": 3,
+        "nested": {
+          "b": [
+            1,
+            2.5,
+            null
+          ]
+        },
+        "filePath": "/x/a.pdf"
+      },
+      "ocr_text": "ocr one",
+      "mime_type": "application/pdf",
+      "created_at": "2020-01-01T00:00:00.123456+00:00",
+      "processed_at": "2020-01-01T00:05:00.987654+00:00",
+      "storage_path": "/d/a",
+      "workspace_id": null,
+      "original_name": "a.pdf",
+      "protection_level": 2
+    },
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+      "size": 5,
+      "status": "queued",
+      "summary": null,
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "contracts",
+      "filename": "b",
+      "metadata": {},
+      "ocr_text": null,
+      "mime_type": "text/plain",
+      "created_at": "2020-01-02T00:00:00+00:00",
+      "processed_at": null,
+      "storage_path": "/d/b",
+      "workspace_id": "77777777-7777-4777-8777-777777777771",
+      "original_name": "b.txt",
+      "protection_level": null
+    },
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd3",
+      "size": 6,
+      "status": "failed",
+      "summary": "third",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "invoices",
+      "filename": "c",
+      "metadata": {},
+      "ocr_text": null,
+      "mime_type": "text/plain",
+      "created_at": "2020-01-03T00:00:00+00:00",
+      "processed_at": null,
+      "storage_path": "/d/c",
+      "workspace_id": "77777777-7777-4777-8777-777777777772",
+      "original_name": "c.txt",
+      "protection_level": 3
+    },
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd4",
+      "size": 7,
+      "status": "completed",
+      "summary": null,
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "invoices",
+      "filename": "d",
+      "metadata": {},
+      "ocr_text": null,
+      "mime_type": "text/plain",
+      "created_at": "2020-01-04T00:00:00+00:00",
+      "processed_at": null,
+      "storage_path": "/d/d",
+      "workspace_id": "77777777-7777-4777-8777-777777777773",
+      "original_name": "d.txt",
+      "protection_level": 1
+    },
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd5",
+      "size": 8,
+      "status": "completed",
+      "summary": null,
+      "user_id": "22222222-2222-4222-8222-222222222222",
+      "category": "invoices",
+      "filename": "e",
+      "metadata": {},
+      "ocr_text": null,
+      "mime_type": "text/plain",
+      "created_at": "2020-01-05T00:00:00+00:00",
+      "processed_at": null,
+      "storage_path": "/d/e",
+      "workspace_id": null,
+      "original_name": "e.txt",
+      "protection_level": 4
+    },
+    {
+      "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd6",
+      "size": 9,
+      "status": "completed",
+      "summary": null,
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": null,
+      "filename": "f",
+      "metadata": null,
+      "ocr_text": "body",
+      "mime_type": "text/markdown",
+      "created_at": "2020-01-06T00:00:00+00:00",
+      "processed_at": "2020-01-06T00:00:01+00:00",
+      "storage_path": "/d/f",
+      "workspace_id": null,
+      "original_name": "f.md",
+      "protection_level": 1
+    },
+    {
+      "id": "<new 1>",
+      "size": 28,
+      "status": "completed",
+      "summary": "quarter",
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "Exports",
+      "filename": "<file 1>",
+      "metadata": {
+        "title": "Q3: report?",
+        "source": "export"
+      },
+      "ocr_text": null,
+      "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "created_at": "<now>",
+      "processed_at": "<now>",
+      "storage_path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/77777777-7777-4777-8777-777777777771/exports/<file 1>",
+      "workspace_id": "77777777-7777-4777-8777-777777777771",
+      "original_name": "Q3 report.docx",
+      "protection_level": null,
+      "file": "docx:Q3: report?:# Q3\n\nDone."
+    },
+    {
+      "id": "<new 2>",
+      "size": 22,
+      "status": "completed",
+      "summary": null,
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "Exports",
+      "filename": "<file 2>",
+      "metadata": {
+        "title": "Export",
+        "source": "export"
+      },
+      "ocr_text": null,
+      "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "created_at": "<now>",
+      "processed_at": "<now>",
+      "storage_path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/exports/<file 2>",
+      "workspace_id": null,
+      "original_name": "Export.xlsx",
+      "protection_level": null,
+      "file": "xlsx:| a |\n|---|\n| 1 |"
+    },
+    {
+      "id": "<new 3>",
+      "size": 31,
+      "status": "completed",
+      "summary": null,
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "category": "Exports",
+      "filename": "<file 3>",
+      "metadata": {
+        "title": "Ünïcode ✓ <x>",
+        "source": "export"
+      },
+      "ocr_text": null,
+      "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "created_at": "<now>",
+      "processed_at": "<now>",
+      "storage_path": "<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/exports/<file 3>",
+      "workspace_id": null,
+      "original_name": "Ünïcode ✓ x.docx",
+      "protection_level": null,
+      "file": "docx:Ünïcode ✓ <x>:body ✓"
+    }
+  ],
+  "sessions": [
+    "55555555-5555-4555-8555-555555555551 4",
+    "55555555-5555-4555-8555-555555555552 4",
+    "55555555-5555-4555-8555-555555555553 3",
+    "55555555-5555-4555-8555-555555555554 4",
+    "55555555-5555-4555-8555-555555555555 3",
+    "55555555-5555-4555-8555-555555555556 4",
+    "55555555-5555-4555-8555-555555555557 4"
+  ]
+}

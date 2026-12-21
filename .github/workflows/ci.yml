@@ -15,29 +15,127 @@ permissions:
   contents: read
 
 jobs:
-  acceptance:
-    name: Production artifact acceptance
+  # The backend is the Rust workspace under rust/ (cutover 6b). These are the
+  # gates AGENTS.md requires on every commit, split so lint and the test
+  # shards run side by side. The parity tests run their Node side from the
+  # frozen reference worktree (conformance/scripts/node-reference.sh), which
+  # checks out a pinned commit, hence the full history.
+  rust:
+    name: Rust backend (fmt · clippy · deny)
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/node-setup
-      - run: npm ci
-      - run: npm run test:acceptance
-        env:
-          ACCEPTANCE_REPORT: acceptance-report.json
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: production-acceptance
-          path: acceptance-report.json
 
-  backend:
-    name: Backend (typecheck · lint)
+      # Pinned to the workspace rust-version (and rust/Dockerfile): a floating
+      # stable adds new clippy lints under -D warnings without a code change.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.96
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: lint
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: Format
+        run: cargo fmt --all --check
+        working-directory: rust
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+        working-directory: rust
+
+      - name: Dependency audit
+        run: cargo deny check
+        working-directory: rust
+
+  # Each shard builds the workspace and runs a quarter of the tests: a 4-core
+  # runner is the limit, not nextest's parallelism.
+  rust-test:
+    name: Rust tests (nextest ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The parity fixtures were recorded against Node 26: Node 24 words some
+      # errors differently (EISDIR without the path), so the reference must
+      # run on the same major.
+      - name: Setup Node (frozen reference only)
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.15.1'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.96
+        with:
+          targets: wasm32-wasip2
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: test
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      # ffmpeg: local transcription. Chromium: browser tool tests. Ubuntu 24
+      # blocks unprivileged user namespaces, which the offline embedded test
+      # and the sandbox tests create.
+      - name: Test prerequisites
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ffmpeg
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npx -y playwright@1.66.1 install --with-deps chromium
+          chrome=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome | head -n1)
+          echo "OCTIPUS_TEST_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+
+      - name: Prepare the frozen Node reference
+        run: bash conformance/scripts/node-reference.sh
+
+      - name: Test
+        run: cargo nextest run --workspace --no-fail-fast --partition hash:${{ matrix.shard }}/4
+        working-directory: rust
+
+  # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,
+  # health, web, a native route group, and no node/npm in the image.
+  rust-image:
+    name: Rust image (fresh install · no Node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fresh install
+        run: rust/scripts/install-fresh.sh
+
+  clients:
+    name: TypeScript clients (typecheck · lint · test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,112 +153,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      # The architecture catalog is generated from the source. Gating it is the
-      # point: a route, a module edge or an event type that changed without the
-      # committed catalog changing means the docs have started drifting again.
-      - name: Catalog is current
-        run: npm run catalog:check
-
-  # The suite split across three runners: one runner spent ~12 minutes on it.
-  # Each shard writes a blob report (with its coverage) that backend-coverage
-  # merges, so the ratchet still sees the whole suite.
-  backend-test:
-    name: Backend tests (shard ${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Node (+ npm cache)
-        uses: ./.github/actions/node-setup
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build CLI tool bridge (spawned CLI runs resolve mcp-server/dist)
-        run: npm ci && npm run build
-        working-directory: mcp-server
-
-      # The browser is cached per Playwright version; the OS libraries come
-      # from apt. `--with-deps` runs apt-get update, which also pulls Google's
-      # Chrome index shipped in the runner image (unused: Playwright brings its
-      # own browser) and has been slow or broken upstream, so drop it first.
-      - name: Cache Playwright browser
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-
-      - name: Prepare Ubuntu package sources
-        uses: ./.github/actions/ubuntu-apt
-
-      - name: Install browser for page extraction tests
-        run: npx playwright install --with-deps chromium
-
       - name: Test
-        run: npx vitest run --shard="$SHARD/3" --coverage --reporter=default --reporter=blob
-        env:
-          SHARD: ${{ matrix.shard }}
-          # Dummy 32+ char secrets to satisfy config-load validation in tests.
-          # Code paths that construct LiteLLMClient eagerly call loadConfig().
-          MASTER_KEY: ci-dummy-master-key-for-unit-tests-only-1234567890
-          JWT_SECRET: ci-dummy-jwt-secret-for-unit-tests-only-1234567890
-          SESSION_SECRET: ci-dummy-session-secret-for-unit-tests-only-1234567890
-
-      - name: Upload blob report
-        uses: actions/upload-artifact@v7
-        with:
-          name: vitest-blob-${{ matrix.shard }}
-          path: .vitest/blob/
-          include-hidden-files: true
-          retention-days: 1
-
-  backend-coverage:
-    name: Backend tests (coverage)
-    needs: backend-test
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Node (+ npm cache)
-        uses: ./.github/actions/node-setup
-
-      - name: Install dependencies
-        run: npm ci
-
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: vitest-blob-*
-          path: .vitest/blob/
-          merge-multiple: true
-
-      # Rebuilds the run's summary and coverage/lcov.info from the shard blobs
-      # (verified equal to an unsharded run's lcov).
-      - name: Merge shard reports
-        run: npx vitest --merge-reports --coverage
-
-      # Surface coverage in the job summary and fail if it drops below the
-      # committed baseline (scripts/coverage-baseline.json). Self-contained — no
-      # Codecov/token/upload.
-      - name: Coverage summary + ratchet
-        run: npx tsx scripts/coverage-check.ts
-
-      - name: Upload coverage report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-lcov
-          path: coverage/lcov.info
-          retention-days: 7
+        run: npx vitest run
 
   web:
     name: Web (typecheck · lint)
@@ -283,43 +277,3 @@ jobs:
 
       - name: Cargo test (Tauri app)
         run: cargo test --manifest-path web/src-tauri/Cargo.toml
-
-  mcp-server:
-    name: MCP server (typecheck · build · publish-check)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup Node (+ dependency cache)
-        uses: ./.github/actions/node-setup
-
-      - name: Install deps
-        run: npm ci
-        working-directory: mcp-server
-
-      - name: Typecheck
-        run: npx tsc --noEmit
-        working-directory: mcp-server
-
-      - name: Build and test MCP authentication and transport
-        run: npm test
-        working-directory: mcp-server
-
-      - name: Verify dist/index.js exists
-        # Catches the misalignment between package.json (main: dist/index.js,
-        # files: ['dist']) and a misconfigured tsc that would silently emit
-        # to a different folder. An `npm publish` with no dist/index.js would
-        # ship a broken package.
-        run: test -f dist/index.js
-        working-directory: mcp-server
-
-      - name: npm pack dry-run (verify shipped files)
-        run: |
-          set -e
-          out=$(npm pack --dry-run --json)
-          echo "$out"
-          echo "$out" | grep -q 'dist/index.js' || (echo "::error::dist/index.js missing from npm pack" && exit 1)
-        working-directory: mcp-server

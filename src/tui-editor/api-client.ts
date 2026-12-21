@@ -18,6 +18,8 @@ import type { WorkspaceStore } from './stores/workspace-store';
 export interface ApiClientOptions {
   baseUrl: string;
   workspaceStore: WorkspaceStore;
+  /** The signed-in session's bearer token, sent as `Authorization` when there is one. */
+  token?: () => string | undefined;
   timeoutMs?: number;
   /** Injected in tests. */
   fetch?: typeof fetch;
@@ -44,6 +46,8 @@ export class ApiClient {
     const headers: Record<string, string> = { accept: 'application/json' };
     const ws = this.opts.workspaceStore.get().activeSlug;
     if (ws) headers['x-octipus-workspace'] = ws;
+    const token = this.opts.token?.();
+    if (token) headers.authorization = `Bearer ${token}`;
     return headers;
   }
 

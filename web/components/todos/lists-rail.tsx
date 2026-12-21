@@ -3,7 +3,7 @@
 import { Archive, CalendarDays, CircleCheck, Home, List, Plus, Star, Sun } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
-import { type ListKey, SMART_LIST_TITLE, type SmartList } from '../../../src/core/tasks/smart-lists';
+import { type ListKey, SMART_LIST_TITLE, type SmartList } from '../../../src/shared/tasks/smart-lists';
 
 const SMART_ICON: Record<SmartList, typeof Sun> = {
   'my-day': Sun,

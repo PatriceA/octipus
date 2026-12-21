@@ -1,0 +1,54 @@
+{
+  "db": {
+    "extensions": "plpgsql,uuid-ossp,vector",
+    "functions": 138,
+    "indexes": 482,
+    "migrationsInJournal": 214,
+    "postgres": "18.7 (Debian 18.7-1.pgdg12+2)",
+    "tables": 145,
+    "views": 1
+  },
+  "fixtures": {
+    "files": 13
+  },
+  "mcp": {
+    "compact": 3,
+    "gated": 27,
+    "groups": 24,
+    "tools": 88
+  },
+  "openapi": {
+    "adminHeuristic": 198,
+    "fileFields": 4,
+    "operations": 797,
+    "paths": 640,
+    "public": 73,
+    "session": 715,
+    "unguarded": 9,
+    "unvalidated": 228,
+    "validated": 569
+  },
+  "persona": {
+    "builtinRoles": 16,
+    "presets": 6
+  },
+  "seeds": {
+    "assignments": 53,
+    "presets": 3,
+    "roles": 16,
+    "skills": 23
+  },
+  "settings": {
+    "definitions": 225,
+    "handedToNode": 16,
+    "probes": 5454
+  },
+  "ws": {
+    "clientToServer": 26,
+    "defs": 29,
+    "federationSchemas": 15,
+    "gatewayEventTypes": 51,
+    "serverToClient": 24,
+    "unrepresentable": 0
+  }
+}

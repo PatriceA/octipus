@@ -15,7 +15,7 @@
 
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { runCommand } from '@/utils/proc';
+import { runCommand } from '@/client/proc';
 
 // ---------------------------------------------------------------------------
 // Types

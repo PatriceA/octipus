@@ -1,0 +1,696 @@
+{
+ "note": "Node's answers to the chat frames this item ports, copied from the conformance baselines (normalized there): the chat.send turn of conformance/baseline/25-gateway-ws.json with that session's message and session rows, and the chat.steer / chat.interject connections of conformance/baseline/40-gateway-native.json. auth_ok and permission.pending are the socket layer's (3j-3b-1) and left out. tests/agent_service.rs keeps this copy in step with the baselines while they exist.",
+ "chat": {
+  "send": {
+   "content": "Reply with just the word \"ok\".",
+   "sessionId": "<uuid:1>",
+   "type": "chat.send"
+  },
+  "in": [
+   {
+    "ahead": 0,
+    "mode": "auto",
+    "outcome": "queued",
+    "sessionId": "<uuid:1>",
+    "type": "chat.delivery"
+   },
+   {
+    "event": {
+     "id": "<id:4>",
+     "payload": {
+      "budgets": {
+       "depth": 0,
+       "fanOut": {
+        "cap": 6,
+        "used": 0
+       },
+       "tokens": {
+        "cap": 2000000,
+        "used": 0
+       },
+       "wallClockMs": {
+        "cap": 36000000,
+        "startedAt": "<time>"
+       }
+      },
+      "depth": 0,
+      "kind": "root",
+      "model": "fake-model",
+      "nodeId": "<hex>",
+      "parentNodeId": null,
+      "role": "general",
+      "rootSessionId": "<uuid:1>",
+      "taskBriefPreview": "Reply with just the word \"ok\".",
+      "topicPath": "root"
+     },
+     "sessionId": "<uuid:1>",
+     "source": "swarm:<hex>",
+     "timestamp": "<time>",
+     "type": "swarm.node_spawned",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:5>",
+     "payload": {
+      "agentId": "<hex>",
+      "model": "fake-model",
+      "role": "general",
+      "root": true
+     },
+     "sessionId": "<uuid:1>",
+     "source": "root",
+     "timestamp": "<time>",
+     "type": "agent.spawned",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:6>",
+     "payload": {
+      "agentEvent": "status_change",
+      "agentId": "<hex>",
+      "status": "running"
+     },
+     "sessionId": "<uuid:1>",
+     "source": "agent:<hex>",
+     "timestamp": "<time>",
+     "type": "agent.event",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:7>",
+     "payload": {
+      "agentId": "<hex>",
+      "iteration": 1
+     },
+     "sessionId": "<uuid:1>",
+     "source": "agent:<hex>",
+     "timestamp": "<time>",
+     "type": "agent.iteration",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:8>",
+     "payload": {
+      "agentId": "<hex>",
+      "delta": "Conformance fake reply.",
+      "iteration": 1
+     },
+     "sessionId": "<uuid:1>",
+     "source": "agent:<hex>",
+     "timestamp": "<time>",
+     "type": "chat.delta",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:9>",
+     "payload": {
+      "agentEvent": "status_change",
+      "agentId": "<hex>",
+      "status": "completed"
+     },
+     "sessionId": "<uuid:1>",
+     "source": "agent:<hex>",
+     "timestamp": "<time>",
+     "type": "agent.event",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:10>",
+     "payload": {
+      "agentEvent": "complete",
+      "agentId": "<hex>",
+      "result": "Conformance fake reply."
+     },
+     "sessionId": "<uuid:1>",
+     "source": "agent:<hex>",
+     "timestamp": "<time>",
+     "type": "agent.event",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:11>",
+     "payload": {
+      "durationMs": "<num>",
+      "iterations": 1,
+      "model": "fake-model",
+      "result": "",
+      "role": "general",
+      "root": true,
+      "totalTokens": 125,
+      "workerId": "<hex>"
+     },
+     "sessionId": "<uuid:1>",
+     "source": "root",
+     "timestamp": "<time>",
+     "type": "agent.completed",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:12>",
+     "payload": {
+      "depth": 0,
+      "durationMs": "<num>",
+      "kind": "root",
+      "nodeId": "<hex>",
+      "parentNodeId": null,
+      "role": "general",
+      "rootSessionId": "<uuid:1>",
+      "status": "completed",
+      "topicPath": "root",
+      "usedTokens": 125
+     },
+     "sessionId": "<uuid:1>",
+     "source": "swarm:<hex>",
+     "timestamp": "<time>",
+     "type": "swarm.node_completed",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:13>",
+     "payload": {
+      "response": {
+       "agentId": "<hex>",
+       "classification": {
+        "complexity": "simple",
+        "confidence": 0.4,
+        "outputMode": "inline",
+        "topic": "communication",
+        "type": "task"
+       },
+       "metadata": {
+        "latencyMs": "<num>"
+       },
+       "outcome": "success",
+       "response": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+       "sessionId": "<uuid:1>"
+      }
+     },
+     "sessionId": "<uuid:1>",
+     "source": "rootAgent",
+     "timestamp": "<time>",
+     "type": "chat.response",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:14>",
+     "payload": {
+      "sourceEventId": "<id:4>",
+      "sourceEventType": "swarm.node_spawned",
+      "text": "Octipus dispatches a general arm. to handle this."
+     },
+     "sessionId": "<uuid:1>",
+     "source": "swarm:<hex>",
+     "timestamp": "<time>",
+     "type": "swarm.narration",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   },
+   {
+    "event": {
+     "id": "<id:15>",
+     "payload": {
+      "sourceEventId": "<id:12>",
+      "sourceEventType": "swarm.node_completed",
+      "text": "general arm returned."
+     },
+     "sessionId": "<uuid:1>",
+     "source": "swarm:<hex>",
+     "timestamp": "<time>",
+     "type": "swarm.narration",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   }
+  ]
+ },
+ "steerRefused": {
+  "send": {
+   "content": "Keep going.",
+   "mode": "steer",
+   "sessionId": "<uuid:4>",
+   "type": "chat.steer"
+  },
+  "in": [
+   {
+    "mode": "steer",
+    "outcome": "refused",
+    "reason": "No turn is running in this session.",
+    "sessionId": "<uuid:4>",
+    "type": "chat.delivery"
+   }
+  ]
+ },
+ "steerForeign": {
+  "send": {
+   "content": "steer",
+   "mode": "steer",
+   "sessionId": "<uuid:4>",
+   "type": "chat.steer"
+  },
+  "in": [
+   {
+    "code": "SESSION_NOT_FOUND",
+    "message": "Session not found",
+    "sessionId": "<uuid:4>",
+    "type": "error"
+   }
+  ]
+ },
+ "interject": {
+  "send": {
+   "content": "Side question: what is two plus two?",
+   "sessionId": "<uuid:4>",
+   "type": "chat.interject"
+  },
+  "in": [
+   {
+    "event": {
+     "id": "<id:13>",
+     "payload": {
+      "content": "Octipus — side question: Conformance fake reply.",
+      "role": "assistant",
+      "sideChannel": true
+     },
+     "sessionId": "<uuid:4>",
+     "source": "interject:<hex>",
+     "timestamp": "<time>",
+     "type": "chat.message",
+     "userId": "<uuid:2>"
+    },
+    "type": "event"
+   }
+  ]
+ },
+ "rows": {
+  "messages": [
+   {
+    "agent_id": "<hex>",
+    "author_user_id": null,
+    "content": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+    "created_at": "<time>",
+    "id": "<uuid:226>",
+    "metadata": {
+     "sessionGeneration": ""
+    },
+    "role": "assistant",
+    "session_id": "<uuid:220>",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null
+   },
+   {
+    "agent_id": "<hex>",
+    "author_user_id": null,
+    "content": "Reply with just the word \"ok\".",
+    "created_at": "<time>",
+    "id": "<uuid:227>",
+    "metadata": {
+     "promptComposition": {
+      "contextWindow": 128000,
+      "estimator": "chars/4",
+      "measuredAt": "<time>",
+      "model": "fake-model",
+      "registeredToolCount": 153,
+      "role": "general",
+      "sections": [
+       {
+        "category": "guardrails",
+        "chars": 2785,
+        "label": "Vault guidance",
+        "tier": "static",
+        "tokens": 697
+       },
+       {
+        "category": "guardrails",
+        "chars": 1857,
+        "label": "Security preamble",
+        "tier": "static",
+        "tokens": 465
+       },
+       {
+        "category": "guardrails",
+        "chars": 459,
+        "label": "Output formatting",
+        "tier": "static",
+        "tokens": 115
+       },
+       {
+        "category": "guardrails",
+        "chars": 430,
+        "label": "Outside content",
+        "tier": "static",
+        "tokens": 108
+       },
+       {
+        "category": "role",
+        "chars": 4147,
+        "label": "general role prompt (lite)",
+        "tier": "static",
+        "tokens": 1037
+       },
+       {
+        "category": "role",
+        "chars": 706,
+        "label": "Persona",
+        "tier": "static",
+        "tokens": 177
+       },
+       {
+        "category": "delegation",
+        "chars": 1577,
+        "label": "Delegation policy",
+        "tier": "static",
+        "tokens": 395
+       },
+       {
+        "category": "workspace",
+        "chars": 1035,
+        "label": "Workspace folders",
+        "tier": "static",
+        "tokens": 259
+       },
+       {
+        "category": "tools",
+        "chars": 3021,
+        "label": "codemode",
+        "tier": "tools",
+        "tokens": 756
+       },
+       {
+        "category": "tools",
+        "chars": 2909,
+        "label": "update_work_plan",
+        "tier": "tools",
+        "tokens": 728
+       },
+       {
+        "category": "tools",
+        "chars": 1818,
+        "label": "spawn_child",
+        "tier": "tools",
+        "tokens": 455
+       },
+       {
+        "category": "tools",
+        "chars": 1226,
+        "label": "run_test_container",
+        "tier": "tools",
+        "tokens": 307
+       },
+       {
+        "category": "tools",
+        "chars": 883,
+        "label": "update_skill",
+        "tier": "tools",
+        "tokens": 221
+       },
+       {
+        "category": "tools",
+        "chars": 824,
+        "label": "steer_child",
+        "tier": "tools",
+        "tokens": 206
+       },
+       {
+        "category": "tools",
+        "chars": 786,
+        "label": "exit_plan_mode",
+        "tier": "tools",
+        "tokens": 197
+       },
+       {
+        "category": "tools",
+        "chars": 782,
+        "label": "run_skill_script",
+        "tier": "tools",
+        "tokens": 196
+       },
+       {
+        "category": "tools",
+        "chars": 666,
+        "label": "list_tools",
+        "tier": "tools",
+        "tokens": 167
+       },
+       {
+        "category": "tools",
+        "chars": 603,
+        "label": "collect_children",
+        "tier": "tools",
+        "tokens": 151
+       },
+       {
+        "category": "tools",
+        "chars": 1653,
+        "count": 5,
+        "label": "5 more tools",
+        "note": "read_skill_resource, get_skill, describe_tool, get_work_plan, list_skills",
+        "tier": "tools",
+        "tokens": 414
+       },
+       {
+        "category": "turn",
+        "chars": 403,
+        "label": "Current date & time",
+        "tier": "volatile",
+        "tokens": 101
+       },
+       {
+        "category": "turn",
+        "chars": 137,
+        "label": "Topic hint",
+        "tier": "volatile",
+        "tokens": 35
+       },
+       {
+        "category": "conversation",
+        "chars": 30,
+        "label": "Your new message",
+        "tier": "volatile",
+        "tokens": 8
+       }
+      ],
+      "toolCount": 15,
+      "totals": {
+       "historyTokens": 0,
+       "prefixTokens": 7051,
+       "tokens": 7195,
+       "turnTokens": 144
+      },
+      "version": 1
+     },
+     "promptContext": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nThe message looks like a \"communication\" task (confidence: 0.40); use that as the child role unless the request plainly says otherwise.",
+     "sessionGeneration": "",
+     "trigger": "user"
+    },
+    "role": "user",
+    "session_id": "<uuid:220>",
+    "tool_call_id": null,
+    "tool_calls": null,
+    "tool_name": null
+   }
+  ],
+  "sessions": [
+   {
+    "channel_id": "api",
+    "channel_type": "api",
+    "completed_at": null,
+    "context": {
+     "activeAgentId": "<hex>",
+     "currentTopic": "everyday",
+     "staticPrompt": {
+      "drift": {
+       "workspace-listing": "\nWORKSPACE: Root is <work>/workspace/users/<uuid:130>/workspaces/default/files\n\nIMPORTANT: When the user references \"this project\" or a project by name, resolve it to the FULL ABSOLUTE PATH and include that path explicitly in every worker task description. For example, if the user says \"audit this project (octipus)\", your task descriptions must say \"audit the project at <work>/workspace/users/<uuid:130>/workspaces/default/files/octipus\". Workers do NOT know which project the user means unless you tell them the exact path.\n\nWhen a repo is flagged \"(has AGENTS.md)\", tell the worker to read that repo's AGENTS.md first — it is the curated guide to the repo's structure and commands. For cross-repo work, name every repo involved and its path.\nThis listing is as of the start of this conversation; list the workspace directory for anything added since."
+      },
+      "generation": "",
+      "shape": "cd7c467d3020cdb5"
+     },
+     "toolGroups": {
+      "generation": "",
+      "ids": [
+       "filesystem",
+       "shell",
+       "skill-distill",
+       "vision",
+       "audio"
+      ]
+     }
+    },
+    "created_at": "<time>",
+    "flow_label": null,
+    "group_channel_id": null,
+    "id": "<uuid:220>",
+    "kind": "chat",
+    "message_count": 3,
+    "metadata": {},
+    "native_conversation": {
+     "acknowledged": {
+      "createdAt": "<time>",
+      "id": "<uuid:226>"
+     },
+     "generation": "",
+     "lane": "everyday",
+     "messages": [
+      {
+       "content": "CURRENT DATE & TIME: <http-date> (ISO <ts>). This is the real wall-clock time, authoritative over your training cutoff. Worker/tool results carrying dates at or before this are plausible by definition — do NOT dismiss them as hallucination merely because they are newer than what you remember. Events \"yesterday\"/\"today\"/\"tomorrow\" are relative to this timestamp.\n\nThe message looks like a \"communication\" task (confidence: 0.40); use that as the child role unless the request plainly says otherwise.\n\nReply with just the word \"ok\".",
+       "role": "user",
+       "sourceMessageId": "<uuid:227>",
+       "timestamp": "<time>"
+      },
+      {
+       "content": "Conformance fake reply.",
+       "role": "assistant",
+       "timestamp": "<time>"
+      }
+     ],
+     "model": "fake-model",
+     "modelName": "custom-openai fake-model",
+     "ownerAgentId": "<hex>",
+     "prefixFingerprint": "<hex>"
+    },
+    "pinned": false,
+    "protection_level": null,
+    "room_visibility": null,
+    "status": "active",
+    "thread_id": null,
+    "title": "Reply with just the word \"ok\".",
+    "token_count": 125,
+    "updated_at": "<time>",
+    "user_id": "<uuid:130>",
+    "workspace_id": "<uuid:135>"
+   }
+  ],
+  "swarm_nodes": [
+   {
+    "brief_hash": "<redacted>",
+    "cache_hits": 0,
+    "collected_at": null,
+    "completed_at": "<time>",
+    "created_at": "<time>",
+    "depth": 0,
+    "error": null,
+    "expert_id": null,
+    "fan_out_cap": 6,
+    "fan_out_used": 0,
+    "id": "<hex>",
+    "kind": "root",
+    "model": "fake-model",
+    "parent_node_id": null,
+    "planned": false,
+    "result": null,
+    "role": "general",
+    "root_session_id": "<uuid:220>",
+    "spawn_mode": "await",
+    "status": "completed",
+    "subtopic": null,
+    "task_brief_preview": "Reply with just the word \"ok\".",
+    "token_cap": "<redacted>",
+    "tokens_used": "<redacted>",
+    "topic_path": "root",
+    "user_id": null,
+    "wall_clock_cap_ms": "<num>",
+    "workspace_id": null
+   }
+  ],
+  "agents": [
+   {
+    "billable_tokens": 125,
+    "completed_at": "<time>",
+    "created_at": "<time>",
+    "duration_ms": "<num>",
+    "error": null,
+    "funding": "own",
+    "id": "<hex>",
+    "iterations": 1,
+    "metadata": {
+     "modelName": "custom-openai fake-model",
+     "root": true
+    },
+    "model": "fake-model",
+    "origin": {
+     "channel": "webchat",
+     "source": "chat"
+    },
+    "parent_agent_id": null,
+    "role": "general",
+    "session_id": "<uuid:220>",
+    "source": "chat",
+    "status": "completed",
+    "swarm_node_id": null,
+    "tool_calls": [],
+    "topic": "everyday",
+    "total_tokens": 125,
+    "user_id": "<uuid:130>",
+    "workspace_id": "<uuid:135>"
+   }
+  ],
+  "cost_log": [
+   {
+    "agent_id": "<hex>",
+    "cache_creation_tokens": 0,
+    "cached_input_tokens": 0,
+    "created_at": "<time>",
+    "funding": "own",
+    "id": "<uuid:225>",
+    "input_tokens": 100,
+    "metadata": {
+     "actualModel": "fake-model",
+     "costSource": "unknown",
+     "estimatedCacheSavings": null,
+     "estimatedCost": null,
+     "incomplete": false,
+     "iteration": 1,
+     "pricingSnapshot": {
+      "input": 0,
+      "output": 0
+     },
+     "pricingSource": "model configuration",
+     "provider": "custom-openai",
+     "reasoningTokens": 0,
+     "reportedCostSource": null,
+     "requestId": "chatcmpl-fake",
+     "unattributed": false,
+     "usageAvailable": true
+    },
+    "model_name": "custom-openai fake-model",
+    "output_tokens": 25,
+    "request_type": "chat",
+    "session_id": "<uuid:220>",
+    "total_cost": 0,
+    "user_id": "<uuid:130>",
+    "workspace_id": "<uuid:135>"
+   }
+  ]
+ }
+}
