@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -984,6 +986,7 @@ function SkillCard({
 }
 
 export default function SkillsPage() {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const queryClient = useQueryClient();
   // Reloading mounted skills rescans install folders: admin only.
   const isAdmin = !!useAuth().user?.isAdmin;
@@ -1101,7 +1104,7 @@ export default function SkillsPage() {
           </button>}
           {/* The distillation pipeline files proposals here and nothing else
               linked to them, so they piled up unseen. */}
-          <Link
+          {!desktop && <Link
             href="/skills/proposals"
             className={cn(
               'flex items-center gap-1.5 px-4 py-2 text-sm rounded-xs cursor-pointer',
@@ -1112,7 +1115,7 @@ export default function SkillsPage() {
           >
             <Sparkles className="w-4 h-4" />
             Proposals{pendingProposals > 0 ? ` (${pendingProposals})` : ''}
-          </Link>
+          </Link>}
           <button type="button" onClick={() => setExchange('import')}
             className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xs border border-outline-variant/30 cursor-pointer"
             title="Import a skill bundle (JSON) or a SKILL.md, previewed before anything is written">
@@ -1135,6 +1138,11 @@ export default function SkillsPage() {
           </>
         }
       />
+      <DesktopPageNav label="Skills views" links={[
+        { label: 'Skills', href: '/skills', active: true },
+        { label: pendingProposals > 0 ? `Suggestions (${pendingProposals})` : 'Suggestions', href: '/skills/proposals' },
+      ]} />
+
 
       <SkillUsage />
       {reloadResult && <p role="status" className="text-sm text-tertiary">{reloadResult}</p>}

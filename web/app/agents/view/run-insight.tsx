@@ -55,7 +55,7 @@ export function RunInsight({ agentId }: { agentId: string }) {
   const used = prompt?.totals.tokens ?? 0;
   const scale = prompt?.contextWindow && prompt.contextWindow >= used ? prompt.contextWindow : used;
 
-  return <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(300px,1fr))]">
+  return <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
     {data.outcome && <RunOutcomePanel outcome={data.outcome} />}
     <section aria-label="Why this run exists" className="space-y-3 rounded-lg border border-outline-variant/60 bg-surface-container p-4">
       <h2 className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">Why this run exists</h2>

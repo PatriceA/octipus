@@ -2,7 +2,10 @@
 
 import { CalendarDays, CircleCheck, Columns3, Home, Lightbulb, List, Menu, Pencil, RefreshCw, RotateCcw, Search, Star, Sun, Trash2, X } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
+import { usePageOn } from '@/lib/modules';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { blockedText, subtaskProgress, TaskBoard } from '@/components/tasks/task-board';
 import { RemoteTasks } from '@/components/tasks/remote-tasks';
 import { type AssigneeFilter, matchesAssigneeFilter, RoleAgentsPanel } from '@/components/tasks/work-board';
@@ -57,6 +60,8 @@ export default function TasksPage() {
 
 function TodosPage() {
   const router = useRouter();
+  const pageOn = usePageOn();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const params = useSearchParams();
   const workspaceId = useWorkspaceId();
   const { activeWorkspace } = useWorkspace();
@@ -261,7 +266,7 @@ function TodosPage() {
   // Read through refs: the listener is registered once, and a key pressed
   // right after a row opened must already see it open.
   const keyState = useRef({ selectedId, open });
-  useEffect(() => { keyState.current = { selectedId, open }; });
+  useLayoutEffect(() => { keyState.current = { selectedId, open }; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!shortcutBelongsToPage(e, pageRef.current)) return;
@@ -354,7 +359,7 @@ function TodosPage() {
   const suggestionsShown = current === 'my-day' && !searching && (showSuggestions || active.length === 0) && canWrite;
 
   return (
-    <div ref={pageRef} className="todo-page">
+    <div ref={pageRef} className={cn("todo-page", desktop && "todo-page-desktop")}>
       <ListsRail
         smart={smartLists}
         counts={counts}
@@ -370,6 +375,10 @@ function TodosPage() {
       <div className="todo-main">
         <div className="todo-main-scroll">
           <div className={cn('todo-main-inner', view === 'board' && '!max-w-[1280px]')}>
+            {pageOn('/my-work') && <DesktopPageNav label="To-do views" links={[
+              { label: 'Lists and board', href: '/tasks', active: true },
+              { label: 'Assigned to me', href: '/my-work' },
+            ]} />}
             {/* A div, not <header>: the app shell pads every header on phones for its own menu button. */}
             <div className="todo-heading">
               <div className="min-w-0 flex-1">

@@ -17,8 +17,13 @@ import {
   Zap,
 } from 'lucide-react';
 import { useState } from 'react';
+import Link from 'next/link';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/lib/auth-context';
+import { usePageOn } from '@/lib/modules';
+import { displayText, PLUGIN_PACKAGES_KEY, type PluginPackageView } from '@/lib/plugin-packages';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
 import { McpBulkPermissionControl, McpToolPermissionControl } from '@/components/mcp/tool-permission-control';
@@ -400,6 +405,10 @@ function ServerToolList({ server }: { server: MCPServer }) {
 }
 
 export default function MCPPage() {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const { user } = useAuth();
+  const pageOn = usePageOn();
+  const canManage = !desktop || !!user?.isAdmin;
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -415,6 +424,7 @@ export default function MCPPage() {
         return { servers: [] };
       }
     },
+    enabled: canManage,
     refetchInterval: 10000,
   });
 
@@ -427,10 +437,22 @@ export default function MCPPage() {
         return { circuits: [] };
       }
     },
+    enabled: canManage,
     refetchInterval: 10000,
   });
 
-  const servers = data?.servers || [];
+  const packages = useQuery({
+    queryKey: PLUGIN_PACKAGES_KEY,
+    queryFn: () => api.get<PluginPackageView[]>('/plugin-packages'),
+    enabled: desktop && !!user?.isAdmin && pageOn('/admin/plugins'),
+    refetchInterval: 10000,
+  });
+  const canSeePackages = desktop && !!user?.isAdmin && pageOn('/admin/plugins');
+  const pluginServers = canSeePackages && Array.isArray(packages.data)
+    ? packages.data.filter(pkg => pkg.manifest?.server) : [];
+  const servers = (data?.servers ?? []).filter(server =>
+    !server.plugin || !pluginServers.some(pkg => pkg.name === server.plugin?.package),
+  );
 
   const toggleExpand = (id: string) => {
     setExpanded((prev) => {
@@ -505,10 +527,12 @@ export default function MCPPage() {
     }
   };
 
+  if (!canManage) return <PageHeader title="MCP servers" description="Only installation administrators can manage external tool servers." />;
+
   return (
     <div className="space-y-6">
       <PageHeader
-        title="mcp"
+        title={desktop ? 'MCP servers' : 'mcp'}
         description="Connect external tools and services for Octipus agents to use through MCP."
         actions={(
           <button
@@ -522,12 +546,28 @@ export default function MCPPage() {
       />
 
       <div className="space-y-3 stagger">
+        {pluginServers.map(pkg => <article key={pkg.name} className="rounded-lg border border-outline-variant bg-surface-container p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="break-words font-medium text-on-surface">{displayText(pkg.manifest.title) || displayText(pkg.name)}</h3>
+              <p className="mt-1 break-words text-xs text-on-surface-variant">
+                Plugin package · {displayText(pkg.name)} {displayText(pkg.version)}
+              </p>
+            </div>
+            <span className="text-sm text-on-surface-variant">{pkg.connected ? 'Connected' : pkg.problem ? 'Needs attention' : pkg.enabled ? 'Disconnected' : 'Disabled'}</span>
+          </div>
+          {pkg.problem && <p className="mt-2 break-words text-sm text-error">{displayText(pkg.problem)}</p>}
+          <Link href="/admin/plugins" className="mt-2 inline-flex text-sm text-primary hover:underline">Manage plugin packages</Link>
+        </article>)}
+        {canSeePackages && packages.isError && <p role="status" className="text-sm text-on-surface-variant">
+          Plugin server status could not be loaded. <Link href="/admin/plugins" className="text-primary underline">Open plugin packages</Link>
+        </p>}
         {isLoading ? (
           <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
             <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
             Loading...
           </div>
-        ) : servers.length === 0 ? (
+        ) : servers.length === 0 && !pluginServers.length ? (
           <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center">
             <p aria-hidden className="text-2xl text-outline-variant mb-2">[ ]</p>
             <p className="text-on-surface-variant">no mcp servers configured</p>
@@ -589,6 +629,7 @@ export default function MCPPage() {
                           </span>
                         )}
                       </div>
+                      {desktop && <p className="mt-1 text-xs text-on-surface-variant">Standalone server</p>}
                       <p className="text-xs text-on-surface-variant font-mono truncate mt-0.5">
                         {server.transport && server.transport !== 'stdio'
                           ? server.sseUrl

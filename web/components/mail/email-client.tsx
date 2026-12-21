@@ -1,5 +1,10 @@
 'use client';
 
+import Link from 'next/link';
+import { overlayOpen, shortcutBelongsToPage } from '@/lib/shortcut-guard';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
+import './desktop-mail.css';
+
 import { type InfiniteData, keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, AlertTriangle, Archive, ChevronDown, FileText, Inbox, Loader2, Mail, MailOpen, Paperclip, PenSquare, RefreshCw, Search, Send, Settings2, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { SnoozedPane } from './email-snooze';
@@ -50,6 +55,8 @@ export function EmailClient({ imapOnly = false }: { imapOnly?: boolean }) {
 }
 
 function Client({ imapOnly }: { imapOnly: boolean }) {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const pageRef = useRef<HTMLDivElement>(null);
   const workspace = useWorkspaceId();
   const access = useWorkspaceAccess();
   const client = useQueryClient();
@@ -266,7 +273,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
   useEffect(() => {
     if (!primary) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || triageOpen) return;
+      if ((desktop && (e.defaultPrevented || !shortcutBelongsToPage(e, pageRef.current) || overlayOpen())) || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || triageOpen) return;
       const current = visible.find((c) => c.key === openKey);
       if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === 'c') { if (senders.length) { e.preventDefault(); newMessage(); } }
@@ -282,7 +289,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [primary, visible, openKey, step, act, compose, triageOpen, senders.length]);
+  }, [desktop, primary, visible, openKey, step, act, compose, triageOpen, senders.length]);
 
   // Snoozed is Octipus's own list (core/email/snooze.ts), not a mailbox folder.
   const [snoozedOpen, setSnoozedOpen] = useState(false);
@@ -337,10 +344,10 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
   const showBadges = all;
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-background font-sans">
+    <div ref={pageRef} className={`relative flex h-full min-h-0 flex-col bg-background font-sans ${desktop ? 'desktop-mail' : ''}`}>
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-outline-variant/50 bg-surface px-3 py-2">
-        <h1 className="mr-1 text-base font-semibold text-on-surface">{imapOnly ? 'Mail' : 'Email'}</h1>
+        <h1 className="mr-1 text-base font-semibold text-on-surface">{desktop || imapOnly ? 'Mail' : 'Email'}</h1>
         <select aria-label="Mailbox" value={selection} onChange={(e) => pick(e.target.value)} className={`${field} w-auto max-w-56`}>
           {!selection && <option value="">{settled ? 'No mailbox connected' : 'Loading mailboxes…'}</option>}
           {boxes.length > 1 && <option value="all">All inboxes</option>}
@@ -365,7 +372,10 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
           </div>
         )}
         {primary && <button className={btnGhost} aria-label="Refresh" title={inView.some((b) => b.kind === 'imap' && b.canWrite) ? 'Fetch new mail now' : 'Refresh'} disabled={list.isFetching} onClick={refresh}><RefreshCw className={`h-4 w-4 ${list.isFetching ? 'animate-spin' : ''}`} /></button>}
-        {(mailOn || imapOnly || boxes.some((b) => b.kind === 'oauth')) && <button className={btnGhost} aria-label="Manage mailboxes" title="Mailbox settings" aria-pressed={manage} onClick={() => setManage(!manage)}><Settings2 className="h-4 w-4" /></button>}
+        {desktop ? <Link href={mailOn || imapOnly ? '/settings?tab=mailboxes' : '/settings?tab=integrations'}
+          className={btnGhost} aria-label={mailOn || imapOnly ? 'Mailbox settings' : 'Connected account settings'}>
+          <Settings2 className="h-4 w-4" aria-hidden />
+        </Link> : (mailOn || imapOnly || boxes.some((b) => b.kind === 'oauth')) && <button className={btnGhost} aria-label="Manage mailboxes" title="Mailbox settings" aria-pressed={manage} onClick={() => setManage(!manage)}><Settings2 className="h-4 w-4" /></button>}
       </div>
 
       {(error || notice || (syncErrors.length > 0 && !manage)) && (
@@ -387,17 +397,17 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
             <Mail className="h-10 w-10 text-outline-variant" />
             <p className="text-on-surface">No mailbox connected.</p>
             <p className="text-sm">
-              {!imapOnly && <>Connect Google or Microsoft 365 in <a href="/settings?tab=integrations" className="text-primary underline">Settings → Integrations</a>{mailOn ? ', or add' : ''}</>}
-              {(mailOn || imapOnly) && <>{imapOnly ? 'Add' : ''} an IMAP or POP3 mailbox with <button className="text-primary underline" onClick={() => setManage(true)}>Manage mailboxes</button></>}.
+              {!imapOnly && <>Connect Google or Microsoft 365 in <Link href="/settings?tab=integrations" className="text-primary underline">Settings → Integrations</Link>{mailOn ? ', or add' : ''}</>}
+              {(mailOn || imapOnly) && <>{imapOnly ? 'Add' : ''} an IMAP or POP3 mailbox in {desktop ? <Link href="/settings?tab=mailboxes" className="text-primary underline">Mailbox settings</Link> : <button className="text-primary underline" onClick={() => setManage(true)}>Manage mailboxes</button>}</>}.
             </p>
           </div>
         ) : (
-          <div className="grid min-h-0 flex-1 lg:grid-cols-[11rem_24rem_1fr]"><div className="hidden border-r border-outline-variant/40 lg:block" /><div className="border-r border-outline-variant/40 bg-surface"><ListSkeleton /></div><div className="hidden lg:block" /></div>
+          <div className="mail-grid grid min-h-0 flex-1 lg:grid-cols-[11rem_24rem_1fr]"><div className="mail-placeholder hidden border-r border-outline-variant/40 lg:block" /><div className="border-r border-outline-variant/40 bg-surface"><ListSkeleton /></div><div className="mail-placeholder hidden lg:block" /></div>
         )
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[11rem_minmax(20rem,26rem)_1fr]">
+        <div data-reading={!!open} className="mail-grid grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[11rem_minmax(20rem,26rem)_1fr]">
           {/* Folders */}
-          <nav aria-label="Folders" className={`border-outline-variant/40 lg:border-r lg:p-2 ${open ? 'hidden lg:block' : ''}`}>
+          <nav aria-label="Folders" className={`mail-folders border-outline-variant/40 lg:border-r lg:p-2 ${open ? 'hidden lg:block' : ''}`}>
             <ul className="flex gap-1 overflow-x-auto px-2 py-1.5 lg:block lg:space-y-0.5 lg:p-0">
               {folders.map((id) => {
                 const { label: name, icon: Icon } = FOLDER_INFO[id];
@@ -422,7 +432,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
 
           {snoozedOpen && snoozeKeys.length > 0 ? <SnoozedPane keys={snoozeKeys} onUnsnoozed={(text) => { setNotice({ text }); void client.invalidateQueries({ queryKey: ['email-list', scope] }); }} /> : <>
           {/* List */}
-          <section aria-label="Messages" className={`min-h-0 flex-col border-outline-variant/40 bg-surface lg:flex lg:border-r ${open ? 'hidden' : 'flex'}`}>
+          <section aria-label="Messages" className={`mail-list min-h-0 flex-col border-outline-variant/40 bg-surface lg:flex lg:border-r ${open ? 'hidden' : 'flex'}`}>
             <div className="flex min-h-10 flex-wrap items-center gap-1.5 border-b border-outline-variant/30 px-3 py-1.5">
               {checkedIds.length > 0 ? (
                 <>
@@ -506,7 +516,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
           </section>
 
           {/* Reader */}
-          <section aria-label="Reading pane" className={`min-h-0 lg:block ${open ? 'block' : 'hidden'}`}>
+          <section aria-label="Reading pane" className={`mail-reader min-h-0 lg:block ${open ? 'block' : 'hidden'}`}>
             {open && openBox ? (
               <EmailReader
                 key={open.key}

@@ -5,6 +5,8 @@ import { Check, Eye, GitMerge, Layers, Loader2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import DiffView from '@/components/chat/diff-view';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -58,6 +60,7 @@ function reportSentence(r: ConsolidationReport): string {
 }
 
 export default function SkillProposalsPage() {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,12 +134,17 @@ export default function SkillProposalsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background text-on-surface p-6">
+    <div className={desktop ? "text-on-surface" : "min-h-screen bg-background text-on-surface p-6"}>
       <div className="max-w-5xl mx-auto">
         <PageHeader
-          title="skills/proposals"
+          title={desktop ? 'Skill suggestions' : 'skills/proposals'}
           description="Skills and patches drafted from your sessions and from distill_skill. Suggestions on the same topic are merged into one. The → badge shows what approving does; nothing activates until you approve."
         />
+
+        <DesktopPageNav label="Skills views" className="mb-4" links={[
+          { label: 'Skills', href: '/skills' },
+          { label: 'Suggestions', href: '/skills/proposals', active: true },
+        ]} />
 
         {error && (
           <div role="alert" className="bg-error-container/40 border border-error/40 text-error rounded-xs p-3 mb-4 text-sm">

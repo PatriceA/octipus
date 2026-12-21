@@ -70,3 +70,17 @@
   .today-note-frame .notes-format { display: none; }
   .today-kbd { display: none; }
 }
+
+.today-page-desktop { container: today-window / inline-size; }
+@container today-window (max-width: 950px) {
+  .today-grid { grid-template-columns: minmax(0, 1fr); }
+  .today-note-col { position: static; }
+  .today-note-frame { height: min(70vh, 500px); min-height: 320px; }
+}
+@container today-window (max-width: 620px) {
+  .today-inner { padding: 16px 16px 64px; }
+  .today-head h1 { font-size: 22px; }
+  .today-event-time { width: 84px; }
+  .today-note-frame .notes-sheet { padding: 18px 16px; }
+  .today-kbd { display: none; }
+}

@@ -4,10 +4,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { api } from '@/lib/api';
+import { usePageOn } from '@/lib/modules';
+import { useWorkspace } from '@/lib/workspace-context';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 import type { ResolvedPersona } from '../../../src/shared/persona-types';
 import { AppearanceEditor } from '@/components/companion/appearance-editor';
+import { DesktopPresenceControls } from '@/components/companion/desktop-presence-controls';
 import { PresenceSettings } from '@/components/companion/presence-settings';
 
 type PersonaState = Pick<ResolvedPersona, 'id' | 'presetId' | 'name' | 'pronouns' | 'tone' | 'narration' | 'signaturePhrases' | 'userFacts' | 'appearance'>;
@@ -35,6 +40,9 @@ const NARRATIONS: Array<PersonaState['narration']> = ['off', 'minimal', 'chatty'
 
 export default function PersonaPage() {
   const queryClient = useQueryClient();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const { activeWorkspace } = useWorkspace();
+  const pageOn = usePageOn();
   const [newFact, setNewFact] = useState('');
   const [pendingName, setPendingName] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,11 +126,17 @@ export default function PersonaPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8 p-8 text-on-surface">
+    <div className={desktop ? 'mx-auto max-w-3xl space-y-6 text-on-surface' : 'mx-auto max-w-3xl space-y-8 p-8 text-on-surface'}>
       <PageHeader
-        title="persona"
+        title={desktop ? 'Identity & presence' : 'persona'}
         description="Give your companion a name, personality, and look that fit how you work. Tool permissions are managed separately."
       />
+      <DesktopPageNav label="Companion settings" links={[
+        { label: 'Memory', href: '/memory' },
+        { label: 'People profiles', href: '/profiles' },
+        { label: 'Recall rules', href: '/recall' },
+        ...(activeWorkspace?.kind === 'personal' ? [{ label: 'Goals & reports', href: '/companion' }] : []),
+      ].filter(link => pageOn(link.href))} />
 
       {error && (
         <div className="rounded-xs border border-error/40 bg-error-container/40 p-3 text-sm text-error">
@@ -204,6 +218,7 @@ export default function PersonaPage() {
       </section>
 
       <AppearanceEditor saved={persona.appearance} name={persona.name} onSaved={refresh} />
+      {desktop && <DesktopPresenceControls />}
       <PresenceSettings name={persona.name} />
 
       {/* ── Self-facts ──────────────────────────────────── */}

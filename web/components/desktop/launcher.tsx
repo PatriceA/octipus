@@ -1,63 +1,20 @@
-import { ArrowLeft, ChevronRight, Columns2, History, House, ListTodo, MessageSquare, NotebookPen, Pin, PinOff, Plus, Search, Settings, Shield, Sun, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, CircleHelp, Columns2, History, House, ListTodo, MessageSquare, NotebookPen, Pin, PinOff, Plus, Search, Settings, Shield, Sun, X } from 'lucide-react';
 import Link from 'next/link';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { openQuickAddTodo } from '@/components/todos/quick-add-dialog';
 import { useAuth } from '@/lib/auth-context';
-import { useModules, usePageOn } from '@/lib/modules';
-import { pluginDashboardHref, pluginPageHref, usePluginDashboards, usePluginPages } from '@/lib/plugin-pages';
 import { overlayOpen } from '@/lib/shortcut-guard';
 import { useWorkspace } from '@/lib/workspace-context';
-import { adminDestinations, destinationForLocation, destinationGroups, settingsDestinations, type Destination } from './destinations';
+import { destinationForLocation, type Destination } from './destinations';
+import { useDestinationGroups } from './use-destinations';
 import { useDesktopPanes } from './panes';
 import { BackgroundWork } from './background-work';
 import { defaultLauncherPreferences, MAX_LAUNCHER_PINS, useLauncherPreferences } from './launcher-preferences';
+import { windowLocation } from './window-pages';
 import './workspace.css';
 
 const row = 'flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-surface-container-high focus-visible:outline-2 focus-visible:outline-primary';
-
-function useDestinationGroups() {
-  const { user } = useAuth();
-  const { activeWorkspace } = useWorkspace();
-  const pageOn = usePageOn();
-  const moduleQuery = useModules();
-  const modules = moduleQuery.data;
-  const pages = usePluginPages(!!user && activeWorkspace?.kind !== 'remote');
-  const dashboards = usePluginDashboards(!!user && activeWorkspace?.kind !== 'remote');
-  const kind = activeWorkspace?.kind;
-
-  function available(entry: Destination) {
-    if (entry.admin && !user?.isAdmin) return false;
-    if (entry.module && !modules?.enabled.includes(entry.module) && !(entry.adminWhenOff && user?.isAdmin && modules)) return false;
-    if (entry.space === 'rooms' && kind !== 'shared' && kind !== 'remote') return false;
-    if (entry.space === 'personal' && kind !== 'personal') return false;
-    if (entry.space === 'local' && (!kind || kind === 'remote')) return false;
-    if (entry.space === 'remote' && kind !== 'remote') return false;
-    return pageOn(entry.href);
-  }
-
-  const groups = [
-    ...destinationGroups.map(item => ({
-      ...item,
-      entries: item.entries.map(entry => entry.space || ['todos', 'activity', 'notes'].includes(entry.id)
-        ? entry : { ...entry, space: 'local' as const }),
-    })),
-    { title: 'Apps', description: 'Installed pages and dashboards', entries: kind === 'remote' ? [] : [
-      ...(pages.data ?? []).map(page => ({ id: pluginPageHref(page), title: page.title, href: pluginPageHref(page), aliases: page.plugin })),
-      ...(dashboards.data ?? []).map(dashboard => ({ id: pluginDashboardHref(dashboard), title: dashboard.title, href: pluginDashboardHref(dashboard), aliases: dashboard.plugin })),
-    ] },
-    { title: 'Settings', description: 'Preferences, models, connections and access', entries: settingsDestinations },
-    { title: 'Administration', description: 'Installation settings and access', entries: adminDestinations },
-  ].map(group => ({
-    ...group,
-    entries: group.entries
-      .map(entry => entry.id === 'mail' && !pageOn('/email') ? { ...entry, href: '/mail' } : entry)
-      .filter(available),
-  })).filter(group => group.entries.length);
-
-  const catalogReady = !!kind && !moduleQuery.isPending && (kind === 'remote' || !pages.isPending && !dashboards.isPending);
-  return { groups, available, catalogReady };
-}
 
 const shortcutIcons = new Map([
   ['today', Sun],
@@ -89,7 +46,10 @@ export function WorkspaceDock() {
   const desktop = useDesktopPanes();
   const location = useLocation();
   const navigate = useNavigate();
-  const { groups, available, catalogReady } = useDestinationGroups();
+  const catalog = useDestinationGroups();
+  const { available, catalogReady } = catalog;
+  const groups = catalog.groups.map(group => ({ ...group, entries: group.entries.filter(entry => !entry.contextOnly) }))
+    .filter(group => group.entries.length);
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -176,7 +136,9 @@ export function WorkspaceDock() {
   }
 
   function focusOpenPane(entry: Destination) {
-    const pane = [...(desktop?.panes ?? []), ...(desktop?.hidden ?? [])].find(item => item.href === entry.href);
+    const identity = windowLocation(entry.href)?.identity;
+    const pane = [...(desktop?.panes ?? []), ...(desktop?.hidden ?? [])].find(item =>
+      item.href === entry.href || !entry.href.includes('?') && !!identity && windowLocation(item.href)?.identity === identity);
     if (!pane) return false;
     desktop?.focus(pane.id);
     return true;
@@ -266,12 +228,9 @@ export function WorkspaceDock() {
             </div>}
             {!!desktop?.hidden.length && <section aria-label="Off-screen panes" className="mb-2 border-b border-outline-variant/50 pb-2">
               <h3 className="px-3 py-1 text-xs text-on-surface-variant">Off screen</h3>
-              {desktop.hidden.map(pane => {
-                const entry = entries.find(item => item.href === pane.href);
-                return entry && <button key={pane.id} type="button" className={row} onClick={() => { close(); desktop.focus(pane.id); }}>
-                  {entry.title}
-                </button>;
-              })}
+              {desktop.hidden.map(pane => <button key={pane.id} type="button" className={row} onClick={() => { close(); desktop.focus(pane.id); }}>
+                {desktop.title(pane.href)}
+              </button>)}
             </section>}
             {(pinned.length > 0 || unavailablePins.length > 0) && <section aria-label="Pinned destinations" className="mb-2 border-b border-outline-variant/50 pb-2">
               <h3 className="px-3 py-1 text-xs text-on-surface-variant">Pinned</h3>
@@ -304,6 +263,11 @@ export function WorkspaceDock() {
               <ChevronRight className="shrink-0 text-primary" size={15} aria-hidden />
             </button>)}
           </>}
+        </div>
+        <div className="shrink-0 border-t border-outline-variant px-4 py-2">
+          <Link href="/onboarding" onClick={close} className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface">
+            <CircleHelp size={16} aria-hidden />Getting started
+          </Link>
         </div>
       </div>
     </dialog>

@@ -61,12 +61,16 @@ test.describe('cases, contacts and records', () => {
     const row = (id: string, number: string) => ({ id, userId: 'e2e-user-id', workspaceId: null, typeId: 't1', title: number, data: { number }, source: 'user', externalKey: null, createdAt: NOW, updatedAt: NOW });
     await page.route('**/api/record-types', (route) => json(route, 200, [TYPE]));
     await page.route('**/api/records?**', (route) => json(route, 200, [row('r1', 'R-1'), row('r2', 'R-2')]));
+    await page.route('**/api/records/r1', (route) => json(route, 200, { ...row('r1', 'R-1'), cases: [] }));
+    await page.route('**/api/records/r2', (route) => json(route, 200, { ...row('r2', 'R-2'), cases: [] }));
     await page.route('**/api/record-types/t1/form-links', (route) => json(route, 200, []));
     await page.goto('/records');
     await page.getByRole('cell', { name: 'R-1' }).click();
     await expect(page.getByLabel('Number *')).toHaveValue('R-1');
     await page.getByLabel('Number *').fill('edited');
     await page.getByRole('cell', { name: 'R-2' }).click();
+    await expect(page.getByLabel('Number *')).toHaveValue('R-2');
+    await page.reload();
     await expect(page.getByLabel('Number *')).toHaveValue('R-2');
   });
 });

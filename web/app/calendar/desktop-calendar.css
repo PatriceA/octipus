@@ -1,0 +1,15 @@
+.desktop-calendar { container: calendar-window / inline-size; }
+.desktop-calendar .calendar-body { flex-direction: row; height: var(--calendar-height); }
+.desktop-calendar .calendar-filter { display: none; }
+.desktop-calendar .calendar-filters { display: block; height: 100%; }
+.desktop-calendar .calendar-filters > aside { width: 15rem; }
+.desktop-calendar .calendar-grid { flex: 1; height: 100%; }
+
+@container calendar-window (max-width: 46rem) {
+  .desktop-calendar .calendar-filter { display: inline-flex; }
+  .desktop-calendar .calendar-body { height: auto; flex-direction: column; }
+  .desktop-calendar .calendar-filters { height: auto; }
+  .desktop-calendar .calendar-filters[data-open="false"] { display: none; }
+  .desktop-calendar .calendar-filters > aside { width: auto; }
+  .desktop-calendar .calendar-grid { flex: auto; height: var(--calendar-height); }
+}

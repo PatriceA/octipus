@@ -4,6 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, Square } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
+import { useDesktopPanes } from '@/components/desktop/panes';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type StatusVariant } from '@/components/ui/status-badge';
 import { api } from '@/lib/api';
@@ -87,6 +90,8 @@ function isMissionControl(value: unknown): value is MissionControlResponse {
 
 export default function MissionControlPage() {
   const workspaceId = useWorkspaceId();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const panes = useDesktopPanes();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<AgentSource | 'unknown' | 'all'>('all');
   const [stopError, setStopError] = useState('');
@@ -122,8 +127,13 @@ export default function MissionControlPage() {
       <PageHeader
         title="Mission control"
         description="Every agent working for you today, whoever started it: you in chat, another agent, the heartbeat, a schedule, a webhook, a pipeline or Companion."
-        actions={<Link href="/agents/history" className="rounded-lg border border-outline-variant px-3 py-2 text-sm text-on-surface hover:bg-surface-container">Run history</Link>}
+        actions={!desktop && <Link href="/agents/history" className="rounded-lg border border-outline-variant px-3 py-2 text-sm text-on-surface hover:bg-surface-container">Run history</Link>}
       />
+
+      <DesktopPageNav label="Mission control views" links={[
+        { label: 'Current runs', href: '/agents', active: true },
+        { label: 'History', href: '/agents/history' },
+      ]} />
 
       {unavailable && <div role="status" className="flex items-center gap-2 text-sm text-warning">
         {data ? 'Update failed; showing the last loaded state.' : 'Mission control could not be loaded.'}
@@ -203,6 +213,35 @@ export default function MissionControlPage() {
           </div>
           {shown.length === 0
             ? <p className="text-sm text-on-surface-variant">{runs.length ? 'No run of this kind today.' : 'No agent has run today.'}</p>
+            : desktop ? <ul className="divide-y divide-outline-variant/50 rounded-lg border border-outline-variant/60 bg-surface-container">
+              {shown.map(run => {
+                const details = `/agents/view?id=${encodeURIComponent(run.id)}`;
+                const trace = `/runs/view?id=${encodeURIComponent(run.sessionId)}`;
+                return <li key={run.id} className="flex flex-col gap-2 p-3 xl:flex-row xl:items-center xl:justify-between">
+                  <div className="min-w-0 break-words">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link href={details} className="font-semibold hover:text-primary">{run.title ?? 'Untitled session'}</Link>
+                      <StatusBadge variant={STATUS_VARIANT[run.status] ?? 'neutral'} dot pulse={run.status === 'running'}>{run.status}</StatusBadge>
+                    </div>
+                    <p className="text-sm">{outcome(run)}</p>
+                    <p className="text-xs text-on-surface-variant">
+                      {run.root ? 'Octipus' : run.role} · {sourceLabel(sourceOf(run))}
+                      {sourceDetail(run, byId) && ` · ${sourceDetail(run, byId)}`} · {time(run.createdAt)}
+                    </p>
+                    <p className="text-xs text-on-surface-variant">
+                      {duration(run.durationMs, run.createdAt, run.status === 'running')} · {tokens(run.totalTokens)} tokens · {cost(run.costUsd)}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <Link href={`/chat?session=${encodeURIComponent(run.sessionId)}`} className="text-primary underline">Open session</Link>
+                    <Link href={trace} className="text-primary underline">Run trace</Link>
+                    {run.origin?.pipelineId && <Link href={`/pipelines?pipeline=${encodeURIComponent(run.origin.pipelineId)}`} className="text-primary underline">Pipeline run</Link>}
+                    {panes?.canOpen(trace) && <button type="button" className="text-primary underline" onClick={() => panes.open(trace)}
+                      aria-label={`Open trace beside for ${run.title ?? 'Untitled session'}`}>Open trace beside</button>}
+                  </div>
+                </li>;
+              })}
+            </ul>
             : <div className="overflow-x-auto rounded-lg border border-outline-variant/60 bg-surface-container">
               <table className="w-full min-w-[880px] border-collapse text-sm">
                 <thead><tr className="text-left text-[11px] uppercase tracking-wider text-on-surface-variant">

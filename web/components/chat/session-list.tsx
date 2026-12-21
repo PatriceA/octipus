@@ -1,9 +1,10 @@
 'use client';
 
 import { Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Smartphone, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CompanionChatEntry } from '@/components/companion/chat-entry';
 import { cn } from '@/lib/utils';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 export interface SessionInfo {
   id: string;
@@ -19,10 +20,25 @@ export interface SessionInfo {
   pinned?: boolean;
 }
 
+const SESSION_FILTERS = {
+  all: 'All sessions',
+  working: 'Working',
+  needsYou: 'Needs you',
+  blocked: 'Blocked',
+  paused: 'Paused',
+  queued: 'Queued',
+  failed: 'Failed',
+  saved: 'Saved',
+} as const;
+
+type SessionFilter = keyof typeof SESSION_FILTERS;
+export type SessionListStatus = Exclude<SessionFilter, 'all' | 'saved'>;
+
 interface SessionListProps {
   sessions: SessionInfo[];
   companion?: { sessionId: string | null };
   activeSessionId: string | null;
+  statuses?: ReadonlyMap<string, SessionListStatus>;
   onSelect: (id: string) => void;
   onCreate: () => void;
   onDelete: (id: string) => void;
@@ -74,6 +90,7 @@ export function SessionList({
   sessions,
   companion,
   activeSessionId,
+  statuses,
   onSelect,
   onCreate,
   onDelete,
@@ -82,6 +99,10 @@ export function SessionList({
   retentionDays,
   onClose,
 }: SessionListProps) {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const density = useWorkspaceLayout(state => state.sessionDensity);
+  const compact = desktop && density === 'compact';
+  const [filter, setFilter] = useState<SessionFilter>('all');
   const [search, setSearch] = useState('');
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -110,9 +131,14 @@ export function SessionList({
     }
   }, [renamingId]);
 
-  const filtered = sessions.filter((s) =>
-    s.id !== companion?.sessionId && s.title.toLowerCase().includes(search.toLowerCase())
-  );
+  const query = desktop ? search.trim().toLowerCase() : search.toLowerCase();
+  const filtered = sessions.filter(session => {
+    if (session.id === companion?.sessionId) return false;
+    const matchesText = session.title.toLowerCase().includes(query)
+      || (desktop && [session.projectName, session.channelType].some(value => value?.toLowerCase().includes(query)));
+    return matchesText && (!desktop || filter === 'all'
+      || (filter === 'saved' ? session.pinned : statuses?.get(session.id) === filter));
+  });
 
   const grouped = GROUP_ORDER.reduce<Record<string, SessionInfo[]>>((acc, group) => {
     const items = filtered.filter((s) =>
@@ -149,17 +175,17 @@ export function SessionList({
   return (
     <div className="flex h-full flex-col bg-surface-container-lowest font-sans">
       <div className="flex items-center justify-between border-b border-outline-variant/60 px-3 py-2">
-        <h2 className="text-[12px] uppercase tracking-wider text-on-surface flex items-center gap-1.5">
+        {desktop ? <h2 className="text-sm font-semibold">Sessions</h2> : <h2 className="text-[12px] uppercase tracking-wider text-on-surface flex items-center gap-1.5">
           <span aria-hidden className="text-primary font-bold">&gt;</span>
           session chats
-        </h2>
+        </h2>}
         <div className="flex items-center gap-1">
           <button
             onClick={onCreate}
             className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-[11px] border border-primary/60 bg-primary-container/40 text-primary hover:bg-primary-container transition-colors cursor-pointer"
           >
             <Plus className="h-3 w-3" />
-            new
+            {desktop ? 'New session' : 'new'}
           </button>
           {onClose && (
             <button
@@ -182,13 +208,19 @@ export function SessionList({
         <div className="relative">
           <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-on-surface-variant" />
           <input
-            type="text"
+            type={desktop ? 'search' : 'text'}
+            aria-label={desktop ? 'Search sessions' : undefined}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="search…"
             className="w-full rounded-xs py-1 pl-7 pr-2 text-[12px] bg-surface-container-low border border-outline-variant/60 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary transition-colors"
           />
         </div>
+        {desktop && <select aria-label="Filter sessions" value={filter}
+          onChange={event => setFilter(event.target.value as SessionFilter)}
+          className="mt-2 w-full rounded-md border border-outline-variant/60 bg-surface-container-low px-2 py-1 text-xs">
+          {Object.entries(SESSION_FILTERS).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>}
       </div>
 
       {retentionDays != null && retentionDays > 0 && (
@@ -201,27 +233,30 @@ export function SessionList({
       <div className="flex-1 overflow-y-auto px-2 pb-2">
         {Object.keys(grouped).length === 0 && (
           <div className="px-3 py-8 text-center text-xs text-on-surface-variant">
-            No sessions found
+            {desktop && (filter !== 'all' || query) ? 'No sessions match your search or filter.' : 'No sessions found'}
           </div>
         )}
 
         {GROUP_ORDER.filter((g) => grouped[g]).map((group) => (
           <div key={group} className="mt-1 first:mt-0">
             <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-              <span aria-hidden>&gt;</span>
-              {group.toLowerCase()}
+              {!desktop && <span aria-hidden>&gt;</span>}
+              {desktop ? group : group.toLowerCase()}
             </div>
 
             <div>
               {grouped[group].map((session) => {
                 const isActive = session.id === activeSessionId;
                 const isRenaming = renamingId === session.id;
+                const status = desktop ? statuses?.get(session.id) : undefined;
 
                 return (
                   <div
                     key={session.id}
+                    data-session-density={desktop ? density : undefined}
                     className={cn(
-                      'group relative rounded-lg px-2 py-2 my-1 cursor-pointer transition-colors border-l-2',
+                      'group relative rounded-lg px-2 cursor-pointer transition-colors border-l-2',
+                      compact ? 'my-0.5 py-1' : desktop ? 'my-1 py-2.5' : 'my-1 py-2',
                       isActive
                         ? 'border-l-primary bg-primary-container/30'
                         : 'border-l-transparent hover:border-l-outline-variant hover:bg-surface-container-low'
@@ -266,8 +301,11 @@ export function SessionList({
                             {session.title}
                           </p>
 
-                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-on-surface-variant">
-                          {session.channelType && session.channelType !== 'webchat' && session.channelType !== 'api' && (
+                          <div className={cn("flex items-center gap-x-2 gap-y-0.5 text-[10px] text-on-surface-variant", desktop && "flex-wrap", !compact && "mt-0.5")}>
+                          {status && <span className={status === 'failed' || status === 'blocked' || status === 'needsYou' ? 'font-medium text-warning' : 'font-medium text-primary'}>
+                            {SESSION_FILTERS[status]}
+                          </span>}
+                          {!compact && session.channelType && session.channelType !== 'webchat' && session.channelType !== 'api' && (
                             <span className="inline-flex items-center gap-0.5 text-primary" title={session.channelType}>
                               {session.channelType === 'telegram' ? <Smartphone className="h-2.5 w-2.5" /> :
                                session.channelType === 'slack' ? <Hash className="h-2.5 w-2.5" /> :
@@ -275,16 +313,16 @@ export function SessionList({
                               {session.channelType}
                             </span>
                           )}
-                          {session.devMode && (
+                          {!compact && session.devMode && (
                             <span className="inline-flex items-center gap-0.5 text-tertiary" title={session.projectName}>
                               <Code2 className="h-2.5 w-2.5" />
                               {session.projectName || 'dev'}
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-0.5 tabular-nums">
+                          {!compact && <span className="inline-flex items-center gap-0.5 tabular-nums">
                             <MessageSquare className="h-2.5 w-2.5" />
                             {session.messageCount}
-                          </span>
+                          </span>}
                           <span>· {timeAgo(session.updatedAt)}</span>
                           {session.pinned && (
                             <span className="inline-flex items-center text-primary" title="Kept — never auto-deleted">

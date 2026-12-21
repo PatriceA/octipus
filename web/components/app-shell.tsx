@@ -3,6 +3,7 @@
 import { Loader2 } from 'lucide-react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { loginPathReturningTo } from '../../src/shared/return-to';
 import { useAuth } from '@/lib/auth-context';
 import { isPublicPath } from '@/lib/public-routes';
@@ -21,14 +22,16 @@ import { TimezoneSync } from './todos/timezone-sync';
 import { WorkspaceDock } from './desktop/launcher';
 import { DesktopPaneGrid, DesktopPanesProvider } from './desktop/panes';
 import { DesktopCompanion } from './desktop/companion';
+import { isFullBleedPage } from './desktop/window-pages';
 import { ChatMemoryProvider } from './chat/use-session-value';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { hash } = useLocation();
   const router = useRouter();
   const params = useSearchParams();
   const search = params.toString();
-  const desktopHome = pathname === '/' && params.get('view') !== 'project' && window.location.hash !== '#budgets';
+  const desktopHome = pathname === '/' && params.get('view') !== 'project' && hash !== '#budgets';
   const { isAuthenticated, isLoading, user } = useAuth();
   const isPublicRoute = isPublicPath(pathname);
   const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
@@ -36,9 +39,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isLoading && !isAuthenticated && !isPublicRoute) {
       // Come back to the page that was asked for once signed in.
-      router.replace(loginPathReturningTo(search ? `${pathname}?${search}` : pathname));
+      router.replace(loginPathReturningTo(`${pathname}${search ? `?${search}` : ''}${hash}`));
     }
-  }, [isLoading, isAuthenticated, isPublicRoute, router, pathname, search]);
+  }, [isLoading, isAuthenticated, isPublicRoute, router, pathname, search, hash]);
 
   if (isPublicRoute) {
     return <>{children}</>;
@@ -59,7 +62,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Full-bleed pages manage their own layout/scroll edge-to-edge (no page
   // padding, no entrance wrapper) — chat, rooms, email, the notes workspace, the to-dos and Today.
-  const fullBleed = (desktop && desktopHome) || pathname === '/chat' || pathname === '/rooms' || pathname === '/email' || pathname === '/mail' || pathname.startsWith('/notes') || pathname === '/tasks' || pathname === '/today' || pathname.startsWith('/plugins/');
+  if (desktop && (pathname === '/onboarding' || pathname === '/link-account')) return <>{children}</>;
+  const fullBleed = (desktop && desktopHome) || isFullBleedPage(pathname);
 
   const page = (
     <main
@@ -67,7 +71,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       aria-label="Page content"
       className={cn(
         'flex-1 overflow-hidden bg-background',
-        fullBleed ? 'p-0' : 'overflow-y-auto p-6',
+        fullBleed ? 'p-0' : desktop ? 'overflow-y-auto p-3 sm:p-5' : 'overflow-y-auto p-6',
         desktop && desktopHome && 'overflow-y-auto'
       )}
     >
