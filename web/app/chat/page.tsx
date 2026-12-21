@@ -34,6 +34,9 @@ import LearningPanel from '@/components/chat/learning-panel';
 import DistillNudge from '@/components/chat/distill-nudge';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
 import ContextPanel from '@/components/chat/context-panel';
+import { ChatActivityStrip, type SessionActivity } from '@/components/chat/activity-strip';
+import { deliveryActivity, responseActivity, updateActivity } from '@/components/chat/activity-state';
+import { CLI_QUESTION_TOOL } from '../../../src/shared/cli-questions';
 import { GlobalPermissionBanner } from '@/components/global-permission-banner';
 import type { SwarmTreeEvent } from '@/components/swarm-tree';
 import { useVoiceRealtime } from '@/hooks/useVoiceRealtime';
@@ -46,6 +49,10 @@ import type { ClientMessage, GatewayEvent, GatewayMessage } from '@/lib/gateway'
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
+import SessionModelControlsPanel from '@/components/chat/session-model-controls';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
+import { useSessionValue } from '@/components/chat/use-session-value';
+import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
 /**
@@ -171,10 +178,30 @@ function latestUserMessageTime(messages: ChatMessageData[]): number {
 }
 
 
+const NO_FILE_REFS: Array<{ path: string; version: string }> = [];
+const NO_TRANSCRIPT_POSITIONS = new Map<string, TranscriptPosition>();
+
 export default function ChatPage() {
   const { activeWorkspace } = useWorkspace();
   const router = useRouter();
   const companionChat = useCompanionChat();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const [showComposerModels, setShowComposerModels] = useState(false);
+  const reviewRequestRef = useRef<HTMLDivElement>(null);
+  const reviewActiveRequest = useCallback(() => reviewRequestRef.current?.focus(), []);
+  const [activityBySession, setActivityBySession] = useState<Record<string, SessionActivity>>({});
+  const changeActivity = (id: string, change: (previous?: SessionActivity) => SessionActivity | undefined) => {
+    if (!desktop) return;
+    setActivityBySession(previous => {
+      const current = previous[id];
+      const next = change(current);
+      if (next === current) return previous;
+      const activities = { ...previous };
+      if (next) activities[id] = next;
+      else delete activities[id];
+      return activities;
+    });
+  };
   const companionSessionId = activeWorkspace?.kind === 'personal' ? companionChat.data?.supervisorSessionId : null;
   // The tab's one gateway connection, shared with the permission prompts and
   // the rest of the app (lib/gateway.ts).
@@ -189,7 +216,15 @@ export default function ChatPage() {
     gatewayStatus === 'connected' ? 'connected' : gatewayStatus === 'connecting' || gatewayStatus === 'idle' ? 'connecting' : 'disconnected';
   const [mounted, setMounted] = useState(false);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  // Gateway request snapshots are user-wide. Link to a session only when
+  // the workspace-scoped HTTP list has confirmed that it belongs here.
+  const [knownSessionScope, setKnownSessionScope] = useState<{ workspaceId: string | null; ids: Set<string> }>();
+  const [knownHistoryScope, setKnownHistoryScope] = useState<{ workspaceId: string | null; ids: Set<string> }>();
   const [sessionListError, setSessionListError] = useState<string | null>(null);
+  const [positions, setTranscriptPositions] = useSessionValue('transcript-positions', null, NO_TRANSCRIPT_POSITIONS);
+  useEffect(() => {
+    if (positions === NO_TRANSCRIPT_POSITIONS) setTranscriptPositions(new Map());
+  }, [positions, setTranscriptPositions]);
   const [historyErrors, setHistoryErrors] = useState<Record<string, string>>({});
   /** Sessions whose agents' durable history is still being paged in, a page per load. */
   const [historyBackfill, setHistoryBackfill] = useState<ReadonlySet<string>>(() => new Set());
@@ -199,7 +234,19 @@ export default function ChatPage() {
   const historyPauseUntilRef = useRef(new Map<string, number>());
   const deletedSessionsRef = useRef<Set<string>>(new Set());
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const activityRequests = useMemo(() => {
+    const workspaceId = activeWorkspace?.id ?? null;
+    const listed = knownSessionScope?.workspaceId === workspaceId ? knownSessionScope.ids : undefined;
+    const confirmedHistory = knownHistoryScope?.workspaceId === workspaceId ? knownHistoryScope.ids : undefined;
+    return [
+      ...permissions.map(request => ({ sessionId: request.sessionId, input: request.skillId === CLI_QUESTION_TOOL })),
+      ...approvals.map(request => ({ sessionId: request.sessionId, input: !!request.question })),
+    ].filter(({ sessionId }) => sessionId && (listed?.has(sessionId)
+      || (sessionId === activeSessionId && confirmedHistory?.has(sessionId))));
+  }, [permissions, approvals, knownSessionScope, knownHistoryScope, activeSessionId, activeWorkspace?.id]);
+  const selectionVersion = useRef(0);
   const clearActiveSelection = useCallback(() => {
+    selectionVersion.current++;
     setActiveSessionId(null);
     localStorage.removeItem(STORAGE_KEY_ACTIVE);
     const params = new URLSearchParams(window.location.search);
@@ -237,14 +284,14 @@ export default function ChatPage() {
   const compactSessionButtonRef = useRef<HTMLButtonElement>(null);
   const compactSessionDrawerRef = useRef<HTMLDivElement>(null);
   // In-chat file view (Thread 2): the path currently open in the FileViewer.
-  const [openFilePath, setOpenFilePath] = useState<string | null>(null);
+  const [openFilePath, setOpenFilePath] = useSessionValue<string | null>('open-file', activeSessionId, null);
   // Edit-and-continue: files attached to the NEXT chat turn. The agent re-reads
   // each at send time and sees its current contents (no copy-paste). Deduped by
   // path so re-attaching just refreshes the version.
-  const [attachedFiles, setAttachedFiles] = useState<Array<{ path: string; version: string }>>([]);
+  const [attachedFiles, setAttachedFiles] = useSessionValue('file-refs', activeSessionId, NO_FILE_REFS);
   const attachFile = useCallback((ref: { path: string; version: string }) => {
     setAttachedFiles((prev) => [...prev.filter((f) => f.path !== ref.path), ref].slice(-10));
-  }, []);
+  }, [setAttachedFiles]);
   // Chat/work split (Thread 3): per-message deliverable override. 'auto' lets
   // the classifier/root agent decide; 'chat' forces inline; 'file' forces a
   // file deliverable. Sticky across messages until the user changes it.
@@ -266,6 +313,11 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run on file open/close only; capture the sidebar state at open time
   }, [openFilePath]);
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
+  const [pendingDraft, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const clearPendingDraft = useCallback((id: string) => {
+    setPendingDraft(current => current === id ? null : current);
+  }, [setPendingDraft]);
+  const creatingSession = useRef(false);
   const [maxTokenBudget, setMaxTokenBudget] = useState(0);
   const [retentionDays, setRetentionDays] = useState<number | undefined>(undefined);
   // Append-only queue of swarm events from the WS stream. We used to hold the
@@ -282,7 +334,7 @@ export default function ChatPage() {
    * shows the server took it. A send refused before its turn starts gets an
    * `error` frame only (no `chat.error`); this is where it is reported.
    */
-  const pendingSendRef = useRef<string | null>(null);
+  const pendingSendRef = useRef<{ sid: string; turnId?: string } | null>(null);
   /** A view's answer in that send: told when the server refuses it, so the block says why and opens again. */
   const pendingActionRef = useRef<{ sid: string; refused: (message: string) => void } | null>(null);
   /** Sessions this tab created: the only ones an event may open while no session is. */
@@ -293,6 +345,7 @@ export default function ChatPage() {
 
   // Active session state
   const activeState = activeSessionId ? sessionStates.get(activeSessionId) : null;
+  const destinationReady = !activeSessionId || sessions.some(session => session.id === activeSessionId) || appliedMessageLoadsRef.current.has(activeSessionId);
   const messages = activeState?.messages || [welcomeMessage()];
   const trackedAgents = activeState?.trackedAgents || new Map();
   const teams = activeState?.teams || new Map();
@@ -335,9 +388,12 @@ export default function ChatPage() {
 
   // Load sessions from backend
   const loadSessions = useCallback(async () => {
+    const workspaceId = api.getWorkspaceId();
     try {
       const data = await api.get<{ sessions: Array<{ id: string; title: string; updatedAt: string; messageCount: number; tokenCount?: number; status: string; channelType?: string; pinned?: boolean; context?: { devMode?: boolean; projectName?: string } }>; maxTokenBudget?: number; retentionDays?: number }>('/sessions');
+      if (api.getWorkspaceId() !== workspaceId) return [];
       setSessionListError(null);
+      if (Array.isArray(data?.sessions)) setKnownSessionScope({ workspaceId, ids: new Set(data.sessions.map(session => session.id)) });
       if (data?.sessions?.length === 0) setSessions([]);
       if (data?.maxTokenBudget != null) setMaxTokenBudget(data.maxTokenBudget);
       if (data?.retentionDays != null) setRetentionDays(data.retentionDays);
@@ -359,6 +415,7 @@ export default function ChatPage() {
             pinned: s.pinned,
           }));
         setSessions(items);
+        setPendingDraft(current => items.some(item => item.id === current && item.messageCount > 0) ? null : current);
 
         // Sync token counts into session states
         for (const s of items) {
@@ -379,24 +436,35 @@ export default function ChatPage() {
       }
     }
     return [];
-  }, [updateSessionState]);
+  }, [updateSessionState, setPendingDraft]);
 
   // Load messages for a session
   const loadSessionMessages = useCallback(async (sessionId: string) => {
+    const workspaceId = api.getWorkspaceId();
     if (historyInFlightRef.current.has(sessionId) || Date.now() < (historyPauseUntilRef.current.get(sessionId) ?? 0)) return;
     historyInFlightRef.current.add(sessionId);
     const revision = (messageLoadsRef.current.get(sessionId) ?? 0) + 1;
     messageLoadsRef.current.set(sessionId, revision);
     try {
-      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
+      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
         `/sessions/${sessionId}/messages?roles=user,assistant,system&limit=10000`, { retryRateLimit: false }
-      );
+      ).catch((error: unknown) => {
+        if (api.getWorkspaceId() === workspaceId && error instanceof ApiError && (error.status === 404 || error.status === 410)) clearPendingDraft(sessionId);
+        throw error;
+      });
+      if (api.getWorkspaceId() !== workspaceId) return;
+      if (Array.isArray(data?.messages)) setKnownHistoryScope(previous => {
+        const ids = previous?.workspaceId === workspaceId ? previous.ids : undefined;
+        return ids?.has(sessionId) ? previous : { workspaceId, ids: new Set([...(ids ?? []), sessionId]) };
+      });
+      if (data?.messages?.some(message => message.role === 'user' || message.role === 'assistant')) clearPendingDraft(sessionId);
       const msgs = data?.messages?.length
         ? data.messages.map((m) => ({
             id: m.id,
             role: m.role as ChatMessageData['role'],
             content: m.content,
             timestamp: new Date(m.createdAt),
+            ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
             // A turn refused by a spend budget keeps its card after a reload.
             ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
             // Sent from an interactive answer's suggestion: its chip.
@@ -623,7 +691,7 @@ export default function ChatPage() {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
       }
     } finally { historyInFlightRef.current.delete(sessionId); }
-  }, [updateSessionState]);
+  }, [updateSessionState, clearPendingDraft]);
 
   // Initialize
   useEffect(() => {
@@ -633,7 +701,9 @@ export default function ChatPage() {
       const requestedSession = new URLSearchParams(window.location.search).get('session');
       const savedActive = localStorage.getItem(STORAGE_KEY_ACTIVE);
 
+      const version = selectionVersion.current;
       loadSessions().then((items) => {
+        if (selectionVersion.current !== version) return;
         // Explicit links also work when the controller is outside the recent
         // sessions page. The messages endpoint still enforces ownership.
         const target = requestedSession ?? (savedActive && items.some(t => t.id === savedActive) ? savedActive : items[0]?.id);
@@ -669,14 +739,27 @@ export default function ChatPage() {
     const previousWorkspace = resolvedChatWorkspace.current;
     resolvedChatWorkspace.current = activeWorkspace.id;
     const changedWorkspace = previousWorkspace !== null && previousWorkspace !== activeWorkspace.id;
+    const version = selectionVersion.current;
     loadSessions().then((items) => {
+      if (api.getWorkspaceId() !== activeWorkspace.id || selectionVersion.current !== version) return;
       // Initial scope resolution is not a switch: a valid explicit link can
       // be outside the recent list. Only a real workspace change discards it.
-      if (changedWorkspace && activeSessionId && !items.find(s => s.id === activeSessionId)) {
+      if (changedWorkspace && activeSessionId && !items.some(session => session.id === activeSessionId)) {
         if (items[0]?.id) {
           setActiveSessionId(items[0].id);
           loadSessionMessages(items[0].id);
         } else clearActiveSelection();
+        return;
+      }
+      // A late workspace response can supersede an unscoped startup fetch.
+      // Select from the scoped list if no explicit or local selection won.
+      if (!activeSessionId && !new URLSearchParams(window.location.search).has('session')) {
+        const saved = localStorage.getItem(STORAGE_KEY_ACTIVE);
+        const target = items.find(session => session.id === saved)?.id ?? items[0]?.id;
+        if (target) {
+          setActiveSessionId(target);
+          loadSessionMessages(target);
+        }
       }
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -730,13 +813,16 @@ export default function ChatPage() {
       // session live): reload the transcript.
       void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
+      changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+      clearPendingDraft(message.sessionId);
       // The server took this tab's send (steered, queued, started): a later
       // error frame is not its refusal. Other events of the session are not
       // this answer — a running turn's stream can arrive before the refusal.
-      if (message.sessionId === pendingSendRef.current) pendingSendRef.current = null;
+      const pending = pendingSendRef.current;
+      if (message.sessionId === pending?.sid && (!desktop || message.turnId === pending.turnId)) pendingSendRef.current = null;
       if (message.sessionId === pendingActionRef.current?.sid) pendingActionRef.current = null;
     } else if (message.type === 'error') {
-      handleSendRefused(message.code, message.message);
+      handleSendRefused(message);
     }
   });
 
@@ -766,10 +852,16 @@ export default function ChatPage() {
    * is gone), so no `chat.error` follows. Stop waiting and say why. A
    * `CHAT_ERROR` is a turn that failed: its `chat.error` event reports it.
    */
-  const handleSendRefused = (code: string, text: string) => {
-    const sid = pendingSendRef.current;
-    if (!sid || !REFUSED_SEND_CODES.has(code)) return;
+  const handleSendRefused = (message: Extract<GatewayMessage, { type: 'error' }>) => {
+    const pending = pendingSendRef.current;
+    if (!pending) return;
+    const { sid, turnId } = pending;
+    // A native preview send has an explicit correlation ID. Classic sends
+    // retain the older code filter because their errors may lack a turn ID.
+    if (desktop ? !turnId || message.sessionId !== sid || message.turnId !== turnId : !REFUSED_SEND_CODES.has(message.code)) return;
+    const text = message.message;
     pendingSendRef.current = null;
+    changeActivity(sid, () => ({ status: message.code === 'CHAT_CANCELLED' ? 'stopped' : 'failed', detail: text }));
     if (pendingActionRef.current?.sid === sid) {
       pendingActionRef.current.refused(text);
       pendingActionRef.current = null;
@@ -1042,6 +1134,7 @@ export default function ChatPage() {
    */
   const handleGatewayEvent = (event: GatewayEvent) => {
     const eventSessionId = event.sessionId;
+    if (eventSessionId) changeActivity(eventSessionId, previous => updateActivity(previous, event));
     const sid = eventSessionId || activeSessionId;
     const payload = (event.payload ?? {}) as Record<string, any>;
 
@@ -1074,6 +1167,7 @@ export default function ChatPage() {
             messages: [...prev.messages, {
               id: `err-${event.id}`,
               role: 'assistant',
+              activityOnly: true,
               content: `Error: ${String(payload.error ?? 'the turn failed')}`,
               timestamp: new Date(),
             }],
@@ -1162,7 +1256,7 @@ export default function ChatPage() {
           updateSessionState(sessionId, prev => ({
             ...prev,
             messages: prev.messages.some(m => m.id === update.messageId) ? prev.messages : [...prev.messages, {
-              id: update.messageId, role: 'assistant', content: update.message,
+              id: update.messageId, role: 'assistant', content: update.message, activityOnly: true,
               timestamp: new Date(update.createdAt),
             }],
           }));
@@ -1576,11 +1670,14 @@ export default function ChatPage() {
 
   // Session management
   const createSession = () => {
-    setShowNewSessionDialog(true);
+    if (creatingSession.current) return;
+    if (desktop && pendingDraft) router.push(`/chat?session=${encodeURIComponent(pendingDraft)}`);
+    else setShowNewSessionDialog(true);
   };
 
   const handleCreateSession = async (opts: NewSessionOptions) => {
-    setShowNewSessionDialog(false);
+    if (creatingSession.current) return;
+    creatingSession.current = true;
     try {
       const title = opts.devMode ? `Dev: ${opts.projectName || 'project'}` : 'New Chat';
       const context = opts.devMode
@@ -1605,6 +1702,8 @@ export default function ChatPage() {
           projectName: opts.projectName,
         };
         ownSessionsRef.current.add(item.id);
+        if (desktop) setPendingDraft(item.id);
+        selectionVersion.current++;
         setSessions(prev => [item, ...prev]);
         setActiveSessionId(item.id);
         updateSessionState(item.id, () => newSessionState());
@@ -1614,33 +1713,43 @@ export default function ChatPage() {
       }
     } catch (error) {
       console.error('Failed to create session:', error);
+    } finally {
+      creatingSession.current = false;
+      setShowNewSessionDialog(false);
     }
   };
 
   const selectSession = (id: string) => {
     if (id === activeSessionId) return;
+    selectionVersion.current++;
+    setShowComposerModels(false);
     setActiveSessionId(id);
     loadSessionMessages(id);
     setIsLoading(false);
     setStatusMessage(null);
 
-    if (!sessionStates.has(id)) {
-      updateSessionState(id, () => newSessionState());
-      loadSessionMessages(id);
-    }
+
   };
 
   // A companion notification opens its conversation with `?session=`; on an
   // already-open chat page that changes the query without a remount.
   const sessionParam = useSearchParams().get('session');
   const newSessionParam = useSearchParams().get('new');
-  useEffect(() => { if (mounted && newSessionParam === '1') { setShowNewSessionDialog(true); const params = new URLSearchParams(window.location.search); params.delete('new'); router.replace(`/chat?${params.toString()}`); } }, [mounted, newSessionParam, router]);
+  useEffect(() => {
+    if (!mounted || newSessionParam !== '1') return;
+    const params = new URLSearchParams(window.location.search);
+    if (desktop && pendingDraft) params.set('session', pendingDraft);
+    else if (!creatingSession.current) setShowNewSessionDialog(true);
+    params.delete('new');
+    router.replace(`/chat${params.size ? `?${params}` : ''}`);
+  }, [mounted, newSessionParam, router, desktop, pendingDraft]);
   useEffect(() => {
     if (mounted && sessionParam) selectSession(sessionParam);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionParam]);
 
   const deleteSession = async (id: string) => {
+    clearPendingDraft(id);
     // Track locally so polling doesn't resurrect the session
     deletedSessionsRef.current.add(id);
 
@@ -1778,6 +1887,7 @@ export default function ChatPage() {
       type: 'chat.send',
       sessionId: sid,
       content: userInput,
+      ...(desktop ? { turnId: crypto.randomUUID() } : {}),
       // A session the server has not seen yet is created in this workspace.
       ...(activeWorkspace ? { workspaceId: activeWorkspace.id } : {}),
       ...(fileRefs ? { fileRefs } : {}),
@@ -1817,6 +1927,7 @@ export default function ChatPage() {
     }
 
     loadingBeforeSendRef.current = isLoading;
+    changeActivity(sid, previous => previous?.status === 'queued' ? previous : { ...previous, status: 'working', detail: undefined });
     setIsLoading(true);
 
     // The gateway is the primary transport. Not signed in yet (reconnecting)
@@ -1826,7 +1937,7 @@ export default function ChatPage() {
     // up while the real answer is still streaming in over the connection that
     // finally came back. Every tab of this user sees the turn's events.
     const chatSend = () => {
-      pendingSendRef.current = sid;
+      pendingSendRef.current = { sid, turnId: frame.turnId };
       if (gateway.send(frame)) return true;
       pendingSendRef.current = null;
       return false;
@@ -1858,6 +1969,8 @@ export default function ChatPage() {
     try {
       const result = await api.post<{
         response: string;
+        outcome?: string;
+        notStarted?: boolean;
         sessionId: string;
         agentId?: string;
         classification?: { type: string };
@@ -1867,6 +1980,10 @@ export default function ChatPage() {
       if (fileRefs) setAttachedFiles([]);
 
       const responseSid = result.sessionId || sid;
+      if (responseSid) {
+        clearPendingDraft(responseSid);
+        changeActivity(responseSid, () => responseActivity(result));
+      }
       if (responseSid) {
         updateSessionState(responseSid, (prev) => ({
           ...prev,
@@ -1920,6 +2037,7 @@ export default function ChatPage() {
       }
 
       if (sid && !backendReachable) {
+        changeActivity(sid, () => ({ status: 'failed', detail: (error as Error).message }));
         updateSessionState(sid, (prev) => ({
           ...prev,
           messages: [...prev.messages, {
@@ -2216,6 +2334,19 @@ export default function ChatPage() {
           <button disabled={historyErrors[activeSessionId].startsWith('Chat sync is taking a short pause')}
             className="mt-1 text-primary underline disabled:opacity-50" onClick={() => void loadSessionMessages(activeSessionId)}>Retry sync</button>
         </div>}
+        {desktop && activeSessionId && (
+          <ChatActivityStrip
+            key={activeSessionId}
+            sessionId={activeSessionId}
+            connected={connectionStatus === 'connected'}
+            loading={isLoading}
+            agents={trackedAgents}
+            activity={activityBySession[activeSessionId]}
+            requests={activityRequests}
+            onOpenFile={setOpenFilePath}
+            onReview={reviewActiveRequest}
+          />
+        )}
         {/* Message timeline */}
         <InlineUiProvider host={inlineUiHost}>
           <MessageTimeline
@@ -2234,6 +2365,9 @@ export default function ChatPage() {
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
             sessionId={activeSessionId ?? undefined}
+            transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
+            historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
+            separateActivity={desktop && !!activeSessionId}
           />
         </InlineUiProvider>
 
@@ -2243,14 +2377,19 @@ export default function ChatPage() {
             content and the floating banner). The component is inline
             for /chat; other pages still use the floating version via
             app-shell. */}
-        <GlobalPermissionBanner inline />
+        {desktop ? activeSessionId && <div ref={reviewRequestRef} role="group" tabIndex={-1} aria-label="Requests for this conversation" className="shrink-0 min-[1100px]:order-2">
+          <GlobalPermissionBanner inline sessionId={activeSessionId} />
+        </div> : <GlobalPermissionBanner inline />}
 
         {/* After a complex, successful run: the offer to distil it into a skill. */}
-        <DistillNudge key={activeSessionId ?? 'none'} sessionId={activeSessionId}
-          refreshKey={activeSessionId ? distillNudgeRefresh[activeSessionId] ?? 0 : 0} hidden={isLoading} />
+        {desktop ? <div className="min-[1100px]:order-2">
+          <DistillNudge key={activeSessionId ?? 'none'} sessionId={activeSessionId}
+            refreshKey={activeSessionId ? distillNudgeRefresh[activeSessionId] ?? 0 : 0} hidden={isLoading} />
+        </div> : <DistillNudge key={activeSessionId ?? 'none'} sessionId={activeSessionId}
+          refreshKey={activeSessionId ? distillNudgeRefresh[activeSessionId] ?? 0 : 0} hidden={isLoading} />}
 
         {/* Prompt input */}
-        <div className="border-t border-outline-variant/10 bg-surface-container p-3">
+        <div className={`border-t border-outline-variant/10 bg-surface-container p-3 ${desktop ? 'min-[1100px]:order-3' : ''}`}>
           {/* Edit-and-continue attachments (left) + chat/work-split toggle (right). */}
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map((f) => (
@@ -2292,6 +2431,16 @@ export default function ChatPage() {
               ))}
             </div>
           </div>
+          {desktop && activeSessionId && <div className="border-t border-outline-variant/30 px-3 py-1 text-xs">
+            <div className="flex items-center gap-2">
+              <button type="button" className="rounded px-2 py-1 text-primary hover:bg-surface-container-high"
+                aria-expanded={showComposerModels} onClick={() => setShowComposerModels(value => !value)}>Session models</button>
+            </div>
+            {showComposerModels && <div className="max-h-64 space-y-3 overflow-auto p-2">
+              <Link href="/models" className="text-primary underline">Model defaults and providers</Link>
+              <SessionModelControlsPanel key={activeSessionId} sessionId={activeSessionId} />
+            </div>}
+          </div>}
           <PromptInput
             onSend={sendMessage}
             sessionId={activeSessionId}
@@ -2302,7 +2451,8 @@ export default function ChatPage() {
                the dialog then adds a second, empty one. A running turn does not
                block: the server delivers the message to it as guidance. */
             disabled={showNewSessionDialog}
-            placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : activeSessionId ? 'Send a message or change direction...' : 'Create a session to start chatting'}
+            sendBlocked={!destinationReady}
+            placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : !destinationReady ? 'Type while the session loads…' : activeSessionId ? 'Send a message or change direction...' : 'Create a session to start chatting'}
             voiceError={voiceStartError}
             voiceAvailable={voiceAvailable}
             realtimeMode={voiceActive}

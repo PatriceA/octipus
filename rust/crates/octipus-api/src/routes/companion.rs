@@ -820,18 +820,31 @@ pub(crate) async fn put_settings(
         let s = scope(&p, true)?;
         let mut data = settings_schema(Some(&input)).map_err(|i| zod(&i))?;
         let db = state.db().map_err(|error| internal(&error.to_string()))?;
-        // `CompanionService.saveSettings`: a supervisor needs a model that can drive it.
-        if data.get("enabled") == Some(&Value::Bool(true))
-            || !js::trim(st(&data, "modelName")).is_empty()
-        {
-            let name = controller_model(db, &s.user, st(&data, "modelName")).await?;
+        let enabled = data.get("enabled") == Some(&Value::Bool(true));
+        let requested_model = st(&data, "modelName");
+        let preserving_model = if !enabled && !requested_model.is_empty() {
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM companion_settings
+                 WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND model_name = $3)",
+            )
+            .bind(&s.user)
+            .bind(&s.ws)
+            .bind(requested_model)
+            .fetch_one(db)
+            .await?
+        } else {
+            false
+        };
+        // Resolve model choices before locking settings. A disabled supervisor
+        // can retain its existing choice even when that model is unavailable.
+        if enabled || (!requested_model.is_empty() && !preserving_model) {
+            let name = controller_model(db, &s.user, requested_model).await?;
             data["modelName"] = name.into();
         }
         no_templates(&data)?;
         if !super::rooms::known_time_zone(db, st(&data, "timezone")).await? {
             return Err(fail("conflict", "Choose a valid timezone"));
         }
-        let enabled = data.get("enabled") == Some(&Value::Bool(true));
         let model = st(&data, "modelName").to_owned();
         let autonomy = st(&data, "autonomy").to_owned();
         let mut options = data.as_object().cloned().unwrap_or_default();
@@ -857,7 +870,7 @@ pub(crate) async fn put_settings(
         .await?;
         let current = row(&t)?;
         let rev = int_of(&current, "revision");
-        if rev != expected {
+        if rev != expected || (preserving_model && model != st(&current, "modelName")) {
             return Err(fail(
                 "conflict",
                 "Companion settings changed; refresh before saving",
@@ -869,7 +882,7 @@ pub(crate) async fn put_settings(
             .cloned()
             .unwrap_or(Value::Null);
         let mut session_id = session_id;
-        if !js::trim(&model).is_empty() && session_id.is_null() {
+        if !preserving_model && !js::trim(&model).is_empty() && session_id.is_null() {
             let sid: String = sqlx::query_scalar(
                 "INSERT INTO sessions (id, user_id, workspace_id, title, channel_type, channel_id, pinned, context)
                  VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'Companion project coordination', 'webchat',

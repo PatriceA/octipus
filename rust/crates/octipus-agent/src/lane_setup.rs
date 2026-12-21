@@ -22,7 +22,8 @@ use serde_json::Value;
 const SETUP_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// Run `setup` (`metadata.laneSetup`) for the lane worktree `worktree` of
-/// the run checkout `repo`, with the lane's `env`. Blocking.
+/// the run checkout `repo`, with the lane's `env`. Return the shared link
+/// paths so the lane merge can leave them out of its commit. Blocking.
 ///
 /// # Errors
 /// Why the lane cannot start, with the repair hint.
@@ -31,7 +32,8 @@ pub fn run(
     repo: &Path,
     worktree: &Path,
     env: &[(String, String)],
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut shared_links = Vec::new();
     for rel in setup["link"].as_array().into_iter().flatten() {
         let Some(rel) = rel.as_str() else {
             return Err("Lane setup: laneSetup.link entries must be strings.".into());
@@ -40,6 +42,9 @@ pub fn run(
             .map_err(|e| format!("Lane setup: laneSetup.link: {e}"))?;
         let (from, to) = (repo.join(&rel), worktree.join(&rel));
         if to.symlink_metadata().is_ok() {
+            if to.read_link().is_ok_and(|target| target == from) {
+                shared_links.push(rel);
+            }
             continue;
         }
         if !from.exists() {
@@ -53,18 +58,21 @@ pub fn run(
         }
         std::os::unix::fs::symlink(&from, &to)
             .map_err(|e| format!("Lane setup: could not link {rel}: {e}"))?;
+        shared_links.push(rel);
     }
     let Some(command) = setup["command"].as_str().filter(|c| !c.trim().is_empty()) else {
-        return Ok(());
+        return Ok(shared_links);
     };
     let Err(first) = shell(command, worktree, env) else {
-        return Ok(());
+        return Ok(shared_links);
     };
     if let Some(repair) = setup["repair"].as_str().filter(|c| !c.trim().is_empty()) {
         tracing::info!(command, repair, "Lane setup failed; running its repair");
         shell(repair, worktree, env)
             .map_err(|e| hint(repair, &e, worktree, "the repair command"))?;
-        return shell(command, worktree, env).map_err(|e| hint(command, &e, worktree, "it"));
+        return shell(command, worktree, env)
+            .map(|()| shared_links)
+            .map_err(|e| hint(command, &e, worktree, "it"));
     }
     Err(hint(command, &first, worktree, "it"))
 }

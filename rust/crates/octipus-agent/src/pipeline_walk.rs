@@ -6553,8 +6553,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
             json!({ "state": "merging", "mergeState": "merging", "queueReason": null }),
         )
         .await?;
+        let lane = lane_of(db, &item.id).await?;
+        // Check the saved setup first. Older lanes have only the setup status.
+        let shared_links = lane["setup"]["sharedLinks"]
+            .as_array()
+            .or_else(|| p.as_ref()?.metadata["laneSetup"]["link"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|path| crate::pipeline_lanes::normalize_touch(path.as_str()?).ok())
+            .collect::<Vec<_>>();
         let (git, iid, title) = (ctx.git.clone(), item.id.clone(), item.title.clone());
-        if let Err(e) = blocking(move || git.merge(&iid, &title)).await? {
+        if let Err(e) = blocking(move || git.merge(&iid, &title, &shared_links)).await? {
             return Ok(LaneEnd::Requeue(format!("merge conflict: {e}")));
         }
         let end = match self.gate_merge(ctx, item).await {
@@ -7213,11 +7222,12 @@ async fn lane_setup(
     let env = crate::lane_teardown::lane_env(item, &path.to_string_lossy());
     let outcome = blocking(move || crate::lane_setup::run(&setup, &repo, &wt, &env)).await?;
     let record = match &outcome {
-        Ok(()) => json!({ "setup": { "state": "done", "time": now_iso() } }),
+        Ok(shared_links) => json!({ "setup": { "state": "done", "time": now_iso(),
+            "sharedLinks": shared_links } }),
         Err(why) => json!({ "setup": { "state": "failed", "error": why, "time": now_iso() } }),
     };
     save_lane(db, item, record).await?;
-    Ok(outcome)
+    Ok(outcome.map(drop))
 }
 
 /// #44: tear down what a lane stage (`at` = `stage`) or the lane (`lane`)

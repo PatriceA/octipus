@@ -1,0 +1,81 @@
+import { expect, FULLSTACK, test } from './fixtures/auth';
+import { json } from './fixtures/api-stubs';
+import { stubGateway } from './fixtures/gateway';
+
+test('desktop activity shows live work, tool details, queue order and the request in its own session', async ({ authenticatedPage: page }) => {
+  test.skip(!!FULLSTACK, 'Drives the browser gateway fixture');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const gateway = await stubGateway(page);
+  await page.goto('/settings?tab=appearance');
+  await page.getByLabel('Workspace layout').selectOption('desktop');
+  await page.getByRole('link', { name: 'Sessions', exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\?session=sess-1$/);
+  const strip = page.getByRole('region', { name: 'Chat activity' });
+  await expect(strip.getByRole('status')).toHaveText('Ready');
+
+  gateway.event('agent.spawned', { agentId: 'researcher', role: 'research', model: 'test-model' }, 'sess-1');
+  gateway.event('agent.action', { agentId: 'researcher', toolCalls: [{ id: 'tool-1', name: 'read_file', title: 'Read project brief' }] }, 'sess-1');
+  gateway.event('agent.blocked', { agentId: 'researcher', reason: 'waiting for a child', blockedForMs: 20000 }, 'sess-1');
+  await expect(strip.getByRole('status')).toContainText('Waiting for a child');
+  await expect(strip.getByRole('status')).toContainText('research');
+  await expect(page.getByTestId('chat-timeline').getByText('Read project brief')).toHaveCount(0);
+  await strip.getByText('Agent activity', { exact: true }).click();
+  await strip.getByText('1 tool call', { exact: true }).click();
+  await expect(strip.getByText('Read project brief', { exact: true })).toBeVisible();
+
+  const composer = page.getByPlaceholder('Send a message or change direction...');
+  await composer.fill('Check the delivery date');
+  await composer.press('Enter');
+  await expect.poll(() => gateway.sent.find(message => message.type === 'chat.send')?.turnId).toBeTruthy();
+  const turnId = gateway.sent.find(message => message.type === 'chat.send')?.turnId;
+  gateway.event('agent.iteration', { agentId: 'researcher', iteration: 2 }, 'sess-1');
+  gateway.send({ type: 'chat.delivery', sessionId: 'sess-1', turnId, mode: 'auto', outcome: 'queued', ahead: 1 });
+  await expect(strip.getByRole('status')).toContainText('Queued');
+  gateway.event('chat.response', { response: { response: 'Earlier answer' } }, 'sess-1');
+  await expect(strip.getByRole('status')).toContainText('Working');
+  gateway.event('chat.response', { turnId, response: { outcome: 'failed', response: 'Model connection failed' } }, 'sess-1');
+  await expect(strip.getByRole('status')).toContainText('Failed');
+  await expect(strip.getByText('Model connection failed', { exact: true })).toBeVisible();
+
+  await composer.fill('Please try again');
+  await composer.press('Enter');
+  await expect.poll(() => gateway.sent.filter(message => message.type === 'chat.send').length).toBe(2);
+  const retryTurnId = gateway.sent.filter(message => message.type === 'chat.send').at(-1)?.turnId;
+  await expect(strip.getByRole('status')).toContainText('Working');
+  gateway.send({ type: 'error', sessionId: 'sess-1', turnId: 'different-turn', code: 'RATE_LIMITED', message: 'Different send' });
+  await expect(strip.getByRole('status')).toContainText('Working');
+  gateway.send({ type: 'error', sessionId: 'sess-1', turnId: retryTurnId, code: 'FORBIDDEN', message: 'This session is read only' });
+  await expect(strip.getByRole('status')).toContainText('Failed');
+  await expect(strip.getByText('This session is read only', { exact: true })).toBeVisible();
+
+  gateway.event('permission.request', { requestId: 'unknown-request', toolId: 'read_file', action: 'Other workspace request' }, 'unlisted-session');
+  gateway.event('permission.request', { requestId: 'other-request', toolId: 'read_file', action: 'Inspect the release checklist' }, 'sess-2');
+  await expect(strip.getByRole('link', { name: 'Open request session' })).toHaveAttribute('href', '/chat?session=sess-2');
+  await expect(strip.getByText('2 sessions need a response')).toHaveCount(0);
+  await strip.getByRole('link', { name: 'Open request session' }).click();
+  await expect(page).toHaveURL(/session=sess-2$/);
+  await expect(strip.getByRole('status')).toHaveText('Waiting for approval');
+  await strip.getByRole('button', { name: 'Review request' }).click();
+  await expect(page.getByLabel('Requests for this conversation')).toBeFocused();
+  await expect(page.getByText('Inspect the release checklist', { exact: true })).toBeVisible();
+});
+
+test('preview reviews a verified direct session outside the list and keeps an empty conversation clear', async ({ authenticatedPage: page }) => {
+  test.skip(!!FULLSTACK, 'Drives the browser gateway fixture');
+  const gateway = await stubGateway(page);
+  gateway.setPending({ requests: [{ requestId: 'direct-request', sessionId: 'direct-session', toolId: 'read_file', toolName: 'Read file', action: 'Inspect the draft' }] });
+  await page.route('**/api/sessions', route => json(route, 200, { sessions: [] }));
+  await page.route('**/api/sessions/direct-session/messages**', route => json(route, 200, { messages: [] }));
+  await page.goto('/settings?tab=appearance');
+  await page.getByLabel('Workspace layout').selectOption('desktop');
+  await page.goto('/chat');
+  await expect(page.getByTestId('current-session-title')).toHaveText('Choose a conversation');
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+  await expect(page.getByText('Inspect the draft', { exact: true })).toHaveCount(0);
+
+  await page.goto('/chat?session=direct-session');
+  const strip = page.getByRole('region', { name: 'Chat activity' });
+  await expect(strip.getByRole('status')).toHaveText('Waiting for approval');
+  await expect(strip.getByRole('button', { name: 'Review request' })).toBeVisible();
+  await expect(page.getByText('Inspect the draft', { exact: true })).toBeVisible();
+});

@@ -22,7 +22,7 @@ import {
 } from '../../../src/shared/tasks/smart-lists';
 import { isActiveStatus } from '../../../src/shared/tasks/status';
 import { toLookup } from '../../../src/shared/tasks/structure';
-import { pageShortcutAllowed } from '@/lib/shortcut-guard';
+import { pageShortcutAllowed, shortcutBelongsToPage } from '@/lib/shortcut-guard';
 
 type View = 'list' | 'board';
 const VIEW_KEY = 'octipus.tasks.view';
@@ -87,6 +87,7 @@ function TodosPage() {
   const [roleNames, setRoleNames] = useState<string[]>([]);
   const captureRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLDivElement>());
   const today = localToday();
 
@@ -263,6 +264,7 @@ function TodosPage() {
   useEffect(() => { keyState.current = { selectedId, open }; });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!shortcutBelongsToPage(e, pageRef.current)) return;
       const target = e.target as HTMLElement | null;
       const typing = !!target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
       if (e.key === 'Escape' && keyState.current.selectedId && !document.querySelector('dialog[open]')) {
@@ -352,7 +354,7 @@ function TodosPage() {
   const suggestionsShown = current === 'my-day' && !searching && (showSuggestions || active.length === 0) && canWrite;
 
   return (
-    <div className="todo-page">
+    <div ref={pageRef} className="todo-page">
       <ListsRail
         smart={smartLists}
         counts={counts}

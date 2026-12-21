@@ -463,21 +463,59 @@ impl GitLanes {
         Ok(path)
     }
 
-    /// Commit what the lane left uncommitted, then merge its branch into
-    /// the run branch. A conflict aborts the merge and leaves the tip as it was.
+    /// Commit what the lane left uncommitted, except shared links created by
+    /// setup, then merge its branch into the run branch. A conflict aborts the
+    /// merge and leaves the tip as it was.
     ///
     /// # Errors
     /// The conflict or git failure, as evidence for the requeued item.
-    pub fn merge(&self, item: &str, title: &str) -> Result<(), String> {
+    pub fn merge(&self, item: &str, title: &str, shared_links: &[String]) -> Result<(), String> {
         let wt = self.path(item);
         if !git(&wt, &["status", "--porcelain"])?.trim().is_empty() {
-            git(&wt, &["add", "-A"])?;
-            git(&wt, &["commit", "-q", "-m", title])?;
+            let excluded: Vec<String> = shared_links
+                .iter()
+                .filter(|rel| {
+                    wt.join(rel)
+                        .read_link()
+                        .is_ok_and(|target| target == self.repo.join(rel))
+                })
+                .map(|rel| format!(":(exclude,literal){rel}"))
+                .collect();
+            let mut add = vec!["add", "-A", "--", "."];
+            add.extend(excluded.iter().map(String::as_str));
+            git(&wt, &add)?;
+            if !git(&wt, &["diff", "--cached", "--name-only"])?.is_empty() {
+                git(&wt, &["commit", "-q", "-m", title])?;
+            }
         }
         let branch = Self::branch(item);
+        let candidate = if shared_links.is_empty() {
+            branch
+        } else {
+            // A stage may have committed the link itself. Git can replace an
+            // ignored directory with a symlink even with --no-overwrite-ignore.
+            let commit = git(&wt, &["rev-parse", "--verify", &branch])?
+                .trim()
+                .to_owned();
+            let mut list = vec![
+                "--literal-pathspecs",
+                "ls-tree",
+                "--name-only",
+                "-z",
+                &commit,
+                "--",
+            ];
+            list.extend(shared_links.iter().map(String::as_str));
+            if let Some(path) = git(&wt, &list)?.split_terminator('\0').next() {
+                return Err(format!(
+                    "The lane committed shared setup path {path:?}. Remove it from the lane commit before merging."
+                ));
+            }
+            commit
+        };
         git(
             &self.repo,
-            &["merge", "--no-ff", "--no-edit", "-m", title, &branch],
+            &["merge", "--no-ff", "--no-edit", "-m", title, &candidate],
         )
         .inspect_err(|_| {
             let _ = git(&self.repo, &["merge", "--abort"]);
