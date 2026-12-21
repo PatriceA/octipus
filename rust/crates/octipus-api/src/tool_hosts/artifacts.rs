@@ -44,18 +44,19 @@ impl ArtifactsHost for ApiArtifacts {
     }
 
     async fn plugin_protection_refusal(&self, session_id: &str, server: &str) -> Option<String> {
-        // ponytail: an operator server has no limit; a plugin's approved level
-        // is not readable here, so assume the lowest (1) and refuse above it.
-        if !server.starts_with("plugin-") {
-            return None;
-        }
+        // An operator-configured server has no limit.
+        let name = server.strip_prefix("plugin-")?;
+        let state = self.state().ok()?;
+        let rt = state.plugins().await.ok()?;
+        let row = rt.svc.find_row(name).await.ok()??;
+        let max = i64::from(rt.svc.server_spec(&row).await.ok()??.max_protection);
         let level = self
             .host
             .carried_level(Some(session_id).filter(|s| !s.is_empty()))
             .await?;
-        (level > 1).then(|| format!(
-            "this conversation holds protection level {level} content, and this plugin is currently allowed up to level 1. An admin can open Administration → Plugin packages → Data access (/admin/plugins?dataAccess={}) to approve a compatible level and trusted connections. Do not lower the conversation classification",
-            octipus_models::js::encode_uri_component(server.trim_start_matches("plugin-")),
+        (level > max).then(|| format!(
+            "this conversation holds protection level {level} content, and this plugin is currently allowed up to level {max}. An admin can open Administration → Plugin packages → Data access (/admin/plugins?dataAccess={}) to approve a compatible level and trusted connections. Do not lower the conversation classification",
+            octipus_models::js::encode_uri_component(name),
         ))
     }
 

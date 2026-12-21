@@ -1246,7 +1246,7 @@ impl octipus_agent::agent_manager::SpawnAdmission for Admission {
             else {
                 return Ok(());
             };
-            let max = own.map_or(default as i64, i64::from);
+            let max = own.map_or(i64::try_from(default).unwrap_or(i64::MAX), i64::from);
             if current + 1 > max {
                 return Err(format!(
                     "Quota exceeded for concurrentAgents: {current}/{max}. Raise the cap at /admin/quotas or via agent.maxConcurrentAgents."
@@ -1304,9 +1304,23 @@ pub(crate) struct WorkerSpec {
     pub system_prompt: Option<String>,
 }
 
+/// agent-worker.ts closes the tabs an agent opened when it ends.
+fn close_tabs_when_agents_end(manager: &AgentManager) {
+    use octipus_agent::agent_manager::{
+        AgentEvent,
+        AgentEventKind::{Complete, Error},
+    };
+    manager.on_event(Arc::new(|e: &AgentEvent| {
+        if matches!(e.kind, Complete | Error) {
+            crate::turn_tools::close_agent_tabs(&e.agent_id);
+        }
+    }));
+}
+
 impl AgentHost {
     /// The runtime over `db`, on `shared` (the dark gateway's hub and agent
     /// manager) when there is one.
+    #[allow(clippy::too_many_lines)] // the composition root
     pub(crate) fn new(
         state: &Arc<AppState>,
         db: PgPool,
@@ -1319,6 +1333,7 @@ impl AgentHost {
             )
         });
         bridge_agent_events(&manager, &hub);
+        close_tabs_when_agents_end(&manager);
         let persistence = AgentPersistence::attach(db.clone(), &manager);
         let runner = RootTurnRunner::new(hub, manager)
             .with_pool(db.clone())

@@ -16,8 +16,7 @@
 //! - `tasks` (space turns through the front), `data` with `csv_query` on the
 //!   embedded scratch database ([`AppState::with_scratch_dsn`]), and
 //!   `filesystem`;
-//! - `documents` (search through the knowledge scope; the docx/xlsx writer is
-//!   not ported, so `export_document` answers that), `artifacts`,
+//! - `documents` (search through the knowledge scope, docx/xlsx export), `artifacts`,
 //!   `browser-ext` and `visual` (over the extension's socket), `voice`;
 //! - `notes`, `profiles`, `plan`, `scheduling`, `task_state`, `docker`,
 //!   `messaging`, `mail`, `google-workspace`, `microsoft365` and `monitor`
@@ -33,7 +32,7 @@
 //!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `audio`, `companion`, `plugin-dev`, `skill-distill`.
+//! port yet: `companion`, `plugin-dev`, `skill-distill`.
 //!
 //! Public for the crate's integration tests only.
 
@@ -44,7 +43,7 @@ use octipus_models::embed::{EmbedContext, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::bound_to;
 use octipus_plugins::in_process::Before;
 use octipus_rag::EmbeddingModel;
-use octipus_tools::documents::pg::{Render, RenderError};
+use octipus_tools::documents::pg::Render;
 use octipus_tools::documents::{KnowledgeHit, PgDocuments};
 use octipus_tools::egress_policy::{self, EgressPolicy};
 use octipus_tools::format::model_text;
@@ -461,14 +460,7 @@ async fn documents(
                 .collect())
         })
     });
-    // ponytail: no docx/xlsx writer in Rust yet (Node's `core/documents/export`
-    // is ~300 lines of OOXML + a markdown parser); the export tool answers
-    // that. Port the writer on `zip` (already in this crate) to enable it.
-    let render: Render = Box::new(|_| {
-        Err(RenderError::Failed(
-            "export_document is not available on this backend yet: the docx/xlsx writer is not ported.".into(),
-        ))
-    });
+    let render: Render = Box::new(crate::document_export::render);
     let root = crate::routes::documents::documents_root(state).await;
     Documents::new(PgDocuments::new(
         db.clone(),
@@ -485,9 +477,22 @@ type CachedBrowserExt = (
 );
 static BROWSER_EXT: Mutex<Option<CachedBrowserExt>> = Mutex::new(None);
 
+/// `closeAgentTabs` when an agent ends: the tabs it opened, except the ones a
+/// monitor keeps. Nothing to close until a turn has built the group.
+pub(crate) fn close_agent_tabs(agent_id: &str) {
+    let group = BROWSER_EXT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|(_, g)| Arc::clone(g));
+    if let (Some(group), Ok(rt)) = (group, tokio::runtime::Handle::try_current()) {
+        let id = agent_id.to_owned();
+        rt.spawn(async move { group.close_agent_tabs(&id).await });
+    }
+}
+
 /// `browser-ext`: one per process (Node's singleton keeps the saved-Login
 /// protection and the tabs agents opened), rebuilt when the workspace root changes.
-// ponytail: `close_agent_tabs` is not called when an agent ends; wire it to the agent lifecycle.
 fn browser_ext(
     state: &Arc<AppState>,
     workspace: &WorkspaceConfig,
@@ -551,7 +556,7 @@ fn judge(
     policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
 }
 
-/// `documents`, `artifacts`, `browser-ext`, `visual` and `voice`.
+/// `documents`, `artifacts`, `browser-ext`, `visual`, `audio` and `voice`.
 #[allow(clippy::too_many_arguments)] // the turn's shared services
 async fn extra_groups(
     state: &Arc<AppState>,
@@ -576,6 +581,12 @@ async fn extra_groups(
         visual = visual.with_egress(j);
     }
     groups.push(Arc::new(visual));
+    groups.push(Arc::new(tool_hosts::audio::Audio::new(
+        Arc::downgrade(state),
+        workspace.clone(),
+        crate::routes::modules::capability_on(state, db, "hear").await,
+        crate::routes::modules::capability_on(state, db, "speak").await,
+    )));
     groups.push(Arc::new(Voice::new(tool_hosts::voice::ApiVoice::new(
         Arc::downgrade(state),
     ))));
@@ -1180,7 +1191,7 @@ async fn build_runtime(
             audience_federated: false,
         });
     let space_run = match &space {
-        Some(s) => space_run(&db, &turn.user_id, s).await,
+        Some(s) => space_run(state, &db, &turn.user_id, s).await,
         None => None,
     };
     Ok(Tools {
@@ -1200,8 +1211,8 @@ async fn build_runtime(
 /// `context.space` of a space turn: the requester's role and guest folders and
 /// the member as git author. `None` (the tools refuse the space turn) when the
 /// membership cannot be read.
-// ponytail: no space GitHub token (`spaceGithubToken` needs the vault); add when the shell/gh tools must push from a space.
 async fn space_run(
+    state: &Arc<AppState>,
     db: &PgPool,
     user_id: &str,
     space: &octipus_tools::space_route::SpaceScope,
@@ -1223,10 +1234,17 @@ async fn space_run(
             .fetch_optional(&mut *c)
             .await
             .ok()?;
+    let may_write = can(Some(&m.role), "run_agent_write");
+    // Only a member who may write is handed the token (`openSpaceToolHome`).
+    let github_token = if may_write {
+        space_github_token(state, &mut c, &space.workspace_id).await
+    } else {
+        None
+    };
     Some(octipus_tools::environment::SpaceRun {
         workspace_id: space.workspace_id.clone(),
-        github_token: None,
-        may_write: can(Some(&m.role), "run_agent_write"),
+        github_token: github_token.map(octipus_tools::environment::Secret),
+        may_write,
         author: who.map(|(name, email)| octipus_tools::environment::GitAuthor {
             email: email
                 .filter(|e| !e.is_empty())
@@ -1235,6 +1253,42 @@ async fn space_run(
         }),
         guest_folders: m.scope.map(|s| s.folders),
     })
+}
+
+/// `spaceGithubToken`: the space secret an owner stored, read straight from
+/// the vault (a space secret is never reachable through `{{secret:}}`).
+async fn space_github_token(
+    state: &Arc<AppState>,
+    c: &mut sqlx::PgConnection,
+    workspace_id: &str,
+) -> Option<String> {
+    use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
+    let (user_id, value, iv, tag, version): (String, String, String, String, i32) = sqlx::query_as(
+        "SELECT user_id::text, encrypted_value, encryption_iv, encryption_auth_tag, key_version
+         FROM vault WHERE scope = 'space' AND workspace_id = $1::uuid AND is_active
+           AND name = 'connector_github_access_token' LIMIT 1",
+    )
+    .bind(workspace_id)
+    .fetch_optional(c)
+    .await
+    .ok()??;
+    let keys = state.native.as_ref()?.vault_keys().await.ok()?;
+    let ct = VaultCiphertext {
+        encrypted_value: value,
+        encryption_iv: iv,
+        encryption_auth_tag: tag,
+        key_version: version,
+    };
+    keys.decrypt_row(
+        VaultKeyRow {
+            scope: "space",
+            user_id: &user_id,
+            workspace_id: Some(workspace_id),
+        },
+        &ct,
+    )
+    .ok()
+    .map(|d| d.plaintext)
 }
 
 /// An unattended collector uses the same per-tool authority as a turn.
