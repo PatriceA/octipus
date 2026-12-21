@@ -65,6 +65,14 @@ impl DirectSide {
     // cheaper pick. Add them when side questions run in spaces or with hooks.
     async fn direct(&self, sid: &str, user: &str, content: &str) -> Result<String, String> {
         let state = self.state.upgrade().ok_or("front shut down")?;
+        // One read of the session: its hooks and its rows belong to the
+        // generation the question was asked in, so a clear while the hooks
+        // run ends it as cleared, never answered from the old conversation.
+        let session = PgChatStore(self.db.clone())
+            .session(sid)
+            .await?
+            .ok_or("Session not found")?;
+        let generation = generation_of(&session.context);
         // Typed by the user: the context hooks run against it as for a turn,
         // before the model is chosen. The side question makes no tool calls:
         // its record counts none of the running root turn's.
@@ -73,20 +81,12 @@ impl DirectSide {
             crate::context_turns::Start {
                 event: "turn_start",
                 user_id: user.to_owned(),
-                workspace_id: sqlx::query_scalar::<_, Option<String>>(
-                    "SELECT workspace_id::text FROM sessions WHERE id::text = $1",
-                )
-                .bind(sid)
-                .fetch_optional(&self.db)
-                .await
-                .ok()
-                .flatten()
-                .flatten(),
+                workspace_id: session.workspace_id.clone(),
                 session_id: sid.to_owned(),
                 query: content.to_owned(),
                 role: Some("general".into()),
                 channel: None,
-                follow_up: true,
+                follow_up: Some(generation.clone()),
                 access_on_start: false,
             },
         )
@@ -96,7 +96,9 @@ impl DirectSide {
             let key = format!("side-question:{}", t.id());
             t.bind(&self.db, &key);
         }
-        let done = self.reply(&state, sid, user, content, &hooks.text).await;
+        let done = self
+            .reply(&state, &session, &generation, user, content, &hooks.text)
+            .await;
         if let Some(t) = turn {
             let (response, outcome) = match &done {
                 Ok((text, "success")) => (Some(text.clone()), "success"),
@@ -113,15 +115,15 @@ impl DirectSide {
     async fn reply(
         &self,
         state: &Arc<AppState>,
-        sid: &str,
+        session: &octipus_agent::service::SessionRow,
+        generation: &str,
         user: &str,
         content: &str,
         hooks: &str,
     ) -> Result<(String, &'static str), String> {
         let state = Arc::clone(state);
         let store = PgChatStore(self.db.clone());
-        let session = store.session(sid).await?.ok_or("Session not found")?;
-        let generation = generation_of(&session.context);
+        let sid = session.id.as_str();
         let history = compactor(&state, self.db.clone())
             .loaded_conversation(sid)
             .await?;
@@ -145,7 +147,7 @@ impl DirectSide {
                     agent_id: None,
                     metadata: json!({"promptContext": prompt_context}),
                 },
-                Some(&generation),
+                Some(generation),
             )
             .await?;
         if saved.is_none() {
@@ -191,7 +193,7 @@ impl DirectSide {
                     agent_id: None,
                     metadata: json!({"directReply": true}),
                 },
-                Some(&generation),
+                Some(generation),
             )
             .await?;
         if stored.is_none() {

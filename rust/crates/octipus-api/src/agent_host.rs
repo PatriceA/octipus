@@ -618,6 +618,7 @@ async fn root_setup(
     email: bool,
     group: bool,
     channel: Option<String>,
+    generation: Option<String>,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
@@ -644,9 +645,9 @@ async fn root_setup(
                 query: message.clone(),
                 role: Some("general".into()),
                 channel,
-                // ponytail: every root turn here is typed (`TurnPlan` has no
-                // trigger); gate on it if schedules ever reach this path.
-                follow_up: true,
+                // Only a typed turn (Node: `scope.trigger === 'user'`), the
+                // trigger its user row is stored with.
+                follow_up: generation,
                 access_on_start: false,
             },
         )
@@ -1170,11 +1171,13 @@ impl AgentHost {
             let lane = select_lane(plan.message, plan.classification);
             let message = plan.message.to_owned();
             let channel = plan.channel.map(str::to_owned);
+            let generation = (plan.trigger == "user")
+                .then(|| octipus_agent::service::generation_of(&plan.session.context));
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 root_setup(
                     state, db, user, session_id, workspace, lane, files, message, remote?, email,
-                    group, channel,
+                    group, channel, generation,
                 )
                 .await
             })

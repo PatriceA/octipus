@@ -54,10 +54,11 @@ pub(crate) struct Start {
     pub query: String,
     pub role: Option<String>,
     pub channel: Option<String>,
-    /// A message the user typed (a root turn, a side question): a short one
-    /// is searched together with their previous typed message. Workers'
-    /// briefs are self-contained.
-    pub follow_up: bool,
+    /// A message the user typed (a root turn, a side question), with the
+    /// conversation generation it was typed in: a short one is searched
+    /// together with the user's previous typed message of that generation.
+    /// `None` for automated turns and workers' briefs (self-contained).
+    pub follow_up: Option<String>,
     /// The start can still be refused after its hooks: the shown passages
     /// count as read only once [`Turn::bind`] names the started agent.
     #[allow(clippy::struct_field_names)] // Node's `accessOnStart`
@@ -834,9 +835,10 @@ fn follow_up_query(message: &str, previous: Option<&str>) -> Option<String> {
 }
 
 /// `previousTypedMessage`: the last message the user typed in this session
-/// before `current`, in its current conversation generation. `None` when
-/// there is none or it cannot be read: the message is then searched alone.
-async fn previous_typed_message(db: &PgPool, start: &Start) -> Option<String> {
+/// before `current`, in the conversation generation `generation` the message
+/// was typed in. `None` when there is none, it cannot be read, or the
+/// conversation was cleared meanwhile: the message is then searched alone.
+async fn previous_typed_message(db: &PgPool, start: &Start, generation: &str) -> Option<String> {
     let rows = octipus_memory::owner_messages::load_recent_owner_messages(
         db,
         &start.user_id,
@@ -849,10 +851,68 @@ async fn previous_typed_message(db: &PgPool, start: &Start) -> Option<String> {
             "context hooks: the previous message could not be read — the message is searched alone");
     })
     .ok()?;
+    // The rows are of the generation current at the read; a generation never
+    // comes back, so the same one now means they are the message's own.
+    let current: Option<String> = sqlx::query_scalar(
+        "SELECT coalesce(context->>'conversationGeneration', context->>'clearedAt', '')
+           FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(&start.session_id)
+    .fetch_optional(db)
+    .await
+    .inspect_err(|err| {
+        tracing::warn!(%err, session_id = start.session_id,
+            "context hooks: the conversation generation could not be read — the message is searched alone");
+    })
+    .ok()?;
+    if current.as_deref() != Some(generation) {
+        return None;
+    }
     let now = start.query.trim();
     rows.into_iter()
         .map(|r| r.text.trim().to_owned())
         .find(|text| !text.is_empty() && text != now)
+}
+
+/// `generateEmbedding(query, 'query')` in the session's context: the
+/// embedder sees the session, so `assertMayLeave` refuses a hosted row when
+/// the session's protection level keeps its content local.
+async fn query_embedding(
+    host: &crate::install_host::InstallHost,
+    query: &str,
+    start: &Start,
+) -> Result<Vec<f64>, String> {
+    use octipus_models::embed::{EmbedContext, EmbedHost, NO_EMBEDDING_MODEL, embed};
+    let row = host
+        .topic_row("embedding")
+        .await
+        .ok_or_else(|| NO_EMBEDDING_MODEL.to_owned())?;
+    let prefix = row.metadata["embedPrefixes"]["query"]
+        .as_str()
+        .unwrap_or_default();
+    let ctx = EmbedContext {
+        user_id: Some(start.user_id.clone()),
+        session_id: Some(start.session_id.clone()).filter(|s| !s.is_empty()),
+        workspace_id: start.workspace_id.clone(),
+        model_config_name: Some(row.name.clone()),
+        ..EmbedContext::default()
+    };
+    embed(
+        host,
+        &[format!("{prefix}{query}")],
+        Some(&row.model_id),
+        &ctx,
+    )
+    .await?
+    .into_iter()
+    .next()
+    .filter(|v| !v.is_empty())
+    .ok_or_else(|| {
+        format!(
+            "Embedding provider returned empty vector for model {}",
+            row.model_id
+        )
+    })
 }
 
 /// `runRecall` (`selectRecallPassages`): the message is searched alone; a
@@ -877,10 +937,11 @@ async fn recall(
     }
     let message = start.query.trim();
     // Read only when it can matter: a typed message too short to carry its subject.
-    let previous = if start.follow_up && evaluation::searches_with_previous(message) {
-        previous_typed_message(db, start).await
-    } else {
-        None
+    let previous = match &start.follow_up {
+        Some(generation) if evaluation::searches_with_previous(message) => {
+            previous_typed_message(db, start, generation).await
+        }
+        _ => None,
     };
     if evaluation::skips_short(message, previous.as_deref()) {
         return Ok(Ran::none("skipped", "short_message"));
@@ -902,8 +963,14 @@ async fn recall(
         ..AnyTermOptions::default()
     };
     let limit = i64::try_from(config.limit * 5).map_err(|e| e.to_string())?;
+    // The session's own embedder: protected content (level 3+) is not sent to
+    // a hosted model, and the refusal leaves the keyword rules to decide.
+    let host = crate::install_host::InstallHost::load(state).await;
     let search_for = async |q: &str| {
-        let embedding = crate::routes::knowledge::recall_embedding(state, q, &start.user_id).await;
+        let embedding = match &host {
+            Ok(host) => query_embedding(host, q, start).await,
+            Err(err) => Err(err.clone()),
+        };
         if let Err(err) = &embedding {
             tracing::warn!(user_id = start.user_id, error = %err,
                 "recall: the query could not be embedded — keyword rules only for this turn");

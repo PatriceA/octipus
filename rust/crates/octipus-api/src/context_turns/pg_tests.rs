@@ -76,7 +76,7 @@ fn start(session: &str, channel: Option<&str>) -> Start {
         query: "What does the enterprise plan cost per year?".into(),
         role: Some("general".into()),
         channel: channel.map(str::to_owned),
-        follow_up: false,
+        follow_up: None,
         access_on_start: false,
     }
 }
@@ -361,14 +361,16 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     .await
     .unwrap();
     let state = state(&db, r#"["recall"]"#).await;
-    let follow_up = |on: bool| Start {
+    // `Some(generation)`: typed in that conversation generation (the
+    // session's is "" until a clear).
+    let follow_up = |generation: Option<&str>| Start {
         query: "And for teams?".into(),
-        follow_up: on,
+        follow_up: generation.map(str::to_owned),
         ..start(OWN, Some("web"))
     };
 
-    // Alone (a worker's brief, or no previous message) it names too little.
-    let mut out = context_for_agent_start(&state, follow_up(false)).await;
+    // Alone (a worker's brief, an automated turn) it names too little.
+    let mut out = context_for_agent_start(&state, follow_up(None)).await;
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(
         (hooks[0]["status"].as_str(), hooks[0]["reason"].as_str()),
@@ -379,7 +381,7 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     eprintln!("Single-query recall: {} ms", hooks[0]["latencyMs"]);
 
     // Typed by the user: the slots left go to the search with the previous message.
-    let out = context_for_agent_start(&state, follow_up(true)).await;
+    let out = context_for_agent_start(&state, follow_up(Some(""))).await;
     assert!(out.text.contains("1,200"), "{}", out.text);
     let mut turn = out.turn.unwrap();
     let hooks = record(&db, &mut turn).await;
@@ -399,8 +401,122 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     .execute(&db)
     .await
     .unwrap();
-    let mut out = context_for_agent_start(&state, follow_up(true)).await;
+    let cleared = "2026-01-01T00:02:30Z";
+    let mut out = context_for_agent_start(&state, follow_up(Some(cleared))).await;
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
     assert!(!out.text.contains("1,200"));
+
+    // The new conversation asks the subject again; the follow-up of that
+    // generation is searched with it.
+    sqlx::query(
+        "INSERT INTO messages (id, session_id, role, content, metadata, created_at) VALUES
+           ('55555555-5555-4555-8555-0000000000c4', $1::uuid, 'user'::message_role,
+            'What does the enterprise plan cost per year?', $2::jsonb, '2026-01-01 00:04:00+00')",
+    )
+    .bind(OWN)
+    .bind(serde_json::json!({ "sessionGeneration": cleared }).to_string())
+    .execute(&db)
+    .await
+    .unwrap();
+    let out = context_for_agent_start(&state, follow_up(Some(cleared))).await;
+    assert!(out.text.contains("1,200"), "{}", out.text);
+
+    // A question asked before the clear whose hooks run after it (a side
+    // question beside a running turn) keeps its own generation: the new
+    // conversation's message is not its subject.
+    let mut out = context_for_agent_start(&state, follow_up(Some(""))).await;
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
+    assert!(!out.text.contains("1,200"));
+}
+
+/// A fake hosted endpoint: counts the connections it is offered and drops them.
+async fn hosted_endpoint() -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&hits);
+    let task = tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    (url, hits, task)
+}
+
+#[tokio::test]
+async fn a_protected_session_never_sends_its_query_to_a_hosted_embedder() {
+    let (_pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let (url, hits, endpoint) = hosted_endpoint().await;
+    // Hosted by its data policy, though it listens on this machine.
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('embedder', 'ollama', 'embed-model', $1, '{\"dataPolicy\": {\"hosting\": \"remote\"}}'::jsonb,
+                 true, ARRAY['embedding'], '{\"embedding\": \"primary\"}')",
+    )
+    .bind(&url)
+    .execute(&db)
+    .await
+    .unwrap();
+    passage(
+        &db,
+        1,
+        U,
+        None,
+        "pricing",
+        "The enterprise plan costs 4,950 EUR per year.",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO messages (session_id, role, content, metadata) VALUES
+           ($1::uuid, 'user'::message_role, 'What does the enterprise plan cost per year?', '{}'::jsonb)",
+    )
+    .bind(OWN)
+    .execute(&db)
+    .await
+    .unwrap();
+    let state = state(&db, r#"["recall", "protection"]"#).await;
+    let level = |l: i16| {
+        sqlx::query("UPDATE sessions SET protection_level = $2 WHERE id = $1::uuid")
+            .bind(OWN)
+            .bind(l)
+            .execute(&db)
+    };
+
+    // Level 1: the query goes to the embedder.
+    level(1).await.unwrap();
+    let mut out = context_for_agent_start(&state, start(OWN, Some("web"))).await;
+    record(&db, out.turn.as_mut().unwrap()).await;
+    let reached = hits.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(reached > 0, "the embedder was never asked");
+
+    // Level 4 (also a combined follow-up query): refused before any request;
+    // the keyword rules decide alone.
+    level(4).await.unwrap();
+    for s in [
+        start(OWN, Some("web")),
+        Start {
+            query: "Enterprise?".into(),
+            follow_up: Some(String::new()),
+            ..start(OWN, Some("web"))
+        },
+    ] {
+        let mut out = context_for_agent_start(&state, s).await;
+        assert!(out.text.contains("4,950"), "{}", out.text);
+        let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+        assert_eq!(
+            (hooks[0]["status"].as_str(), hooks[0]["degraded"].as_str()),
+            (Some("injected"), Some("embedding_failed")),
+            "{hooks}"
+        );
+    }
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), reached);
+    endpoint.abort();
 }

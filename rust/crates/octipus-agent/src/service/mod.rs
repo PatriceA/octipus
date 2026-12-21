@@ -183,6 +183,9 @@ pub struct TurnPlan<'a> {
     pub channel: Option<&'a str>,
     /// A shared channel's transcript, already bounded and fenced by its adapter.
     pub group_context: Option<&'a str>,
+    /// Who started the turn, as its user row stores it (`metadata.trigger`):
+    /// `user`, `monitor` or `room`.
+    pub trigger: &'static str,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -854,6 +857,12 @@ impl<F: RootAgentFactory> AgentService<F> {
             .unwrap_or_default();
 
         let last_status = Arc::new(Mutex::new(None));
+        let channel = opts.channel.as_deref().unwrap_or("api");
+        let trigger = match (opts.group_context.is_some(), channel) {
+            (true, _) => "room",
+            (false, "monitor") => "monitor",
+            (false, _) => "user",
+        };
         let built = self
             .factory
             .build(&TurnPlan {
@@ -869,6 +878,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 attached_files: &opts.attached_files,
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
+                trigger,
             })
             .await
             .map_err(fail)?;
@@ -909,12 +919,6 @@ impl<F: RootAgentFactory> AgentService<F> {
             model: built.model.clone(),
             budget: NodeBudget::root(&self.config.levels),
             spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
-        };
-        let channel = opts.channel.as_deref().unwrap_or("api");
-        let trigger = match (opts.group_context.is_some(), channel) {
-            (true, _) => "room",
-            (false, "monitor") => "monitor",
-            (false, _) => "user",
         };
         let extras = TurnExtras {
             model_name: built.model_name.clone(),
