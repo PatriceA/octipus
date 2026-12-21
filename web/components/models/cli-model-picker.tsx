@@ -30,7 +30,8 @@ export function CliModelPicker({
     <div className="space-y-1">
       {searchable && <input type="search" aria-label={`Filter available models${provider ? ` · ${provider}` : ''}`} placeholder="Search models by name or provider"
         className={className} value={search} disabled={disabled}
-        onFocus={onOpen} onChange={event => setSearch(event.target.value)} />}
+        onFocus={onOpen} onChange={event => setSearch(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} />}
       <select
         aria-label={label}
         value={custom !== null ? '__custom__' : value}

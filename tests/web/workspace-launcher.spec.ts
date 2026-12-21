@@ -155,3 +155,60 @@ test('quick capture persists a to-do through the Rust API', async ({ authenticat
   await page.reload();
   await expect(page.getByText('Review workspace launch', { exact: true })).toBeVisible();
 });
+
+test('free placement, keyboard movement, and snap persist in the current workspace', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/settings?tab=appearance');
+  await page.getByLabel('Workspace layout').selectOption('desktop');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('button', { name: 'Open To-dos beside', exact: true }).click();
+
+  const layout = page.getByLabel('Pane layout');
+  await layout.selectOption('floating');
+  const pane = page.getByRole('region', { name: 'To-dos pane' });
+  await pane.getByLabel('Snap To-dos').selectOption('left');
+  const left = await pane.evaluate(element => element.getBoundingClientRect().left);
+  const move = pane.getByRole('button', { name: 'Move To-dos' });
+  await move.press('ArrowRight');
+  const moved = await pane.evaluate(element => element.getBoundingClientRect().left);
+  expect(moved).toBeGreaterThan(left);
+
+  await page.reload();
+  await expect(layout).toHaveValue('floating');
+  await expect.poll(() => pane.evaluate(element => element.getBoundingClientRect().left)).toBeCloseTo(moved, 0);
+});
+
+test('the launcher reopens an unsent session and its draft before the first turn', async ({ authenticatedPage: page }) => {
+  await page.goto('/settings?tab=appearance');
+  await page.getByLabel('Workspace layout').selectOption('desktop');
+  const dock = page.getByRole('navigation', { name: 'Workspace dock' });
+  await dock.getByRole('link', { name: 'Desktop', exact: true }).click();
+  await page.getByRole('link', { name: 'Start a session', exact: true }).click();
+  const newSession = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/sessions' && response.request().method() === 'POST' && response.ok();
+  });
+  await page.getByRole('button', { name: 'Create Session', exact: true }).click();
+  const { id } = await (await newSession).json() as { id: string };
+  const draftRoute = new URL(`/chat?session=${encodeURIComponent(id)}`, page.url()).href;
+  await expect(page).toHaveURL(draftRoute);
+  const composer = page.getByPlaceholder('Send a message or change direction...');
+  await composer.fill('Draft for the release discussion');
+  await dock.getByRole('link', { name: 'Desktop', exact: true }).click();
+  await page.getByRole('link', { name: 'Continue your draft', exact: true }).click();
+  await expect(page).toHaveURL(draftRoute);
+  await expect(composer).toHaveValue('Draft for the release discussion');
+  await dock.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('button', { name: 'New session', exact: true }).click();
+  await expect(page).toHaveURL(draftRoute);
+  await expect(page.getByRole('button', { name: 'Create Session', exact: true })).toBeHidden();
+  await expect(composer).toHaveValue('Draft for the release discussion');
+
+  if (FULLSTACK) {
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    const timeline = page.getByTestId('chat-timeline');
+    await expect(timeline.getByText('Conformance fake reply.', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await page.reload();
+    await expect(page.getByTestId('chat-timeline').getByText('Draft for the release discussion', { exact: true })).toBeVisible();
+  }
+});

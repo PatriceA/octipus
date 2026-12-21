@@ -1,12 +1,12 @@
-import { ArrowUpRight, Columns2, Maximize, Minimize, X } from 'lucide-react';
-import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, Columns2, Maximize, Minimize, Move, X } from 'lucide-react';
+import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { NavigationType, UNSAFE_LocationContext, useLocation, useNavigate } from 'react-router-dom';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { useAuth } from '@/lib/auth-context';
 import { usePageOn } from '@/lib/modules';
 import { useWorkspace } from '@/lib/workspace-context';
 import { overlayOpen } from '@/lib/shortcut-guard';
-import { usePaneStore, type Pane } from './pane-store';
+import { usePaneStore, type Pane, type PaneBounds, type PaneLayout } from './pane-store';
 
 const pages = {
   '/today': { title: 'Today', View: lazy(() => import('@/app/today/page')) },
@@ -33,6 +33,12 @@ interface DesktopPanes {
   focus: (id: string) => void;
   close: (id: string) => void;
   activeFocus: boolean;
+  focused: boolean;
+  selected: string | null;
+  setSelected: (id: string) => void;
+  layout: PaneLayout;
+  setLayout: (layout: PaneLayout) => void;
+  setBounds: (id: string, bounds: PaneBounds) => void;
   setFocus: (focus: string | null) => void;
   capacity: number;
   setDimensions: (size: { width: number; height: number }) => void;
@@ -48,6 +54,8 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   const key = activeWorkspace && user ? `${user.id}/${activeWorkspace.id}` : null;
   const stored = usePaneStore(state => key ? state.desks[key] ?? noPanes : noPanes);
   const setPanes = usePaneStore(state => state.setPanes);
+  const layout = usePaneStore(state => (key ? state.layouts[key] : undefined) ?? 'tiles');
+  const saveLayout = usePaneStore(state => state.setLayout);
   const pageOn = usePageOn();
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
   const [focus, setFocus] = useState<string | null>(null);
@@ -67,9 +75,9 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
       && (activeWorkspace?.kind !== 'remote' || path === '/notes' || path === '/tasks' || path === '/notifications');
   };
   const panes = stored.filter(pane => available(pane.href));
-  const cols = dimensions.width < 700 ? 1 : Math.max(2, Math.floor(dimensions.width / 570));
+  const cols = Math.max(1, Math.floor(dimensions.width / 570));
   const rows = Math.max(1, Math.floor(dimensions.height / 510));
-  const capacity = dimensions.width < 700 ? 1 : Math.min(6, cols * rows);
+  const capacity = dimensions.width < 700 ? 1 : Math.max(2, Math.min(6, cols * rows));
 
   const update = (next: Pane[]) => { if (key) setPanes(key, next); };
   function open(href: string) {
@@ -81,7 +89,7 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
       showPane(previous.id);
       return;
     }
-    const pane = { id: crypto.randomUUID(), href };
+    const pane = { id: crypto.randomUUID(), href, bounds: panes.length % 2 ? snapBounds.left : snapBounds.right };
     const replace = panes[panes.length - 1];
     if (replace && capacity > 1 && panes.length >= capacity - 1) {
       if (!window.confirm(`Replace ${pages[panePath(replace.href)!].title} with ${pages[path].title}?`)) return;
@@ -109,6 +117,12 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     focus: showPane,
     close: (id: string) => { update(stored.filter(pane => pane.id !== id)); if (focus === id) setFocus(null); },
     activeFocus: !!validFocus && validFocus !== 'main',
+    focused: !!validFocus,
+    selected,
+    setSelected,
+    layout,
+    setLayout: (next: PaneLayout) => { if (key) saveLayout(key, next); },
+    setBounds: (id: string, bounds: PaneBounds) => update(stored.map(pane => pane.id === id ? { ...pane, bounds } : pane)),
     setFocus,
     capacity,
     setDimensions,
@@ -133,12 +147,17 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
     return () => observer.disconnect();
   }, [setDimensions]);
   const showing = desktop.panes.length + Number(!desktop.activeFocus);
+  const floating = desktop.capacity > 1 && desktop.layout === 'floating' && !desktop.focused;
   const pathname = panePath(location.pathname);
   const primaryTitle = pathname ? pages[pathname].title : location.pathname === '/' ? 'Desktop' : location.pathname === '/chat' ? 'Sessions' : 'Current page';
-  return <div ref={containerRef} className="desktop-pane-grid" data-count={showing}>
+  return <div ref={containerRef} className="desktop-pane-grid" data-count={showing} data-floating={floating || undefined}>
     <div hidden={desktop.activeFocus} className="desktop-pane">
       {showing > 1 && <div className="desktop-pane-bar">
         <span>{primaryTitle}</span>
+        <select className="rounded border border-outline-variant bg-surface-container px-2 py-1" aria-label="Pane layout"
+          value={desktop.layout} onChange={event => desktop.setLayout(event.target.value === 'floating' ? 'floating' : 'tiles')}>
+          <option value="tiles">Tiles</option><option value="floating">Free placement</option>
+        </select>
         <button type="button" aria-label="Focus current page" onClick={() => desktop.setFocus('main')}><Maximize size={15} aria-hidden /></button>
       </div>}
       {desktop.hidden.length > 0 && showing === 1 && <div className="desktop-pane-bar">
@@ -150,7 +169,7 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
       </div>}
       {children}
     </div>
-    {[...desktop.panes, ...desktop.hidden].map(pane => <Tile key={pane.id} pane={pane} hidden={!desktop.panes.includes(pane)} />)}
+    {[...desktop.panes, ...desktop.hidden].map(pane => <Tile key={pane.id} pane={pane} floating={floating} hidden={!desktop.panes.includes(pane)} />)}
   </div>;
 }
 
@@ -165,9 +184,19 @@ class PaneErrorBoundary extends Component<{ children: ReactNode }, { failed: boo
   }
 }
 
-function Tile({ pane, hidden }: { pane: Pane; hidden: boolean }) {
+const snapBounds = {
+  left: { x: 0.02, y: 0.06, width: 0.48, height: 0.9 },
+  right: { x: 0.5, y: 0.06, width: 0.48, height: 0.9 },
+  wide: { x: 0.18, y: 0.06, width: 0.64, height: 0.9 },
+} satisfies Record<string, PaneBounds>;
+
+function Tile({ pane, hidden, floating }: { pane: Pane; hidden: boolean; floating: boolean }) {
   const desktop = useDesktopPanes()!;
   const navigate = useNavigate();
+  const windowRef = useRef<HTMLElement>(null);
+  const drag = useRef<{ x: number; y: number; bounds: PaneBounds; width: number; height: number } | null>(null);
+  const [moving, setMoving] = useState<PaneBounds | null>(null);
+  const bounds = moving ?? pane.bounds ?? snapBounds.right;
   const [trail, setTrail] = useState({ entries: [pane.href], at: 0, initial: pane.href });
   if (trail.initial !== pane.href) setTrail({ entries: [pane.href], at: 0, initial: pane.href });
   const current = trail.entries[trail.at];
@@ -193,9 +222,53 @@ function Tile({ pane, hidden }: { pane: Pane; hidden: boolean }) {
     prefetch: () => {},
   }), [move]);
 
-  return <section hidden={hidden} className="desktop-pane" aria-label={`${title} pane`}>
+  function movedBounds(dx: number, dy: number, from: PaneBounds) {
+    return { ...from, x: Math.max(0, Math.min(1 - from.width, from.x + dx)),
+      y: Math.max(0, Math.min(1 - from.height, from.y + dy)) };
+  }
+
+  function pointerDown(event: PointerEvent<HTMLButtonElement>) {
+    if (event.button !== 0) return;
+    const rect = windowRef.current?.parentElement?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return;
+    drag.current = { x: event.clientX, y: event.clientY, bounds, width: rect.width, height: rect.height };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  return <section ref={windowRef} hidden={hidden} className="desktop-pane" aria-label={`${title} pane`}
+    data-floating={floating || undefined} data-active={desktop.selected === pane.id || undefined}
+    onPointerDown={() => { if (floating) desktop.setSelected(pane.id); }}
+    onFocus={() => { if (floating) desktop.setSelected(pane.id); }}
+    style={floating ? { left: `${bounds.x * 100}%`, top: `${bounds.y * 100}%`, width: `${bounds.width * 100}%`, height: `${bounds.height * 100}%` } : undefined}>
     <div className="desktop-pane-bar">
       <span>{title}</span>
+      {floating && <>
+        <button type="button" className="desktop-pane-move" aria-label={`Move ${title}`}
+          onPointerDown={pointerDown}
+          onPointerMove={event => {
+            const start = drag.current;
+            if (start) setMoving(movedBounds((event.clientX - start.x) / start.width, (event.clientY - start.y) / start.height, start.bounds));
+          }}
+          onPointerUp={event => {
+            const start = drag.current;
+            if (start) desktop.setBounds(pane.id, movedBounds((event.clientX - start.x) / start.width, (event.clientY - start.y) / start.height, start.bounds));
+            drag.current = null;
+            setMoving(null);
+          }}
+          onPointerCancel={() => { drag.current = null; setMoving(null); }}
+          onKeyDown={event => {
+            const steps: Record<string, [number, number]> = { ArrowLeft: [-0.025, 0], ArrowRight: [0.025, 0], ArrowUp: [0, -0.025], ArrowDown: [0, 0.025] };
+            const step = steps[event.key];
+            if (step) { event.preventDefault(); desktop.setBounds(pane.id, movedBounds(...step, bounds)); }
+          }}><Move size={15} aria-hidden /></button>
+        <select aria-label={`Snap ${title}`} className="max-w-24 rounded border border-outline-variant bg-surface-container px-1 py-1"
+          value="" onChange={event => {
+            const preset = snapBounds[event.target.value as keyof typeof snapBounds];
+            if (preset) desktop.setBounds(pane.id, preset);
+          }}>
+          <option value="">Snap</option><option value="left">Left half</option><option value="right">Right half</option><option value="wide">Wide</option>
+        </select>
+      </>}
       <button type="button" aria-label={`Open ${title} as full page`} onClick={() => navigate(current)}><ArrowUpRight size={15} aria-hidden /></button>
       <button type="button" aria-label={desktop.activeFocus ? 'Restore split view' : `Focus ${title}`}
         onClick={() => desktop.setFocus(desktop.activeFocus ? null : pane.id)}>

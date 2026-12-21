@@ -19,7 +19,7 @@ import { cn } from '@/lib/utils';
 import { audioFormatOf, blobToBase64, microphoneError, startClipRecorder } from '@/lib/voice-audio';
 import { PROTECTION_LEVELS, PROTECTION_LEVEL_LABELS, type ProtectionLevel } from '../../../src/shared/protection';
 import { AudioWaveform } from './audio-waveform';
-import { useSessionValue } from './use-session-value';
+import { useChatMemory, useSessionValue } from './use-session-value';
 
 /** The browser's own speech recognition (Chrome, Edge, Safari). What it hears goes to the browser vendor. */
 interface BrowserRecognition {
@@ -156,10 +156,10 @@ export default function PromptInput({
   composerRef,
   sessionId = null,
 }: PromptInputProps) {
-  const [text, setText] = useSessionValue(sessionId, '');
+  const [text, setText] = useSessionValue('text', sessionId, '');
   // The interactive answer a suggestion in the draft came from; sent with the
   // message (its chip in the transcript). Removable before sending.
-  const [inlineUiSource, setInlineUiSource] = useSessionValue<{ inlineUiId: string; title?: string } | null>(sessionId, null);
+  const [inlineUiSource, setInlineUiSource] = useSessionValue<{ inlineUiId: string; title?: string } | null>('inline-source', sessionId, null);
   const [commands, setCommands] = useState<Array<{ name: string; description: string }>>([]);
   const [commandError, setCommandError] = useState(false);
   const [commandIndex, setCommandIndex] = useState(0);
@@ -168,10 +168,9 @@ export default function PromptInput({
   const showCommands = !disabled && !commandsDismissed && /^\/[^\s]*$/.test(text);
   const matchingCommands = commands.filter(command => command.name.startsWith(text.slice(1).toLowerCase()));
   const selectedCommand = matchingCommands[commandIndex] ?? matchingCommands[0];
-  const [attachments, setAttachments] = useSessionValue(sessionId, EMPTY_ATTACHMENTS);
-  const [attachmentProtectionLevel, setAttachmentProtectionLevel] = useSessionValue<ProtectionLevel | ''>(sessionId, '');
+  const [attachments, setAttachments] = useSessionValue('uploads', sessionId, EMPTY_ATTACHMENTS);
+  const [attachmentProtectionLevel, setAttachmentProtectionLevel] = useSessionValue<ProtectionLevel | ''>('attachment-protection', sessionId, '');
   const hasFiles = attachments.length > 0 || hasAttachedFiles;
-  const [previousHasFiles, setPreviousHasFiles] = useState(hasFiles);
   const [previousSession, setPreviousSession] = useState(sessionId);
   const sensitivityId = useId();
   const [isDragging, setIsDragging] = useState(false);
@@ -180,26 +179,23 @@ export default function PromptInput({
   /** Why dictation did not work, shown under the input until the next attempt. */
   const [dictationError, setDictationError] = useState<string | null>(null);
   const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
-  const [history, setHistory] = useSessionValue(sessionId, EMPTY_HISTORY);
+  const [history, setHistory] = useSessionValue('prompt-history', sessionId, EMPTY_HISTORY);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [browsingHistory, setBrowsingHistory] = useState(false);
-  // Reset before rendering when parent-owned attachments disappear, so a
-  // later file requires a fresh sensitivity choice without an effect cascade.
   if (previousSession !== sessionId) {
     setPreviousSession(sessionId);
-    setPreviousHasFiles(hasFiles);
     setHistoryIndex(-1);
     setBrowsingHistory(false);
-  } else if (previousHasFiles !== hasFiles) {
-    setPreviousHasFiles(hasFiles);
-    if (!hasFiles) setAttachmentProtectionLevel('');
   }
 
+  useEffect(() => {
+    if (!hasFiles) setAttachmentProtectionLevel('');
+  }, [hasFiles, setAttachmentProtectionLevel]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<{ stop(): void } | null>(null);
-  const previewUrls = useRef(new Set<string>());
+  const { previewUrls } = useChatMemory();
   const dragCounterRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -238,17 +234,11 @@ export default function PromptInput({
     textareaRef.current?.focus();
   }, []);
 
-  // The URL may belong to a draft currently off screen.
-  useEffect(() => {
-    const urls = previewUrls.current;
-    return () => { for (const url of urls) URL.revokeObjectURL(url); };
-  }, []);
-
   const addFiles = useCallback((files: FileList | File[]) => {
     const newAttachments: Attachment[] = Array.from(files).map((file) => {
       const type = getAttachmentType(file);
       const preview = type === 'image' ? URL.createObjectURL(file) : undefined;
-      if (preview) previewUrls.current.add(preview);
+      if (preview) previewUrls.add(preview);
       return {
         id: crypto.randomUUID(),
         file,
@@ -258,18 +248,18 @@ export default function PromptInput({
     });
     setAttachments((prev) => [...prev, ...newAttachments]);
     setAttachmentProtectionLevel('');
-  }, [setAttachments, setAttachmentProtectionLevel]);
+  }, [previewUrls, setAttachments, setAttachmentProtectionLevel]);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id);
       if (target?.preview) {
         URL.revokeObjectURL(target.preview);
-        previewUrls.current.delete(target.preview);
+        previewUrls.delete(target.preview);
       }
       return prev.filter((a) => a.id !== id);
     });
-  }, [setAttachments]);
+  }, [previewUrls, setAttachments]);
 
   const handleSend = useCallback(() => {
     const trimmed = text.trim();
@@ -293,7 +283,7 @@ export default function PromptInput({
     for (const attachment of attachments) {
       if (!attachment.preview) continue;
       URL.revokeObjectURL(attachment.preview);
-      previewUrls.current.delete(attachment.preview);
+      previewUrls.delete(attachment.preview);
     }
     setAttachments(EMPTY_ATTACHMENTS);
     setAttachmentProtectionLevel('');
@@ -305,7 +295,7 @@ export default function PromptInput({
         textareaRef.current.focus();
       }
     }, 0);
-  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource]);
+  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource]);
 
   useImperativeHandle(composerRef, () => ({
     insertDraft: (inserted, source) => {

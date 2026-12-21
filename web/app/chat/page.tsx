@@ -176,8 +176,15 @@ function latestUserMessageTime(messages: ChatMessageData[]): number {
 
 
 const NO_FILE_REFS: Array<{ path: string; version: string }> = [];
+const NO_TRANSCRIPT_POSITIONS = new Map<string, TranscriptPosition>();
 
 export default function ChatPage() {
+  const { activeWorkspace, isLoading } = useWorkspace();
+  if (isLoading) return <div className="p-4 text-sm text-on-surface-variant" role="status">Loading sessions…</div>;
+  return <ConversationWorkspace key={activeWorkspace?.id ?? 'loading'} />;
+}
+
+function ConversationWorkspace() {
   const { activeWorkspace } = useWorkspace();
   const router = useRouter();
   const companionChat = useCompanionChat();
@@ -198,7 +205,9 @@ export default function ChatPage() {
   const [mounted, setMounted] = useState(false);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [sessionListError, setSessionListError] = useState<string | null>(null);
-  const transcriptPositions = useRef(new Map<string, TranscriptPosition>());
+  const [savedTranscriptPositions, setTranscriptPositions] = useSessionValue('transcript-positions', null, NO_TRANSCRIPT_POSITIONS);
+  const [positions] = useState(() => savedTranscriptPositions === NO_TRANSCRIPT_POSITIONS ? new Map<string, TranscriptPosition>() : savedTranscriptPositions);
+  useEffect(() => { setTranscriptPositions(positions); }, [positions, setTranscriptPositions]);
   const [historyErrors, setHistoryErrors] = useState<Record<string, string>>({});
   /** Sessions whose agents' durable history is still being paged in, a page per load. */
   const [historyBackfill, setHistoryBackfill] = useState<ReadonlySet<string>>(() => new Set());
@@ -208,7 +217,9 @@ export default function ChatPage() {
   const historyPauseUntilRef = useRef(new Map<string, number>());
   const deletedSessionsRef = useRef<Set<string>>(new Set());
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const selectionVersion = useRef(0);
   const clearActiveSelection = useCallback(() => {
+    selectionVersion.current++;
     setActiveSessionId(null);
     localStorage.removeItem(STORAGE_KEY_ACTIVE);
     const params = new URLSearchParams(window.location.search);
@@ -246,11 +257,11 @@ export default function ChatPage() {
   const compactSessionButtonRef = useRef<HTMLButtonElement>(null);
   const compactSessionDrawerRef = useRef<HTMLDivElement>(null);
   // In-chat file view (Thread 2): the path currently open in the FileViewer.
-  const [openFilePath, setOpenFilePath] = useSessionValue<string | null>(activeSessionId, null);
+  const [openFilePath, setOpenFilePath] = useSessionValue<string | null>('open-file', activeSessionId, null);
   // Edit-and-continue: files attached to the NEXT chat turn. The agent re-reads
   // each at send time and sees its current contents (no copy-paste). Deduped by
   // path so re-attaching just refreshes the version.
-  const [attachedFiles, setAttachedFiles] = useSessionValue(activeSessionId, NO_FILE_REFS);
+  const [attachedFiles, setAttachedFiles] = useSessionValue('file-refs', activeSessionId, NO_FILE_REFS);
   const attachFile = useCallback((ref: { path: string; version: string }) => {
     setAttachedFiles((prev) => [...prev.filter((f) => f.path !== ref.path), ref].slice(-10));
   }, [setAttachedFiles]);
@@ -275,6 +286,8 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run on file open/close only; capture the sidebar state at open time
   }, [openFilePath]);
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
+  const [pendingDraft, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const creatingSession = useRef(false);
   const [maxTokenBudget, setMaxTokenBudget] = useState(0);
   const [retentionDays, setRetentionDays] = useState<number | undefined>(undefined);
   // Append-only queue of swarm events from the WS stream. We used to hold the
@@ -643,7 +656,9 @@ export default function ChatPage() {
       const requestedSession = new URLSearchParams(window.location.search).get('session');
       const savedActive = localStorage.getItem(STORAGE_KEY_ACTIVE);
 
+      const version = selectionVersion.current;
       loadSessions().then((items) => {
+        if (selectionVersion.current !== version) return;
         // Explicit links also work when the controller is outside the recent
         // sessions page. The messages endpoint still enforces ownership.
         const target = requestedSession ?? (savedActive && items.some(t => t.id === savedActive) ? savedActive : items[0]?.id);
@@ -740,6 +755,7 @@ export default function ChatPage() {
       // session live): reload the transcript.
       void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
+      if (message.sessionId === pendingDraft) setPendingDraft(null);
       // The server took this tab's send (steered, queued, started): a later
       // error frame is not its refusal. Other events of the session are not
       // this answer — a running turn's stream can arrive before the refusal.
@@ -1586,11 +1602,14 @@ export default function ChatPage() {
 
   // Session management
   const createSession = () => {
-    setShowNewSessionDialog(true);
+    if (creatingSession.current) return;
+    if (desktop && pendingDraft) router.push(`/chat?session=${encodeURIComponent(pendingDraft)}`);
+    else setShowNewSessionDialog(true);
   };
 
   const handleCreateSession = async (opts: NewSessionOptions) => {
-    setShowNewSessionDialog(false);
+    if (creatingSession.current) return;
+    creatingSession.current = true;
     try {
       const title = opts.devMode ? `Dev: ${opts.projectName || 'project'}` : 'New Chat';
       const context = opts.devMode
@@ -1615,6 +1634,8 @@ export default function ChatPage() {
           projectName: opts.projectName,
         };
         ownSessionsRef.current.add(item.id);
+        if (desktop) setPendingDraft(item.id);
+        selectionVersion.current++;
         setSessions(prev => [item, ...prev]);
         setActiveSessionId(item.id);
         updateSessionState(item.id, () => newSessionState());
@@ -1624,11 +1645,15 @@ export default function ChatPage() {
       }
     } catch (error) {
       console.error('Failed to create session:', error);
+    } finally {
+      creatingSession.current = false;
+      setShowNewSessionDialog(false);
     }
   };
 
   const selectSession = (id: string) => {
     if (id === activeSessionId) return;
+    selectionVersion.current++;
     setShowComposerModels(false);
     setActiveSessionId(id);
     loadSessionMessages(id);
@@ -1642,13 +1667,21 @@ export default function ChatPage() {
   // already-open chat page that changes the query without a remount.
   const sessionParam = useSearchParams().get('session');
   const newSessionParam = useSearchParams().get('new');
-  useEffect(() => { if (mounted && newSessionParam === '1') { setShowNewSessionDialog(true); const params = new URLSearchParams(window.location.search); params.delete('new'); router.replace(`/chat?${params.toString()}`); } }, [mounted, newSessionParam, router]);
+  useEffect(() => {
+    if (!mounted || newSessionParam !== '1') return;
+    const params = new URLSearchParams(window.location.search);
+    if (desktop && pendingDraft) params.set('session', pendingDraft);
+    else if (!creatingSession.current) setShowNewSessionDialog(true);
+    params.delete('new');
+    router.replace(`/chat${params.size ? `?${params}` : ''}`);
+  }, [mounted, newSessionParam, router, desktop, pendingDraft]);
   useEffect(() => {
     if (mounted && sessionParam) selectSession(sessionParam);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionParam]);
 
   const deleteSession = async (id: string) => {
+    if (id === pendingDraft) setPendingDraft(null);
     // Track locally so polling doesn't resurrect the session
     deletedSessionsRef.current.add(id);
 
@@ -1875,6 +1908,7 @@ export default function ChatPage() {
       if (fileRefs) setAttachedFiles([]);
 
       const responseSid = result.sessionId || sid;
+      if (responseSid === pendingDraft) setPendingDraft(null);
       if (responseSid) {
         updateSessionState(responseSid, (prev) => ({
           ...prev,
@@ -2242,7 +2276,7 @@ export default function ChatPage() {
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
             sessionId={activeSessionId ?? undefined}
-            transcriptPositions={transcriptPositions.current}
+            transcriptPositions={positions}
           />
         </InlineUiProvider>
 

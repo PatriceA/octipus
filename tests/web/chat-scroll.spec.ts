@@ -77,4 +77,11 @@ test('switching sessions keeps the composer, draft, attachment and reading posit
   await expect(page.getByText('first-session.txt', { exact: true })).toBeVisible();
   expect(await composer.evaluate((node, original) => node === original, element!)).toBe(true);
   await expect.poll(() => timeline.evaluate(el => el.scrollTop)).toBeCloseTo(320, 0);
+
+  await page.getByRole('link', { name: 'Today', exact: true }).first().click();
+  await expect(page).toHaveURL(/\/today$/);
+  await page.goBack();
+  await selectChatSession(page, 'sess-1');
+  await expect(composer).toHaveValue('Draft for the first session');
+  await expect(page.getByText('first-session.txt', { exact: true })).toBeVisible();
 });

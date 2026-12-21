@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, BookOpen, MessageSquare, Plus, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { useSessionValue } from '@/components/chat/use-session-value';
 import { browserTimezone, type Todo } from '@/components/todos/model';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -19,6 +20,7 @@ export function DesktopHome() {
   const canChat = !!activeWorkspace && !remote && pageOn('/chat');
   const canSeeToday = !!activeWorkspace && !remote && pageOn('/today');
   const [empty, setEmpty] = useState(false);
+  const [pendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
 
   const sessions = useQuery({
     queryKey: ['workspace-desk', activeWorkspace?.id],
@@ -50,8 +52,8 @@ export function DesktopHome() {
       </p>
       <h1>{greeting}{user?.username && `, ${user.username}`}</h1>
       <div className="grid gap-2">
-        {canChat && access.canWrite && <Link className="workspace-home-action primary" href="/chat?new=1">
-          <Plus size={19} aria-hidden />Start a session<ArrowRight size={17} aria-hidden />
+        {canChat && access.canWrite && <Link className="workspace-home-action primary" href={pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : "/chat?new=1"}>
+          <Plus size={19} aria-hidden />{pendingDraft ? 'Continue your draft' : 'Start a session'}<ArrowRight size={17} aria-hidden />
         </Link>}
         {canSeeToday && <Link className="workspace-home-action" href="/today">
           <Sun size={19} aria-hidden />Today

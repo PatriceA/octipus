@@ -247,3 +247,31 @@
 }
 
 .desktop-companion-dialog::backdrop { background: #05182065; }
+
+.desktop-pane-grid[data-floating] {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.desktop-pane[data-floating] {
+  position: absolute;
+  z-index: 1;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 0.875rem;
+  box-shadow: 0 0.75rem 2rem #0005;
+}
+
+.desktop-pane[data-floating][data-active] { z-index: 2; }
+
+.desktop-pane-move {
+  touch-action: none;
+  cursor: grab;
+}
+
+.desktop-pane-move:active { cursor: grabbing; }
+
+@media (min-width: 1710px) {
+  .desktop-pane-grid[data-count="3"]:not([data-floating]) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

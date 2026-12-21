@@ -21,6 +21,7 @@ import { TimezoneSync } from './todos/timezone-sync';
 import { WorkspaceDock } from './desktop/launcher';
 import { DesktopPaneGrid, DesktopPanesProvider } from './desktop/panes';
 import { DesktopCompanion } from './desktop/companion';
+import { ChatMemoryProvider } from './chat/use-session-value';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -28,7 +29,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const params = useSearchParams();
   const search = params.toString();
   const desktopHome = pathname === '/' && params.get('view') !== 'project' && window.location.hash !== '#budgets';
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const isPublicRoute = isPublicPath(pathname);
   const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
 
@@ -107,5 +108,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <TimezoneSync />
     </div>
   );
-  return desktop ? <DesktopPanesProvider>{shell}</DesktopPanesProvider> : shell;
+  return <ChatMemoryProvider key={user?.id}>
+    {desktop ? <DesktopPanesProvider>{shell}</DesktopPanesProvider> : shell}
+  </ChatMemoryProvider>;
 }
