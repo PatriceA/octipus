@@ -13,5 +13,6 @@ pub(crate) mod protection;
 pub(crate) mod records;
 pub(crate) mod repo_registry;
 pub(crate) mod route;
+pub(crate) mod skill_distill;
 pub(crate) mod visual;
 pub(crate) mod voice;

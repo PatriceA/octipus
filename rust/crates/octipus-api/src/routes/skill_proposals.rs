@@ -25,6 +25,7 @@ use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply};
 
 mod consolidate;
+pub(crate) mod distill;
 mod merge;
 pub(crate) use consolidate::{consolidate, consolidate_route};
 pub(crate) use merge::merge_route;
