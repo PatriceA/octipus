@@ -758,7 +758,6 @@ async fn run_agent(
     );
     let specs: Vec<_> = catalog.iter().map(CatalogTool::spec).collect();
     let handle = host
-        .manager()
         .spawn(SpawnOptions {
             session_id: session.clone(),
             user_id: row.owner.clone(),
@@ -774,6 +773,7 @@ async fn run_agent(
             model_name: Some(model.name.clone()),
             ..SpawnOptions::default()
         })
+        .await
         .map_err(|e| (true, e.to_string()))?;
     let id = handle.id();
     *worker

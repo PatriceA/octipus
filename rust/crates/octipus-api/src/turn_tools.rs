@@ -24,12 +24,14 @@
 //! runs the enabled in-process plugins' `tool:before`/`tool:after` hooks
 //! around the middleware ([`with_hooks`], Node's `executeWithMiddleware`).
 //!
+//! `cases`, `records`, `mcp_admin`, `repo_registry`, `connections` and
+//! `artifacts_toolbox` front the native routes and services of this process
+//! ([`route_groups`]); `connections` has no `git_push` yet.
+//!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `artifacts`, `artifacts_toolbox`, `audio`, `browser-ext`,
-//! `cases`, `companion`, `connections`, `documents`, `email-processor`,
-//! `inline-ui`, `mcp_admin`, `plugin-dev`, `protection`, `records`,
-//! `repo_registry`, `skill-distill`, `visual`, `voice`.
+//! port yet: `artifacts`, `audio`, `browser-ext`, `companion`, `documents`,
+//! `plugin-dev`, `skill-distill`, `visual`, `voice`.
 //!
 //! Public for the crate's integration tests only.
 
@@ -168,6 +170,8 @@ struct Tools {
     groups: Vec<Arc<dyn ToolGroup>>,
     turn: Turn,
     segment: Option<String>,
+    /// `workspace.*` settings, for the spill's save path.
+    workspace: WorkspaceConfig,
     email: bool,
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
@@ -431,6 +435,7 @@ async fn build_groups(
     groups.push(Arc::new(tool_hosts::protection::Protection::new(
         db.clone(),
     )));
+    groups.extend(route_groups(state, &db, settings, protection_on));
     groups.push(Arc::new(tool_hosts::inline_ui::InlineUi::new()));
     // `isToolOn`: an off module's groups are in no turn and no direct call.
     let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
@@ -439,6 +444,34 @@ async fn build_groups(
     groups.push(Arc::new(Monitor::new(db, groups.clone())));
     groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
     Ok(groups)
+}
+
+/// The groups that front a native route or service of this process: `cases`,
+/// `records`, `mcp_admin`, `repo_registry`, `connections` and
+/// `artifacts_toolbox`.
+fn route_groups(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    settings: &crate::pipeline::settings::Settings,
+    protection_on: bool,
+) -> Vec<Arc<dyn ToolGroup>> {
+    use tool_hosts::route::Front;
+    let front = Front::new(Arc::clone(state));
+    let levels = Arc::new(SessionLevels::new(db.clone(), protection_on));
+    let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
+    let entity_types = crate::routes::cases::entity_types_on(&on);
+    vec![
+        Arc::new(tool_hosts::cases::Cases::new(
+            front.clone(),
+            Arc::clone(&levels),
+            &entity_types,
+        )),
+        Arc::new(tool_hosts::records::Records::new(front.clone(), levels)),
+        Arc::new(tool_hosts::mcp_admin::McpAdmin::new(front.clone())),
+        Arc::new(tool_hosts::repo_registry::RepoRegistry::new(front.clone())),
+        Arc::new(tool_hosts::connections::Connections::new(front)),
+        Arc::new(tool_hosts::artifacts_toolbox::ArtifactsToolbox::new()),
+    ]
 }
 
 /// `data`, the OAuth groups and `email-processor` (which reads through
@@ -813,18 +846,41 @@ pub(crate) async fn executor_with_mode(
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
             return None;
         }
-        let (group, handler) = if name == "request_user_approval"
-            || META_TOOLS.contains(&name)
-            || name.starts_with("mcp__")
-        {
-            (None, name)
-        } else {
+        let route = |name: &str| {
+            if name == "request_user_approval"
+                || META_TOOLS.contains(&name)
+                || name.starts_with("mcp__")
+            {
+                return Some((None, name.to_owned()));
+            }
             let (id, handler) = name.split_once("__")?;
             let group = tools.groups.iter().find(|g| g.id() == id)?;
-            (Some(Arc::clone(group)), handler)
+            Some((Some(Arc::clone(group)), handler.to_owned()))
+        };
+        // `normalizeToolCallNames`: a near-miss name goes to its canonical
+        // tool when that is unambiguous; a tie is only a hint.
+        let (group, handler) = if let Some(r) = route(name) {
+            r
+        } else {
+            let registered: Vec<String> = tools
+                .groups
+                .iter()
+                .flat_map(|g| {
+                    g.handlers()
+                        .iter()
+                        .map(|h| format!("{}__{}", g.id(), h.name))
+                })
+                .collect();
+            let names: Vec<&str> = registered.iter().map(String::as_str).collect();
+            match octipus_tools::format::resolve_tool_name(name, &names)? {
+                octipus_tools::format::NameResolution::Canonical(c) => route(&c)?,
+                octipus_tools::format::NameResolution::DidYouMean(hint) => {
+                    let error = format!("Unknown tool: {name}. Did you mean \"{hint}\"?");
+                    return Some(Box::pin(async move { Err(error) }));
+                }
+            }
         };
         let tools = Arc::clone(&tools);
-        let handler = handler.to_owned();
         Some(Box::pin(async move {
             tools.call(group.as_ref(), &handler, args).await
         }))
@@ -887,6 +943,7 @@ async fn build_runtime(
         groups,
         turn,
         segment,
+        workspace: crate::routes::tools::workspace_config(&settings.service),
         email,
         space,
     })
@@ -1274,8 +1331,56 @@ impl Tools {
                 Some(&self.agent_id()),
             );
         }
-        out.map(|value| model_text(&Ok(value)))
-            .map_err(|error| model_text(&Err(ToolError::Failed(error))))
+        match out {
+            Ok(value) => Ok(match self.spill(group, name, &value).await {
+                Some(spilled) => octipus_tools::format::strip_binary_blobs(&spilled),
+                None => model_text(&Ok(value)),
+            }),
+            Err(error) => Err(model_text(&Err(ToolError::Failed(error)))),
+        }
+    }
+
+    /// `spillToolOutput` / `spillMcpResult` (tool-executor.ts): an oversized
+    /// result is saved to the workspace and the model gets a head, a tail and
+    /// the path; `None` when it fits or could not be saved (the caller then
+    /// truncates, as Node does).
+    // ponytail: the id is synthesized (the executor hook carries no
+    // tool-call id), no untrusted envelope, and an MCP result's limit is the
+    // default, not the server's `maxResultChars`; thread the id and the
+    // bridge's limit through if those matter.
+    async fn spill(
+        &self,
+        group: Option<&Arc<dyn ToolGroup>>,
+        name: &str,
+        value: &Value,
+    ) -> Option<String> {
+        use octipus_tools::spill::{DEFAULT_MCP_MAX_RESULT_CHARS, THRESHOLD};
+        let mcp = group.is_none() && name.starts_with("mcp__");
+        let limit = if mcp {
+            DEFAULT_MCP_MAX_RESULT_CHARS
+        } else {
+            THRESHOLD
+        };
+        let raw = octipus_tools::format::sanitize_tool_output(
+            &octipus_tools::format::strip_work_stream_meta(value.clone()),
+        );
+        // UTF-8 bytes are never fewer than UTF-16 units.
+        if raw.len() <= limit {
+            return None;
+        }
+        let agent_id = self.agent_id();
+        let selected = self
+            .environment(group.map_or("mcp", |g| g.id()), &agent_id)
+            .await
+            .ok()?;
+        let ctx = self.context(agent_id, selected);
+        let fs = octipus_tools::WorkspaceFs::for_agent(&self.workspace, &ctx).ok();
+        let id = format!("{name}-{}", uuid::Uuid::new_v4().simple());
+        if mcp {
+            octipus_tools::spill::spill_mcp_result(&raw, &id, fs.as_ref(), limit, None)
+        } else {
+            octipus_tools::spill::spill_tool_output(&raw, &id, fs.as_ref()?, None)
+        }
     }
 
     /// The direct API call's `buildAgentContext` (`attended: false`,

@@ -536,7 +536,7 @@ type VaultRow = (
 
 /// `readAvailableConnectionProfiles({ userId, workspaceId })` for a personal
 /// caller. A configuration error is Node's throw.
-pub(super) async fn available(
+pub(crate) async fn available(
     native: &Native,
     user: &str,
     workspace: Option<&str>,
@@ -610,8 +610,31 @@ pub(super) async fn available(
     Ok(out)
 }
 
+/// One `connections__list` entry: the profile's approved origin and methods,
+/// never a credential.
+pub(crate) fn summary(p: &Profile) -> Option<Value> {
+    let h = p.http.as_ref()?;
+    let auth = match &h.auth {
+        Auth::Login {} => "login",
+        Auth::LoginToken(_) => "login-token",
+        Auth::HeaderTemplate { .. } => "header-template",
+        Auth::Bearer {} => "bearer",
+        Auth::BasicToken {} => "basic-token",
+        Auth::Basic { .. } => "basic",
+        Auth::Header { .. } => "header",
+    };
+    let tls = match &h.tls {
+        Some(Tls::Pinned { .. }) => "pinned",
+        _ => "system",
+    };
+    Some(json!({
+        "connection": p.id, "origin": h.origin, "pathPrefix": h.path_prefix,
+        "methods": h.methods, "git": h.git, "tlsMode": tls, "authentication": auth,
+    }))
+}
+
 /// `connectionFor`.
-pub(super) async fn connection_for(
+pub(crate) async fn connection_for(
     native: &Native,
     id: &str,
     user: &str,
@@ -1067,7 +1090,7 @@ async fn request(
 }
 
 /// `readBoundedResponse`: the whole body as UTF-8, or an error past `max` bytes.
-pub(super) async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, String> {
+pub(crate) async fn read_bounded(mut res: reqwest::Response, max: usize) -> Result<String, String> {
     let mut all = vec![];
     while let Some(c) = res.chunk().await.map_err(|e| e.without_url().to_string())? {
         all.extend_from_slice(&c);
