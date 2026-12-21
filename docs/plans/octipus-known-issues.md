@@ -906,11 +906,11 @@ Node starts `HealthChecker.startPeriodicChecks` in `gateway.start`, before `boot
 
 **Update (KI-C `ad09077b`, 20 Dec 2026).** The KI-C code review asked for the Node count. Since `1c4a47da` Rust runs the reload twice per secret `set` and audits two reads, so this deviation no longer appears in the recordings. Test: `pipeline_pg::settings_secret_lifecycle_counts_access_and_keeps_empty_update_ciphertext`.
 
-**Status** Accepted deliberate conformance deviation (Node bug, not reproduced; b5fb2e55 W1, 18 Dec 2026). The known-issues gate has nothing to change in Rust.
+**Status** Fixed in Rust by `1c4a47da` (KI-C, 20 Dec 2026), no longer a deviation. Confirmed on the final tree `1f091ebd` by the Rust compare in run `20261221T022632Z-627177-20450` (item bba0f02f): `32-settings-native` through `40-gateway-native` differ only in the capabilities digest (#88), with no extra `credential_accessed` row. From 18 to 20 Dec 2026 this was an accepted deviation (b5fb2e55 W1). The paragraph below describes that earlier state.
 
 **Source** `32-settings-native` and every later recording, through the cumulative `audit_log` snapshot.
 
-After `PUT /api/settings` stores `litellm.apiKey` in the vault, Node's hot-reload handler runs twice in the same process: once called directly by the settings service and once more from its own subscriber to the `settings:changed` notification it just published. Each run reads `litellm_api_key` from the vault, so Node writes two `credential_accessed` audit rows for one change. Rust (`routes/settings.rs`, `Ctx::set`) reads the secret once and writes one row. The baseline therefore holds one more `credential_accessed` row than the Rust recording, and the shifted audit labels make the later recordings differ.
+Before `1c4a47da`: after `PUT /api/settings` stores `litellm.apiKey` in the vault, Node's hot-reload handler runs twice in the same process: once called directly by the settings service and once more from its own subscriber to the `settings:changed` notification it just published. Each run reads `litellm_api_key` from the vault, so Node writes two `credential_accessed` audit rows for one change. Rust (`routes/settings.rs`, `Ctx::set`) reads the secret once and writes one row. The baseline therefore holds one more `credential_accessed` row than the Rust recording, and the shifted audit labels make the later recordings differ.
 
 ## 87. A scheduled backup without `pg_dump` reports a different error text
 
