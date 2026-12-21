@@ -24,6 +24,8 @@ pub enum StageReservation {
     None,
     /// Reserved; the stage's token cap for this visit.
     Cap(i64),
+    /// Actual spend has exhausted the goal's usable budget.
+    Exhausted,
     /// Nothing worth starting is left: pause with [`BUDGET_WAIT`].
     Wait,
 }
@@ -174,6 +176,9 @@ pub async fn reserve(
         return Ok(StageReservation::None);
     };
     let spent = goal_spend(&mut tx, &user_id, &workspace_id, &goal_id).await?;
+    if i64::from(budget) - spent < MIN_STAGE_TOKENS {
+        return Ok(StageReservation::Exhausted);
+    }
     let others: i64 = sqlx::query_scalar(
         "SELECT coalesce(sum(tokens), 0)::bigint FROM companion_stage_reservations
           WHERE goal_id = $1::uuid AND pipeline_id <> $2::uuid",

@@ -6354,7 +6354,7 @@ async fn companion_reservation_boundaries_and_replacement() {
     supervise(&pool, Some(1000)).await;
     let id = reservation_pipeline(&pool).await;
     for (budget, requested, expected) in [
-        (Some(999), None, StageReservation::Wait),
+        (Some(999), None, StageReservation::Exhausted),
         (Some(1000), None, StageReservation::Cap(1000)),
         (Some(1001), Some(1000), StageReservation::Cap(1000)),
         (Some(1000), Some(999), StageReservation::Wait),

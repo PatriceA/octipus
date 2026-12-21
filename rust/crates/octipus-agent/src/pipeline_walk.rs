@@ -2971,6 +2971,32 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(requested)
     }
 
+    async fn pause_for_exhausted_goal(&self, run: &Run<'_>, node_key: &str) -> Result<()> {
+        let db = &self.db;
+        let id = run.id.as_str();
+        set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
+        let pool = get_pipeline(db, id)
+            .await?
+            .and_then(|p| p.metadata.get("tokenBudget").and_then(Value::as_i64))
+            .unwrap_or(run.cfg.default_token_budget);
+        let spent: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+        record_run_event(
+            db,
+            &run.cfg.session_id,
+            "pipeline",
+            id,
+            "budget_exhausted",
+            json!({ "pool": pool, "spent": spent, "nodeKey": node_key }),
+        )
+        .await;
+        Ok(())
+    }
+
     /// One visit of a `step` node: compose the prompt, run the stage, gate a
     /// QA verdict and decide the outcome.
     ///
@@ -2997,6 +3023,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
     ) -> Result<StepVisit> {
         let requested = node.max_tokens.map(i64::from);
         let cap = match companion_stage::reserve(&self.db, &run.id, requested).await? {
+            StageReservation::Exhausted => {
+                set_node_status(&self.db, &node.id, "pending").await?;
+                self.pause_for_exhausted_goal(run, &gnode.key).await?;
+                return Ok(StepVisit::Stopped(
+                    companion_stage::BUDGET_EXHAUSTED.to_owned(),
+                ));
+            }
             StageReservation::Wait => {
                 set_node_status(&self.db, &node.id, "pending").await?;
                 set_status(&self.db, &run.id, "paused", companion_stage::BUDGET_WAIT).await?;
@@ -6241,26 +6274,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
             // The supervising goal's budget pauses the whole run, also from a lane (R5).
             if companion_stage::exhausted(db, id).await? {
-                set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
-                let pool = get_pipeline(db, id)
-                    .await?
-                    .and_then(|p| p.metadata.get("tokenBudget").and_then(Value::as_i64))
-                    .unwrap_or(run.cfg.default_token_budget);
-                let spent: i64 = sqlx::query_scalar(
-                    "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
-                )
-                .bind(id)
-                .fetch_one(db)
-                .await?;
-                record_run_event(
-                    db,
-                    &run.cfg.session_id,
-                    "pipeline",
-                    id,
-                    "budget_exhausted",
-                    json!({ "pool": pool, "spent": spent, "nodeKey": cursor }),
-                )
-                .await;
+                self.pause_for_exhausted_goal(run, &cursor).await?;
                 return Ok(Some(LaneEnd::Halted));
             }
             s.steps = s.steps.saturating_add(1);
