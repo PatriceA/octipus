@@ -32,8 +32,10 @@ jobs:
       - name: Setup Node (frozen reference only)
         uses: ./.github/actions/node-setup
 
+      # Pinned to the workspace rust-version (and rust/Dockerfile): a floating
+      # stable adds new clippy lints under -D warnings without a code change.
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@1.96
         with:
           components: rustfmt, clippy
 

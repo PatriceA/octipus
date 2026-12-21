@@ -134,7 +134,7 @@ impl ServerHandler for AgentBridge {
             AbortOnDropHandle::new(tokio::spawn(async move {
                 let mut tick = tokio::time::interval(HEARTBEAT);
                 tick.tick().await;
-                for progress in 1u32.. {
+                for progress in 1u32..=u32::MAX {
                     tick.tick().await;
                     // The response itself still reports the outcome.
                     let _ = peer

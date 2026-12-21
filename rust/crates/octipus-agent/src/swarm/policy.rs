@@ -127,7 +127,7 @@ impl RunningAgents {
     /// The running count, when it has reached `max`.
     pub fn try_enter(&self, max: usize) -> Result<AgentPermit<'_>, usize> {
         self.0
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < max).then_some(n + 1)
             })
             .map(|_| AgentPermit(self))

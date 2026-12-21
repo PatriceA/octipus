@@ -1,0 +1,5 @@
+# Matches workspace rust-version, rust/Dockerfile and CI.
+[toolchain]
+channel = "1.96"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

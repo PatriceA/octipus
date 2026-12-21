@@ -1363,7 +1363,7 @@ where
                         Box::pin(run_node(self.parent, &node, kind, |n| run(n, &attempt))).await;
                     (r, c, settle)
                 }
-                Err(refusal) => (refusal, None, None),
+                Err(refusal) => (*refusal, None, None),
             };
         let cap = node.budget().tokens_cap;
         result.receipt = Some(SwarmReceipt::build(
@@ -1432,7 +1432,7 @@ where
 {
     let settle = match begin(parent, child, kind, life, false).await {
         Ok(s) => s,
-        Err(refusal) => return (refusal, None),
+        Err(refusal) => return (*refusal, None),
     };
     let (result, counters) = Box::pin(run_node(parent, child, kind, run)).await;
     end(parent, life, settle, &result).await;
@@ -1447,7 +1447,7 @@ async fn begin(
     kind: ChildKind,
     life: Option<&Life<'_>>,
     retry: bool,
-) -> Result<Option<Settle>, ChildResult> {
+) -> Result<Option<Settle>, Box<ChildResult>> {
     let Some(life) = life else {
         return Ok(None);
     };
@@ -1467,7 +1467,7 @@ async fn begin(
                 ),
             };
             r.duration_ms = millis(started.elapsed());
-            r
+            Box::new(r)
         })
 }
 

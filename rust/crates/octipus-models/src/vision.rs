@@ -209,7 +209,7 @@ async fn request<H: VisionHost>(
     row: &ModelRow,
     req: &VisionRequest,
     mime: &str,
-) -> Result<Answer, (String, Option<Answer>)> {
+) -> Result<Answer, (String, Option<Box<Answer>>)> {
     let plain = |m: String| (m, None);
     host.assert_may_leave(row, req.session_id.as_deref())
         .await
@@ -268,7 +268,7 @@ async fn request<H: VisionHost>(
                 "Provider returned empty response (no choices) for model {}",
                 row.model_id
             );
-            return Err((m, Some(answer)));
+            return Err((m, Some(Box::new(answer))));
         }
         text(message.and_then(|m| m.get("content")))
             .or_else(|| text(message.and_then(|m| m.get("reasoning"))))
