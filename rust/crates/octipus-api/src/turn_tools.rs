@@ -168,6 +168,8 @@ struct Tools {
     groups: Vec<Arc<dyn ToolGroup>>,
     turn: Turn,
     segment: Option<String>,
+    /// `workspace.*` settings, for the spill's save path.
+    workspace: WorkspaceConfig,
     email: bool,
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
@@ -813,18 +815,41 @@ pub(crate) async fn executor_with_mode(
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
             return None;
         }
-        let (group, handler) = if name == "request_user_approval"
-            || META_TOOLS.contains(&name)
-            || name.starts_with("mcp__")
-        {
-            (None, name)
-        } else {
+        let route = |name: &str| {
+            if name == "request_user_approval"
+                || META_TOOLS.contains(&name)
+                || name.starts_with("mcp__")
+            {
+                return Some((None, name.to_owned()));
+            }
             let (id, handler) = name.split_once("__")?;
             let group = tools.groups.iter().find(|g| g.id() == id)?;
-            (Some(Arc::clone(group)), handler)
+            Some((Some(Arc::clone(group)), handler.to_owned()))
+        };
+        // `normalizeToolCallNames`: a near-miss name goes to its canonical
+        // tool when that is unambiguous; a tie is only a hint.
+        let (group, handler) = if let Some(r) = route(name) {
+            r
+        } else {
+            let registered: Vec<String> = tools
+                .groups
+                .iter()
+                .flat_map(|g| {
+                    g.handlers()
+                        .iter()
+                        .map(|h| format!("{}__{}", g.id(), h.name))
+                })
+                .collect();
+            let names: Vec<&str> = registered.iter().map(String::as_str).collect();
+            match octipus_tools::format::resolve_tool_name(name, &names)? {
+                octipus_tools::format::NameResolution::Canonical(c) => route(&c)?,
+                octipus_tools::format::NameResolution::DidYouMean(hint) => {
+                    let error = format!("Unknown tool: {name}. Did you mean \"{hint}\"?");
+                    return Some(Box::pin(async move { Err(error) }));
+                }
+            }
         };
         let tools = Arc::clone(&tools);
-        let handler = handler.to_owned();
         Some(Box::pin(async move {
             tools.call(group.as_ref(), &handler, args).await
         }))
@@ -887,6 +912,7 @@ async fn build_runtime(
         groups,
         turn,
         segment,
+        workspace: crate::routes::tools::workspace_config(&settings.service),
         email,
         space,
     })
@@ -1274,8 +1300,56 @@ impl Tools {
                 Some(&self.agent_id()),
             );
         }
-        out.map(|value| model_text(&Ok(value)))
-            .map_err(|error| model_text(&Err(ToolError::Failed(error))))
+        match out {
+            Ok(value) => Ok(match self.spill(group, name, &value).await {
+                Some(spilled) => octipus_tools::format::strip_binary_blobs(&spilled),
+                None => model_text(&Ok(value)),
+            }),
+            Err(error) => Err(model_text(&Err(ToolError::Failed(error)))),
+        }
+    }
+
+    /// `spillToolOutput` / `spillMcpResult` (tool-executor.ts): an oversized
+    /// result is saved to the workspace and the model gets a head, a tail and
+    /// the path; `None` when it fits or could not be saved (the caller then
+    /// truncates, as Node does).
+    // ponytail: the id is synthesized (the executor hook carries no
+    // tool-call id), no untrusted envelope, and an MCP result's limit is the
+    // default, not the server's `maxResultChars`; thread the id and the
+    // bridge's limit through if those matter.
+    async fn spill(
+        &self,
+        group: Option<&Arc<dyn ToolGroup>>,
+        name: &str,
+        value: &Value,
+    ) -> Option<String> {
+        use octipus_tools::spill::{DEFAULT_MCP_MAX_RESULT_CHARS, THRESHOLD};
+        let mcp = group.is_none() && name.starts_with("mcp__");
+        let limit = if mcp {
+            DEFAULT_MCP_MAX_RESULT_CHARS
+        } else {
+            THRESHOLD
+        };
+        let raw = octipus_tools::format::sanitize_tool_output(
+            &octipus_tools::format::strip_work_stream_meta(value.clone()),
+        );
+        // UTF-8 bytes are never fewer than UTF-16 units.
+        if raw.len() <= limit {
+            return None;
+        }
+        let agent_id = self.agent_id();
+        let selected = self
+            .environment(group.map_or("mcp", |g| g.id()), &agent_id)
+            .await
+            .ok()?;
+        let ctx = self.context(agent_id, selected);
+        let fs = octipus_tools::WorkspaceFs::for_agent(&self.workspace, &ctx).ok();
+        let id = format!("{name}-{}", uuid::Uuid::new_v4().simple());
+        if mcp {
+            octipus_tools::spill::spill_mcp_result(&raw, &id, fs.as_ref(), limit, None)
+        } else {
+            octipus_tools::spill::spill_tool_output(&raw, &id, fs.as_ref()?, None)
+        }
     }
 
     /// The direct API call's `buildAgentContext` (`attended: false`,

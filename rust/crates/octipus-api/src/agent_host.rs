@@ -300,6 +300,38 @@ async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, St
     provider_for(&sp, row).await
 }
 
+/// The row a raw model id (no `model_config` row) stands for, so it can take
+/// the `KeyedProvider` path: install-owned, no endpoint or key reference.
+pub(crate) fn raw_row(provider: &str, model: &str) -> ModelConfigRow {
+    ModelConfigRow {
+        id: String::new(),
+        name: model.to_owned(),
+        provider: provider.to_owned(),
+        model_id: model.to_owned(),
+        endpoint: None,
+        api_key_ref: None,
+        org_id: None,
+        owner_user_id: None,
+        max_tokens: 0,
+        context_window: 0,
+        supports_vision: false,
+        supports_audio_input: false,
+        supports_tools: false,
+        supports_streaming: false,
+        default_temperature: None,
+        default_top_p: None,
+        default_max_tokens: None,
+        topics: None,
+        priority: 0,
+        topic_roles: Value::Null,
+        cost_per_input_token: 0.0,
+        cost_per_output_token: 0.0,
+        is_enabled: true,
+        is_default: false,
+        metadata: Value::Null,
+    }
+}
+
 /// A root or REST worker's model: the row's key is read (counted and
 /// audited as `credential_accessed`) before every completion, as Node's
 /// worker resolves it per LLM call (`resolveModelKey`, agent-worker.ts), so
@@ -357,6 +389,16 @@ impl ChatModel for KeyedProvider {
             return crate::cli_host::complete(&state, &self.row, session, self.cli.as_ref(), req)
                 .await;
         }
+        // Row's `metadata.providerSettings` applied last, as `prepare` does.
+        let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);
+        let applied = octipus_models::apply_provider_settings(
+            req,
+            &self.row.provider,
+            settings.as_ref(),
+            crate::routes::models::admin::anthropic_native(),
+        )
+        .map_err(fatal)?;
+        let req = &applied;
         let client = provider(&state, &self.row).await.map_err(fatal)?;
         let vertex;
         let req = if self.row.provider == "vertex" {

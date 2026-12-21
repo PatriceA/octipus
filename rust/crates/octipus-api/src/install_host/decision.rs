@@ -321,6 +321,61 @@ fn normalize_answer(a: &Value) -> Value {
     }
 }
 
+/// systemone-decision.ts `normalizeSystemOneAnswer`.
+fn normalize_systemone(q: &Value, opts: &[(String, String)], raw: &Value) -> Result<Value, String> {
+    const TOL: f64 = 0.001;
+    let unit = |v: &Value| v.as_f64().filter(|p| (0.0..=1.0).contains(p));
+    if q["type"] == "noul" {
+        let p = unit(raw)
+            .or_else(|| unit(&raw["noul"]))
+            .ok_or("SystemOne noul answer is not a probability")?;
+        return Ok(json!({ "type": "noul", "p": p, "confidence": p.max(1.0 - p) }));
+    }
+    let probs = raw["probabilities"]
+        .as_object()
+        .ok_or("SystemOne answer has no probabilities")?;
+    let confidence = unit(&raw["confidence"]).ok_or("SystemOne confidence is not a probability")?;
+    let mut sum = 0.0;
+    for (k, _) in opts {
+        sum += probs
+            .get(k)
+            .and_then(unit)
+            .ok_or("SystemOne probability keys do not match the question criteria")?;
+    }
+    if probs.len() != opts.len() {
+        return Err("SystemOne probability keys do not match the question criteria".into());
+    }
+    if (sum - 1.0).abs() > TOL {
+        return Err("SystemOne probabilities do not sum to 1".into());
+    }
+    if q["type"] == "choice" {
+        let choice = raw["choice"]
+            .as_str()
+            .and_then(|c| probs.get(c))
+            .and_then(Value::as_f64)
+            .ok_or("SystemOne choice is not an option")?;
+        if probs.values().filter_map(Value::as_f64).fold(0.0, f64::max) - choice > TOL {
+            return Err("SystemOne choice does not have maximal probability".into());
+        }
+        return Ok(
+            json!({ "type": "choice", "choice": raw["choice"], "probabilities": probs, "confidence": confidence }),
+        );
+    }
+    let score = raw["score"]
+        .as_f64()
+        .ok_or("SystemOne score is not a number")?;
+    #[allow(clippy::cast_precision_loss)] // ≤ 10 levels
+    let expected: f64 = opts
+        .iter()
+        .enumerate()
+        .map(|(i, (k, _))| i as f64 * probs[k].as_f64().unwrap_or(0.0))
+        .sum();
+    if (score - expected).abs() > TOL {
+        return Err("SystemOne score does not match its probability-weighted level".into());
+    }
+    Ok(json!({ "type": "score", "score": score, "probabilities": probs, "confidence": confidence }))
+}
+
 fn http(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .timeout(timeout)
@@ -604,12 +659,106 @@ impl InstallHost {
                 .await
             }
             "typesafe" => self.typesafe_decide(row, zdr, state, questions).await,
-            // ponytail: custom-openai `SystemOne` rows fall back; port
-            // `systemOneDecide` when such a row is bound in practice.
+            "custom-openai" => self.systemone_decide(row, zdr, state, questions).await,
             other => Err(format!(
                 "Decision topic bound to a provider without decide(): {other}"
             )),
         }
+    }
+
+    /// openai-compat-provider.ts `decide` + systemone-decision.ts
+    /// `systemOneDecide`: a custom-openai row that speaks the `SystemOne`
+    /// protocol (`POST {endpoint}/v1/systemone`), one request per question.
+    // ponytail: usage is not written to `cost_log` (as `typesafe_decide`).
+    async fn systemone_decide(
+        &self,
+        row: &ModelConfigRow,
+        zdr: bool,
+        state: &Value,
+        questions: &Map<String, Value>,
+    ) -> Result<Map<String, Value>, String> {
+        let policy = &row.metadata["dataPolicy"];
+        if row.metadata["decisionProtocol"] != "systemone" {
+            return Err("Custom decision row requires metadata.decisionProtocol=systemone".into());
+        }
+        let base = row
+            .endpoint
+            .as_deref()
+            .unwrap_or_default()
+            .trim_end_matches('/');
+        if !crate::routes::voice::speech::is_private_endpoint(base)
+            || policy["hosting"] != "local"
+            || policy["retention"] != "none"
+            || policy["trainsOnInput"] != false
+        {
+            return Err("SystemOne decisions require a private endpoint and explicit local/no-retention/no-training policy".into());
+        }
+        if zdr {
+            return Err(
+                "Local SystemOne does not support gateway zeroDataRetention enforcement".into(),
+            );
+        }
+        let key = match row.api_key_ref.as_deref().filter(|r| !r.is_empty()) {
+            Some(r) => match r.strip_prefix("env:") {
+                Some(var) => self.env(var),
+                None => self.system_secret(r).await,
+            },
+            None => None,
+        }
+        .ok_or_else(|| format!("No API key for model \"{}\"", row.name))?;
+        let custom = octipus_models::CustomEndpoint::from_metadata(&row.metadata["customProvider"]);
+        let mut url = format!(
+            "{base}{}/systemone",
+            if base.ends_with("/v1") { "" } else { "/v1" }
+        );
+        let client = http(Duration::from_mins(2))?;
+        let mut headers = reqwest::header::HeaderMap::new();
+        let mut put = |k: &str, v: &str| -> Result<(), String> {
+            headers.insert(
+                reqwest::header::HeaderName::from_bytes(k.as_bytes()).map_err(|e| e.to_string())?,
+                v.parse().map_err(|_| format!("Invalid header {k}"))?,
+            );
+            Ok(())
+        };
+        for (k, v) in &custom.extra_headers {
+            put(k, v)?;
+        }
+        match &custom.auth {
+            octipus_models::CustomAuth::Bearer => put("authorization", &format!("Bearer {key}"))?,
+            octipus_models::CustomAuth::Header(Some(name)) => put(name, &key)?,
+            octipus_models::CustomAuth::Query(Some(name)) => {
+                url = reqwest::Url::parse_with_params(&url, [(name.as_str(), key.as_str())])
+                    .map_err(|e| e.to_string())?
+                    .into();
+            }
+            _ => return Err("Custom provider: auth needs a headerName or paramName".into()),
+        }
+        let mut out = Map::new();
+        for (id, q) in questions {
+            let opts = options_of(q);
+            if q["type"] == "choice" && opts.len() == 1 {
+                // One allowed option is certain without inference.
+                out.insert(id.clone(), json!({ "type": "choice", "choice": opts[0].0, "probabilities": { opts[0].0.clone(): 1 }, "confidence": 1 }));
+                continue;
+            }
+            let res = client
+                .post(&url)
+                .headers(headers.clone())
+                .json(&json!({ "model": row.model_id, "state": state, "questions": { id: q } }))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            // Not the upstream body: it may echo private state or credentials.
+            if !res.status().is_success() {
+                return Err(format!("SystemOne decide HTTP {}", res.status().as_u16()));
+            }
+            let body: Value = res.json().await.map_err(|e| e.to_string())?;
+            let raw = body["answers"]
+                .get(id)
+                .ok_or_else(|| format!("SystemOne missing answer for '{id}'"))?;
+            out.insert(id.clone(), normalize_systemone(q, &opts, raw)?);
+        }
+        Ok(out)
     }
 
     /// typesafe-provider.ts `decide`.
@@ -696,6 +845,24 @@ impl InstallHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systemone_answers_are_validated() {
+        let q =
+            json!({ "type": "choice", "instructions": "x", "criteria": { "a": "A", "b": "B" } });
+        let opts = options_of(&q);
+        let ok =
+            json!({ "choice": "a", "probabilities": { "a": 0.8, "b": 0.2 }, "confidence": 0.8 });
+        assert_eq!(normalize_systemone(&q, &opts, &ok).unwrap()["choice"], "a");
+        let bad =
+            json!({ "choice": "b", "probabilities": { "a": 0.8, "b": 0.2 }, "confidence": 0.8 });
+        assert!(normalize_systemone(&q, &opts, &bad).is_err());
+        let n = json!({ "type": "noul", "instructions": "x" });
+        assert_eq!(
+            normalize_systemone(&n, &[], &json!(0.25)).unwrap()["confidence"],
+            0.75
+        );
+    }
 
     #[test]
     fn gate_scores_and_validation_follow_node() {

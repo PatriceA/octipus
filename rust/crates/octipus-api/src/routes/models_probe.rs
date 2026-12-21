@@ -304,23 +304,45 @@ async fn complete(client: &Provider, request: &Request) -> Result<Completion, St
         .map_err(|e| e.to_string())
 }
 
-async fn cli_connection(state: &AppState, model: &str) -> Result<Value, String> {
+/// What chat does with a CLI row: the binary check, then one real completion
+/// through the agent path's `KeyedProvider` (a detected binary alone said
+/// nothing of a login or a spawn that fails).
+async fn cli_connection(state: &Arc<AppState>, model: &str) -> Result<Value, String> {
     let Some(tool) = octipus_tools::cli_agent::worker::cli_tool_for(model) else {
         return Ok(failure(format!("No CLI tool found for model \"{model}\"")));
     };
     let ctx = settings::ctx(state).await.map_err(|e| e.to_string())?;
-    if summary::cli_binary(&ctx, tool.name).await.is_some() {
-        Ok(json!({"success":true,"message":format!("{} binary detected and available", tool.name)}))
-    } else {
-        Ok(failure(format!(
+    if summary::cli_binary(&ctx, tool.name).await.is_none() {
+        return Ok(failure(format!(
             "CLI tool \"{}\" is not installed on this system",
             tool.name
-        )))
+        )));
     }
+    let req = Request {
+        model: model.to_owned(),
+        messages: vec![Message::user("Say ok")],
+        ..Request::default()
+    };
+    // ponytail: a personal CLI row's owner login is not probed here (chat
+    // refuses personal CLI rows too, so this matches it).
+    let chat =
+        crate::agent_host::KeyedProvider::new(state, crate::agent_host::raw_row("cli", model));
+    Ok(
+        match tokio::time::timeout(
+            Duration::from_mins(1),
+            octipus_agent::ChatModel::complete(&chat, &req),
+        )
+        .await
+        {
+            Ok(Ok(done)) => reply_text(&done.content, false),
+            Ok(Err(e)) => failure(format!("Direct cli test failed: {}", e.message)),
+            Err(_) => failure("Test timed out after 60000ms"),
+        },
+    )
 }
 
 async fn test_connection(
-    state: &AppState,
+    state: &Arc<AppState>,
     user: &str,
     provider: &str,
     model: &str,
