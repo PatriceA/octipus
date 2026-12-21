@@ -24,6 +24,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Dependency audit** uses patched Vite in the root tooling and patched
+  semver in the web tooling.
+
 - **Hono 5 preserves route-specific error responses.** Routes that intentionally
   return 404 keep their response bodies, including authorization and plugin
   isolation errors, instead of being replaced by a generic route-not-found error.
