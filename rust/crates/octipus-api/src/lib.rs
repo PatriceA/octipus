@@ -184,6 +184,9 @@ pub struct AppState {
     agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
     approvals: approvals::Manager,
     bridge: Arc<gateway::BrowserBridge>,
+    /// The same extension connection as the `browser-ext` and `visual` tools
+    /// see it ([`gateway`] mirrors the socket's frames into it).
+    tool_bridge: Arc<octipus_tools::browser_ext::BrowserBridge>,
     /// The embedded cluster's scratch database, where `csv_query` runs
     /// (never the application database).
     scratch_dsn: Option<Secret>,
@@ -215,6 +218,7 @@ impl AppState {
             agents: std::sync::OnceLock::new(),
             approvals: approvals::Manager::default(),
             bridge: Arc::default(),
+            tool_bridge: Arc::default(),
             scratch_dsn: None,
             plugin_runtime: tokio::sync::OnceCell::new(),
         })
@@ -264,6 +268,12 @@ impl AppState {
     pub(crate) fn federation_visitor(self: &Arc<Self>) -> &Arc<federation::Visitor> {
         self.federation_visitor
             .get_or_init(|| federation::Visitor::new(Arc::downgrade(self)))
+    }
+
+    /// The browser extension connection as the tools drive it.
+    #[must_use]
+    pub fn tool_bridge(&self) -> &Arc<octipus_tools::browser_ext::BrowserBridge> {
+        &self.tool_bridge
     }
 
     /// The browser extension bridge of `/ws/browser-bridge`.

@@ -205,7 +205,7 @@ pub(crate) async fn max_document_size(state: &AppState) -> f64 {
 }
 
 /// `resolve(workspace.documentsPath || './workspace/documents')`.
-pub(super) async fn documents_root(state: &AppState) -> PathBuf {
+pub(crate) async fn documents_root(state: &AppState) -> PathBuf {
     let env = state
         .native
         .as_ref()
