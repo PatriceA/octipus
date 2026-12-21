@@ -776,7 +776,6 @@ pub(crate) async fn spawn_agent(
                 query: message.clone(),
                 role: Some("general".into()),
                 channel: Some("hook".into()),
-                follow_up: None,
                 access_on_start: true,
             },
         )

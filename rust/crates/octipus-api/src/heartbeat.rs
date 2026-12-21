@@ -2276,7 +2276,6 @@ async fn run_worker(
             query: task.into(),
             role: Some(role.into()),
             channel: Some("heartbeat".into()),
-            follow_up: None,
             access_on_start: true,
         },
     )

@@ -635,23 +635,21 @@ async fn root_setup(
     let hooks = if group {
         crate::context_turns::Outcome::default()
     } else {
-        crate::context_turns::context_for_agent_start(
-            &state,
-            crate::context_turns::Start {
-                event: "turn_start",
-                user_id: user.clone(),
-                workspace_id: workspace.clone(),
-                session_id: session_id.clone(),
-                query: message.clone(),
-                role: Some("general".into()),
-                channel,
-                // Only a typed turn (Node: `scope.trigger === 'user'`), the
-                // trigger its user row is stored with.
-                follow_up: generation,
-                access_on_start: false,
-            },
-        )
-        .await
+        let start = crate::context_turns::Start {
+            event: "turn_start",
+            user_id: user.clone(),
+            workspace_id: workspace.clone(),
+            session_id: session_id.clone(),
+            query: message.clone(),
+            role: Some("general".into()),
+            channel,
+            access_on_start: false,
+        };
+        // Only a typed turn (Node: `scope.trigger === 'user'`) is a follow-up.
+        match generation {
+            Some(g) => crate::context_turns::context_for_typed_start(&state, start, g).await,
+            None => crate::context_turns::context_for_agent_start(&state, start).await,
+        }
     };
     if let Some(turn) = hooks.turn {
         root_turns().insert(session_id.clone(), turn);
@@ -1171,8 +1169,7 @@ impl AgentHost {
             let lane = select_lane(plan.message, plan.classification);
             let message = plan.message.to_owned();
             let channel = plan.channel.map(str::to_owned);
-            let generation = (plan.trigger == "user")
-                .then(|| octipus_agent::service::generation_of(&plan.session.context));
+            let generation = crate::context_turns::typed_generation(plan);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 root_setup(

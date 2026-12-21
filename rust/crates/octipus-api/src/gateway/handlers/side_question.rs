@@ -76,7 +76,7 @@ impl DirectSide {
         // Typed by the user: the context hooks run against it as for a turn,
         // before the model is chosen. The side question makes no tool calls:
         // its record counts none of the running root turn's.
-        let hooks = crate::context_turns::context_for_agent_start(
+        let hooks = crate::context_turns::context_for_typed_start(
             &state,
             crate::context_turns::Start {
                 event: "turn_start",
@@ -86,9 +86,9 @@ impl DirectSide {
                 query: content.to_owned(),
                 role: Some("general".into()),
                 channel: None,
-                follow_up: Some(generation.clone()),
                 access_on_start: false,
             },
+            generation.clone(),
         )
         .await;
         let mut turn = hooks.turn;

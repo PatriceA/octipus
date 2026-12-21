@@ -54,15 +54,26 @@ pub(crate) struct Start {
     pub query: String,
     pub role: Option<String>,
     pub channel: Option<String>,
-    /// A message the user typed (a root turn, a side question), with the
-    /// conversation generation it was typed in: a short one is searched
-    /// together with the user's previous typed message of that generation.
-    /// `None` for automated turns and workers' briefs (self-contained).
-    pub follow_up: Option<String>,
     /// The start can still be refused after its hooks: the shown passages
     /// count as read only once [`Turn::bind`] names the started agent.
     #[allow(clippy::struct_field_names)] // Node's `accessOnStart`
     pub access_on_start: bool,
+}
+
+/// A [`Start`] with the conversation generation of a message the user typed
+/// (a root turn, a side question): a short one is searched together with the
+/// user's previous typed message of that generation. `None` for automated
+/// turns and workers' briefs (self-contained).
+struct Typed {
+    start: Start,
+    follow_up: Option<String>,
+}
+
+impl std::ops::Deref for Typed {
+    type Target = Start;
+    fn deref(&self) -> &Start {
+        &self.start
+    }
 }
 
 /// An injected item as the record keeps it.
@@ -218,6 +229,45 @@ pub(crate) fn note_tool_use(session_id: &str, group: &str, handler: &str, agent_
 /// `contextForAgentStart`: the blocks for this start and its record. Never
 /// fails: anything that cannot be read starts the agent without hooks.
 pub(crate) async fn context_for_agent_start(state: &AppState, start: Start) -> Outcome {
+    begin(
+        state,
+        Typed {
+            start,
+            follow_up: None,
+        },
+    )
+    .await
+}
+
+/// [`context_for_agent_start`] for a message the user typed in conversation
+/// `generation` (Node: `followUp: true`, a `user`-triggered root turn or a
+/// side question).
+pub(crate) async fn context_for_typed_start(
+    state: &AppState,
+    start: Start,
+    generation: String,
+) -> Outcome {
+    let follow_up = Some(generation);
+    begin(state, Typed { start, follow_up }).await
+}
+
+/// Whether a root turn was typed by its user: the trigger
+/// `AgentService::run_turn` stores on its user row is `user`, not `room` (a
+/// group thread) or `monitor`.
+// ponytail: mirrors the trigger match in `octipus_agent::service`; carry the
+// trigger on `TurnPlan` instead if a third trigger appears.
+pub(crate) fn typed_by_user(channel: Option<&str>, group: bool) -> bool {
+    !group && channel != Some("monitor")
+}
+
+/// The conversation generation of a root turn typed by its user, `None`
+/// for an automated one.
+pub(crate) fn typed_generation(plan: &octipus_agent::service::TurnPlan<'_>) -> Option<String> {
+    typed_by_user(plan.channel, plan.group_context.is_some())
+        .then(|| octipus_agent::service::generation_of(&plan.session.context))
+}
+
+async fn begin(state: &AppState, start: Typed) -> Outcome {
     let Some(native) = state.native.as_ref() else {
         return Outcome::default();
     };
@@ -228,8 +278,7 @@ pub(crate) async fn context_for_agent_start(state: &AppState, start: Start) -> O
     let space = match audience(db, &start).await {
         Ok(Audience::Personal) => None,
         Ok(Audience::Space(id)) => {
-            let Ok(scope) = crate::routes::knowledge::space_scope(state, &start.user_id, &id).await
-            else {
+            let Ok(scope) = space_scope(state, &start.user_id, &id).await else {
                 tracing::warn!(
                     session_id = start.session_id,
                     workspace_id = id,
@@ -281,6 +330,36 @@ enum Audience {
     Shared,
 }
 
+/// `agentKnowledgeScope` in a space: the space's rows, a guest's only in
+/// their folders. Refused unless `user` is a member who may read.
+// ponytail: same rule as `routes::knowledge::knowledge_scope`'s space arm,
+// kept here to stay inside this item's files; extract one shared helper when
+// either side changes.
+async fn space_scope(
+    state: &AppState,
+    user: &str,
+    id: &str,
+) -> Result<KnowledgeScope, crate::routes::spaces::Refusal> {
+    use crate::routes::spaces::{self, Sp};
+
+    let space = Sp::new(state).await?;
+    let member = spaces::require_can(spaces::membership_of(&space, user, id).await?, "read")?;
+    let guest = (member.role == "guest").then(|| octipus_rag::GuestKnowledge {
+        folders: member.scope.map_or_else(Vec::new, |scope| scope.folders),
+        files_root: octipus_rag::posix_join(
+            space
+                .setting("workspace.rootPath")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            &format!("spaces/{id}/files"),
+        ),
+    });
+    Ok(KnowledgeScope::Space {
+        workspace_id: id.to_owned(),
+        guest,
+    })
+}
+
 /// The session's audience; a session not stored yet is the start's
 /// workspace's (a space when it is shared, else personal).
 async fn audience(db: &PgPool, start: &Start) -> Result<Audience, sqlx::Error> {
@@ -311,7 +390,7 @@ async fn audience(db: &PgPool, start: &Start) -> Result<Audience, sqlx::Error> {
 async fn run(
     state: &AppState,
     db: &PgPool,
-    start: &Start,
+    start: &Typed,
     space: Option<&KnowledgeScope>,
     max_tokens: usize,
     protection_on: bool,
@@ -798,7 +877,7 @@ fn head_and_tail(text: &str, max: usize, head: usize) -> String {
 async fn run_kind(
     state: &AppState,
     db: &PgPool,
-    start: &Start,
+    start: &Typed,
     space: Option<&KnowledgeScope>,
     kind: &str,
     config: Value,
@@ -922,7 +1001,7 @@ async fn query_embedding(
 async fn recall(
     state: &AppState,
     db: &PgPool,
-    start: &Start,
+    start: &Typed,
     space: Option<&KnowledgeScope>,
     config: Value,
     max_tokens: usize,
@@ -1227,6 +1306,14 @@ mod tests {
         let q = head_and_tail(&text, MAX_QUERY_CHARS, QUERY_HEAD_CHARS);
         assert!(q.encode_utf16().count() <= MAX_QUERY_CHARS, "{}", q.len());
         assert!(q.starts_with("pasted words") && q.ends_with("QUESTION?") && q.contains("\n…\n"));
+    }
+
+    #[test]
+    fn only_a_user_triggered_root_turn_is_typed() {
+        assert!(typed_by_user(None, false));
+        assert!(typed_by_user(Some("web"), false));
+        assert!(!typed_by_user(Some("monitor"), false));
+        assert!(!typed_by_user(Some("web"), true));
     }
 
     #[test]

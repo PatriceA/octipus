@@ -18,7 +18,7 @@ use octipus_core::config::Env;
 use serde_json::Value;
 use sqlx::PgPool;
 
-use super::{Start, context_for_agent_start, note_tool_use};
+use super::{Start, context_for_agent_start, context_for_typed_start, note_tool_use};
 use crate::AppState;
 use crate::pipeline::Native;
 
@@ -76,7 +76,6 @@ fn start(session: &str, channel: Option<&str>) -> Start {
         query: "What does the enterprise plan cost per year?".into(),
         role: Some("general".into()),
         channel: channel.map(str::to_owned),
-        follow_up: None,
         access_on_start: false,
     }
 }
@@ -361,16 +360,14 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     .await
     .unwrap();
     let state = state(&db, r#"["recall"]"#).await;
-    // `Some(generation)`: typed in that conversation generation (the
-    // session's is "" until a clear).
-    let follow_up = |generation: Option<&str>| Start {
+    // Typed in a conversation generation (the session's is "" until a clear).
+    let follow_up = || Start {
         query: "And for teams?".into(),
-        follow_up: generation.map(str::to_owned),
         ..start(OWN, Some("web"))
     };
 
     // Alone (a worker's brief, an automated turn) it names too little.
-    let mut out = context_for_agent_start(&state, follow_up(None)).await;
+    let mut out = context_for_agent_start(&state, follow_up()).await;
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(
         (hooks[0]["status"].as_str(), hooks[0]["reason"].as_str()),
@@ -381,7 +378,7 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     eprintln!("Single-query recall: {} ms", hooks[0]["latencyMs"]);
 
     // Typed by the user: the slots left go to the search with the previous message.
-    let out = context_for_agent_start(&state, follow_up(Some(""))).await;
+    let out = context_for_typed_start(&state, follow_up(), String::new()).await;
     assert!(out.text.contains("1,200"), "{}", out.text);
     let mut turn = out.turn.unwrap();
     let hooks = record(&db, &mut turn).await;
@@ -402,7 +399,7 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     .await
     .unwrap();
     let cleared = "2026-01-01T00:02:30Z";
-    let mut out = context_for_agent_start(&state, follow_up(Some(cleared))).await;
+    let mut out = context_for_typed_start(&state, follow_up(), cleared.into()).await;
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
     assert!(!out.text.contains("1,200"));
@@ -419,13 +416,13 @@ async fn a_short_follow_up_is_searched_with_the_previous_typed_message() {
     .execute(&db)
     .await
     .unwrap();
-    let out = context_for_agent_start(&state, follow_up(Some(cleared))).await;
+    let out = context_for_typed_start(&state, follow_up(), cleared.into()).await;
     assert!(out.text.contains("1,200"), "{}", out.text);
 
     // A question asked before the clear whose hooks run after it (a side
     // question beside a running turn) keeps its own generation: the new
     // conversation's message is not its subject.
-    let mut out = context_for_agent_start(&state, follow_up(Some(""))).await;
+    let mut out = context_for_typed_start(&state, follow_up(), String::new()).await;
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
     assert!(!out.text.contains("1,200"));
@@ -500,15 +497,16 @@ async fn a_protected_session_never_sends_its_query_to_a_hosted_embedder() {
     // Level 4 (also a combined follow-up query): refused before any request;
     // the keyword rules decide alone.
     level(4).await.unwrap();
-    for s in [
-        start(OWN, Some("web")),
-        Start {
-            query: "Enterprise?".into(),
-            follow_up: Some(String::new()),
-            ..start(OWN, Some("web"))
-        },
-    ] {
-        let mut out = context_for_agent_start(&state, s).await;
+    for typed in [false, true] {
+        let mut out = if typed {
+            let s = Start {
+                query: "Enterprise?".into(),
+                ..start(OWN, Some("web"))
+            };
+            context_for_typed_start(&state, s, String::new()).await
+        } else {
+            context_for_agent_start(&state, start(OWN, Some("web"))).await
+        };
         assert!(out.text.contains("4,950"), "{}", out.text);
         let hooks = record(&db, out.turn.as_mut().unwrap()).await;
         assert_eq!(

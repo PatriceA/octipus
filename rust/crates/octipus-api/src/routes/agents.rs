@@ -519,7 +519,6 @@ async fn spawn_inner(
                     query: query.clone(),
                     role: Some("general".into()),
                     channel: Some("api".into()),
-                    follow_up: None,
                     access_on_start: true,
                 },
             )
@@ -599,7 +598,6 @@ pub(crate) async fn message(
                 query: text.clone(),
                 role: Some(ctx.role.clone()),
                 channel: Some("api".into()),
-                follow_up: None,
                 access_on_start: true,
             },
         )
