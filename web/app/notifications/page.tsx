@@ -8,7 +8,7 @@ import { AwayDigestCard } from '@/components/dashboard/away-digest';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { usePageOn } from '@/lib/modules';
-import { useWorkspaceId } from '@/lib/workspace-context';
+import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
 import type { Notification } from '@/lib/types/notifications';
 import { fmtUsd, periodWord, scopeTitle, type SpendPeriod, type SpendScopeKind } from '@/lib/spend-budgets';
 import { useWorkspaceLayout } from '@/lib/workspace-layout';
@@ -117,6 +117,7 @@ export default function NotificationsPage() {
 function Activity() {
   const pageOn = usePageOn();
   const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const { activeWorkspace } = useWorkspace();
   const [showSummary, setShowSummary] = useState(false);
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>('unread');
@@ -279,7 +280,11 @@ function Activity() {
       ) : (
         <ul className="divide-y divide-outline-variant/10 rounded-xs border border-outline-variant/10 bg-surface">
           {visible.map((n) => {
-            const link = linkFor(n, desktop);
+            // A remote selection still shows this installation's personal inbox.
+            // Its task, run and session IDs do not address the remote workspace.
+            const localDestination = !desktop || (activeWorkspace && activeWorkspace.kind !== 'remote'
+              && (n.type !== 'companion' || activeWorkspace.kind === 'personal'));
+            const link = localDestination ? linkFor(n, desktop) : null;
             return (
               <li
                 key={n.id}

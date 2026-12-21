@@ -61,4 +61,26 @@ test.describe('desktop page structure', () => {
     await page.getByRole('button', { name: 'Close case' }).click();
     await expect(page.getByLabel('Summary')).toHaveCount(0);
   });
+
+  test('does not open a local task from the Activity inbox of a remote space', async ({ authenticatedPage: page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('octipus.activeWorkspace', 'remote-workspace');
+      localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 }));
+    });
+    const now = new Date().toISOString();
+    await page.route('**/api/remote-spaces', route => json(route, 200, { remoteSpaces: [{
+      id: 'remote-workspace', hostInstanceId: 'host-1', hostBadge: '[B:abcd1234]', hostFingerprint: 'abcd',
+      hostUrl: 'https://host.example', spaceId: 'host-space', spaceName: 'Remote studio',
+      role: 'editor', memberHandle: 'me', joinedAt: now, leftAt: null, link: 'up',
+    }], pendingLeaves: [] }));
+    await page.route('**/api/notifications?**', route => json(route, 200, { unreadCount: 1, notifications: [{
+      id: 'n1', type: 'task_due', title: 'A task from this installation', body: 'Review the invoice',
+      createdAt: now, read: false, metadata: { taskId: 'local-task' },
+    }] }));
+    await page.goto('/notifications');
+    await expect(page.getByRole('button', { name: /Remote studio/ })).toBeVisible();
+    const notification = page.getByTestId('notification-row').filter({ hasText: 'A task from this installation' });
+    await expect(notification).toBeVisible();
+    await expect(notification.getByRole('link', { name: 'open to-do' })).toHaveCount(0);
+  });
 });

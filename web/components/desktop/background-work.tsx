@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -34,6 +34,7 @@ export function BackgroundWork() {
 }
 
 function WorkspaceWork({ workspaceId }: { workspaceId: string }) {
+  const queryClient = useQueryClient();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const timer = useRef<number | null>(null);
@@ -70,6 +71,7 @@ function WorkspaceWork({ workspaceId }: { workspaceId: string }) {
     timer.current = window.setTimeout(() => {
       timer.current = null;
       void refetch({ cancelRefetch: false });
+      void queryClient.invalidateQueries({ queryKey: ['workspace-desk', workspaceId] }, { cancelRefetch: false });
     }, 350);
   }
 
