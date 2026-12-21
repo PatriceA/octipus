@@ -590,7 +590,12 @@ impl<M: ChatModel> Agent<M> {
                 .collect();
             handle.emit(AgentEventKind::Observation, json!({"results": results}));
         }
-        if calls.iter().any(|c| self.final_tools.contains(&c.name)) {
+        // A final tool that errored did not finish anything (tool-executor.ts).
+        if calls
+            .iter()
+            .zip(&outcomes)
+            .any(|(c, o)| o.is_ok() && self.final_tools.contains(&c.name))
+        {
             self.tools_disabled = true;
         }
         let mut errors = Vec::new();

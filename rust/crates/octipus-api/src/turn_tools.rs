@@ -1577,6 +1577,15 @@ impl Tools {
             .find(|t| plugin_tool_name(t) == name)
             .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
         let t = &self.turn;
+        if let Some(refused) = octipus_tools::read_only_turn::refusal(
+            &t.session_id,
+            &t.user_id,
+            "mcp",
+            name,
+            Some(args),
+        ) {
+            return Err(refused);
+        }
         let kind = if t.trigger == "user" && !t.session_id.is_empty() {
             crate::routes::plugin_host::HostCallKind::Agent
         } else {

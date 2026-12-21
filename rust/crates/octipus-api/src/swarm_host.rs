@@ -517,28 +517,60 @@ impl Caller {
     }
 }
 
+/// Served here and only read (`replaySafety: 'read_only'`).
+const READS: &[&str] = &[
+    "list_tools",
+    "describe_tool",
+    "capabilities",
+    "filter_pii",
+    "reflect",
+    "inspect_uncertain_actions",
+    "get_pipeline_status",
+    "get_agent_activity",
+    "list_skills",
+    "get_skill",
+    "read_skill_resource",
+    "list_recipes",
+    "list_pipeline_templates",
+    "list_lanes",
+    "get_work_plan",
+];
+
+/// Whether this executor itself serves `name` (not `inner`).
+fn serves(name: &str) -> bool {
+    crate::root_tools::SERVED.contains(&name)
+        || crate::pipeline_tools::TOOLS.contains(&name)
+        || matches!(
+            name,
+            "spawn_child"
+                | "collect_children"
+                | "steer_child"
+                | "update_skill"
+                | "run_skill_script"
+                | "remember_this"
+                | "update_work_plan"
+        )
+        || READS.contains(&name)
+}
+
 /// `inner` with the swarm tools of `caller`'s parent served here.
 pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecutor {
     let shared = Arc::new(crate::root_tools::Shared::default());
     let own = Arc::clone(&shared);
     let out: ToolExecutor = Arc::new(move |name, args| {
         let caller = caller.clone();
-        // A read-only turn may not delegate, remember or change the plan
-        // (security/read-only-turn.ts); `get_work_plan` only reads.
-        if matches!(
-            name,
-            "spawn_child"
-                | "collect_children"
-                | "steer_child"
-                | "remember_this"
-                | "update_work_plan"
-        ) && let Some(refused) = octipus_tools::read_only_turn::refusal(
-            &caller.session_id,
-            &caller.user_id,
-            "agent",
-            name,
-            None,
-        ) {
+        // A read-only turn may only read (security/read-only-turn.ts): every
+        // tool served here but these refuses.
+        if !READS.contains(&name)
+            && serves(name)
+            && let Some(refused) = octipus_tools::read_only_turn::refusal(
+                &caller.session_id,
+                &caller.user_id,
+                "agent",
+                name,
+                None,
+            )
+        {
             return Some(Box::pin(async move { Err(refused) }));
         }
         match name {
