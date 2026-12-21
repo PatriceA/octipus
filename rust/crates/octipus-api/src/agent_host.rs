@@ -382,7 +382,28 @@ impl KeyedProvider {
     /// The turn's tools, for a CLI row: its vendor CLI reaches them through
     /// the run's MCP bridge. Ignored by API rows (the loop runs them).
     pub(crate) fn with_cli_turn(mut self, executor: Option<ToolExecutor>, root: bool) -> Self {
-        self.cli = Some(crate::cli_host::CliTurn { executor, root });
+        self.cli = Some(crate::cli_host::CliTurn {
+            executor,
+            root,
+            agent_id: None,
+            topic: "general".into(),
+            role: "general".into(),
+        });
+        self
+    }
+
+    /// The turn's own agent, lane and role (after [`Self::with_cli_turn`]).
+    pub(crate) fn with_cli_scope(
+        mut self,
+        agent_id: Option<String>,
+        topic: impl Into<String>,
+        role: impl Into<String>,
+    ) -> Self {
+        if let Some(c) = self.cli.as_mut() {
+            c.agent_id = agent_id;
+            c.topic = topic.into();
+            c.role = role.into();
+        }
         self
     }
 
@@ -865,7 +886,9 @@ async fn root_setup(
     if let Some(id) = &ro_session {
         octipus_tools::read_only_turn::begin(id);
     }
-    let client = client.with_cli_turn(executor.clone(), true);
+    let client = client
+        .with_cli_turn(executor.clone(), true)
+        .with_cli_scope(None, lane, "general");
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -1408,10 +1431,10 @@ impl AgentHost {
             let read_only = plan.read_only;
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
-                root_setup(
+                Box::pin(root_setup(
                     state, db, user, session_id, workspace, lane, files, message, remote?, email,
                     group, channel, generation, read_only,
-                )
+                ))
                 .await
             })
         })
@@ -1591,7 +1614,9 @@ impl AgentHost {
         };
         let store = Arc::clone(&self.store);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
-        let client = client.with_cli_turn(executor.clone(), false);
+        let client = client
+            .with_cli_turn(executor.clone(), false)
+            .with_cli_scope(Some(handle.id()), handle.context().topic, "general");
         let mut agent = Agent::new(
             client,
             config,

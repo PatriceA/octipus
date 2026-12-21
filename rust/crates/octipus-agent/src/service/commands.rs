@@ -67,8 +67,10 @@ pub const COMMANDS: [(&str, &str); 15] = [
 
 /// `handleCommand` for a session without an active multi-step command:
 /// the reply to a slash message, `None` for any other message.
-// ponytail: no multi-step command state (`context.activeCommand`): none of
-// the ported commands sets one.
+// ponytail: no multi-step command state (`context.activeCommand`), so
+// `/intake` (the questionnaire, src/core/commands/plan.ts) stays unported and
+// answers "not available"; port it with a per-session state the service reads
+// before the lock, as `port_command` does.
 #[must_use]
 pub fn answer(content: &str) -> Option<String> {
     if !content.starts_with('/') {

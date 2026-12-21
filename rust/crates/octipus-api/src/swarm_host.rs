@@ -1147,7 +1147,8 @@ impl ChildRun<'_> {
         let mut agent = Agent::new(
             KeyedProvider::new(self.state, self.row.clone())
                 .in_session(self.caller.session_id.clone())
-                .with_cli_turn(Some(cli_executor), false),
+                .with_cli_turn(Some(cli_executor), false)
+                .with_cli_scope(Some(id.clone()), self.topic.clone(), self.role),
             config,
             self.system.to_owned(),
             tools,

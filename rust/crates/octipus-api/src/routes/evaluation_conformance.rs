@@ -26,7 +26,7 @@ const STRUCTURED: &str =
 const VISION: &str = "Describe this image briefly. What color is the pixel?";
 
 /// The tests, in order, with their required capability.
-const TESTS: [(&str, &str); 12] = [
+pub(super) const TESTS: [(&str, &str); 12] = [
     ("basic-completion", "chat"),
     ("streaming", "streaming"),
     ("multi-turn", "multiturn"),

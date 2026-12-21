@@ -598,3 +598,240 @@ mod tests {
         assert_eq!(slice16("😀x", 1), "");
     }
 }
+
+// ── the `/eval` slash command (src/core/commands/eval.ts) ───────────────
+
+/// The command's help table.
+fn eval_help() -> String {
+    let tests: Vec<&str> = conformance::TESTS.iter().map(|(t, _)| *t).collect();
+    format!(
+        "**Model Evaluation Commands**\n\n| Sub-command | Description |\n|-------------|-------------|\n\
+         | `/eval conformance` | Run conformance tests against all enabled models |\n\
+         | `/eval conformance <model>` | Run conformance tests against a specific model |\n\
+         | `/eval quality <model>` | Run quality evaluation with generalQA dataset |\n\
+         | `/eval compare` | Show cross-model comparison summary from DB |\n\n\
+         Available conformance tests: {}",
+        tests.join(", ")
+    )
+}
+
+/// `toFixed(0)` of a ratio as a percentage.
+fn pct(x: f64) -> String {
+    format!("{:.0}%", (x * 100.0).round())
+}
+
+/// `formatConformanceReport`.
+fn conformance_table(report: &Value) -> String {
+    let results = report["results"].as_array().cloned().unwrap_or_default();
+    if results.is_empty() {
+        return "_No results. Are any models enabled and their providers available?_".into();
+    }
+    let tests = unique(
+        results
+            .iter()
+            .map(|r| r["test"].as_str().unwrap_or_default().to_owned()),
+    );
+    let models = unique(
+        results
+            .iter()
+            .map(|r| r["model"].as_str().unwrap_or_default().to_owned()),
+    );
+    let short: Vec<String> = tests
+        .iter()
+        .map(|n| slice16(&n.replace('-', " "), 10).to_owned())
+        .collect();
+    let mut lines = vec![
+        "**Conformance Results**\n".to_owned(),
+        format!("| Model | {} |", short.join(" | ")),
+        format!("|{}", "----|".repeat(tests.len() + 1)),
+    ];
+    for m in &models {
+        let cells: Vec<&str> = tests
+            .iter()
+            .map(|t| {
+                // Last result wins, as a `Map.set`.
+                let hit = results
+                    .iter()
+                    .rev()
+                    .find(|r| r["model"] == *m && r["test"] == *t);
+                match hit.and_then(|r| r["status"].as_str()) {
+                    None => "—",
+                    Some("passed") => "PASS",
+                    Some("failed") => "FAIL",
+                    Some(_) => "SKIP",
+                }
+            })
+            .collect();
+        lines.push(format!("| `{m}` | {} |", cells.join(" | ")));
+    }
+    let s = &report["summary"];
+    lines.push(String::new());
+    lines.push(format!(
+        "Passed: {} / Failed: {} / Skipped: {} / Duration: {:.1}s",
+        s["passed"],
+        s["failed"],
+        s["skipped"],
+        s["durationMs"].as_f64().unwrap_or(0.0) / 1000.0
+    ));
+    lines.join("\n")
+}
+
+/// `formatQualityResults`.
+fn quality_table(model: &str, summary: &Value) -> String {
+    let Some(entries) = summary.as_object().filter(|m| !m.is_empty()) else {
+        return "_No evaluator results produced._".into();
+    };
+    let mut lines = vec![
+        format!("**Quality Evaluation: `{model}`**\n"),
+        "| Metric | Score | Pass Rate | Samples |".to_owned(),
+        "|--------|-------|-----------|---------|".to_owned(),
+    ];
+    for (metric, s) in entries {
+        let pass = s["passRate"].as_f64().unwrap_or(0.0);
+        lines.push(format!(
+            "| {metric} | {} | {} ({}) | {} |",
+            pct(s["mean"].as_f64().unwrap_or(0.0)),
+            pct(pass),
+            if pass >= 0.7 { "PASS" } else { "FAIL" },
+            s["count"]
+        ));
+    }
+    lines.join("\n")
+}
+
+/// `formatCompareSummary` of the per-model aggregate.
+fn compare_table(data: &Value) -> String {
+    let Some(models) = data.as_object().filter(|m| !m.is_empty()) else {
+        return "_No evaluation runs found. Run `/eval quality <model>` first._".into();
+    };
+    let mut metrics: Vec<String> = models
+        .values()
+        .filter_map(Value::as_object)
+        .flat_map(|m| m.keys().cloned())
+        .collect();
+    metrics.sort();
+    metrics.dedup();
+    let short: Vec<&str> = metrics.iter().map(|m| slice16(m, 8)).collect();
+    let mut lines = vec![
+        "**Cross-Model Comparison** (pass rate per evaluator)\n".to_owned(),
+        format!("| Model | {} |", short.join(" | ")),
+        format!("|{}", "----|".repeat(metrics.len() + 1)),
+    ];
+    for (model, per) in models {
+        let cells: Vec<String> = metrics
+            .iter()
+            .map(|m| {
+                per.get(m).map_or_else(
+                    || "—".to_owned(),
+                    |s| pct(s["passRate"].as_f64().unwrap_or(0.0)),
+                )
+            })
+            .collect();
+        lines.push(format!("| `{model}` | {} |", cells.join(" | ")));
+    }
+    lines.join("\n")
+}
+
+/// `/eval [conformance [model] | quality <model> | compare]`.
+// ponytail: no progress notices ("Running conformance tests against N
+// model(s)..."): the command port has no notify; add one with the port.
+pub(crate) async fn eval_command(
+    state: &Arc<AppState>,
+    user: &str,
+    is_admin: bool,
+    args: &str,
+) -> String {
+    let mut parts = args.split_whitespace();
+    let Some(sub) = parts.next().map(str::to_lowercase) else {
+        return eval_help();
+    };
+    let rest = parts.collect::<Vec<_>>().join(" ");
+    let out: Result<String, String> = async {
+        let db = state.db().map_err(|e| format!("{e:?}"))?;
+        let registry = ModelRegistry::new(db.clone());
+        let enabled = async {
+            let all = if is_admin {
+                registry.get_all_models().await
+            } else {
+                registry.get_models_for_user(user).await
+            }
+            .map_err(|e| e.to_string())?;
+            Ok::<_, String>(all.into_iter().filter(|m| m.is_enabled).collect::<Vec<_>>())
+        };
+        let find = |models: Vec<ModelConfigRow>, wanted: &str| {
+            let w = wanted.to_lowercase();
+            models
+                .into_iter()
+                .filter(|m| m.model_id == wanted || m.name.to_lowercase() == w)
+                .collect::<Vec<_>>()
+        };
+        match sub.as_str() {
+            "conformance" => {
+                let mut models = enabled.await?;
+                if !rest.is_empty() {
+                    models = find(models, &rest);
+                    if models.is_empty() {
+                        return Ok(format!("No enabled model found matching `{rest}`."));
+                    }
+                }
+                if models.is_empty() {
+                    return Ok("No enabled models found. Enable models in the Models page.".into());
+                }
+                let report = conformance::run(state, &models, None, Some(30_000.0), user).await;
+                // Non-fatal, as Node: the report is returned either way.
+                let _ = conformance::save(state, user, &report).await;
+                Ok(conformance_table(&report))
+            }
+            "quality" => {
+                if rest.is_empty() {
+                    return Ok("Usage: `/eval quality <modelId>`\n\nExample: `/eval quality qwen3:14b`".into());
+                }
+                if !registry.may_use_install_models(Some(user)).await.map_err(|e| e.to_string())? {
+                    return Ok("Quality evaluation is judged by the install's models, which this account may not use. Ask an admin.".into());
+                }
+                let Some(row) = find(enabled.await?, &rest).into_iter().next() else {
+                    return Ok(format!("Model `{rest}` not found. Use `/models` to list available models."));
+                };
+                let points = DATASETS.get("generalQA").and_then(Value::as_array).cloned().unwrap_or_default();
+                let evaluators = ["relevance", "coherence", "completeness", "latency"];
+                let name = format!("eval-{}-generalQA", row.model_id);
+                let model = row.model_id.clone();
+                let run = evaluation::run(state, "command", user, &model, Some(row), points, &evaluators, Some(name), "generalQA").await?;
+                Ok(quality_table(&model, &run["scores"]))
+            }
+            "compare" => {
+                let texts: Vec<String> = sqlx::query_scalar(
+                    "SELECT json_build_object('model', model, 'summary', summary)::text
+                     FROM eval_runs WHERE user_id = $1::uuid ORDER BY created_at DESC",
+                )
+                .bind(user)
+                .fetch_all(db)
+                .await
+                .map_err(|e| e.to_string())?;
+                let runs = crate::routes::notes::rows(&texts).map_err(|e| format!("{e:?}"))?;
+                Ok(compare_table(&super::aggregate(&runs)))
+            }
+            other => Ok(format!("Unknown sub-command: `{other}`\n\n{}", eval_help())),
+        }
+    }
+    .await;
+    out.unwrap_or_else(|e| format!("Evaluation failed: {e}"))
+}
+
+#[cfg(test)]
+mod eval_command_tests {
+    use serde_json::json;
+
+    #[test]
+    fn tables_follow_node() {
+        let data = json!({ "m": { "relevance": { "mean": 0.5, "passRate": 0.75, "count": 4 } } });
+        assert_eq!(
+            super::compare_table(&data),
+            "**Cross-Model Comparison** (pass rate per evaluator)\n\n| Model | relevanc |\n|----|----|\n| `m` | 75% |"
+        );
+        assert_eq!(
+            super::quality_table("m", &data["m"]),
+            "**Quality Evaluation: `m`**\n\n| Metric | Score | Pass Rate | Samples |\n|--------|-------|-----------|---------|\n| relevance | 50% | 75% (PASS) | 4 |"
+        );
+    }
+}
