@@ -144,6 +144,9 @@ pub enum PluginCommand {
         /// Cargo target directory for the build.
         #[arg(long)]
         target_dir: Option<PathBuf>,
+        /// Pack the shipped entry as it is, without building (after `build --check`).
+        #[arg(long)]
+        prebuilt: bool,
         /// Print `{"file","sha256","contentHash","name","version"}`.
         #[arg(long)]
         json: bool,
@@ -213,10 +216,15 @@ pub async fn run(cmd: PluginCommand) -> i32 {
             dir,
             out,
             target_dir: t,
+            prebuilt,
             json,
         } => {
-            let target = target_dir(t, &dir);
-            match authoring::pack_dir(&dir, &target) {
+            let packed = if prebuilt {
+                authoring::pack_prebuilt(&dir)
+            } else {
+                authoring::pack_dir(&dir, &target_dir(t, &dir))
+            };
+            match packed {
                 Ok(packed) => {
                     let out = out.unwrap_or_else(|| PathBuf::from(format!("{}.tgz", packed.root)));
                     if let Err(e) = std::fs::write(&out, &packed.tarball) {
