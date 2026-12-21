@@ -528,3 +528,76 @@ async fn a_protected_session_never_sends_its_query_to_a_hosted_embedder() {
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), reached);
     endpoint.abort();
 }
+
+/// A fake `LiteLLM` proxy: answers every `/embeddings` call with one vector
+/// and counts them.
+async fn litellm_proxy() -> (
+    String,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = Arc::clone(&hits);
+    let app = axum::Router::new().route(
+        "/embeddings",
+        axum::routing::post(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async {
+                axum::Json(serde_json::json!({
+                    "object": "list",
+                    "data": [{"object": "embedding", "index": 0, "embedding": [1, 0, 0, 0]}],
+                    "usage": {"prompt_tokens": 3, "total_tokens": 3}
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (url, hits, task)
+}
+
+#[tokio::test]
+async fn recall_embeds_through_a_litellm_proxy_set_only_in_settings() {
+    let (_pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let (url, hits, proxy) = litellm_proxy().await;
+    // No LITELLM_URL in the environment: the proxy exists only as a setting.
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES
+           ('litellm.proxyUrl', $1, 'string', 'litellm'),
+           ('litellm.apiKey', 'sk-test', 'string', 'litellm')",
+    )
+    .bind(&url)
+    .execute(&db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, metadata, is_enabled, topics, topic_roles)
+         VALUES ('embedder', 'litellm', 'embed-model', '{}'::jsonb, true,
+                 ARRAY['embedding'], '{\"embedding\": \"primary\"}')",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    passage(
+        &db,
+        1,
+        U,
+        None,
+        "pricing",
+        "The enterprise plan costs 4,950 EUR per year.",
+    )
+    .await;
+    let state = state(&db, r#"["recall"]"#).await;
+
+    let mut out = context_for_agent_start(&state, start(OWN, Some("web"))).await;
+    assert!(out.text.contains("4,950"), "{}", out.text);
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(hooks[0]["status"], "injected", "{hooks}");
+    assert!(hooks[0]["degraded"].is_null(), "vector search ran: {hooks}");
+    assert!(hits.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    proxy.abort();
+}
