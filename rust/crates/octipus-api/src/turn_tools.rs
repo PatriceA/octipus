@@ -33,7 +33,7 @@
 //!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `audio`, `companion`, `plugin-dev`.
+//! port yet: `audio`, `companion`.
 //!
 //! Public for the crate's integration tests only.
 
@@ -717,6 +717,19 @@ fn route_groups(
         Arc::new(tool_hosts::skill_distill::SkillDistill::new(Arc::clone(
             state,
         ))),
+        Arc::new(tool_hosts::plugin_dev::PluginDev::new(
+            Arc::clone(state),
+            crate::routes::tools::workspace_config(&settings.service),
+            format!(
+                "{}/admin/plugins",
+                settings
+                    .service
+                    .get("oauth.publicUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+            ),
+        )),
     ]
 }
 
