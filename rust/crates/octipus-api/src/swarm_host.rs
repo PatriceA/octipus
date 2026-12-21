@@ -434,17 +434,16 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             | "get_skill"
             | "update_skill"
             | "read_skill_resource"
-            | "run_skill_script"
-            | "create_pipeline"
-            | "invoke_recipe"
-            | "list_recipes"
-            | "list_pipeline_templates"
-            | "get_pipeline_status"
-            | "resume_pipeline"
-            | "stop_pipeline" => {
+            | "run_skill_script" => {
                 let name = name.to_owned();
                 Some(Box::pin(async move {
                     crate::skill_tools::call(&caller, &name, args).await
+                }))
+            }
+            n if crate::pipeline_tools::TOOLS.contains(&n) => {
+                let name = n.to_owned();
+                Some(Box::pin(async move {
+                    crate::pipeline_tools::call(&caller, &name, args).await
                 }))
             }
             // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).

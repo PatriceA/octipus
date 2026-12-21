@@ -875,6 +875,7 @@ impl PipelineEffects for Fx {
                 Ask::Budget { .. } => "budget",
                 Ask::Provider { .. } => "quota",
                 Ask::Replay { .. } => "replay",
+                Ask::Profile { .. } => "profile",
             }
             .into(),
         );

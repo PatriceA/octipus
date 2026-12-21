@@ -35,6 +35,7 @@ mod note_embed;
 pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
+mod pipeline_tools;
 mod plugin_runtime;
 pub mod plugin_ticks;
 pub mod reminders;

@@ -5,7 +5,6 @@
 
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -34,7 +33,10 @@ pub(crate) async fn principal(c: &Caller) -> Principal {
         actor_user_id: None,
     };
     let Some(ws) = c.workspace_id.clone() else {
-        return Principal { user: Some(user), workspace: None };
+        return Principal {
+            user: Some(user),
+            workspace: None,
+        };
     };
     let shared: Option<(bool, Option<String>)> = sqlx::query_as(
         "SELECT w.archived_at IS NOT NULL,
@@ -50,10 +52,17 @@ pub(crate) async fn principal(c: &Caller) -> Principal {
     let workspace = match shared {
         // A shared space whose membership is gone gets no workspace at all.
         Some((_, None)) => None,
-        Some((archived, Some(role))) => Some(Workspace::Shared { id: ws, role, archived }),
+        Some((archived, Some(role))) => Some(Workspace::Shared {
+            id: ws,
+            role,
+            archived,
+        }),
         None => Some(Workspace::Personal { id: ws }),
     };
-    Principal { user: Some(user), workspace }
+    Principal {
+        user: Some(user),
+        workspace,
+    }
 }
 
 /// The calling agent's context (role, `content_storage_off`); a root is the
@@ -135,7 +144,10 @@ pub(crate) async fn assigned_ids(
     .fetch_all(state.db().map_err(|e| e.to_string())?)
     .await
     .map_err(|e| e.to_string())?;
-    let mut ids: Vec<String> = raw.iter().map(|i| snap.canonical_id(i).to_owned()).collect();
+    let mut ids: Vec<String> = raw
+        .iter()
+        .map(|i| snap.canonical_id(i).to_owned())
+        .collect();
     ids.sort_unstable();
     ids.dedup();
     Ok(ids)
@@ -212,7 +224,10 @@ pub(crate) fn resolve_in_bundle(root: &Path, resource: &str) -> Result<PathBuf, 
         return Err("Use a relative skill path without hidden files or parent traversal.".into());
     }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let path = root.join(resource).canonicalize().map_err(|e| e.to_string())?;
+    let path = root
+        .join(resource)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
     path.starts_with(&root)
         .then_some(path)
         .ok_or_else(|| "Path is outside the skill bundle.".into())
@@ -234,7 +249,10 @@ pub(crate) async fn bundle_root(
         .get(skill["id"].as_str().unwrap_or_default())
         .and_then(|s| s.sources.first())
         .map(|s| PathBuf::from(&s.path))
-        .filter(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("skill.md")))
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("skill.md"))
+        })
         .ok_or("This skill has no directory bundle of supporting files.")?;
     source
         .parent()
@@ -251,14 +269,21 @@ fn read_resource(root: &Path, resource: &str) -> Result<Value, String> {
         let mut entries: Vec<(String, bool)> = std::fs::read_dir(&path)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
-            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().is_dir()))
+            .map(|e| {
+                (
+                    e.file_name().to_string_lossy().into_owned(),
+                    e.path().is_dir(),
+                )
+            })
             .filter(|(n, _)| !n.starts_with('.'))
             .collect();
         entries.sort();
         let truncated = entries.len() > 1000;
         entries.truncate(1000);
-        let entries: Vec<Value> =
-            entries.into_iter().map(|(n, d)| json!({ "name": n, "directory": d })).collect();
+        let entries: Vec<Value> = entries
+            .into_iter()
+            .map(|(n, d)| json!({ "name": n, "directory": d }))
+            .collect();
         return Ok(json!({ "path": resource, "entries": entries, "truncated": truncated }));
     }
     if !info.is_file() || info.len() > 256 * 1024 {
@@ -284,7 +309,9 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
     match name {
         "list_skills" => {
             let snap = skills::snapshot(&state).await.map_err(|e| e.to_string())?;
-            let all = skills::all_skills(&state, &snap, Some(&c.user_id)).await.map_err(|e| e.to_string())?;
+            let all = skills::all_skills(&state, &snap, Some(&c.user_id))
+                .await
+                .map_err(|e| e.to_string())?;
             let out: Vec<Value> = all
                 .iter()
                 .map(|s| {
@@ -296,12 +323,16 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
             Ok(Value::Array(out).to_string())
         }
         "get_skill" => {
-            let id = args["skill_id"].as_str().ok_or("get_skill: 'skill_id' must be a string.")?;
+            let id = args["skill_id"]
+                .as_str()
+                .ok_or("get_skill: 'skill_id' must be a string.")?;
             let snap = skills::snapshot(&state).await.map_err(|e| e.to_string())?;
             let skill = skills::registry_get(&state, &snap, id, Some(&c.user_id))
                 .await
                 .map_err(|e| e.to_string())?
-                .ok_or_else(|| format!("Unknown skill '{id}'. Call list_skills to see available ids."))?;
+                .ok_or_else(|| {
+                    format!("Unknown skill '{id}'. Call list_skills to see available ids.")
+                })?;
             let sid = skill["id"].as_str().unwrap_or_default().to_owned();
             let mut out = fragment(&skill);
             if is_external(&sid) {
@@ -311,7 +342,10 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                 );
             } else {
                 if let Some(native) = state.native.as_ref() {
-                    native.skills().record_usage(state.db().map_err(|e| e.to_string())?, &[sid.clone()]);
+                    native.skills().record_usage(
+                        state.db().map_err(|e| e.to_string())?,
+                        std::slice::from_ref(&sid),
+                    );
                 }
                 record_skill_load(c, &state, &sid).await;
             }
@@ -341,7 +375,9 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                 .map(|v| v.to_string())
         }
         "run_skill_script" => crate::skill_script::run(c, &state, &args).await,
-        _ => Err(format!("Tool \"{name}\" is not available on this backend yet.")),
+        _ => Err(format!(
+            "Tool \"{name}\" is not available on this backend yet."
+        )),
     }
 }
 

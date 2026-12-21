@@ -843,14 +843,14 @@ pub fn profile_disclosure(profile: &Value) -> &'static str {
 
 /// Is the run `status` already (a stop that raced the approval)?
 async fn update_status_is(db: &PgPool, id: &str, status: &str) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT status::text = $2 FROM pipelines WHERE id = $1::uuid",
+    Ok(
+        sqlx::query_scalar("SELECT status::text = $2 FROM pipelines WHERE id = $1::uuid")
+            .bind(id)
+            .bind(status)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(false),
     )
-    .bind(id)
-    .bind(status)
-    .fetch_optional(db)
-    .await?
-    .unwrap_or(false))
 }
 
 /// The execution environment whose `pipelineAutonomy` lets the walker sign
@@ -1586,17 +1586,22 @@ impl<E: PipelineEffects> PipelineManager<E> {
         }
         // Node `createPipeline`: the user's value, else the loop's template
         // default, else 1.
-        let max_parallel = options.max_parallel_items.map(i32::from).unwrap_or_else(|| graph
-            .nodes
-            .iter()
-            .filter(|n| n.parent_key.is_some())
-            .find_map(|n| {
-                usize::try_from(n.template_index)
-                    .ok()
-                    .and_then(|i| specs.get(i))
-                    .and_then(|sp| sp.max_parallel_items)
-            })
-            .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1)));
+        let max_parallel = options.max_parallel_items.map_or_else(
+            || {
+                graph
+                    .nodes
+                    .iter()
+                    .filter(|n| n.parent_key.is_some())
+                    .find_map(|n| {
+                        usize::try_from(n.template_index)
+                            .ok()
+                            .and_then(|i| specs.get(i))
+                            .and_then(|sp| sp.max_parallel_items)
+                    })
+                    .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1))
+            },
+            i32::from,
+        );
         let id: String = sqlx::query_scalar(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
                  description, status, current_node_key, metadata, max_parallel_items)
@@ -1739,8 +1744,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
                 )
                 .await;
             if !answer.approved
-                || crate::pipeline_stops::reply_answer(answer.response.as_deref().unwrap_or_default())
-                != Some(true)
+                || crate::pipeline_stops::reply_answer(
+                    answer.response.as_deref().unwrap_or_default(),
+                ) != Some(true)
             {
                 let stopped = update_status_is(&self.db, &id, "stopped").await?;
                 if stopped {

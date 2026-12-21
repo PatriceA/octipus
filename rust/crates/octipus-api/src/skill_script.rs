@@ -19,7 +19,7 @@ use crate::skill_tools::{agent, assigned_ids, bundle_root, principal, resolve_in
 use crate::swarm_host::Caller;
 
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
-const TIMEOUT: Duration = Duration::from_secs(120);
+const TIMEOUT: Duration = Duration::from_mins(2);
 /// `slice(-64 * 1024)`.
 const TAIL: usize = 64 * 1024;
 
@@ -60,7 +60,7 @@ fn signal_name(n: i32) -> String {
     }
 }
 
-/// The bwrap argv: read-only system, a private `/tmp`, the session workspace
+/// The bwrap params: read-only system, a private `/tmp`, the session workspace
 /// writable, the skill bundle read-only, nothing from the environment.
 fn sandbox_args(
     scratch: &Path,
@@ -73,19 +73,64 @@ fn sandbox_args(
 ) -> Vec<String> {
     let s = |v: &str| v.to_owned();
     let mut a: Vec<String> = [
-        "--die-with-parent", "--unshare-all", "--new-session", "--clearenv",
-        "--ro-bind", "/usr", "/usr", "--ro-bind-try", "/bin", "/bin",
-        "--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
-        "--ro-bind-try", "/etc/fonts", "/etc/fonts",
-        "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+        "--die-with-parent",
+        "--unshare-all",
+        "--new-session",
+        "--clearenv",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--ro-bind-try",
+        "/bin",
+        "/bin",
+        "--ro-bind-try",
+        "/lib",
+        "/lib",
+        "--ro-bind-try",
+        "/lib64",
+        "/lib64",
+        "--ro-bind-try",
+        "/etc/fonts",
+        "/etc/fonts",
+        "--ro-bind-try",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.cache",
     ]
     .map(s)
     .into();
     let p = |x: &Path| x.to_string_lossy().into_owned();
-    a.extend([s("--bind"), p(scratch), s("/tmp"), s("--proc"), s("/proc"), s("--dev"), s("/dev")]);
-    a.extend([s("--bind"), s(workspace), s(workspace), s("--ro-bind"), p(root), p(root)]);
-    a.extend([s("--chdir"), s(workdir), s("--setenv"), s("HOME"), s("/tmp")]);
-    a.extend([s("--setenv"), s("TMPDIR"), s("/tmp"), s("--setenv"), s("PATH"), s(PATH)]);
+    a.extend([
+        s("--bind"),
+        p(scratch),
+        s("/tmp"),
+        s("--proc"),
+        s("/proc"),
+        s("--dev"),
+        s("/dev"),
+    ]);
+    a.extend([
+        s("--bind"),
+        s(workspace),
+        s(workspace),
+        s("--ro-bind"),
+        p(root),
+        p(root),
+    ]);
+    a.extend([
+        s("--chdir"),
+        s(workdir),
+        s("--setenv"),
+        s("HOME"),
+        s("/tmp"),
+    ]);
+    a.extend([
+        s("--setenv"),
+        s("TMPDIR"),
+        s("/tmp"),
+        s("--setenv"),
+        s("PATH"),
+        s(PATH),
+    ]);
     a.extend([s("--setenv"), s("LANG"), s("C.UTF-8")]);
     // Chromium may run inside this outer user/mount/network sandbox.
     a.extend([s("--setenv"), s("ARCHIFY_CHROME_NO_SANDBOX"), s("1")]);
@@ -96,36 +141,50 @@ fn sandbox_args(
 
 #[allow(clippy::too_many_lines)] // one port of one Node function
 pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Result<String, String> {
-    let argv: Vec<String> = match args.get("args") {
+    let params: Vec<String> = match args.get("args") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a
             .iter()
             .map(|v| v.as_str().map(str::to_owned))
             .collect::<Option<_>>()
-            .ok_or("Expected skill_id, script, optional cwd strings and an array of string args.")?,
+            .ok_or(
+                "Expected skill_id, script, optional cwd strings and an array of string args.",
+            )?,
         Some(_) => {
-            return Err("Expected skill_id, script, optional cwd strings and an array of string args.".into());
+            return Err(
+                "Expected skill_id, script, optional cwd strings and an array of string args."
+                    .into(),
+            );
         }
     };
     let cwd = match args.get("cwd") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.clone()),
         Some(_) => {
-            return Err("Expected skill_id, script, optional cwd strings and an array of string args.".into());
+            return Err(
+                "Expected skill_id, script, optional cwd strings and an array of string args."
+                    .into(),
+            );
         }
     };
     let (Some(skill_id), Some(script)) = (text(args, "skill_id"), text(args, "script")) else {
-        return Err("Expected skill_id, script, optional cwd strings and an array of string args.".into());
+        return Err(
+            "Expected skill_id, script, optional cwd strings and an array of string args.".into(),
+        );
     };
-    if argv.len() > 100 || argv.concat().chars().count() > 32_768 {
+    if params.len() > 100 || params.concat().chars().count() > 32_768 {
         return Err("Skill arguments exceed the execution limit.".into());
     }
     // Assigned scripts get an offline OS sandbox, not the role's general shell.
     let me = agent(c, state).ok_or("Script execution needs a running agent.")?;
-    let snap = crate::routes::skills::snapshot(state).await.map_err(|e| e.to_string())?;
+    let snap = crate::routes::skills::snapshot(state)
+        .await
+        .map_err(|e| e.to_string())?;
     let assigned = assigned_ids(state, &snap, &me.role).await?;
     if !assigned.iter().any(|id| id == snap.canonical_id(&skill_id)) {
-        return Err("Script execution requires this skill to be assigned to the agent role.".into());
+        return Err(
+            "Script execution requires this skill to be assigned to the agent role.".into(),
+        );
     }
     let root = bundle_root(state, &c.user_id, &skill_id).await?;
     let entry = resolve_in_bundle(&root, &script)?;
@@ -137,7 +196,8 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
         Some("py") => "python3",
         _ => return Err("Only packaged Node.js and Python scripts are supported.".into()),
     };
-    let runtime = which(interpreter).ok_or_else(|| format!("Skill runtime {interpreter} is not installed."))?;
+    let runtime = which(interpreter)
+        .ok_or_else(|| format!("Skill runtime {interpreter} is not installed."))?;
     let session = crate::routes::sessions::find_any(&c.db, &c.session_id)
         .await
         .map_err(|e| e.to_string())?
@@ -150,14 +210,16 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
     let principal = principal(c).await;
     let fs = crate::routes::sessions::files::session_fs(state, &principal, &session, &[])
         .await
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|_| "The session workspace is unavailable.".to_owned())?;
     fs.ensure_root().map_err(|e| e.to_string())?;
     let workspace = std::fs::canonicalize(&fs.root)
         .map_err(|e| e.to_string())?
         .to_string_lossy()
         .into_owned();
     let workdir = match &cwd {
-        Some(d) => fs.resolve(d).map_err(|_| "Script cwd must be inside this session workspace.")?,
+        Some(d) => fs
+            .resolve(d)
+            .map_err(|_| "Script cwd must be inside this session workspace.")?,
         None => workspace.clone(),
     };
     let root_s = root.to_string_lossy().into_owned();
@@ -167,19 +229,34 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
     if is_inside(&root_s, &workspace) {
         return Err("The writable workspace must not be inside the skill bundle.".into());
     }
-    let sandbox = detect_runner().filter(|d| cfg!(target_os = "linux") && d.runner == Runner::Bwrap);
+    let sandbox =
+        detect_runner().filter(|d| cfg!(target_os = "linux") && d.runner == Runner::Bwrap);
     let Some(sandbox) = sandbox else {
         return Err("Assigned skill scripts require bubblewrap on Linux; no unconfined fallback is allowed.".into());
     };
     let cancel = crate::agent_host::live_manager(state)
         .and_then(|m| m.get(&me.id))
         .map(|h| h.cancelled());
-    if cancel.as_ref().is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
+    if cancel
+        .as_ref()
+        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+    {
         return Err("Skill execution cancelled.".into());
     }
     let scratch = std::env::temp_dir().join(format!("octipus-skill-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
-    let out = launch(&sandbox.binary, &scratch, &workspace, &root, &workdir, &runtime, &entry, &argv, cancel).await;
+    let out = launch(
+        &sandbox.binary,
+        &scratch,
+        &workspace,
+        &root,
+        &workdir,
+        &runtime,
+        &entry,
+        &params,
+        cancel,
+    )
+    .await;
     let _ = std::fs::remove_dir_all(&scratch);
     out.map(|v| v.to_string())
 }
@@ -193,11 +270,13 @@ async fn launch(
     workdir: &str,
     runtime: &Path,
     entry: &Path,
-    argv: &[String],
+    params: &[String],
     cancel: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<Value, String> {
     let mut child = tokio::process::Command::new(binary)
-        .args(sandbox_args(scratch, workspace, root, workdir, runtime, entry, argv))
+        .args(sandbox_args(
+            scratch, workspace, root, workdir, runtime, entry, params,
+        ))
         .current_dir(workdir)
         .env_clear()
         .stdin(Stdio::null())
@@ -245,14 +324,29 @@ mod tests {
     #[test]
     fn sandbox_is_offline_and_only_the_workspace_is_writable() {
         let a = sandbox_args(
-            Path::new("/scratch"), "/ws", Path::new("/skills/x"), "/ws/d",
-            Path::new("/usr/bin/node"), Path::new("/skills/x/run.mjs"), &["a".into()],
+            Path::new("/scratch"),
+            "/ws",
+            Path::new("/skills/x"),
+            "/ws/d",
+            Path::new("/usr/bin/node"),
+            Path::new("/skills/x/run.mjs"),
+            &["a".into()],
         );
         let at = |flag: &str| a.iter().position(|x| x == flag);
         assert!(at("--unshare-all").is_some() && at("--clearenv").is_some());
-        let bind = a.windows(3).filter(|w| w[0] == "--bind").map(|w| w[1].as_str()).collect::<Vec<_>>();
+        let bind = a
+            .windows(3)
+            .filter(|w| w[0] == "--bind")
+            .map(|w| w[1].as_str())
+            .collect::<Vec<_>>();
         assert_eq!(bind, ["/scratch", "/ws"]);
-        assert!(a.windows(3).any(|w| w == ["--ro-bind", "/skills/x", "/skills/x"]));
-        assert_eq!(&a[a.len() - 4..], ["--", "/usr/bin/node", "/skills/x/run.mjs", "a"]);
+        assert!(
+            a.windows(3)
+                .any(|w| w == ["--ro-bind", "/skills/x", "/skills/x"])
+        );
+        assert_eq!(
+            &a[a.len() - 4..],
+            ["--", "/usr/bin/node", "/skills/x/run.mjs", "a"]
+        );
     }
 }
