@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "version": 7,
+  "generatedAt": "2026-12-21T00:00:00.000Z",
+  "expires": "2027-02-15T00:00:00.000Z",
+  "signingKeys": [
+    {
+      "keyId": "ed25519:83e6cdbbc2affc7f53b010477be35dd903b454b2b25ef6511c14f78417fa34d9",
+      "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEATKEvbuXSLjuZYni6l3I9s+awoCJ+BOHepjeGEB4agqQ=\n-----END PUBLIC KEY-----\n"
+    }
+  ],
+  "revokedKeys": [
+    {
+      "keyId": "ed25519:1111111111111111111111111111111111111111111111111111111111111111",
+      "reason": "old"
+    }
+  ]
+}

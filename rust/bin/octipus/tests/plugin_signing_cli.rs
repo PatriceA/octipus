@@ -1,4 +1,4 @@
-//! `octipus plugin verify|verify-index|sign|keygen` exit codes and `--json`
+//! `octipus plugin verify|verify-index|sign|sign-keys|keygen` exit codes and `--json`
 //! shapes, as the store reads them (Node `scripts/plugin.ts`): 0 valid, 1 a
 //! problem (with `{"valid":false,…,"error"}`), 2 a usage error.
 #![cfg(unix)]
@@ -147,4 +147,97 @@ fn verify_sign_and_keygen_exit_codes() {
     );
     assert!(!t.join("only.key").exists());
     assert_eq!(run(&["verify", p(&pkg)], None).status.code(), Some(2));
+}
+
+/// A keys file as a host reads it, expiring in `expires_days`, made a day before that or now.
+fn keys_json(signing_keys: &Value, expires_days: i64) -> String {
+    use octipus_plugins::marketplace::iso;
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let now = i64::try_from(d.as_millis()).unwrap();
+    let expires = now + expires_days * 86_400_000;
+    serde_json::json!({
+        "schema": 1, "version": 1, "generatedAt": iso(now.min(expires) - 86_400_000),
+        "expires": iso(expires),
+        "signingKeys": signing_keys, "revokedKeys": [],
+    })
+    .to_string()
+}
+
+#[test]
+fn sign_keys_checks_the_file_then_signs_with_the_keys_prefix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let t = tmp.path();
+    let mut ids = Vec::new();
+    for name in ["root", "backup", "signer"] {
+        let out = run(&["keygen", p(&t.join(name)), "--json"], None);
+        assert_eq!(out.status.code(), Some(0));
+        ids.push(json(&out)["keyId"].as_str().unwrap().to_owned());
+    }
+    let entry = |i: usize, name: &str| serde_json::json!([{ "keyId": ids[i], "publicKey": std::fs::read_to_string(t.join(format!("{name}.pub"))).unwrap() }]);
+    let file = t.join("keys.json");
+    let sig = t.join("keys.json.sig");
+    let root_key = t.join("root.key");
+    let backup_pub = t.join("backup.pub");
+    let refused = |content: String, extra: &[&str]| {
+        std::fs::write(&file, content).unwrap();
+        let mut args = vec!["sign-keys", p(&file), "--key", p(&root_key)];
+        args.extend_from_slice(extra);
+        let out = run(&args, None);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(!sig.exists());
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let mut extra: Value = serde_json::from_str(&keys_json(&entry(2, "signer"), 30)).unwrap();
+    extra["extra"] = Value::Bool(true);
+    assert!(refused(extra.to_string(), &[]).contains("schema"));
+    assert!(refused(keys_json(&entry(0, "root"), 30), &[]).contains("root key"));
+    let backup = refused(
+        keys_json(&entry(1, "backup"), 30),
+        &["--root-pub", p(&backup_pub)],
+    );
+    assert!(backup.contains("root key"));
+    assert!(refused(keys_json(&entry(2, "signer"), -1), &[]).contains("expired"));
+
+    std::fs::write(&file, keys_json(&entry(2, "signer"), 30)).unwrap();
+    let args = [
+        "sign-keys",
+        p(&file),
+        "--key",
+        p(&root_key),
+        "--root-pub",
+        p(&backup_pub),
+        "--json",
+    ];
+    let ok = run(&args, None);
+    assert_eq!(ok.status.code(), Some(0));
+    let body = json(&ok);
+    assert_eq!(body["sigFile"], Value::from(p(&sig)));
+    assert_eq!(body["keyId"], Value::from(ids[0].as_str()));
+    assert!(body["sha256"].as_str().unwrap().starts_with("sha256:"));
+    let roots = [octipus_plugins::trust::TrustedPublisher {
+        name: "root".into(),
+        public_key: std::fs::read_to_string(t.join("root.pub")).unwrap(),
+        not_after: None,
+        revoked: false,
+    }];
+    let check = octipus_plugins::marketplace::keys::verify_marketplace_keys(
+        &std::fs::read(&file).unwrap(),
+        Some(&std::fs::read_to_string(&sig).unwrap()),
+        &roots,
+        &[],
+    );
+    assert!(matches!(
+        check,
+        octipus_plugins::trust::SignatureCheck::Valid { .. }
+    ));
+    // Never an index signature.
+    let idx = run(
+        &["verify-index", p(&file), "--pub", p(&t.join("root.pub"))],
+        None,
+    );
+    assert_eq!(idx.status.code(), Some(1));
+    // No --key: a usage error.
+    assert_eq!(run(&["sign-keys", p(&file)], None).status.code(), Some(2));
 }

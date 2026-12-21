@@ -173,3 +173,33 @@ fn sign_package_writes_the_node_signature_file() {
     let left: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
     assert_eq!(left.len(), 1);
 }
+
+#[test]
+fn keys_file_signature_is_byte_identical_to_node() {
+    use octipus_plugins::marketplace::keys::{sign_marketplace_keys, verify_marketplace_keys};
+    use octipus_plugins::trust::{SignatureCheck, TrustedPublisher};
+    // keys.json.sig: Node `sign-keys keys.json --key enc.key --passphrase-file -`.
+    let enc = signing::read_private_key(&read("enc.key"), Some(&passphrase())).unwrap();
+    let bytes = std::fs::read(fixtures().join("keys.json")).unwrap();
+    let node = read("keys.json.sig");
+    assert_eq!(
+        signing::serialize_signature(&sign_marketplace_keys(&bytes, &enc)),
+        node
+    );
+    let root = [TrustedPublisher {
+        name: "root".into(),
+        public_key: read("enc.pub"),
+        not_after: None,
+        revoked: false,
+    }];
+    assert!(matches!(
+        verify_marketplace_keys(&bytes, Some(&node), &root, &[]),
+        SignatureCheck::Valid { .. }
+    ));
+    // Its own prefix: never an index signature.
+    assert!(!signing::verify_registry_index(
+        &bytes,
+        &sig_of("keys.json.sig"),
+        &public("enc.pub")
+    ));
+}

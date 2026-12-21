@@ -762,6 +762,16 @@ pub fn sign_registry_index_file(
         ));
     }
     let sig = sign_registry_index(&bytes, key);
+    write_detached(file, &bytes, sig)
+}
+
+/// Write `sig` to `<file>.sig` (0644, replacing one).
+/// `(signature file, sha256:<hex of bytes>, key id)`.
+pub(crate) fn write_detached(
+    file: &Path,
+    bytes: &[u8],
+    sig: SignatureFile,
+) -> Result<(PathBuf, String, String), SignatureError> {
     let mut name = file.as_os_str().to_owned();
     name.push(REGISTRY_INDEX_SIGNATURE_SUFFIX);
     let sig_file = PathBuf::from(name);
@@ -774,7 +784,7 @@ pub fn sign_registry_index_file(
         .map_err(|e| io_err(&sig_file, &e))?;
     Ok((
         sig_file,
-        format!("sha256:{}", sha256_hex(&bytes)),
+        format!("sha256:{}", sha256_hex(bytes)),
         sig.key_id,
     ))
 }
