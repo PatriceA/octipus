@@ -758,11 +758,28 @@ struct Presets {
 
 #[derive(Deserialize)]
 struct Preset {
+    id: String,
     is_default: bool,
+    defaults: PresetDefaults,
     name: String,
     pronouns: String,
     tone: String,
     persona_prompt: String,
+}
+
+#[derive(Deserialize)]
+struct PresetDefaults {
+    narration: String,
+}
+
+/// The default preset's profile fields: id, name, pronouns, tone, narration
+/// (what a new assistant profile is created from).
+#[must_use]
+pub fn default_persona_fields() -> Option<[String; 5]> {
+    let presets: Presets =
+        serde_json::from_str(include_str!("../../../../../contract/persona.json")).ok()?;
+    let p = presets.presets.into_iter().find(|p| p.is_default)?;
+    Some([p.id, p.name, p.pronouns, p.tone, p.defaults.narration])
 }
 
 /// The persona block `before-agent-start` inserts for a user without a
@@ -857,6 +874,8 @@ pub struct ComposeInput<'a> {
     pub modules_on: &'a [&'a str],
     /// `extraSystemContext`: the attached files' block (`Attachments`).
     pub extra_context: &'a str,
+    /// `pluginPromptSections(ROOT_ROLE)`: `(label, fenced text)`, install tier.
+    pub plugin_sections: &'a [(String, String)],
     pub now: DateTime<Utc>,
 }
 
@@ -1005,6 +1024,13 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             false,
         );
     }
+    // Enabled plugin packages' sections: the same bytes for every user.
+    let plugins: String = input
+        .plugin_sections
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect();
+    prompt.add(role_tier, "plugin-prompt", &plugins, false);
     if let Some((_, user)) = split {
         prompt.add(Tier::User, "persona", &as_trailing_block(user), false);
     }
@@ -1374,6 +1400,8 @@ pub struct TurnSetup<M> {
     pub modules_on: Vec<String>,
     /// [`ComposeInput::extra_context`].
     pub extra_context: String,
+    /// [`ComposeInput::plugin_sections`].
+    pub plugin_sections: Vec<(String, String)>,
     /// The native tool groups of the turn: a call by name, `None` for a
     /// name no group serves (it answers that it is not available).
     pub executor: Option<ToolExecutor>,
@@ -1485,6 +1513,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 capabilities: capabilities.clone(),
                 modules_on: modules_on.clone(),
                 extra_context: String::new(),
+                plugin_sections: Vec::new(),
                 executor: None,
             });
             Box::pin(std::future::ready(picked))
@@ -1530,6 +1559,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             capabilities,
             modules_on,
             extra_context,
+            plugin_sections,
             executor,
         } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
@@ -1551,6 +1581,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             capabilities: &capabilities,
             modules_on: &modules_on,
             extra_context: &extra_context,
+            plugin_sections: &plugin_sections,
             now: Utc::now(),
         });
         let remote = plan

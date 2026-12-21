@@ -302,12 +302,15 @@ fn host(db: &PgPool, root: &Path, protection_on: bool) -> PgDocuments {
         protection_on,
         Box::new(move |_, query, limit| {
             if query == "#fail" {
-                return Err("search backend down".into());
+                return Box::pin(std::future::ready(Err("search backend down".into())));
             }
             let hits: Vec<KnowledgeHit> =
                 serde_json::from_value(seeded.get(query).cloned().unwrap_or(json!([]))).unwrap();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            Ok(hits.into_iter().take(limit as usize).collect())
+            Box::pin(std::future::ready(Ok(hits
+                .into_iter()
+                .take(limit as usize)
+                .collect())))
         }),
         Box::new(render),
     )

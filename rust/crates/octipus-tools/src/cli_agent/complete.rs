@@ -37,6 +37,8 @@ pub struct OneShot<'a> {
     /// The row's `cliAgent.inheritApiKeys`.
     pub inherit_api_keys: bool,
     pub owner: Option<&'a CredentialOwner>,
+    /// `toolConfig.buildEnv(settings)`: the z.ai GLM / Kimi account and model.
+    pub provider_env: Env,
     /// The server's environment.
     pub process_env: &'a Env,
     /// `os.tmpdir()`.
@@ -267,21 +269,23 @@ fn claude_launch(req: &OneShot<'_>) -> Result<(PathBuf, Vec<String>), String> {
 /// CLI), a launch failure, a timeout, or a non-zero exit with its stderr.
 pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
     let tool = req.tool;
-    let mut tool_env: Env = vec![];
+    let mut tool_env: Env = req.provider_env.clone();
     let mut fresh = None;
     let (cwd, args, label): (PathBuf, Vec<String>, &'static str) = match tool.adapter {
-        // `toolLessArgs`, prompt on stdin. Its variants (z.ai GLM, Kimi) read
-        // their account and model from `buildEnv`, which this path does not
-        // resolve: they answer as Node's argv-only CLIs do.
-        "Claude Code" if tool.name == "Claude Code" => {
+        // `toolLessArgs`, prompt on stdin. Its variants (z.ai GLM, Kimi) run
+        // the same arguments against the account `buildEnv` resolved.
+        "Claude Code" if tool.name == "Claude Code" || !req.provider_env.is_empty() => {
             let (cwd, args) = claude_launch(&req)?;
-            (cwd, args, "cli/claude-code")
+            let label = match tool.model_provider {
+                "zai" => "cli/glm",
+                "moonshot" => "cli/kimi",
+                _ => "cli/claude-code",
+            };
+            (cwd, args, label)
         }
-        // ponytail: the z.ai GLM / Kimi variants need their `buildEnv` account
-        // (secrets, model list); add it here when a lane binds one.
         "Claude Code" => {
             return Err(format!(
-                "{} reads its account from the model's settings, which one-shot completions do not resolve; bind Claude Code or an API model to the lane.",
+                "{}: no account is configured for this CLI.",
                 tool.name
             ));
         }
@@ -355,7 +359,7 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
 }
 
 /// `execCli`: spawn with the given env only, prompt on stdin, killed on timeout.
-async fn exec(
+pub(super) async fn exec(
     binary: &Path,
     args: &[String],
     env: &Env,

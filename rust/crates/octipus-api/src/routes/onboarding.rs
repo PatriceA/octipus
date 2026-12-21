@@ -3,7 +3,7 @@
 //! `users.preferences.onboarding` and the standing-instructions note.
 
 #[path = "onboarding_state.rs"]
-pub(super) mod summary;
+pub(crate) mod summary;
 
 use std::sync::Arc;
 

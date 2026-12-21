@@ -76,6 +76,14 @@ async fn queue(db: &PgPool, session: &str, user: &str) -> String {
     id
 }
 
+async fn queued(db: &PgPool) -> sqlx::Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM background_jobs WHERE payload->>'trigger' = 'substantial_turn'",
+    )
+    .fetch_one(db)
+    .await
+}
+
 async fn stage(db: &PgPool, id: &str) -> (String, String, Option<String>) {
     sqlx::query_as("SELECT status, stage, error FROM background_jobs WHERE id = $1::uuid")
         .bind(id)
@@ -150,15 +158,12 @@ async fn learning_jobs_read_evidence_skip_shared_sessions_and_file_once() {
         .unwrap();
     assert_eq!(again["status"], "duplicate");
 
+    sqlx::query("DELETE FROM background_jobs")
+        .execute(&db)
+        .await
+        .unwrap();
     // Two tool results are far below `reviewEveryToolCalls`: nothing queued.
     enqueue_turn_learning(&state, &db, OWN, "a1").await.unwrap();
-    async fn queued(db: &PgPool) -> sqlx::Result<i64> {
-        sqlx::query_scalar(
-            "SELECT count(*) FROM background_jobs WHERE payload->>'trigger' = 'substantial_turn'",
-        )
-        .fetch_one(db)
-        .await
-    }
     assert_eq!(queued(&db).await.unwrap(), 0);
     sqlx::query(
         "INSERT INTO agent_events (agent_id, session_id, user_id, type, data)

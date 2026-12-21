@@ -400,7 +400,7 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
-    fn parent_id(&self, state: &AppState) -> Option<String> {
+    pub(crate) fn parent_id(&self, state: &AppState) -> Option<String> {
         match &self.parent {
             crate::turn_tools::AgentRef::Fixed(id) => Some(id.clone()),
             crate::turn_tools::AgentRef::RootOf(session) => crate::agent_host::live_manager(state)?
@@ -415,7 +415,9 @@ impl Caller {
 
 /// `inner` with the swarm tools of `caller`'s parent served here.
 pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecutor {
-    Arc::new(move |name, args| {
+    let shared = Arc::new(crate::root_tools::Shared::default());
+    let own = Arc::clone(&shared);
+    let out: ToolExecutor = Arc::new(move |name, args| {
         let caller = caller.clone();
         // A read-only turn may not delegate, remember or change the plan
         // (security/read-only-turn.ts); `get_work_plan` only reads.
@@ -436,9 +438,33 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             return Some(Box::pin(async move { Err(refused) }));
         }
         match name {
+            // The root's discovery and meta-tools no group serves.
+            n if crate::root_tools::SERVED.contains(&n) => {
+                let (n, shared) = (n.to_owned(), Arc::clone(&shared));
+                Some(Box::pin(async move {
+                    crate::root_tools::call(&n, &caller, args, &shared).await
+                }))
+            }
             "spawn_child" => Some(Box::pin(async move { Ok(spawn(caller, args).await) })),
             "collect_children" => Some(Box::pin(async move { Ok(collect(caller, args).await) })),
             "steer_child" => Some(Box::pin(async move { Ok(steer(&caller, &args)) })),
+            "list_skills"
+            | "get_skill"
+            | "update_skill"
+            | "read_skill_resource"
+            | "run_skill_script"
+            | "create_pipeline"
+            | "invoke_recipe"
+            | "list_recipes"
+            | "list_pipeline_templates"
+            | "get_pipeline_status"
+            | "resume_pipeline"
+            | "stop_pipeline" => {
+                let name = name.to_owned();
+                Some(Box::pin(async move {
+                    crate::skill_tools::call(&caller, &name, args).await
+                }))
+            }
             // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).
             "remember_this" => Some(Box::pin(async move {
                 Ok(crate::meta_tools::remember_this(&caller, &args)
@@ -453,7 +479,10 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             })),
             _ => inner.as_ref().and_then(|e| e(name, args)),
         }
-    })
+    });
+    // codemode's nested calls go through this executor itself.
+    own.outer.set(Arc::downgrade(&out)).ok();
+    out
 }
 
 /// The parent of `caller`, its swarm and the configured level defaults.
@@ -655,7 +684,7 @@ async fn run_child(
     // Never in a space, room or group session (`sessionAudience`).
     let memory = if crate::learning::session_audience(&caller.db, &caller.session_id)
         .await
-        .is_ok_and(|a| a.personal_memory_off())
+        .is_ok_and(crate::learning::Audience::personal_memory_off)
     {
         String::new()
     } else {
@@ -672,6 +701,10 @@ async fn run_child(
         // `${systemPrompt}\n\n${guidance}`.trim()
         let joined = format!("{system}\n\n{}", role.delegation_guidance);
         joined.trim().clone_into(&mut system);
+    }
+    // Enabled plugin packages' sections for this role (static, install-wide).
+    for (_, text) in crate::agent_host::plugin_sections(&state, params.role).await {
+        system.push_str(&text);
     }
     let system = without_off_modules(&system, &modules, &caps_ref) + &memory;
     let mut specs: Vec<ToolSpec> = worker_global_tools(&caps_ref)
@@ -981,32 +1014,35 @@ impl ChildRun<'_> {
             return fail("agent runtime not ready".into());
         };
         let manager = host.manager();
-        let handle = match manager.spawn(SpawnOptions {
-            id: Some(node.id.clone()),
-            session_id: self.caller.session_id.clone(),
-            user_id: self.caller.user_id.clone(),
-            workspace_id: self.caller.workspace_id.clone(),
-            funding: Some("own".into()),
-            topic: self.topic.clone(),
-            model: self.row.model_id.clone(),
-            role: self.role.to_owned(),
-            parent_agent_id: Some(self.parent_id.clone()),
-            model_name: Some(self.row.name.clone()),
-            delegation_dispatch_id: Some(self.dispatch.to_owned()),
-            // Node's ambient run id: a child's events carry the turn's.
-            run_id: manager
-                .get(&self.parent_id)
-                .and_then(|p| p.context().run_id),
-            origin: Some(octipus_agent::persistence::resolve_agent_origin(
-                Some(&self.parent_id),
-                "user",
-                // ponytail: Node's ambient request channel; a root turn of
-                // another channel (slack, voice) passes it with its item.
-                Some("api"),
-                &octipus_agent::persistence::AmbientOrigin::default(),
-            )),
-            ..SpawnOptions::default()
-        }) {
+        let handle = match host
+            .spawn(SpawnOptions {
+                id: Some(node.id.clone()),
+                session_id: self.caller.session_id.clone(),
+                user_id: self.caller.user_id.clone(),
+                workspace_id: self.caller.workspace_id.clone(),
+                funding: Some("own".into()),
+                topic: self.topic.clone(),
+                model: self.row.model_id.clone(),
+                role: self.role.to_owned(),
+                parent_agent_id: Some(self.parent_id.clone()),
+                model_name: Some(self.row.name.clone()),
+                delegation_dispatch_id: Some(self.dispatch.to_owned()),
+                // Node's ambient run id: a child's events carry the turn's.
+                run_id: manager
+                    .get(&self.parent_id)
+                    .and_then(|p| p.context().run_id),
+                origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                    Some(&self.parent_id),
+                    "user",
+                    // ponytail: Node's ambient request channel; a root turn of
+                    // another channel (slack, voice) passes it with its item.
+                    Some("api"),
+                    &octipus_agent::persistence::AmbientOrigin::default(),
+                )),
+                ..SpawnOptions::default()
+            })
+            .await
+        {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
@@ -1057,6 +1093,7 @@ impl ChildRun<'_> {
         let counted = counters.wrap(executor);
         let tools = octipus_agent::service::executed_tools(self.specs, Some(&counted));
         let registered = self.registered.clone();
+        let cli_executor = counted.clone();
         let fallback: ToolExecutor = Arc::new(move |name, args| {
             if registered.iter().any(|n| n == name) {
                 counted(name, args)
@@ -1101,7 +1138,8 @@ impl ChildRun<'_> {
         .await;
         let mut agent = Agent::new(
             KeyedProvider::new(self.state, self.row.clone())
-                .in_session(self.caller.session_id.clone()),
+                .in_session(self.caller.session_id.clone())
+                .with_cli_turn(Some(cli_executor), false),
             config,
             self.system.to_owned(),
             tools,
@@ -1335,7 +1373,7 @@ fn trigger_hit(triggers: &str, brief: &str) -> bool {
 }
 
 /// One index line (`buildPromptSummary` of a skill).
-fn skill_line(id: &str, name: &str, description: &str) -> String {
+pub(crate) fn skill_line(id: &str, name: &str, description: &str) -> String {
     let desc = description.split_whitespace().collect::<Vec<_>>().join(" ");
     let desc = if desc.chars().count() > 200 {
         format!("{}…", desc.chars().take(197).collect::<String>())

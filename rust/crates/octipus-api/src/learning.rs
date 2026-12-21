@@ -17,6 +17,7 @@
 //! - the plan-completed trigger (`planLearningTrigger`) and the local
 //!   provider idle deferral (`localProviderBusy`) are not ported.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use octipus_memory::extractor::{CandidateFact, MEMORY_KINDS};
@@ -424,7 +425,7 @@ async fn gather_existing(
         value: json!({ "skills": [], "proposals": [], "notes": [] }),
         ..Existing::default()
     };
-    let mut used = 0;
+    let mut spent = 0;
     let longest = items.iter().map(Vec::len).max().unwrap_or(0);
     for i in 0..longest {
         // proposals, skills, notes in turn, as `boundExisting` takes them.
@@ -433,13 +434,13 @@ async fn gather_existing(
                 continue;
             };
             let size = item.to_string().chars().count() + 2;
-            if used + size > MAX_EXISTING_CHARS {
+            if spent + size > MAX_EXISTING_CHARS {
                 continue;
             }
             if let Some(a) = out.value[*key].as_array_mut() {
                 a.push(item.clone());
             }
-            used += size;
+            spent += size;
             match *key {
                 "proposals" => out.proposals.push(r.clone()),
                 "notes" => out.notes.push(r.clone()),
@@ -544,6 +545,7 @@ fn checked_extends(raw: Option<&str>, prefix: &str, offered: &[String]) -> Optio
 /// `parseLearningReview`. A knowledge or skill candidate without execution
 /// evidence, or any citation of missing evidence, fails the review; a memory
 /// citing anything but the owner's own messages is dropped on its own.
+#[allow(clippy::too_many_lines)] // one port of `parseLearningReview`
 fn parse_review(
     raw: &str,
     evidence: &[Evidence],
@@ -713,7 +715,7 @@ fn sha256_hex(s: &str) -> String {
     Sha256::digest(s.as_bytes())
         .iter()
         .fold(String::new(), |mut a, b| {
-            a.push_str(&format!("{b:02x}"));
+            let _ = write!(a, "{b:02x}");
             a
         })
 }
@@ -1100,7 +1102,7 @@ async fn run(
     // space session never feeds personal learning.
     let audience = session_audience(db, session).await.map_err(e)?;
     if audience != Audience::Personal {
-        let (stage, reason) = match audience {
+        let (skip, why) = match audience {
             Audience::RemoteSpace => (
                 "skipped_remote_space",
                 "Conversations about a space on another install are not used for learning.",
@@ -1118,8 +1120,8 @@ async fn run(
             db,
             &job.id,
             "done",
-            stage,
-            &json!({ "reason": reason, "outputs": [] }),
+            skip,
+            &json!({ "reason": why, "outputs": [] }),
             None,
         )
         .await
@@ -1288,6 +1290,7 @@ async fn run(
     )?;
 
     let ws = workspace.as_str();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0..=2, clamped above
     let maxl = max_lessons as usize;
     for item in review.knowledge.iter().take(maxl) {
         let filed = async {
@@ -1348,7 +1351,7 @@ async fn run(
     let failed = outputs
         .iter()
         .any(|o| matches!(o["status"].as_str(), Some("failed" | "saved_unindexed")));
-    let stage = if failed {
+    let outcome = if failed {
         "partial_failure"
     } else if outputs.is_empty() {
         "nothing_reusable"
@@ -1360,7 +1363,7 @@ async fn run(
         db,
         &job.id,
         if failed { "error" } else { "done" },
-        stage,
+        outcome,
         &json!({ "reason": filter_pii(&review.reason).0, "outputs": outputs, "evidenceIds": evidence_ids }),
         failed.then_some("Some learning outputs could not be saved or indexed; see individual outcomes."),
     )
@@ -1369,6 +1372,7 @@ async fn run(
 }
 
 /// One memory of the review: cadence, embedding model, quote check, judge.
+#[allow(clippy::too_many_lines)] // cadence, model, quote and judge gates in turn
 async fn file_memory(
     state: &Arc<AppState>,
     db: &PgPool,
