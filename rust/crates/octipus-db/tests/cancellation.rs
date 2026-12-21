@@ -585,7 +585,14 @@ fn killed_run_leaves_no_network_or_process_group() {
     let [net, pid, work] = mark.splitn(3, ' ').collect::<Vec<_>>()[..] else {
         panic!("bad mark {mark}");
     };
-    let alive = || Path::new(&format!("/proc/{pid}")).exists();
+    // A zombie has exited; it only waits for whoever inherited it to reap it
+    // (on CI runners a subreaper that may not, so /proc/<pid> lingers).
+    let alive = || {
+        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
+            s.rsplit_once(") ")
+                .is_some_and(|(_, rest)| !rest.starts_with('Z'))
+        })
+    };
     assert!(exists("network", net) && alive() && Path::new(work).exists());
 
     kill_group(&mut child);

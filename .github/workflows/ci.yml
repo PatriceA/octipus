@@ -16,21 +16,18 @@ permissions:
 
 jobs:
   # The backend is the Rust workspace under rust/ (cutover 6b). These are the
-  # gates AGENTS.md requires on every commit. The parity tests run their Node
-  # side from the frozen reference worktree (conformance/scripts/node-reference.sh),
-  # which checks out a pinned commit, hence the full history.
+  # gates AGENTS.md requires on every commit, split so lint and the test
+  # shards run side by side. The parity tests run their Node side from the
+  # frozen reference worktree (conformance/scripts/node-reference.sh), which
+  # checks out a pinned commit, hence the full history.
   rust:
-    name: Rust backend (fmt · clippy · deny · nextest)
+    name: Rust backend (fmt · clippy · deny)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      - name: Setup Node (frozen reference only)
-        uses: ./.github/actions/node-setup
 
       # Pinned to the workspace rust-version (and rust/Dockerfile): a floating
       # stable adds new clippy lints under -D warnings without a code change.
@@ -43,14 +40,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
+          key: lint
 
-      - name: Install cargo-nextest and cargo-deny
+      - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest,cargo-deny
-
-      - name: Prepare the frozen Node reference
-        run: bash conformance/scripts/node-reference.sh
+          tool: cargo-deny
 
       - name: Format
         run: cargo fmt --all --check
@@ -64,8 +59,63 @@ jobs:
         run: cargo deny check
         working-directory: rust
 
+  # Each shard builds the workspace and runs a quarter of the tests: a 4-core
+  # runner is the limit, not nextest's parallelism.
+  rust-test:
+    name: Rust tests (nextest ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The parity fixtures were recorded against Node 26: Node 24 words some
+      # errors differently (EISDIR without the path), so the reference must
+      # run on the same major.
+      - name: Setup Node (frozen reference only)
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.15.1'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.96
+        with:
+          targets: wasm32-wasip2
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: test
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      # ffmpeg: local transcription. Chromium: browser tool tests. Ubuntu 24
+      # blocks unprivileged user namespaces, which the offline embedded test
+      # and the sandbox tests create.
+      - name: Test prerequisites
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ffmpeg
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npx -y playwright@1.66.1 install --with-deps chromium
+          chrome=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome | head -n1)
+          echo "OCTIPUS_TEST_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+
+      - name: Prepare the frozen Node reference
+        run: bash conformance/scripts/node-reference.sh
+
       - name: Test
-        run: cargo nextest run --workspace --no-fail-fast
+        run: cargo nextest run --workspace --no-fail-fast --partition hash:${{ matrix.shard }}/4
         working-directory: rust
 
   # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,

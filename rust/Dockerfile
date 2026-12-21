@@ -9,7 +9,7 @@
 # as the context instead.
 
 # ---- Web bundle (Node, build only) ----
-FROM node:24.22.1-bookworm AS web
+FROM node:24.24.0-bookworm AS web
 WORKDIR /app
 # web/ imports shared modules from src/ (gateway protocol, companion frames),
 # which resolve their packages from the root node_modules.

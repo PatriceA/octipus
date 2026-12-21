@@ -2,4 +2,6 @@
 [toolchain]
 channel = "1.96"
 components = ["rustfmt", "clippy"]
+# Plugin tests compile WASM components at test time.
+targets = ["wasm32-wasip2"]
 profile = "minimal"

@@ -403,7 +403,14 @@ async fn existing_project_merge_is_left_for_its_owner() {
     std::fs::write(repo.join("a.txt"), "main\n").unwrap();
     git(&repo, &["commit", "-qam", "main"]);
     let output = Command::new("git")
-        .args(["merge", "other"])
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "merge",
+            "other",
+        ])
         .current_dir(&repo)
         .output()
         .unwrap();

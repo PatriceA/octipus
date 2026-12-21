@@ -6,6 +6,9 @@ serial-parity = { max-threads = 1 }
 
 [profile.default]
 fail-fast = false
+# Benchmarks report timings, they gate nothing: run on demand with
+# `cargo nextest run --ignore-default-filter -E 'test(=shell_batch_benchmark)'`.
+default-filter = 'not (binary_id(octipus-tools::environment_runtime_parity) & test(=shell_batch_benchmark))'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 [[profile.default.overrides]]
