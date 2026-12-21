@@ -63,8 +63,15 @@ type Row = (
 );
 
 /// `hybridSearch(agentKnowledgeScope(context), query, limit, 'document')`.
-pub type Search =
-    Box<dyn Fn(&ToolContext, &str, f64) -> Result<Vec<KnowledgeHit>, String> + Send + Sync>;
+pub type Search = Box<
+    dyn Fn(
+            &ToolContext,
+            &str,
+            f64,
+        ) -> futures_util::future::BoxFuture<'static, Result<Vec<KnowledgeHit>, String>>
+        + Send
+        + Sync,
+>;
 
 /// A renderer's failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,7 +240,7 @@ impl DocumentsHost for PgDocuments {
         query: &str,
         limit: f64,
     ) -> Result<Vec<KnowledgeHit>, String> {
-        (self.search)(ctx, query, limit)
+        (self.search)(ctx, query, limit).await
     }
 
     fn read_level(&self, session_id: &str, level: Option<i64>) -> Option<i64> {

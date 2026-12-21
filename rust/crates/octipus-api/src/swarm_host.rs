@@ -50,6 +50,10 @@ use crate::swarm_ext::{
 };
 use octipus_tools::cli_agent::session_store::resume_style;
 
+/// Deliberately no timestamp: the stable prefix before it stays
+/// byte-identical across runs (`KEYED_CHILD_VOLATILE_MARKER`).
+const KEYED_CHILD_VOLATILE_MARKER: &str = "\n\nCURRENT DATE/TIME: as stated in the task message.";
+
 /// `TASK_BRIEF_MAX`.
 const TASK_BRIEF_MAX: usize = 16_000;
 /// `ANCESTRY_ENTRY_MAX`.
@@ -501,7 +505,7 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
-    fn parent_id(&self, state: &AppState) -> Option<String> {
+    pub(crate) fn parent_id(&self, state: &AppState) -> Option<String> {
         match &self.parent {
             crate::turn_tools::AgentRef::Fixed(id) => Some(id.clone()),
             crate::turn_tools::AgentRef::RootOf(session) => crate::agent_host::live_manager(state)?
@@ -516,12 +520,38 @@ impl Caller {
 
 /// `inner` with the swarm tools of `caller`'s parent served here.
 pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecutor {
-    Arc::new(move |name, args| {
+    let shared = Arc::new(crate::root_tools::Shared::default());
+    let own = Arc::clone(&shared);
+    let out: ToolExecutor = Arc::new(move |name, args| {
         let caller = caller.clone();
         match name {
+            // The root's discovery and meta-tools no group serves.
+            n if crate::root_tools::SERVED.contains(&n) => {
+                let (n, shared) = (n.to_owned(), Arc::clone(&shared));
+                Some(Box::pin(async move {
+                    crate::root_tools::call(&n, &caller, args, &shared).await
+                }))
+            }
             "spawn_child" => Some(Box::pin(async move { Ok(spawn(caller, args).await) })),
             "collect_children" => Some(Box::pin(async move { Ok(collect(caller, args).await) })),
             "steer_child" => Some(Box::pin(async move { Ok(steer(&caller, &args)) })),
+            "list_skills"
+            | "get_skill"
+            | "update_skill"
+            | "read_skill_resource"
+            | "run_skill_script"
+            | "create_pipeline"
+            | "invoke_recipe"
+            | "list_recipes"
+            | "list_pipeline_templates"
+            | "get_pipeline_status"
+            | "resume_pipeline"
+            | "stop_pipeline" => {
+                let name = name.to_owned();
+                Some(Box::pin(async move {
+                    crate::skill_tools::call(&caller, &name, args).await
+                }))
+            }
             // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).
             "remember_this" => Some(Box::pin(async move {
                 Ok(crate::meta_tools::remember_this(&caller, &args)
@@ -536,7 +566,10 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             })),
             _ => inner.as_ref().and_then(|e| e(name, args)),
         }
-    })
+    });
+    // codemode's nested calls go through this executor itself.
+    own.outer.set(Arc::downgrade(&out)).ok();
+    out
 }
 
 /// The parent of `caller`, its swarm and the configured level defaults.
@@ -765,6 +798,24 @@ async fn run_child(
     let role = CATALOG.roles.get(params.role).cloned().unwrap_or_default();
     // A planned child is a mechanical executor: it does not delegate.
     let can_spawn = depth == 1 && params.plan.is_empty();
+    // A resume key matters only to a child on a resumable CLI whose parent
+    // gives it a stable scope.
+    let resume_key = params
+        .resume_key
+        .as_deref()
+        .filter(|_| {
+            octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id)
+                .is_some_and(|t| resume_style(t.adapter).is_some())
+        })
+        .and_then(|k| {
+            child_resume_key(
+                parent.resume_key.as_deref(),
+                parent.node.depth == 0,
+                &parent.node.role,
+                params.role,
+                k,
+            )
+        });
     let lite = is_small(&row, &settings);
     let mut system = if lite {
         role.lite_system_prompt.clone()
@@ -773,16 +824,44 @@ async fn run_child(
     };
     let skills =
         topic_skill_index(&caller.db, &caller.user_id, params.role, &params.task_brief).await;
-    if !skills.is_empty() {
+    // A keyed child puts its brief-selected skills after the volatile marker
+    // (`KEYED_CHILD_VOLATILE_MARKER`): a resumed CLI run re-sends only that
+    // tail, and its vendor session is fingerprinted on what precedes it.
+    let keyed = resume_key.is_some();
+    if !skills.is_empty() && !keyed {
         let joined = format!("{system}\n\n{skills}");
         joined.trim().clone_into(&mut system);
     }
+    let prompt_tail = if keyed {
+        let tail = if skills.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{skills}")
+        };
+        format!("{KEYED_CHILD_VOLATILE_MARKER}{tail}")
+            .trim()
+            .to_owned()
+    } else {
+        String::new()
+    };
+    let memory = crate::meta_tools::memory_block(
+        &caller.db,
+        &caller.user_id,
+        caller.workspace_id.as_deref(),
+        Some(params.role),
+        &params.task_brief,
+    )
+    .await;
     if can_spawn {
         // `${systemPrompt}\n\n${guidance}`.trim()
         let joined = format!("{system}\n\n{}", role.delegation_guidance);
         joined.trim().clone_into(&mut system);
     }
-    let system = without_off_modules(&system, &modules, &caps_ref);
+    // Enabled plugin packages' sections for this role (static, install-wide).
+    for (_, text) in crate::agent_host::plugin_sections(&state, params.role).await {
+        system.push_str(&text);
+    }
+    let system = without_off_modules(&system, &modules, &caps_ref) + &memory;
     // The child's tools: plan mode and a space's role strip what a planning
     // or read-only turn may not change (`stripMutatingTools`), a space's
     // personal-only tools go, and a depth-2 child holds no more than its
@@ -898,24 +977,6 @@ async fn run_child(
         Some(n) => n.swarm_config().await.unwrap_or_default(),
         None => octipus_agent::swarm::SwarmConfig::default(),
     };
-    // A resume key matters only to a child on a resumable CLI whose parent
-    // gives it a stable scope.
-    let resume_key = params
-        .resume_key
-        .as_deref()
-        .filter(|_| {
-            octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id)
-                .is_some_and(|t| resume_style(t.adapter).is_some())
-        })
-        .and_then(|k| {
-            child_resume_key(
-                parent.resume_key.as_deref(),
-                parent.node.depth == 0,
-                &parent.node.role,
-                params.role,
-                k,
-            )
-        });
     let node_id = uuid::Uuid::new_v4().simple().to_string();
     let request = SpawnRequest {
         id: node_id,
@@ -938,6 +999,7 @@ async fn run_child(
             role.default_topic.clone()
         },
         system: &system,
+        prompt_tail,
         specs: &specs,
         settings: &settings,
         dispatch: &dispatch,
@@ -954,6 +1016,7 @@ async fn run_child(
         worktree: tokio::sync::OnceCell::new(),
         attempt_tree: Mutex::default(),
         history: Mutex::default(),
+        settled: std::sync::atomic::AtomicBool::new(false),
         hooks: &pending,
     };
     if let Some(reason) = &route.fallback_reason {
@@ -1048,6 +1111,7 @@ async fn run_child(
     // merged when safe, also when the spawn failed (`runChildWithRetry`'s
     // `finally`).
     let own_tree = child.worktree.get().and_then(Option::as_ref);
+    child.settled.store(true, Ordering::SeqCst);
     let mut result = match result {
         Ok(r) => r,
         Err(e) => {
@@ -1071,9 +1135,26 @@ async fn run_child(
         },
     );
     result.attempts = std::mem::take(&mut *lock(&child.history));
+    drop(child);
     record_outcome(&caller.db, &caller.session_id, params.role, &result).await;
     result.dispatch_id.get_or_insert(dispatch);
     result
+}
+
+impl Drop for ChildRun<'_> {
+    /// `runChildWithRetry`'s `finally` for a dropped spawn: commit, report
+    /// and clean the child's worktree in the background instead of leaking it.
+    fn drop(&mut self) {
+        if self.settled.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(wt) = self.worktree.take().flatten() else {
+            return;
+        };
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move { settle_worktree(&wt, None).await });
+        }
+    }
 }
 
 /// Ends the task on drop (the scorer gate's cancel watcher).
@@ -1110,6 +1191,8 @@ struct ChildRun<'a> {
     role: &'static str,
     topic: String,
     system: &'a str,
+    /// A keyed child's volatile tier: it opens the brief, not the system prompt.
+    prompt_tail: String,
     specs: &'a [ToolSpec],
     settings: &'a AgentSettings,
     dispatch: &'a str,
@@ -1138,6 +1221,9 @@ struct ChildRun<'a> {
     attempt_tree: Mutex<Option<std::path::PathBuf>>,
     /// The spawn's `DelegationAttempt` records, every attempt's.
     history: Mutex<Vec<Value>>,
+    /// Set once the worktree was settled; a child dropped before that
+    /// (parent cancelled mid-run) settles it from [`Drop`].
+    settled: std::sync::atomic::AtomicBool,
     /// The context-hook record, counting each attempt's own tool calls.
     hooks: &'a crate::context_turns::Pending,
 }
@@ -1147,9 +1233,6 @@ impl ChildRun<'_> {
     /// child's own, made on first use for a coding child that starts on a CLI
     /// (`prepareWorktree`; only a CLI worker honours `worktreePath`, so a
     /// native backup attempt stays on the shared tree).
-    // ponytail: Node also skips a worktree under a non-host execution
-    // environment; this backend resolves environments per call, so such a
-    // project simply fails `git_top_level_of` here.
     async fn tree_for(
         &self,
         row: &octipus_models::registry::ModelConfigRow,
@@ -1165,6 +1248,30 @@ impl ChildRun<'_> {
             .get_or_init(|| async {
                 if !cli(&self.row.model_id) {
                     return None;
+                }
+                // A non-host environment, or one that cannot reach the
+                // worktrees directory, keeps the child in the approved project.
+                if let Ok(Some((profile, _))) = crate::routes::sessions::turn_environment(
+                    self.state,
+                    &self.caller.user_id,
+                    self.caller.workspace_id.as_deref(),
+                    &self.caller.session_id,
+                )
+                .await
+                {
+                    let host = profile["backend"].as_str() == Some("host");
+                    let root = octipus_agent::swarm::worktrees_root();
+                    let reaches = profile["roots"].as_array().is_some_and(|r| {
+                        r.iter().filter_map(Value::as_str).any(|r| {
+                            octipus_tools::environment::path_in_environment(
+                                r,
+                                &root.to_string_lossy(),
+                            )
+                        })
+                    });
+                    if !host || !reaches {
+                        return None;
+                    }
                 }
                 let project = dev_project(&self.caller.db, &self.caller.session_id).await?;
                 prepare_worktree(self.cfg, &project).await
@@ -1349,32 +1456,35 @@ impl ChildRun<'_> {
             return fail("agent runtime not ready".into());
         };
         let manager = host.manager();
-        let handle = match manager.spawn(SpawnOptions {
-            id: Some(node.id.clone()),
-            session_id: self.caller.session_id.clone(),
-            user_id: self.caller.user_id.clone(),
-            workspace_id: self.caller.workspace_id.clone(),
-            funding: Some("own".into()),
-            topic: self.topic.clone(),
-            model: row.model_id.clone(),
-            role: self.role.to_owned(),
-            parent_agent_id: Some(self.parent_id.clone()),
-            model_name: Some(row.name.clone()),
-            delegation_dispatch_id: Some(self.dispatch.to_owned()),
-            // Node's ambient run id: a child's events carry the turn's.
-            run_id: manager
-                .get(&self.parent_id)
-                .and_then(|p| p.context().run_id),
-            origin: Some(octipus_agent::persistence::resolve_agent_origin(
-                Some(&self.parent_id),
-                "user",
-                // ponytail: Node's ambient request channel; a root turn of
-                // another channel (slack, voice) passes it with its item.
-                Some("api"),
-                &octipus_agent::persistence::AmbientOrigin::default(),
-            )),
-            ..SpawnOptions::default()
-        }) {
+        let handle = match host
+            .spawn(SpawnOptions {
+                id: Some(node.id.clone()),
+                session_id: self.caller.session_id.clone(),
+                user_id: self.caller.user_id.clone(),
+                workspace_id: self.caller.workspace_id.clone(),
+                funding: Some("own".into()),
+                topic: self.topic.clone(),
+                model: row.model_id.clone(),
+                role: self.role.to_owned(),
+                parent_agent_id: Some(self.parent_id.clone()),
+                model_name: Some(row.name.clone()),
+                delegation_dispatch_id: Some(self.dispatch.to_owned()),
+                // Node's ambient run id: a child's events carry the turn's.
+                run_id: manager
+                    .get(&self.parent_id)
+                    .and_then(|p| p.context().run_id),
+                origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                    Some(&self.parent_id),
+                    "user",
+                    // ponytail: Node's ambient request channel; a root turn of
+                    // another channel (slack, voice) passes it with its item.
+                    Some("api"),
+                    &octipus_agent::persistence::AmbientOrigin::default(),
+                )),
+                ..SpawnOptions::default()
+            })
+            .await
+        {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
@@ -1485,7 +1595,7 @@ impl ChildRun<'_> {
         )
         // The date rides in the brief (`composeChildMessage`): no stamp on
         // the system prompt, as Node's child sends none.
-        .with_prompt_context(String::new())
+        .with_prompt_context(self.prompt_tail.clone())
         .with_handle(Arc::clone(&handle))
         .with_tool_sink(tools_sink)
         .with_usage_sink(Arc::new(move |call| {
@@ -1711,7 +1821,7 @@ fn trigger_hit(triggers: &str, brief: &str) -> bool {
 }
 
 /// One index line (`buildPromptSummary` of a skill).
-fn skill_line(id: &str, name: &str, description: &str) -> String {
+pub(crate) fn skill_line(id: &str, name: &str, description: &str) -> String {
     let desc = description.split_whitespace().collect::<Vec<_>>().join(" ");
     let desc = if desc.chars().count() > 200 {
         format!("{}…", desc.chars().take(197).collect::<String>())

@@ -42,7 +42,8 @@ impl Steering {
     }
 
     /// The queued guidance, oldest first; the queue is left empty.
-    pub(crate) fn drain(&self) -> Vec<Message> {
+    #[must_use]
+    pub fn drain(&self) -> Vec<Message> {
         std::mem::take(&mut self.state().queue)
     }
 }

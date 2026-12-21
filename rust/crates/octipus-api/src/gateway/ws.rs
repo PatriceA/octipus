@@ -215,9 +215,23 @@ pub(crate) async fn bridge_socket(State(state): State<Arc<AppState>>, req: Reque
     };
     let token = query_param(parts.uri.query(), "token");
     let bridge = Arc::clone(&state.bridge);
-    let mut res = up.on_upgrade(move |socket| run_bridge(gw, bridge, socket, token));
+    let tools = Arc::clone(&state.tool_bridge);
+    let mut res = up.on_upgrade(move |socket| run_bridge(gw, bridge, tools, socket, token));
     res.extensions_mut().insert(RouteKind::Native);
     res
+}
+
+/// The tools' view of a socket: their commands go out as text frames.
+fn text_frames(socket: UnboundedSender<Outbound>) -> UnboundedSender<String> {
+    let (frames, mut out) = unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(f) = out.recv().await {
+            if socket.send(Outbound::Text(f)).is_err() {
+                break;
+            }
+        }
+    });
+    frames
 }
 
 fn close(tx: &UnboundedSender<Outbound>, code: u16, reason: &str) {
@@ -227,6 +241,7 @@ fn close(tx: &UnboundedSender<Outbound>, code: u16, reason: &str) {
 async fn run_bridge(
     gw: Arc<Gateway>,
     bridge: Arc<super::BrowserBridge>,
+    tools: Arc<octipus_tools::browser_ext::BrowserBridge>,
     socket: WebSocket,
     token: Option<String>,
 ) {
@@ -297,14 +312,17 @@ async fn run_bridge(
             };
             match parsed["type"].as_str() {
                 Some("connect") => {
-                    bridge.register(
-                        socket_id,
-                        tx.clone(),
-                        super::bridge::connect_info(&parsed, user.as_deref()),
-                    );
+                    let info = super::bridge::connect_info(&parsed, user.as_deref());
+                    tools.register_connection(text_frames(tx.clone()), info.clone());
+                    bridge.register(socket_id, tx.clone(), info);
                     let _ = tx.send(Outbound::Text(json!({ "type": "connected" }).to_string()));
                 }
                 Some("result") => {
+                    tools.handle_result(
+                        parsed["id"].as_str().unwrap_or_default(),
+                        parsed.get("result").cloned().unwrap_or(Value::Null),
+                        parsed["error"].as_str(),
+                    );
                     bridge.result(&parsed["id"], parsed.get("result"), parsed.get("error"));
                 }
                 Some("tab_update") => bridge.tab_update(parsed.get("tab")),
@@ -316,6 +334,7 @@ async fn run_bridge(
         }
         bridge.untrack(socket_id);
         bridge.disconnect();
+        tools.handle_disconnect();
     }
     drop(tx);
     if !writer_done {

@@ -243,6 +243,19 @@ pub trait SummaryModels: Send + Sync {
         &'a self,
         session_id: &'a str,
     ) -> BoxFuture<'a, Result<SummaryModel, String>>;
+
+    /// `compactCliConversation`: the vendor CLI compacts the session's own
+    /// conversation; the message to show.
+    fn compact_cli<'a>(
+        &'a self,
+        _session_id: &'a str,
+        _requester: &'a str,
+        _instructions: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async {
+            Err("Native CLI compaction is not available on this server yet; the existing session was retained.".to_owned())
+        })
+    }
 }
 
 /// `MaybeCompactSessionOptions`.
@@ -623,22 +636,40 @@ impl SessionCompactor {
 
     /// `compactSessionCommand`: `/compact [focus]` with a session.
     pub async fn compact_session_command(&self, session_id: Option<&str>, args: &str) -> String {
+        self.compact_session_command_for(session_id, args, None)
+            .await
+    }
+
+    /// `compactSessionCommand(sessionId, args, requesterId)`.
+    pub async fn compact_session_command_for(
+        &self,
+        session_id: Option<&str>,
+        args: &str,
+        requester: Option<&str>,
+    ) -> String {
         let Some(session_id) = session_id else {
             return "No active session to compact.".into();
         };
         let instructions = js_trim(args);
+        // Under the conversation lock, as Node's: the vendor CLI compacts its
+        // own conversation, and a session without one is summarised below.
         let cli = with_session_conversation(session_id, async {
-            match self.session(session_id).await? {
-                Some(s) => self.root_cli_conversation(&s).await,
-                None => Ok(false),
+            let Some(s) = self.session(session_id).await? else {
+                return Ok(None);
+            };
+            if !self.root_cli_conversation(&s).await? {
+                return Ok(None);
             }
+            let requester = requester.unwrap_or(&s.user_id);
+            self.models
+                .compact_cli(session_id, requester, instructions)
+                .await
+                .map(Some)
         })
         .await;
         let outcome = match cli {
-            // ponytail: native vendor compaction (Claude Code, Codex, Muse)
-            // is not ported; the vendor conversation is left as it is.
-            Ok(true) => Err("Native CLI compaction is not available on this server yet; the existing session was retained.".to_owned()),
-            Ok(false) => {
+            Ok(Some(done)) => return done,
+            Ok(None) => {
                 self.maybe_compact_session(
                     session_id,
                     CompactOptions {

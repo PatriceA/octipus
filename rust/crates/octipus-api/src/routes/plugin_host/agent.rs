@@ -528,7 +528,6 @@ async fn work(
         .collect();
     let specs: Vec<_> = catalog.iter().map(CatalogTool::spec).collect();
     let handle = host
-        .manager()
         .spawn(SpawnOptions {
             session_id: job.session_id.clone(),
             user_id: job.user_id.clone(),
@@ -544,6 +543,7 @@ async fn work(
             model_name: Some(row.name.clone()),
             ..SpawnOptions::default()
         })
+        .await
         .map_err(|e| fail(e.to_string()))?;
     let id = handle.id();
     *worker.lock().unwrap_or_else(PoisonError::into_inner) = Some(id.clone());

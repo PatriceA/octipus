@@ -369,34 +369,8 @@ impl Knowledge {
         Ok(index_directory_at(&self.db, indexer, &owner, &fs, &dir, &patterns).await)
     }
 
-    /// `agentKnowledgeScope(context)`: the space's knowledge in a space (a
-    /// guest only their folders), the user's own otherwise.
     fn scope(&self, ctx: &ToolContext) -> Result<KnowledgeScope, ToolError> {
-        let Some(space) = &ctx.space else {
-            return scope(ctx);
-        };
-        let guest = match &space.guest_folders {
-            None => None,
-            Some(folders) => {
-                let fallback = WorkspaceConfig {
-                    root_path: String::new(),
-                    additional_paths: Vec::new(),
-                    session_folders: true,
-                };
-                let config = self.workspace.as_ref().unwrap_or(&fallback);
-                let files_root = WorkspaceFs::for_space(config, &space.workspace_id, None)
-                    .map_err(ToolError::Failed)?
-                    .root;
-                Some(GuestKnowledge {
-                    folders: folders.clone(),
-                    files_root,
-                })
-            }
-        };
-        Ok(KnowledgeScope::Space {
-            workspace_id: space.workspace_id.clone(),
-            guest,
-        })
+        agent_knowledge_scope(ctx, self.workspace.as_ref())
     }
 
     /// `filterRelevance`: drops only confidently irrelevant passages; an
@@ -804,6 +778,42 @@ fn require_user<'a>(ctx: &'a ToolContext, what: &str) -> Result<&'a str, ToolErr
     Err(ToolError::Failed(format!(
         "{what} needs a signed-in user (got {got}); the knowledge base is per user"
     )))
+}
+
+/// `agentKnowledgeScope(context)`: the space's knowledge in a space (a
+/// guest only their folders), the user's own otherwise.
+///
+/// # Errors
+/// No signed-in user, or a guest's space files root cannot be resolved.
+pub fn agent_knowledge_scope(
+    ctx: &ToolContext,
+    workspace: Option<&WorkspaceConfig>,
+) -> Result<KnowledgeScope, ToolError> {
+    let Some(space) = &ctx.space else {
+        return scope(ctx);
+    };
+    let guest = match &space.guest_folders {
+        None => None,
+        Some(folders) => {
+            let fallback = WorkspaceConfig {
+                root_path: String::new(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            };
+            let config = workspace.unwrap_or(&fallback);
+            let files_root = WorkspaceFs::for_space(config, &space.workspace_id, None)
+                .map_err(ToolError::Failed)?
+                .root;
+            Some(GuestKnowledge {
+                folders: folders.clone(),
+                files_root,
+            })
+        }
+    };
+    Ok(KnowledgeScope::Space {
+        workspace_id: space.workspace_id.clone(),
+        guest,
+    })
 }
 
 /// `agentKnowledgeScope` of a personal turn.

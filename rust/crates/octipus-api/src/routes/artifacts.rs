@@ -276,14 +276,19 @@ impl<'a> Store<'a> {
 
     /// `announceVersion`: `artifact.version_updated` to the artifact's viewers.
     fn announce_version(&self, artifact_id: &str, version_id: &str) {
-        publish(
-            self.state,
-            artifact_id,
-            "artifact.version_updated",
-            "artifact-api",
-            &json!({ "artifactId": artifact_id, "versionId": version_id }),
-        );
+        announce_version(self.state, artifact_id, version_id);
     }
+}
+
+/// `announceVersion` (also the artifacts tool's host).
+pub(crate) fn announce_version(state: &AppState, artifact_id: &str, version_id: &str) {
+    publish(
+        state,
+        artifact_id,
+        "artifact.version_updated",
+        "artifact-api",
+        &json!({ "artifactId": artifact_id, "versionId": version_id }),
+    );
 }
 
 /// `resolveArtifactSettings().bundlesDir`.
@@ -320,7 +325,7 @@ fn publish(state: &AppState, artifact_id: &str, kind: &str, source: &str, payloa
 
 /// `revokeArtifactViewers`: refuse every viewer token issued so far and
 /// close the artifact's viewer sockets.
-fn revoke_viewers(state: &AppState, artifact_id: &str, reason: &str) {
+pub(crate) fn revoke_viewers(state: &AppState, artifact_id: &str, reason: &str) {
     VIEWER_REVOCATIONS.revoke(artifact_id, chrono::Utc::now().timestamp());
     if let Some(gw) = state.gateway() {
         let closed = gw.close_artifact_viewers(artifact_id, ARTIFACT_ACCESS_CLOSE_CODE, reason);
@@ -1387,7 +1392,8 @@ pub(crate) async fn refresh(
             // the first failure then answers.
             let mut results = vec![];
             for source in &ids {
-                results.push(refresh_source(&state, s.db(), judge.as_ref(), source).await);
+                results
+                    .push(Box::pin(refresh_source(&state, s.db(), judge.as_ref(), source)).await);
             }
             let results = results.into_iter().collect::<Out<Vec<_>>>()?;
             ok(json!({ "refreshed": ids.len(), "results": results }))

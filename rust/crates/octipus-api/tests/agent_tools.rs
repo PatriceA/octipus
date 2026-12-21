@@ -935,6 +935,7 @@ async fn lane_stage_tools_work_in_the_lane_worktree_issue32() {
             "pipe-1",
             Some("item-1"),
             Some(&lane.path().to_string_lossy()),
+            None,
         );
         let wrote = run(
             "filesystem__write_file",

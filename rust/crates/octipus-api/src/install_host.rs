@@ -198,7 +198,7 @@ impl InstallHost {
 
     /// `carriedLevel(sessionId)` while protection is on: the session's own
     /// level (4 for an id that is not one), `None` when protection is off.
-    async fn carried_level(&self, session_id: Option<&str>) -> Option<i64> {
+    pub(crate) async fn carried_level(&self, session_id: Option<&str>) -> Option<i64> {
         let on = self
             .service
             .get("modules.enabled")
@@ -221,6 +221,38 @@ impl InstallHost {
             .unwrap_or(1)
             .max(1),
         })
+    }
+
+    /// `getLoginAuthorized({...context, toolId, agentId}, name, origin)`: the
+    /// Login a tool (`browser`, `browser-ext`) may fill in at `origin`.
+    pub(crate) async fn login_for(
+        &self,
+        tool_id: &str,
+        ctx: &ToolContext,
+        name: &str,
+        origin: &str,
+    ) -> Result<Option<SavedLogin>, String> {
+        // `getLoginAuthorized({...context, toolId: 'browser', agentId}, name, origin)`:
+        // never in a space, only a Login bound to exactly this origin.
+        if ctx.in_space {
+            return Ok(None);
+        }
+        let keys = self.keys.as_ref().ok_or("The vault is not available")?;
+        let value = crate::routes::vault::get_login_authorized(
+            &self.db,
+            keys,
+            &ctx.user_id,
+            ctx.workspace_id.as_deref(),
+            name,
+            origin,
+            tool_id,
+            Some(&ctx.agent_id)
+                .filter(|a| !a.is_empty())
+                .map(String::as_str),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        Ok(value.and_then(|v| saved_login(&v, origin)))
     }
 
     /// `localOnlyLevel(sessionId)`: the strict threshold (media and raw
@@ -671,27 +703,7 @@ impl BrowserHost for InstallHost {
         name: &str,
         origin: &str,
     ) -> Result<Option<SavedLogin>, String> {
-        // `getLoginAuthorized({...context, toolId: 'browser', agentId}, name, origin)`:
-        // never in a space, only a Login bound to exactly this origin.
-        if ctx.in_space {
-            return Ok(None);
-        }
-        let keys = self.keys.as_ref().ok_or("The vault is not available")?;
-        let value = crate::routes::vault::get_login_authorized(
-            &self.db,
-            keys,
-            &ctx.user_id,
-            ctx.workspace_id.as_deref(),
-            name,
-            origin,
-            "browser",
-            Some(&ctx.agent_id)
-                .filter(|a| !a.is_empty())
-                .map(String::as_str),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok(value.and_then(|v| saved_login(&v, origin)))
+        self.login_for("browser", ctx, name, origin).await
     }
     async fn decision_model_bound(&self) -> bool {
         self.decision_bound().await

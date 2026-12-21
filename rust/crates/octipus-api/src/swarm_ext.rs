@@ -289,14 +289,16 @@ impl RouteHost for ApiRouteHost {
         })
     }
 
-    // ponytail: provider calls of the agent path feed no breaker registry
-    // here (only the OpenAI-compatible surface has one), so none is ever
-    // open; share one registry via AppState to give the pre-spawn check teeth.
-    fn breaker(&self, _key: &str) -> Option<BreakerStatus> {
-        None
+    // ponytail: only the OpenAI-compatible surface feeds this registry; the
+    // agent path's provider calls record nothing, so a lane opens only on
+    // that traffic. Share one registry via AppState to cover agent calls too.
+    fn breaker(&self, key: &str) -> Option<BreakerStatus> {
+        crate::routes::openai_compat::breaker_status(key)
     }
 
-    // No extension-registered models in this backend.
+    // No extension models exist in this backend (the registry's extension
+    // map is never filled, `listExtensionModels` is empty), so no row has
+    // an extension provider key.
     fn extension_provider_key(&self, _name: &str) -> Option<String> {
         None
     }
