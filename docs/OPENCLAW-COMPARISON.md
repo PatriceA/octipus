@@ -6,9 +6,7 @@ July 2026 (OpenClaw `main` @ `fe261b0f`, version `2026.7.2`; Octipus
 source, not from marketing pages. Goal: find gaps in both directions
 and decide which are worth closing.
 
-> **Archived comparison, not current guidance.** The external matrices below
-> have not been reverified. Counts and feature labels are historical observations;
-> use the linked current Octipus guides for present behavior.
+> OpenClaw observations and version counts below come from the July 2026 inventory. Selected Octipus implementation references have been updated to the Rust tree. Use the [current capability guide](CAPABILITY-COMPARISON.md) for present Octipus behavior.
 
 ## Legend
 
@@ -27,8 +25,8 @@ products, which reframes many "gaps" as deliberate scope choices:
 | Product | Personal, **single-user** AI assistant you run on your own devices | Self-hosted, **multi-user** agent orchestration platform |
 | Center of gravity | Channels + devices ("the product is the assistant") | Root agent + swarm ("coordination, not replacement") |
 | Trust model | One owner; pairing/allowlists for everyone else | Organizations, RBAC, RLS, SSO — many principals |
-| State | Local-first: JSON5 config, SQLite, markdown memory files | DB-first: Postgres + pgvector (PGlite embedded mode), config in DB |
-| Scale of codebase | ~993k LOC in `src/`, 152 bundled plugins, 21 workspace packages, native Swift/Kotlin apps | ~147k LOC in `src/` + ~38k web, single repo, small core |
+| State | Local-first: JSON5 config, SQLite, markdown memory files | DB-first: PostgreSQL + pgvector, config in DB. The Rust distribution uses bundled PostgreSQL 18.7 in embedded mode. |
+| Scale of codebase | ~993k LOC in `src/`, 152 bundled plugins, 21 workspace packages, native Swift/Kotlin apps | Rust Cargo workspace, TypeScript clients, and bundled WASM examples |
 | Maturity | CalVer `2026.7.2`, auto-update feed, 71 CI workflows | v0.1 alpha, semver-ish 0.x, 12 CI workflows |
 
 ## Core agent capabilities
@@ -38,10 +36,10 @@ products, which reframes many "gaps" as deliberate scope choices:
 | Multi-agent routing | Yes | Yes | OpenClaw: per-channel/peer isolated agents with own workspaces. Octipus: root agent + 16 specialist roles |
 | Deterministic pre-LLM classification | No | Yes | Octipus classifies keyword-first, LLM only when ambiguous |
 | Sub-agent spawning | Yes | Yes | OpenClaw: `subagents` tool + ACP runtime. Octipus: 3-level swarm via `spawn_child`, await/detach, `parallelGroup` |
-| Spawn budgets (tokens/wall-clock/fan-out) | Partial | Yes | Octipus: per-node hard caps + cascade cancel + fingerprint cycle protection (`src/core/swarm/`) |
+| Spawn budgets (tokens/wall-clock/fan-out) | Partial | Yes | Octipus: per-node hard caps + cascade cancel + fingerprint cycle protection ([swarm runtime](../rust/crates/octipus-agent/src/swarm)) |
 | Crash-resume of agent trees | No | Yes | Octipus swarm ledger (`swarm-ledger` schema) |
-| Result verification/scoring | Partial | Yes | Octipus `scorers.ts` + receipts (docs/SWARM-RELIABILITY.md) |
-| Sequential pipelines with approval gates | No | Yes | `pipeline-manager.ts`, approval-manager |
+| Result verification/scoring | Partial | Yes | Octipus `scorers.rs` + receipts (docs/SWARM-RELIABILITY.md) |
+| Sequential pipelines with approval gates | No | Yes | Rust pipeline runner and approval handling |
 | Multiple external agent harnesses | Yes | Partial | OpenClaw runs Codex, GitHub Copilot CLI, OpenCode as engines. Octipus wraps CLIs as providers (`cli-provider`) |
 | Mid-run steering queue | Yes | No | OpenClaw `steer` tool + steering queue |
 | Topic → model config-driven routing | Partial | Yes | Octipus `ModelRegistry.getModelForTopic()`, fail-loud on unbound |
@@ -89,8 +87,8 @@ multi-user platform; OpenClaw's is better for a personal assistant.
 | CLI harness providers (Claude Code, Gemini CLI, Codex CLI…) | Yes | Yes | Both wrap coding CLIs |
 | Failover | Yes (auth-profile rotation, cooldowns) | Yes (circuit breaker, health checker, retry) | Different mechanics, similar outcome |
 | Cost & quota tracking | Partial (usage page) | Yes (`cost-tracker`, `quota-tracker`, per-user quotas) | |
-| Tool-calling shim for weak models | Partial (tool-call-repair pkg) | Yes (`toolshim.ts`, capability gate) | |
-| Provider conformance test suite | Yes (contract shards) | Yes (`conformance.test.ts`) | |
+| Tool-calling shim for weak models | Partial (tool-call-repair pkg) | Yes (tool-call shim, capability gate) | |
+| Provider conformance test suite | Yes (contract shards) | Yes ([conformance suite](../conformance)) | |
 
 ## Tools
 
@@ -117,7 +115,7 @@ multi-user platform; OpenClaw's is better for a personal assistant.
 
 | Capability | OpenClaw | Octipus |
 |---|---|---|
-| Long-term memory | Markdown files (`MEMORY.md`, daily notes) + LanceDB/wiki plugins | Fact store with extractor/judge/retrieval (`src/core/memory/`) |
+| Long-term memory | Markdown files (`MEMORY.md`, daily notes) + LanceDB/wiki plugins | Fact store with extractor/judge/retrieval ([octipus-memory](../rust/crates/octipus-memory)) |
 | Vector search | Plugin (LanceDB) | Built-in (pgvector, hybrid BM25+vector) |
 | Conversation history | JSONL transcripts + SQLite state | Postgres schemas (sessions, messages, agent-events) |
 | Context compaction | Yes (docs/concepts/compaction) | Yes (session + context compaction with ≥15% savings gate) |
@@ -171,7 +169,7 @@ multi-user platform; OpenClaw's is better for a personal assistant.
 
 | Capability | OpenClaw | Octipus |
 |---|---|---|
-| One-shot installer | Yes (npm global + `onboard`) | Yes (curl installer + `octi setup`) |
+| One-shot installer | Yes (npm global + `onboard`) | Yes (curl installer + `octipus setup`) |
 | Non-interactive/CI setup | Yes | Yes (`--non-interactive`, env-driven) |
 | Docker / compose | Yes | Yes (Postgres + app) |
 | Managed-cloud recipes (Fly, Render, Nix) | Yes | No |
@@ -186,11 +184,11 @@ multi-user platform; OpenClaw's is better for a personal assistant.
 | Capability | OpenClaw | Octipus |
 |---|---|---|
 | Plugin system | Yes — SDK package, package contract, 152 bundled plugins; plugins can add tools/providers/channels/speech | Partial — loader + plugin-as-tool, one example plugin |
-| Plugin distribution | Yes (ClawHub registry, npm, git, archive) | No (local `extensions/` dir only) |
+| Plugin distribution | Yes (ClawHub registry, npm, git, archive) | Signed package registries and local package installs |
 | Plugin contract tests | Yes (sharded in CI) | No |
 | Skills | Yes (52 bundled, `SKILL.md`, Skill Workshop UI) | Yes (22 domain skills, DB + `SKILL.md` agentskills.io spec, proposal/curator lifecycle) |
-| Eval framework | Partial (QA harness, maturity scorecard) | Yes (`src/eval/` + YAML suites + red-team) |
-| Protocol client SDK | Yes (`gateway-client`, generated Swift models) | Partial (typed Zod protocol, no published client pkg) |
+| Eval framework | Partial (QA harness, maturity scorecard) | Yes (Rust eval runner and YAML suites) |
+| Protocol client SDK | Yes (`gateway-client`, generated Swift models) | Partial (published [WebSocket schema](../contract/ws-messages.schema.json), no published client pkg) |
 | OpenAI-compatible HTTP API | Yes | Yes (mounted at `/v1`) |
 
 ## Status after the historical inventory
@@ -224,3 +222,5 @@ Several original conclusions were too strong and have been withdrawn:
 
 Use the [current consolidation plan](plans/product-consolidation-2026-09.md)
 for improvement priorities instead of the original comparative ranking.
+
+**Last updated 2026-12-21.** Checked Octipus references against the Rust tree. OpenClaw behavior was not reverified.

@@ -8,16 +8,16 @@ This doc lists what we are exploring. Order inside each section is rough priorit
 
 ## Big break: the backend moves to Rust
 
-**Current priority.** The backend is being ported from Node.js to Rust.
+**Completed.** PR #634 merged the Rust backend into `main`. The API,
+gateway, background workers and standalone MCP server run in Rust. The
+[`v0.8.0` tag](https://github.com/PatriceA/octipus/releases/tag/v0.8.0)
+preserves the final Node.js release.
 
-- **[0.8.0](https://github.com/PatriceA/octipus/releases/tag/v0.8.0) is the
-  final Node.js release (2026-12-02).** The `v0.8.0` tag preserves that version;
-  the backend port to Rust is the next development phase. See the
-  [release notes](CHANGELOG.md#v080--the-final-nodejs-release-2026-12-02).
-- **Everything below the next divider describes the Node.js line** up to
-  0.8.0. File paths in those sections and in the plans they link point to the
-  Node.js code; they move with the port.
-- **New feature work is queued for after the port.**
+See the [final port gate and handoff](docs/plans/rust-port-plan.md#final-summary-and-handoff-item-bba0f02f--2026-12-21)
+and the [known-issues register](docs/plans/octipus-known-issues.md).
+The sections after the transition divider retain the Node.js line's history.
+
+**Last updated 2026-12-21.** Checked the merged tree and port handoff. The gate results come from the handoff.
 
 ### Shipped in the final Node.js release
 

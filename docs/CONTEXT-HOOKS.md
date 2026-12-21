@@ -48,15 +48,7 @@ up. The agent still starts.
 
 ## Where hooks run
 
-Every path that starts an agent on a user's message or brief goes through one
-function, `contextForAgentStart` (`src/core/context-hooks/agent-start.ts`),
-which also applies the audience rule below. A test
-(`spawn-sites.test.ts`) reads every `agentManager.spawn(` and
-`directResponse(` call in `src/`, and every `.run(` on an agent taken from
-the manager (`agentManager.get(…)`), and fails when one is neither hooked
-nor listed as exempt with its reason, so a new start path cannot be added
-without deciding. An admin who messages another user's live agent gets no
-hooks: the owner's knowledge is not pushed into a reply someone else reads.
+The Rust backend runs context hooks through [`context_for_agent_start`](../rust/crates/octipus-api/src/context_turns/mod.rs). An admin who messages another user’s live agent does not receive blocks from that user’s knowledge.
 
 | Start | Event | Searched with | Where the block goes |
 |---|---|---|---|
@@ -76,7 +68,7 @@ a hook's agent is spawned when the hook fires (so a refusal for capacity
 fails the action at once) and, when its hooks then raise the session to a
 local-only level, is spawned again before it runs.
 
-Deliberately not hooked (the exemptions `spawn-sites.test.ts` lists):
+These turns skip context hooks:
 
 - **The voice planning reply.** It is spoken on the fast voice model, where
   the hooks' deadline would be heard. The confirmed turn that follows is an
@@ -131,8 +123,8 @@ The record of each run says which rule each shown passage qualified under
 
 ### The query
 
-What recall searches (`buildRecallQuery`, `src/core/context-hooks/recall.ts`;
-the follow-up search is in `selectRecallPassages`, `kinds.ts`):
+What recall searches (`buildRecallQuery`, `rust/crates/octipus-api/src/context_turns/mod.rs`;
+the hook selects passages from the search results):
 
 - **A follow-up keeps its subject.** For a root turn or a side question the
   user typed, a message with fewer than four distinctive words is searched
@@ -225,10 +217,7 @@ left out (`error`, `commit_failed`) and its tokens go back to the shared
 budget: a later block left out for the budget is considered again. The
 embedding request of a hook cut off by its deadline is not cancelled (the
 provider clients take no abort signal), but recall does not start its search
-after the deadline. On Postgres the search statement runs under a statement
-timeout of what is left of the deadline (`SET LOCAL statement_timeout`). The
-embedded database (PGlite) ignores that setting: there the 16-lexeme bound
-is what keeps the keyword leg short.
+after the deadline. The recall search bounds its keyword query to 16 lexemes.
 
 ## Without an embedding model, and when embedding fails
 
@@ -538,15 +527,11 @@ spawned by a hook or `POST /api/agents`, or a live agent's new task). The respon
 | `contextHooks.enabled` | `true` | Install-wide switch (`CONTEXT_HOOKS_ENABLED`). Off: no hook runs and nothing is measured. |
 | `contextHooks.maxTokens` | `2000` | Most tokens the hooks of one start may inject together (`CONTEXT_HOOKS_MAX_TOKENS`). |
 
-## Code
+## Implementation
 
-- `src/core/context-hooks/agent-start.ts`: `contextForAgentStart`, the one entry point, and the audience rule.
-- `src/core/context-hooks/recall.ts`: recall's pure rules (qualification, the relative cut, the query, the short-message rule, the excerpt).
-- `src/core/context-hooks/kinds.ts`: the three kinds and their settings; `searchRecall` and `choosePassages`, shared by the hook, the eval and the sweep.
-- `src/core/context-hooks/store.ts`: built-ins and the user's hooks (`context_hooks`).
-- `src/core/context-hooks/run.ts`: running them, the shared budget, the commit step, the turn record (`context_turns`).
-- `src/core/context-hooks/measure.ts`: named, used, calibration and the sweep's recommendation (pure).
-- `src/core/context-hooks/tool-usage.ts`: the knowledge and note read counter fed by the ToolExecutor.
-- `src/core/context-hooks/stats.ts`: the stats, the eval and the sweep.
-- `src/core/context-hooks/spawn-sites.test.ts`: every agent start hooked or exempt.
-- `src/shared/context-hooks.ts`: the response shapes and the recall defaults, shared with the web page.
+- [Context turns](../rust/crates/octipus-api/src/context_turns/mod.rs) applies hooks and records their results.
+- [Context hook routes](../rust/crates/octipus-api/src/routes/context_hooks.rs) serve hook settings.
+- [Statistics](../rust/crates/octipus-api/src/routes/context_hook_stats.rs) and [recall evaluation](../rust/crates/octipus-api/src/routes/context_hook_eval.rs) serve measurement results.
+- [Context turn tests](../rust/crates/octipus-api/src/context_turns/pg_tests.rs) cover the PostgreSQL-backed hook flow.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

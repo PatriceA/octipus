@@ -7,6 +7,18 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Changed
+
+- **Rust backend on `main` (PR #634).** The `octipus` binary serves HTTP,
+  WebSocket traffic and the built web app. The standalone MCP server is
+  `octipus-mcp`. The backend and runtime image require no Node.js.
+- **Embedded PostgreSQL 18.7 with pgvector** replaces PGlite on Linux x86_64.
+  The updater imports existing embedded data with `octipus import-pglite`.
+  Windows backend installations use WSL2 or Docker. See the
+  [installation and upgrade guide](docs/INSTALLATION.md).
+
+**Rust cutover entry updated 2026-12-21.** Checked the merged source and installer scripts.
+
 ### Added
 
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its

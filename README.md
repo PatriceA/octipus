@@ -12,30 +12,28 @@ A self-hosted AI workspace for projects, knowledge, and connected tools.
 
 **Website:** [https://octipus.cc](https://octipus.cc)
 
-**Latest release: [v0.8.0](https://github.com/PatriceA/octipus/releases/tag/v0.8.0)
-— the final Node.js backend release.** The backend is being ported to Rust;
-new feature work follows the port. The instructions below describe the Node.js
-application. Use the `v0.8.0` checkout in Quick start to stay on this release;
-the one-command installers follow `main`. See the
-[release notes](CHANGELOG.md#v080--the-final-nodejs-release-2026-12-02) and
-[transition roadmap](ROADMAP.md#big-break-the-backend-moves-to-rust).
+**The Rust backend is on `main`** after PR #634. The
+[`v0.8.0` tag](https://github.com/PatriceA/octipus/releases/tag/v0.8.0) is
+the final Node.js backend release. See the [installation guide](docs/INSTALLATION.md)
+for upgrading an existing deployment.
 
 ---
 
 ## Install
 
-**Requires Node.js 24.22.1 or newer (or 26.12.1+, including npm), Git, and a model provider.** Embedded mode needs no external database. Check `node --version` first; older Node versions can fail on crypto or module loading.
+The backend requires Git, Rust 1.96 and a model provider. Embedded storage
+uses bundled PostgreSQL 18.7 with pgvector on Linux x86_64. On other supported
+native platforms, use external PostgreSQL with pgvector. On Windows, use
+WSL2 or Docker.
 
 ```bash
-# Linux / macOS / WSL (Bash + curl) — quick start: five questions, ends with the web UI open
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
 ```
 
-On Windows, run the command above inside WSL2 (`wsl --install`), or use the Docker setup in [docs/INSTALLATION.md](docs/INSTALLATION.md); the backend does not run natively on Windows.
-
-Quick start uses embedded storage (Linux x86_64; elsewhere set an external PostgreSQL, see the installation guide) with default paths and ports, asks for an admin account, then starts the backend, which serves the web app on **http://localhost:3005**. Drop `--quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
-
-For Docker without host Node/npm, clone this repository and run `bash scripts/install-docker.sh`; keep the checked-in `.env.docker` template available because Compose loads it into the app container. The web UI is **http://localhost:3017**.
+The installer builds the Rust binaries, asks for an administrator account,
+and starts the backend on port **3005**. To serve the UI, supply a built web
+bundle via `OCTIPUS_WEB_DIST` or build it using the source quick start below.
+The [Docker guide](docs/DOCKER.md) uses port **3017**.
 
 **[Full installation guide](docs/INSTALLATION.md)** — prerequisites, one-command start, manual install, headless setup, audits, upgrades, Docker, and troubleshooting.
 
@@ -87,12 +85,12 @@ CLI execution can reuse vendor logins where permitted. See [CLI agents](docs/CLI
 ## Architecture in one paragraph
 
 ```
-Channels → Gateway (WebSocket, typed Zod protocol)
+Channels → Gateway (WebSocket protocol)
           → Root agent (answers with its own tools; spawns when a specialist is needed)
             → Agents (3-level Swarm: root → Agent → Subagent)
               → Tools / Skills / Roles / Pipelines
                 → Models (Ollama, OpenAI, Anthropic, Gemini, OpenRouter, LiteLLM, CLI)
-                  → Postgres + pgvector (or embedded PGlite)
+                  → Postgres + pgvector (bundled or external)
 ```
 
 **Hierarchy:** Tools (executable capabilities) → Skills (domain knowledge) → Roles (a tool set, a permission boundary and a prompt, editable from the Topics page) → Lanes (which model serves a kind of work) → Agents (runtime workers, 3-level Swarm via `spawn_child`) → Pipelines (staged handover with approval gates and optional parallel plan items).
@@ -103,10 +101,9 @@ Release history and upgrade notes: [Changelog](CHANGELOG.md) · [GitHub releases
 
 ## Technologies and ideas worth a look
 
-- **Node** end to end — one runtime for the server, the scripts, the tests and the web build.
-- **Drizzle ORM** + Postgres + **pgvector** for hybrid (BM25 + vector) RAG.
-- **PGlite** for embedded mode — zero external deps, single-user.
-- **WebSocket gateway** with typed Zod protocol — every channel speaks the same dialect.
+- **Rust** for the backend and standalone MCP server.
+- **PostgreSQL and pgvector** for storage and hybrid retrieval, with bundled PostgreSQL 18.7 in embedded mode.
+- **WebSocket gateway** with a shared message contract — every channel speaks the same dialect.
 - **Three-tier permission system** (ALLOW / ASK / DENY) with pre/post hooks and audit trail.
 - **Prompt-injection mitigations** — a system preamble, input checks, and an LLM output guard supplement execution permissions; they do not guarantee that hostile input will be detected.
 - **AES-256-GCM encrypted vault** with per-tool access control.
@@ -119,7 +116,7 @@ Release history and upgrade notes: [Changelog](CHANGELOG.md) · [GitHub releases
 |---|---|
 | **Agents** | 3-level Swarm, 16 built-in roles, editable custom roles, and seeded or mounted skills |
 | **Models** | Ollama, OpenAI, Anthropic, Gemini, Grok, DeepSeek, Mistral, Z.AI (GLM), Moonshot (Kimi), Meta (Muse), OpenRouter, Voyage, custom OpenAI/Gemini-compat, LiteLLM, CLI (Claude Code / Codex / Antigravity / Vibe / GLM / Kimi) |
-| **Tools** | Filesystem, shell (local/SSH/Docker), git, browser (Playwright + extension), web search, Docker, knowledge base, scheduling, voice, M365, GitHub, and external MCP bridges. The standalone MCP server exposes 83 tools across 23 groups, published as [`octipus-mcp-server`](https://www.npmjs.com/package/octipus-mcp-server). |
+| **Tools** | Filesystem, shell (local/SSH/Docker), git, browser (Chromium + extension), web search, Docker, knowledge base, scheduling, voice, M365, GitHub, and external MCP bridges. The Rust `octipus-mcp` binary exposes 88 tools. |
 | **Channels** | Telegram, Slack, Teams, WhatsApp, web UI, TUI (chat shell + editor, built on [pi-tui](https://www.npmjs.com/package/@earendil-works/pi-tui)), voice (Twilio), MCP server |
 | **Knowledge** | Hybrid search (BM25 + vector), tiered content, auto-indexing, document ingest + OCR, authored knowledge graph (notes, `[[wikilinks]]`, Obsidian vault + Canvas) |
 | **Enrichment** | Deep Research (the Research example plugin: report with source references → Documents), To-dos and notes linked both ways (a note line becomes a to-do and their ticks follow each other) with a Today page (to-dos, calendar, daily note), Email triage, Hardware-aware onboarding |
@@ -131,23 +128,23 @@ Full feature breakdown: see the [documentation index](#documentation) below.
 
 ## Quick start
 
-**Embedded (zero external deps, single-user):**
+**Build from source with embedded storage (Linux x86_64).** Set the
+[administrator environment variables](docs/INSTALLATION.md#headless-setup)
+before setup.
 
 ```bash
-git clone --branch v0.8.0 https://github.com/PatriceA/octipus.git
+git clone https://github.com/PatriceA/octipus.git
 cd octipus
 (cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)   # the backend: no Node
-npm --prefix web ci && npm --prefix web run build   # the web app the backend serves (client build only)
-bin/octi setup       # the setup wizard
-bin/octi start       # the backend; it serves the web UI on API_PORT
+npm ci && npm --prefix web ci && npm --prefix web run build   # the web app the backend serves (client build only)
+bin/octi setup --non-interactive  # supply administrator settings as described in Installation
+bin/octi start
 # terminal clients (Node): npm ci, then `bin/octi tui` or `bin/octi edit`
 ```
 
 Then open [http://localhost:3005](http://localhost:3005) and log in
-with the admin account you registered during `octi setup`. The terminal
-sets up the install; the **setup guide** on the home page then sets Octipus
-up for what you do: coding agents, your mailbox, a chat, separate areas of
-work ([docs/ONBOARDING.md](docs/ONBOARDING.md)).
+with the admin account you registered during setup. The **setup guide** on the home page walks you through connecting models,
+tools and workspaces. See [Onboarding](docs/ONBOARDING.md).
 
 **Desktop app (optional):** the Tauri desktop client needs the Rust toolchain
 plus Tauri's system libraries on top of the deps above. One line installs them
@@ -167,26 +164,10 @@ curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/insta
 **Docker (production):** see [docs/DOCKER.md](docs/DOCKER.md).
 **External Postgres:** see [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
-Requirements: **Node ≥ 24.22.1**, **Docker** (for the full stack), **Postgres 16** (external mode).
+Node 24.24.0 is pinned for client builds and checks. The conformance reference
+uses Node 26.15.1. The backend and its Docker runtime run without Node.
 
-> **Runtime:** Node, everywhere — the server, the scripts, the tests, the TUI and the web build. `npm run build` produces `dist/index.js` and `npm start` runs that artifact, not the source; the web bundle is static files served by `web/serve.mjs`.
-
-## Outlook
-
-The [roadmap](./ROADMAP.md) starts with the **Rust backend port**. Version
-**0.8.0 is the final Node.js release**; the port is in progress, and new feature
-work is queued behind it.
-
-After the port, the first priorities are provider compliance, usage-limit
-recovery and other small workflow improvements, durable CLI steering, onboarding
-that ends with a real task, and updated agent runtimes. Later work includes MCP
-connections, Companion improvements, store plugins and local-model harness
-adapters. The roadmap links the plans and records what remains exploratory.
-
-Parallel pipeline items, signed skill exchange and registry browsing, runtime
-plugin roles, project evidence hooks, and Today with linked notes/to-dos ship
-in 0.8.0. The sections below the roadmap's transition divider retain the Node.js
-line's shipped work and remaining directions as context for the port.
+See the [roadmap](ROADMAP.md) and [port handoff](docs/plans/rust-port-plan.md#open-items-for-the-user).
 
 ## Documentation
 
@@ -199,7 +180,7 @@ line's shipped work and remaining directions as context for the port.
 | **[Visible Work Plans](docs/WORK-PLANS.md)** | Follow progress and give feedback in web and terminal conversations |
 | **[Chat Commands](docs/CHAT-COMMANDS.md)** | Slash commands and channel availability |
 | **[API Reference](docs/API.md)** | REST and WebSocket API reference |
-| **[Architecture Catalog](docs/architecture/generated/CATALOG.md)** | Generated from the source and gated in CI: every mounted route, the module import graph, the gateway event matrix |
+| **[Native HTTP routes](rust/crates/octipus-api/native-routes.json)** | Mounted route inventory. See also the [OpenAPI contract](contract/openapi.json), [MCP tools](contract/mcp-tools.json) and [WebSocket schema](contract/ws-messages.schema.json). |
 | **[Enrichment Features](docs/ENRICHMENT.md)** | Deep Research (the Research example plugin), Tasks, Email triage, Hardware-aware onboarding, the web-read fetch behind the Reader example plugin |
 | **[Shared Spaces](docs/SPACES.md)** | Workspaces several people share: roles, invites, archive, purge |
 | **[Configuration](docs/CONFIGURATION.md)** | Env vars, ports, services |
@@ -228,3 +209,5 @@ line's shipped work and remaining directions as context for the port.
 [MIT](./LICENSE) — free to use, copy, modify, distribute, sublicense, and sell. No warranty. Use at your own risk.
 
 Copyright © 2026 Patrice Allegue and contributors.
+
+**Last updated 2026-12-21.** Checked the installer, launcher and runtime build configuration. Setup was not run.

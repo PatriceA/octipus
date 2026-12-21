@@ -7,7 +7,7 @@ Octipus has two terminal surfaces:
 | Chat | `octi tui` | Work with an agent through a conversation, visible plan and activity |
 | Editor | `octi edit` | Edit local files alongside agent chat, with file navigation and diff review |
 
-Use Node **24.22.1 or newer**. Start the backend with `octi start`, then open either surface. `octi start tui` starts the backend and chat together. Use `--project /path/to/project` to choose a directory; the default is the current directory.
+The terminal clients require Node **24.22.1 or newer** and connect to the Rust Octipus backend. Start a local backend with `octi start`, then open either client. You can also run `octi start tui` to start the backend and open chat together. Use `--project /path/to/project` to choose a directory. The default is the current directory.
 
 Both surfaces use [pi-tui](https://www.npmjs.com/package/@earendil-works/pi-tui) (`@earendil-works/pi-tui`, pinned to an exact version) for terminal rendering, overlays and the chat composer. The file editor uses Octipus's own buffer, cursor and undo implementation. It is a lightweight editor, not a replacement for a complete IDE.
 
@@ -389,7 +389,7 @@ Run the clients on the remote host as usual. A clipboard tool there would copy o
 
 ### Windows
 
-The clients themselves need no Python or other extra runtime on Windows: they read the console through Node's own TTY support (ConPTY in Windows Terminal and conhost). Copy uses `clip.exe`, paste `Get-Clipboard`. `octi tui` and `octi edit` from `bin/octi.cmd` still go through `npm run`. None of this has been run as part of this work; native Windows rendering is untested.
+Run the Rust backend under WSL2 or Docker on Windows. The terminal clients use Node's console support when launched on Windows through `bin/octi.cmd`. They use `clip.exe` for copy and `Get-Clipboard` for paste. Native Windows terminal rendering remains unverified.
 
 The terminal test suites need a POSIX pseudo-terminal (`tests/tui/pty.py`, Python's `pty`, `termios`, `fcntl`). On Windows they are skipped, and the harness refuses with a message pointing at WSL; run `npm run test:tui` under WSL, Linux or macOS. A relay that drives ConPTY from Node would need a native module (`node-pty`) and has not been added.
 
@@ -405,7 +405,7 @@ The activity line animates a spinner (every 80 ms) while a tool or the model is 
 
 ### Startup
 
-Time from the launch command to the first full frame, in a PTY on a shared Linux container (load average about 2–3), median of 12 runs: chat about 0.5 s, editor about 0.55 s (before this release: 0.9–1.0 s and 2.0 s). The plan's 150 ms target is not met when running from source: starting Node with the TypeScript loader and loading pi-tui (about 0.1 s) and zod (about 0.06 s, for `tui.json`) make up most of what is left. `src/tui-kit/startup-imports.test.ts` fails if something heavy (the server logger, tree-sitter, a model SDK, the database, voice, MCP) is imported before the first frame.
+The TypeScript loader and terminal libraries run in the client process. The [startup import test](../../src/tui-kit/startup-imports.test.ts) checks that the terminal entry points keep heavyweight dependencies out of the first frame.
 
 ## Testing
 
@@ -418,3 +418,5 @@ This runs component, application and terminal regression tests. The terminal tes
 The tests assert current screen contents, including streaming Markdown, tool groups, stopping and queueing turns, search, pickers, notifications and the title, themes (OSC 11, `/theme`, `NO_COLOR`), links and images, pushed plan status, approvals, plan feedback, resize/focus and save/quit flows, the alternate screen (scrollback kept through resizes, the screen restored on every way out), drag selection and the clipboard chain, and a frame-time budget for a 5,000-message transcript. Two suites run the clients inside a real tmux when it is installed; `terminals.e2e.test.ts` covers the cases in [Terminal compatibility](#terminal-compatibility). Golden screens (`tests/tui/golden.e2e.test.ts`) compare five states of both clients — chat idle, mid-turn with tool output, the command palette, the editor with a file and the tree, a hunk review — with text-and-style snapshots in `tests/tui/goldens/`; a mismatch prints the rows that differ, and `UPDATE_TUI_GOLDENS=1` rewrites the files after an intended change (review the diff). `TUI_SCREENSHOTS_DIR=<dir>` also writes HTML pictures of them. An invariant suite (`tests/tui/invariants.e2e.test.ts`) drives the chat through random gateway events and resizes and checks after every step that the status line is the last row, the composer is above it with the cursor, and no row wraps (its random mix includes tool groups, thinking items, queued messages, pickers and link-carrying rows), and — against a model of the turn, with worker events in the server's real shapes, error frames that are and are not the turn failing, and the connection dropped and restored — that the messages sent and the window title's turn state are the model's and every message typed goes out once, in order; its editor counterpart (`tests/tui/editor-invariants.e2e.test.ts`) drives the editor through random keys, clicks, drags, wheel notches, resizes, agent edits and files changed on disk, and checks that no row wraps, the mode bar stays on the last row, the cursor stays in the editor pane (or an open box), and no control byte reaches the terminal outside an escape sequence. The chat suite runs 8 seeds by default and the editor's 6; `TUI_FUZZ_SEEDS=500` runs more and `TUI_FUZZ_SEED=<n>` reruns the seed a failure names. They run in the normal Vitest suite and Linux CI. The real-PTY portion is explicitly skipped on Windows; native Windows terminal rendering still needs separate verification. The screen model is xterm's: real terminal emulators are not exercised (see [Terminal compatibility](#terminal-compatibility)). Tests do not establish compatibility with every terminal or font.
 
 See [TUI architecture](../architecture/TUI-EDITOR.md) for implementation details.
+
+**Last updated:** 2026-12-21. Checked the launcher, Node requirement, and test command against the repository. Terminal tests were not run.

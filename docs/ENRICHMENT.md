@@ -11,7 +11,7 @@ the example plugin, Reader (`plugins/reader`, see
 installs under Admin → Plugin packages → Bundled.
 
 What stays in the core is the fetch and extraction that the plugin host
-scope `web:read` runs (`src/core/web-read/`: `fetch.ts`, `extract.ts`). The
+scope `web:read` runs. The
 fetcher is SSRF-guarded and capped at 5 MB. Extraction strips boilerplate and
 rebuilds the article from an allowlist of tags.
 
@@ -39,19 +39,19 @@ background-job table.
 
 The user's personal to-do list. Agents can add, update, and complete items.
 
-- Tool: `src/tools/tasks/` (`TasksTool`, displayed as **To-Do List**; tool id stays
+- Tool: `rust/crates/octipus-api/src/routes/tasks/tool.rs` (`TasksTool`, displayed as **To-Do List**; tool id stays
   `tasks`, route `/tasks`)
-- Route: `src/api/routes/tasks.ts`, recurring items via `routes/recurring-tasks.ts`
+- Route: `rust/crates/octipus-api/src/routes/tasks.rs`, recurring items via `rust/crates/octipus-api/src/routes/recurring_tasks.rs`
   + the scheduler
 - Web: `web/app/tasks/page.tsx` (sidebar entry **To-dos**) and `web/app/today/page.tsx` (**Today**)
 
-Distinct from `src/tools/task-state/` — a read-only inter-agent/workflow state tool
+Distinct from `rust/crates/octipus-tools/src/task_state.rs` — a read-only inter-agent/workflow state tool
 that shares neither storage nor concept.
 
 **Today and note links.** `/today` (`web/app/today/page.tsx`) shows the day:
-overdue, due today and My Day (`todayParts` in `src/core/tasks/smart-lists.ts`),
+overdue, due today and My Day (`todayParts` in `rust/crates/octipus-api/src/routes/tasks.rs`),
 today's calendar events and the daily note, written in place. To-dos link to
-notes (`task_note_links`, `src/core/tasks/note-links.ts`): a note attached, or
+notes (`task_note_links`, `rust/crates/octipus-api/src/routes/tasks/note_lines.rs`): a note attached, or
 the note line a to-do was made from, whose tick follows the to-do both ways.
 The tool exposes them: every task summary names its `linkedNotes`,
 `create_task` takes `noteId`, `todos_from_note` makes to-dos of a note's open
@@ -65,7 +65,7 @@ new from email / research / reading in the last 48h → due this week → backlo
 each with a `bucket` and a one-line `reason`. "Today" is the user's calendar
 day: the page passes the browser's zone as `?tz=`, the tool uses the user's
 saved timezone preference, and both fall back to UTC — never the server's
-zone. The ranking is one pure function (`src/core/tasks/rank.ts`) shared by
+zone. The ranking is one pure function (`rust/crates/octipus-api/src/routes/tasks/rank.rs`) shared by
 the tool, the API and the To-dos page's My Day suggestions
 (`GET /api/tasks/my-day`); the Daily Briefing asks the tool for this view
 rather than re-sorting.
@@ -73,7 +73,7 @@ rather than re-sorting.
 **Provenance.** Every task carries `source` (`user | agent | email | channel`,
 and `reader` or `research` on tasks made by the removed core reader and
 research module) and a `sourceRef` linking back to where it came from. The producers live
-in `src/core/tasks/sourced.ts`:
+in `rust/crates/octipus-api/src/routes/tasks/upsert.rs`:
 
 | Source | How a task gets created |
 |---|---|
@@ -91,7 +91,7 @@ business, so "nothing happened" stays reachable). A pipeline that is still
 running is not news yet and is left out. Approvals and failures come first —
 they are the only items where nothing moves until the user acts.
 
-- Core: `src/core/digest/away.ts` — `collectAwayDigest` folds `agents`,
+- Core: `rust/crates/octipus-api/src/routes/digest.rs` — `collectAwayDigest` folds `agents`,
   `pipelines`, `tasks`, `notifications` and the in-process approval list;
   `renderAwayDigest` is the deterministic markdown of the same facts.
 - Route: `GET /api/digest/away?since=<iso>` (default: 24h; clamped to 30d).
@@ -111,12 +111,11 @@ full view of the same rows: filter by unread / agents / pipelines / approvals,
 mark one or all read, and follow each row to the thing that happened (the
 agent view, the pipelines page, the chat that is waiting for the approval).
 
-- Routes: `src/api/routes/notifications.ts` (`GET /api/notifications`
+- Routes: `rust/crates/octipus-api/src/routes/notifications.rs` (`GET /api/notifications`
   with `?unread=1`, `?type=<prefix>`, `limit`, `offset` — filters apply in
   SQL so paging is over the filtered set; `POST /api/notifications/:id/read`,
   `POST /api/notifications/read-all`)
 - Web: `web/app/notifications/page.tsx` (sidebar entry **inbox**)
-- Producers: `worker-spawner.ts`, `pipeline-manager.ts`, `approval-manager.ts`
   via `getNotificationService().notify(...)`; the `metadata` they attach
   (`workerId`, `pipelineId`, `requestId`) is what the inbox links on.
 
@@ -124,9 +123,9 @@ agent view, the pipelines page, the chat that is waiting for the approval).
 
 Batch, per-email AI classification and actions over Gmail / Microsoft 365.
 
-- Tool: `src/tools/email-processor/` (`EmailProcessorTool`)
-- Core: `src/core/email/` (send/normalize)
-- Route: `src/api/routes/email.ts` (send is gated)
+- Tool: `rust/crates/octipus-tools/src/email_processor.rs` (`EmailProcessorTool`)
+- Core: `rust/crates/octipus-api/src/routes/email/` (send/normalize)
+- Route: `rust/crates/octipus-api/src/routes/email.rs` (send is gated)
 - Web: `web/app/email/page.tsx`
 - Small decision model, calibration and the Review panel: [EMAIL-TRIAGE.md](EMAIL-TRIAGE.md)
 
@@ -134,11 +133,11 @@ Batch, per-email AI classification and actions over Gmail / Microsoft 365.
 
 Recommends local Ollama models that fit the host's hardware.
 
-- Code: `src/capabilities/hwfit/` (`catalog.json`/`catalog.ts` curated catalog,
-  `scorer.ts`, `sizing.ts` LIVE registry manifest sizing, `install.ts`)
-- Driver: `src/capabilities/service.ts`
-- Route: `src/api/routes/capabilities.ts`
+- Hardware-fit catalog and scoring are in `rust/crates/octipus-api/src/routes/hwfit/` and `rust/crates/octipus-api/src/routes/models_hwfit.rs`.
+- Route: `rust/crates/octipus-api/src/routes/capabilities.rs`
 - Web: `web/app/setup/page.tsx`
 
 Combines a curated model catalog with live registry manifest sizing and a hardware
 budget score to surface installable models the machine can actually run.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

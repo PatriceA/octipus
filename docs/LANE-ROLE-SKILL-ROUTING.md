@@ -58,7 +58,7 @@ Agent spawned with: role tools + lane model + role prompt + rules + skills
 | `writing` | filesystem, browser, websearch, knowledge, task_state, messaging | Documentation, technical writing |
 
 The lane each role resolves to lives in `RETIRED_TOPIC_ALIASES`
-(`src/models/topics.ts`), not in the role config, so re-pointing a role is a
+independently of the role config, so re-pointing a role is a
 one-line change: `coding`/`architecture`/`devops`/`data`/`design`/`security`/
 `ai`/`finance`/`automation` → **build**, `review`/`qa` → **verify**,
 `general`/`writing`/`communication`/`pm` → **everyday**, `research` →
@@ -98,7 +98,7 @@ backup and executor binding and whether each is usable now. A
 `routePolicy.primaryModel` that does not match the binding is refused with the
 model the lane IS bound to, so the agent can repeat it, drop the field, or ask
 the user to rebind. Before a child starts, its model is checked
-(`swarm/lane-availability.ts`): see the pre-spawn check in
+: see the pre-spawn check in
 [MODEL-ROUTING.md](MODEL-ROUTING.md#backup-failure-fallback-semantics).
 
 There used to be an EXPERT layer here: a `presets` row carrying a role, a lane,
@@ -114,7 +114,7 @@ Skills are domain knowledge documents (markdown with principles, best practices,
 
 ### Skill discovery
 
-`discoverSkillIds` (`src/skills/discovery.ts`) picks the skills listed in a
+Skill discovery picks the skills listed in a
 specialist's (`spawnWorker`) or swarm child's index from the task text. Two
 kinds of skill are candidates; an archived skill (`archived_at` set) is
 neither:
@@ -314,22 +314,8 @@ hide routing bugs, so an unbound lane fails loud instead.
 
 A lane can bind three models: a **primary**, a **backup** (failure retry only, never chosen for cost or capability) and an **executor** (cheap model for pre-planned mechanical sub-work) — see [MODEL-ROUTING.md](MODEL-ROUTING.md) for the full resolution order and the planner→executor split.
 
-## Skill Embedding Backfill
+## Skill embedding backfill
 
-`scripts/backfill-skill-embeddings.ts` (re-)computes description embeddings
-for skills missing them or whose `description_hash` no longer matches the
-current `name + description`.
+The skill proposal [consolidation route](../rust/crates/octipus-api/src/routes/skill_proposals/consolidate.rs) fills missing or stale skill description embeddings for proposal comparison.
 
-Run manually:
-
-    npm run db:backfill-skill-embeddings
-
-The server now does the same work itself (`ensureSkillEmbeddings` in
-`src/skills/embedding-backfill.ts`): up to 20 skills before every skill
-proposal comparison, the approved skill after each approval, and all of
-them in the daily learning maintenance, so a
-cron is no longer needed; the script is for filling everything at once. Skill
-description edits invalidate the embedding immediately at write time. With no
-embedding model configured, the script exits cleanly — discovery still
-works via triggers + always_inject + stale-fallback, and lists the 10 most
-recently used learned skills.
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

@@ -33,6 +33,9 @@ issue or discussion.
 
 ## Scope
 
+The Rust backend serves HTTP and WebSocket traffic. The standalone MCP
+server is `octipus-mcp`. Both are in the [Rust workspace](rust/README.md).
+
 **In scope:**
 - Auth bypass (JWT sessions, passkeys/WebAuthn, TOTP, SAML SSO, OAuth sign-in, personal access tokens)
 - Permission escalation (role, trust level, tool allowlist, approval receipts, scoped grants)
@@ -119,3 +122,5 @@ vault references in configuration and resolve authentication only inside the
 credential-consuming transport. They do not restore shell/file interpolation.
 The documentation states the trust boundary for approved remote endpoints, Git
 pack content, stdio server code and unrestricted native host access.
+
+**Last updated 2026-12-21.** Checked the Rust backend and MCP entry points. No security testing was performed.

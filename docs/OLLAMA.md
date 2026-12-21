@@ -37,7 +37,7 @@ with `OLLAMA_URL`.
 
 Pull the weights first (`ollama pull qwen3:8b`), or use the hardware-aware
 onboarding (`octi capabilities` / hwfit), which reads your VRAM and recommends
-pullable tags from a curated catalog (`src/capabilities/hwfit/catalog.json`).
+pullable tags from a curated catalog (`rust/crates/octipus-api/src/routes/hwfit/catalog.json`).
 
 ---
 
@@ -45,7 +45,7 @@ pullable tags from a curated catalog (`src/capabilities/hwfit/catalog.json`).
 
 Octipus routes by **parameter count**, derived from `metadata.paramCount` or
 parsed from the model tag (`qwen3:8b` → 8B; `qwen3:30b-a3b` MoE → counted by
-total). See `deriveParamCount` (`src/core/agent/model-selector.ts`).
+total). See `deriveParamCount` (`rust/crates/octipus-agent/src/model.rs`).
 
 A model under **`agent.smallModelMaxParams` (default 10B)** is treated as
 **small** and gets:
@@ -83,7 +83,7 @@ Ollama registry manifest at recommend-time.
 ## Tool use
 
 Ollama models tool-call via Ollama's **native tool format** (Octipus maps the
-OpenAI-style tool schema in `ollama-provider.ts`). Two things to know:
+OpenAI-style tool schema). Two things to know:
 
 1. **`supportsTools` gates everything.** Ollama models default to
    `supportsTools: true`; set it to `false` for a model that can't tool-call and
@@ -92,8 +92,7 @@ OpenAI-style tool schema in `ollama-provider.ts`). Two things to know:
 2. **Thinking stays ON for agent workers.** Empirically, Ollama models with
    `think:false` emit malformed tool-call JSON that Ollama's Go-side parser
    rejects (`"Value looks like object, but can't find closing '}'"`). Octipus
-   therefore **strips a `think:false` from `extraBody`** for tool-calling workers
-   (`agent-worker.ts`). The reasoning tokens are stripped before delivery, so
+   therefore **strips a `think:false` from `extraBody`** for tool-calling workers. The reasoning tokens are stripped before delivery, so
    the delivery path attempts to remove them. This mitigation does not guarantee
    valid tool calls for every model/version. Casual chat
    (no tools) keeps the model's configured `think` setting.
@@ -120,8 +119,7 @@ The long tail stays registered and callable by name; the model fetches a schema
 on demand (one extra round-trip on first use).
 
 It is gated on the **model's capability, not its provider** — non-small +
-`supportsTools` + a role that opts in via `coreToolIds` (see
-`src/core/agent/lazy-tools.ts`):
+`supportsTools` and a role that opts in through `coreToolIds`.
 
 - **Small models** → keep the capped full-schema path (they chain multi-step
   discovery poorly).
@@ -130,10 +128,7 @@ It is gated on the **model's capability, not its provider** — non-small +
   set it `false` to force full-schema advertisement everywhere, e.g. for a
   provider that measurably tool-calls worse without the full block.
 
-A role opts in by setting `coreToolIds ⊆ toolIds` in its config. Example
-(`roles/research/config.ts`): `coreToolIds: ['websearch', 'knowledge']` — the
-hot path stays core; filesystem/profiles/artifacts/task_state become long tail;
-`mcp` stays core automatically (it's its own discovery surface).
+A role opts in by selecting core tools from its allowed tools. The model loads other tool schemas on demand.
 
 ---
 
@@ -230,7 +225,7 @@ Current-gen, pullable, tool-capable defaults (`q4_K_M`):
 | `qwen3-coder` / `qwen2.5-coder` | — | — | Coding role |
 | `qwen3-embedding` | — | — | Embeddings (RAG) |
 
-See `src/capabilities/hwfit/catalog.json` for the full list and the live-sizing
+See `rust/crates/octipus-api/src/routes/hwfit/catalog.json` for the full list and the live-sizing
 behavior.
 
 ---
@@ -244,3 +239,5 @@ behavior.
 | Model never gets tools | `supportsTools: false`, or routed as small + capped out | Check the model's `supportsTools` flag and size tier |
 | Prompt seems truncated | Ollama at default 4096 `num_ctx` | Set `OLLAMA_CONTEXT_LENGTH` |
 | Tool payload huge / slow prefill on local | Full-schema advertisement | Opt the role into lazy discovery (`coreToolIds`) |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

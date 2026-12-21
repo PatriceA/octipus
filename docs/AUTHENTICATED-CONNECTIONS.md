@@ -203,7 +203,7 @@ executable, exact args, absolute cwd, permitted environment values and credentia
 environment name:
 
 ```json
-{"serverId":"example","command":"/usr/bin/node","args":["/opt/trusted-mcp/server.js"],"cwd":"/opt/trusted-mcp","env":{},"envName":"API_TOKEN"}
+{"serverId":"example","command":"/opt/trusted-mcp/server","args":[],"cwd":"/opt/trusted-mcp","env":{},"envName":"API_TOKEN"}
 ```
 
 Server configuration cannot substitute a different executable, args, cwd or loader
@@ -271,3 +271,7 @@ Authentication header template: PVEAPIToken=<PROXMOX_TOKEN_ID>=<PROXMOX_SECRET>
 `PROXMOX_TOKEN_ID` must contain the complete token identifier, such as `user@realm!token-name`; `PROXMOX_SECRET` contains its secret. The brackets are part of Octipus's reference syntax and are removed when the header is built. Names are case-sensitive. The same mode can combine other APIs' two-part credentials using their required literal prefix and separator.
 
 This syntax resolves only in the dedicated authentication-header configuration consumed by the authenticated HTTP client. It is not a general interpolation mechanism for tool arguments, public headers, shell commands, URLs, plans or files. Existing one-secret API headers keep their existing prefix behavior. Two-entry header mode is not supported by the Git credential broker.
+
+See the [Rust connection handlers](../rust/crates/octipus-api/src/routes/plugin_host/credential_connections.rs) for approved connection operations and the [MCP transport](../rust/crates/octipus-tools/src/mcp_client/transport.rs) for external server connections.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

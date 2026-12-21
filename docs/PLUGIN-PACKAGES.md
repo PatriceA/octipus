@@ -1,26 +1,11 @@
 # Plugin packages
 
-A plugin package brings a connection to another system — DATEV, a bank API,
-euregon snap, Meta — without changing Octipus itself. It ships outside the main
-repository and runs as its own process: a local MCP server, started and
-fenced in by Octipus. This is point C2 of the
-[business OS plan](plans/business-os.md).
-
-Plugin packages are not the older in-process plugins of [PLUGINS.md](PLUGINS.md),
-which run inside the server with its full rights. (Trusted extensions, the
-`octi.*` modules that hook the agent loop, can now be installed as packages
-too, with `runtime: "in-process"`: see [Runtimes](#runtimes).) Use a package for anything
-that talks to the outside world or handles credentials. Those plugins are
-deprecated; they load from `~/.octipus/legacy-plugins/<name>` (no longer from
-`<cwd>/extensions`), and `octi plugin convert <dir>` turns one into a package
-([PLUGINS.md](PLUGINS.md#converting-to-a-plugin-package)). Pass `--out` or run
-the converter outside the Octipus checkout: the output defaults to
-`<cwd>/<name>-package`.
+A plugin package adds tools, connections or pages to Octipus through a declared manifest. This guide covers authoring, reviewing and running packages on the Rust backend.
 
 ## What a package is
 
 A directory with an `octipus-plugin.json` manifest at its root and a local MCP
-server (any language) that the manifest says how to start:
+server or WASM component. For example, this manifest describes a WASM package:
 
 ```json
 {
@@ -30,7 +15,8 @@ server (any language) that the manifest says how to start:
   "title": "finAPI bank accounts",
   "description": "Reads balances and transactions of connected bank accounts.",
   "publisher": "Example GmbH",
-  "server": { "command": "node", "args": ["dist/server.js"] },
+  "runtime": "wasm",
+  "entry": "finapi.wasm",
   "tools": {
     "list_accounts": { "effect": "read", "description": "Connected accounts and balances" },
     "list_transactions": { "effect": "read" },
@@ -49,7 +35,7 @@ server (any language) that the manifest says how to start:
 | Field | Meaning |
 |---|---|
 | `name` | Lower-case, `a-z0-9-`, 2-50 characters. `octipus`, `mcp`, `system`, `plugin` are reserved. |
-| `version`, `apiVersion` | Semantic versions. This host reads `apiVersion` 1.x up to 1.0: the same MAJOR, a MINOR no newer than the host's. |
+| `version`, `apiVersion` | Semantic versions. Use the version required by the manifest features you use. |
 | `server` | `command` and `args`, run in the package directory over stdio. Optional `requestTimeoutMs`. |
 | `tools` | Every tool the server offers, with its `effect` (below). At least one. |
 | `network` | The hosts it talks to (`api.example.com`, `*.example.com` for its subdomains, `api.example.com:8443` for one port). Shown at install; the package reaches only these, on 443 and 80 unless a port is given — enforced only under the sandbox ([Network](#network)). |
@@ -57,8 +43,8 @@ server (any language) that the manifest says how to start:
 | `settings` | Non-secret settings as [record type fields](RECORDS.md#record-types), handed to the server as `OCTIPUS_SETTING_<KEY>`. |
 | `secrets` | Credentials, stored in the vault, handed to the server as environment variables under their own `key`. |
 | `commands`, `schedules`, `events`, `prompt`, `context` | What the package adds besides tools, each bound to one of its own tools ([Contributions](#contributions)). |
-| `runtime` | `package` (the default: this page) or `in-process` ([Runtimes](#runtimes)). |
-| `entry` | For `in-process` only: the module to load. |
+| `runtime` | `package` (default), `wasm`, or `in-process` ([Runtimes](#runtimes)). |
+| `entry` | For `wasm` and `in-process`, the component path relative to the package root. |
 | `ui` | Pages the package adds to the web app: `{ "dir"?: "ui", "pages": [{ "path", "title", "icon"?, "entry" }] }` ([Pages](#pages)). |
 | `host` | Host API scopes it asks for, from `notes:read`, `notes:write`, `tasks:read`, `tasks:write`, `documents:read`, `notify`, `web:read`, `model:complete`; an admin approves them when enabling ([Host API](#host-api)). |
 | `model` | `{ "trustedInput": true, "reason": "…" }`: its `model:complete` prompts carry no outside data, so an admin may let them run on CLI lanes. Leave it out unless that holds ([Model calls on CLI lanes](#model-calls-on-cli-lanes)). |
@@ -68,104 +54,17 @@ refused at install.
 
 ## Runtimes
 
-A plugin is installed, pinned, signed, approved, listed and audited the same
-way whatever runs it; `runtime` says what does:
+Packages share the manifest, content pinning, signature and approval workflow. The runtime determines how the host executes them.
 
-| Runtime | Runs as | Trust needed |
+| Runtime | Execution | Approval |
 |---|---|---|
-| `package` (default) | An MCP server over stdio, in the sandbox ([How a package runs](#how-a-package-runs)) | An admin installs it and approves its content hash |
-| `in-process` | A [trusted extension](PLUGINS.md#from-an-extension-octihook-trusted-extensions-only) loaded into the server process (`octi.*`): it can hook the agent loop, register tools and model providers | As for `package`, plus an explicit approval to run in the server process, recorded with the content hash |
-| `wasm` | A WebAssembly component (`wasm32-wasip2`) serving MCP over WASI stdio, run by the Rust backend under `wasmtime`; no OS sandbox runner needed. The Node server installs it but never starts it | As for `package` |
+| `package` (default) | External MCP server over stdio, with the [package sandbox](#the-sandbox) | Content hash |
+| `wasm` | WebAssembly component (`wasm32-wasip2`) in Wasmtime, serving MCP over WASI stdio | Content hash |
+| `in-process` | WebAssembly component in Wasmtime exporting the [hook WIT interface](../rust/crates/octipus-plugins/src/in_process.rs) | Content hash and explicit in-process approval |
 
-A wasm plugin's manifest names its component in `entry` (a `.wasm` file, the
-package's only code file) and declares `tools` as a package does; `server` is
-refused, since the runtime starts the component. `network`, `maxProtection`,
-`settings` and `secrets` keep their `package` meaning.
+For `wasm`, point `entry` at the package’s `.wasm` file and declare its tools. For an `in-process` hook component, set `entry` to the compiled component and leave out `server`. Legacy JavaScript in-process packages are disabled.
 
-An in-process plugin's manifest names its module instead of a server:
-
-```json
-{
-  "name": "auditlog",
-  "version": "1.0.0",
-  "apiVersion": "1.0.0",
-  "title": "Audit every tool call",
-  "description": "Writes a line for each tool call through a tool:after hook.",
-  "runtime": "in-process",
-  "entry": "dist/index.mjs"
-}
-```
-
-- **`entry`**: a path relative to the package root (no `.`/`..` segments) to
-  an ES module (`.mjs` or `.js`) whose default export is the extension
-  factory, `(octi) => void | Promise<void>`, the same shape as an extension in
-  `~/.octipus/extensions` ([PLUGINS.md](PLUGINS.md)). It must be a file in
-  the package at install.
-- **One bundled module.** The entry is the package's only code file (no other
-  `.js`, `.mjs`, `.cjs`, `.ts`, `.jsx`, `.tsx`, `.node` or `.wasm` anywhere in
-  it; data files such as a README are fine), and it imports nothing by path
-  (`./x`, `../x`, `/x`, `file:`), only Node built-ins (`node:fs`, …). Bundle
-  the plugin and its dependencies into one file, for example
-  `esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/plugin.mjs`.
-  Install refuses a package that breaks this, saying which file or line.
-- **What applies**: `name` (lower-case letters and digits only, no `-`: its
-  tools are named `ext_<name>__<id>`), `version`, `apiVersion`, `title`,
-  `description`, `publisher`, `homepage`; content pinning, signatures,
-  revocation, registries, remote install, upgrade and uninstall, unchanged.
-- **What is refused**, because only a sandbox or a server process of its own
-  would make it true: `server` and `tools` (nothing is started; its tools are
-  registered with `octi.registerTool`, each with its effect), `network` (it
-  has the server's network), `maxProtection` (it can read whatever the server
-  can). `settings` and `secrets` are refused too: nothing hands them to an
-  in-process module yet (a provider names a system vault secret instead).
-
-**The in-process approval.** Approving its content says *these bytes are what
-I reviewed*; running them in the server process gives them the server's full
-authority, so it is a second, explicit decision:
-
-```
-PATCH /api/plugin-packages/auditlog { "approveInProcess": "sha256:<contentHash>" }
-```
-
-The hash must be the approved `contentHash` and the files must still hash to
-it (`409` otherwise), under the same signature rules as enabling (a revoked
-key is refused; under `plugins.requireSignature`, unsigned content too). It is
-recorded on the row with who and when (`inProcess` in the view) and audited
-(`in_process_approved`). Enabling an in-process plugin without it is refused
-(`409`). It covers one content hash: an upgrade, or approving changed content,
-clears it (the audit row of the content approval says so), and the plugin is
-not loaded again until it is approved for the new bytes. A plugin installed
-from a URL must carry a trusted signature, like any package, and still needs
-this approval.
-
-On the web page an in-process plugin's row says **in-process**, and while the
-approval is missing shows its content hash with **Approve running in the
-server process** (after a confirmation). From the command line:
-`octi plugin approve-in-process <name> [--hash sha256:<hex>]`.
-
-**Loading.** While an in-process plugin is enabled and approved, the
-extension system loads it from its installed directory (read in place, never
-written), after the check every package start gets: its files hash to the
-approved content hash, its signature file is the approved one, its key is
-not revoked, and under `plugins.requireSignature` it carries a trusted
-signature. Then the package is listed and hashed once more, the entry's bytes
-are read into memory and must match that listing's line for the entry (a
-listing that hashes to the approved hash), and those bytes are imported from
-memory (a `data:` URL). What runs is exactly what was checked: a file changed
-after the read never runs, and one changed before it fails the check. A plugin that fails the check, cannot be imported or whose factory
-throws is not loaded, the reason shows as its problem, and the server runs on.
-Its factory gets the same `octi` API as a trusted extension. Disabling,
-uninstalling or upgrading it disposes everything it registered (event
-handlers, commands, hooks, tools, providers, `onDispose` callbacks), the last
-registration first; enabling or approving loads it again. No restart either
-way.
-
-Because the module is its bytes, new content always loads new code and
-nothing it imports can go stale: there is no file it imports.
-
-What in-process does not give: a sandbox. The checks above make sure the code
-that runs is the code an admin approved, signed by whom it says; they do not
-limit what that code can do once it runs.
+Approve an in-process package from its row in **Admin → Plugin packages** after reviewing the content hash. The approval is tied to that hash. An upgrade or approval of changed content clears it. The API accepts `approveInProcess` on `PATCH /api/plugin-packages/:name`, for example with the same hash already recorded as the approved content hash.
 
 ## Tool effects
 
@@ -184,7 +83,7 @@ agent and refused if called.
 ## What the model sees
 
 Only what the admin agreed to; nothing a package's running server sends
-(`src/mcp/plugin-catalog.ts`):
+:
 
 - **The system prompt** (the *MCP SERVERS* section) lists a plugin server by
   a host-written line: its title, `(plugin <name>)` and its tool count. The
@@ -252,15 +151,7 @@ plugin package servers (env `PLUGINS_SANDBOX`).
 | `required` (default) | Runs in a runner; never without one. | Runs in a runner; never without one. |
 | `off` | Runs in a runner; never without one. | Runs **unsandboxed**, as the Octipus server's user: it can read that user's files, the server's environment (its database URL and master key, through `/proc/<ppid>/environ`) and connect anywhere. |
 
-The runner is bwrap or firejail on Linux, `/usr/bin/sandbox-exec` on macOS.
-bwrap is probed once (`bwrap --ro-bind / / --new-session true`): installed
-but unable to create a user namespace, it counts as unavailable. Where a
-runner is required and none works, the package is **not started**, and
-**enabling** it and **agreeing** to it (the install consent, the consent of
-an installed package) are refused with what is missing and how to install
-it. The admin page shows *plugin sandbox: active runner bwrap* or
-*unavailable: …* above the list (`GET /api/plugin-packages/sandbox`), and the
-server logs the same line at startup.
+The OS sandbox applies to the external stdio runtime. WASM packages run under Wasmtime. The plugin host detects bwrap or firejail at known system paths. If a package requires an OS sandbox and no runner is available, the host refuses to enable or start it. The admin page shows the current runner status from `GET /api/plugin-packages/sandbox`.
 
 What the admin is told follows the same state: the declarations, the network
 status and the marketplace card say *"Runs as a separate program in a sandbox
@@ -294,29 +185,7 @@ commented `security_opt` lines in `docker-compose.yml` (`seccomp=unconfined`,
 `apparmor=unconfined`) allow it; they relax the container's own syscall
 filter, so weigh that against running plugins at all.
 
-**macOS.** `/usr/bin/sandbox-exec` ships with the system ([macOS:
-sandbox-exec](#macos-sandbox-exec)).
-
-**Windows.** Native Windows 10/11 installs use `octipus-sandbox.exe`, a Rust
-helper in `native/bin` (see [Windows native sandbox](WINDOWS-SANDBOX.md)).
-It starts each package in a less-privileged AppContainer with no networking
-capabilities (`registryRead` permits OS socket-library initialization) and a Job object: stop kills the whole tree, with a 2 GiB
-committed-memory and 32-process cap. The package is read-only; only its
-private data and scratch directories are writable. A private SID-protected
-named pipe connects to the normal declared-host/host-API proxy; there is
-**no loopback exemption**. Marketplace plugins require this helper just as
-Linux plugins require bwrap/firejail. Missing or failing helper means no
-launch, not an unconfined fallback.
-
-Exact release installs download the tested binary and checksum from the
-same release. Source installs build it with `npm run build:sandbox:windows`
-(Rust and Visual Studio C++ Build Tools). This runner is for plugin packages,
-not unrestricted agent shell tools. Node packages work without changing
-ACLs on the installed Node runtime: the helper stages a private executable.
-Other native runtimes must be self-contained; shell shims are refused.
-
-The test lanes run plugin fixtures with `PLUGINS_SANDBOX=off` (most CI
-runners have no runner); the sandbox's own suites set it themselves.
+**Windows.** Run the Rust backend in WSL2 or Docker. The package sandbox uses the runners available to the backend in its operating environment.
 
 ## Contributions
 
@@ -378,9 +247,7 @@ approved on their own, for exactly what was reviewed:
 - On the web page each package's row lists everything it contributes: each
   command, schedule (cron, UTC) and event with its tool and effect and whom it
   runs as, the context tool, and the full prompt text. Enabling shows all of
-  it again and approves it ("Approve and enable"). From the command line:
-  `octi plugin approve-contributions <name>` shows the same and asks, or
-  takes `--hash`.
+  it again and approves it ("Approve and enable").
 
 **Bound while enabled, without a restart.** Every contribution is registered
 with a disposer when the package is enabled and approved, and disposed (in reverse
@@ -592,7 +459,7 @@ page and `GET /api/roles` list it (`source: "plugin"`), read-only: it is
 changed by changing the package.
 
 Every field of a role is shown for review — on the package's row and in the
-enable confirmation (web) and by `octi plugin approve-contributions` (CLI):
+enable confirmation:
 its terms (lane, tools, core tools, spawn rules, read-only, limits), its
 instructions in full and its standing rules. Every field is in the
 permissions summary as well (`contributions.roles`, the prompt by its
@@ -628,7 +495,7 @@ as the installed directory.
 **`marketplace.json` is listing metadata, not content.** A regular file of
 that name in the package root (a marketplace's title, tags, screenshots and
 author for the listing) is left out of the hash of a package's **source** —
-what `octi plugin hash`, `pack`, `sign`, `verify` and `validate` read — and
+what `octipus plugin hash`, `pack`, `sign`, `verify` and `validate` read — and
 install leaves it out of the copy it installs, so an installed package never
 has one. Editing a listing therefore never changes the content hash or
 invalidates a signature. Only that one root file is exempt: a
@@ -664,7 +531,7 @@ next start.
 To accept the new content, review the files that hash to `actualHash` and
 approve **that hash** — on the web page (Admin → Plugin packages shows the
 recorded and the actual hash, and "Approve this content" sends the hash shown),
-with `octi plugin approve <name> --hash sha256:<actualHash>`, or through the API:
+or through the API:
 
 ```
 PATCH /api/plugin-packages/:name { "approveContent": "sha256:<actualHash>" }
@@ -697,18 +564,18 @@ signature covers the content hash above, so it covers every file of the
 package, its name and its version.
 
 The same keys and the same trust settings sign and check skill bundles
-(`octi plugin sign-skill-bundle`, [Exchanging skills](SKILL-EXCHANGE.md#trust-settings)),
+(`octipus plugin sign-skill-bundle`, [Exchanging skills](SKILL-EXCHANGE.md#trust-settings)),
 under a domain prefix of their own: a package signature never verifies as a
 bundle signature, or the other way round. A skill registry names the
 publishers of `plugins.trustedPublishers` it is trusted for
 ([Registries](SKILL-EXCHANGE.md#registries)).
 
 ```
-octi plugin keygen ./acme                       # writes acme.key (private) and acme.pub
-octi plugin sign ./my-package --key ./acme.key  # writes my-package/octipus-plugin.sig
+octipus plugin keygen ./acme                       # writes acme.key (private) and acme.pub
+octipus plugin sign ./my-package --key ./acme.key  # writes my-package/octipus-plugin.sig
 ```
 
-`octipus-plugin.sig` is JSON, in exactly the form `octi plugin sign` writes
+`octipus-plugin.sig` is JSON, in exactly the form `octipus plugin sign` writes
 (these three keys in this order, two-space indented, a trailing newline):
 
 ```json
@@ -719,7 +586,7 @@ octi plugin sign ./my-package --key ./acme.key  # writes my-package/octipus-plug
 }
 ```
 
-The signature is Ed25519 (no new dependency: `node:crypto`) over the bytes
+The signature is Ed25519  over the bytes
 `octipus-plugin-signature/v1\n<content hash>`, the `sha256:<hex>` string
 behind a fixed prefix, so a signature made for this cannot pass as one over
 anything else the key signs. The signature file is the one file the content
@@ -729,14 +596,14 @@ Keep the `.key` file secret (it is written `0600`); `keygen` never overwrites a
 file. To keep it encrypted at rest, give `keygen` a passphrase:
 
 ```
-octi plugin keygen ./acme --passphrase-file ./passphrase.txt   # or - to read it from stdin
-octi plugin sign ./my-package --key ./acme.key --passphrase-file ./passphrase.txt
-octi plugin sign ./my-package --key ./acme.key                 # asks for it at a terminal, without echo
+octipus plugin keygen ./acme --passphrase-file ./passphrase.txt   # or - to read it from stdin
+octipus plugin sign ./my-package --key ./acme.key --passphrase-file ./passphrase.txt
+octipus plugin sign ./my-package --key ./acme.key                 # asks for it at a terminal, without echo
 ```
 
 The private key is then written as passphrase-encrypted PKCS#8 PEM
 (`-----BEGIN ENCRYPTED PRIVATE KEY-----`, AES-256-CBC with a PBKDF2-derived
-key; `node:crypto`, no new dependency). The passphrase file's one trailing
+key). The passphrase file's one trailing
 newline (`\n` or `\r\n`) is not part of the passphrase, and an empty
 passphrase is refused. `sign` and `sign-index` take `--passphrase-file
 <path|->` too; without it they ask at a terminal and, with no terminal
@@ -865,7 +732,7 @@ valid trusted signature is refused (`409`).
 
 **Rotating a key** is a config change:
 
-1. The publisher makes a new key (`octi plugin keygen`) and publishes its
+1. The publisher makes a new key (`octipus plugin keygen`) and publishes its
    `.pub`.
 2. Add it to `trustedPublishers` as its own entry, beside the old one.
 3. The publisher re-signs the packages with the new key; upgrade them (from a
@@ -993,7 +860,7 @@ A registry entry may name the publisher whose signature its index must carry:
 The publisher signs the index file with the key it signs packages with:
 
 ```
-octi plugin sign-index ./index.json --key ./acme.key   # writes ./index.json.sig
+octipus plugin sign-index ./index.json --key ./acme.key   # writes ./index.json.sig
 ```
 
 and serves `index.json.sig` beside the index: `.sig` is appended to the
@@ -1024,8 +891,7 @@ package's own trusted signature.
 Octipus ships one registry of its own, the Octipus marketplace
 (`https://plugins.octipus.cc/index.json`, publisher `Octipus`), built from the
 [octipus-plugins](https://github.com/PatriceA/octipus-plugins) repository.
-Admins browse it on the Marketplace page or with `octi plugin marketplace`,
-and install from it by name (`octi plugin install <name>`). Other registries
+Admins browse the Marketplace page and install packages by name. Other registries
 (`plugins.registries`) keep working as before and appear beside it.
 
 ### Trust and threat model
@@ -1050,7 +916,7 @@ file that cannot be read, verified or parsed counts for nothing.
 
 | Threat | What the host does |
 | --- | --- |
-| Missing keys in a custom build | Official builds ship both public root keys in `src/plugins/packages/marketplace-keys.ts`. If a custom build replaces either with a placeholder, the marketplace is off: never fetched, never trusted, nothing installs; the listing says *"The Octipus marketplace is not configured in this build"*. A placeholder never verifies anything. |
+| Missing keys in a custom build | Official builds ship both public root keys in `rust/crates/octipus-plugins/src/marketplace/keys.rs`. If a custom build replaces either with a placeholder, the marketplace is off: never fetched, never trusted, nothing installs; the listing says *"The Octipus marketplace is not configured in this build"*. A placeholder never verifies anything. |
 | A forged index or package | The index must be signed by a signing key the root-signed `keys.json` endorses now; a package from the marketplace must carry a valid signature by one of those keys, and only those (a key in `trustedPublishers` does not count for the marketplace, and the marketplace's keys count for nothing else). An installed marketplace package starts only while that holds, whatever `requireSignature` says: a signature that is unknown (its key dropped from `keys.json`, or a stored `keys.json` that no longer verifies), expired, revoked, invalid or missing stops it. |
 | Marketplace trust leaking out | `keys.json` may revoke only a key it endorses or ever endorsed (`plugin_marketplace_keys.endorsed_key_ids`), or a root; any other revocation in it is ignored (logged). Its key revocations, and the index's package revocations, apply to marketplace trust only: packages installed from the marketplace, installs from it and its index. Never to `trustedPublishers`, a directory, URL or bundled install, or another registry (the admin's own `plugins.revokedKeys` reaches everything). |
 | A listing that understates | The host recomputes the permissions from the downloaded manifest (`computePermissions`) and refuses any difference from the listing's, with an audit row (`listing_mismatch`); the same for `contentHash`, name and version. |
@@ -1084,7 +950,7 @@ host scopes, tool effects and the user's permission rules.
 ### Marketplace keys
 
 ```
-built-in ROOT keys (root, rootBackup)        src/plugins/packages/marketplace-keys.ts
+built-in ROOT keys (root, rootBackup)        rust/crates/octipus-plugins/src/marketplace/keys.rs
       │ sign only
       ▼
 <origin>/keys.json + keys.json.sig           the signing keys, and revoked keys
@@ -1119,13 +985,6 @@ past its `expires` still verifies installed packages (refusing it there would
 stop every marketplace package while the marketplace is unreachable); the
 staleness banner covers that case.
 
-Sign it with `octi plugin sign-keys keys.json --key <root.key> [--root-pub
-<other-root.pub>]` on an offline machine: it checks the file as a host reads
-it first (the schema, a whole `version`, no root among the signing keys, not
-expired) and signs nothing otherwise. `octi plugin verify-keys keys.json
---root-pub root.pub --root-pub root-backup.pub --json` checks a signed one
-([Packing and publishing](#packing-and-publishing)).
-
 **What the marketplace repository publishes.** `keys.json` with the fields
 above, `expires` required and at most 90 days after `generatedAt`
 (recommended: 60 days, renewed well before); the index v2 with a required
@@ -1142,8 +1001,8 @@ keys ship with Octipus. With the default `plugins.marketplace: true`, no key
 generation, account or manual trust configuration is needed to browse it.
 Private signing keys are needed only by the publisher.
 
-**Configuring a custom build.** Make the two root keys offline (`octi plugin keygen
-octipus-root`, `octi plugin keygen octipus-root-backup`), paste the two `.pub`
+**Configuring a custom build.** Make the two root keys offline (`octipus plugin keygen
+octipus-root`, `octipus plugin keygen octipus-root-backup`), paste the two `.pub`
 files into `MARKETPLACE_ROOT_KEYS` and set `placeholder: false`. Never put a
 private key in the repository, CI or the web server.
 
@@ -1178,7 +1037,7 @@ packages: [...], revoked: [...], expires? }`, each package with the v1 fields (`
 `minOctipus`, `title`, `summary`, `category`, `tags`, `icon`, `screenshots`,
 `homepage`, `author: { name, url }`, `readme` and `changelog` (the newest
 entry of each plugin only), `publisher`, `license`, `publishedAt`, `keyId`
-(ignored), `permissions` (exactly `octi plugin permissions --json`) and
+(ignored), `permissions` (exactly `octipus plugin permissions --json`) and
 `deprecated`. Its `permissions` carry `store: { quotaBytes } | null` right
 after `settings` ([Store](#store)); an entry without the key reads as `null`,
 and the host compares it with what it recomputes like the rest. `revoked` is a list of `{ name, version, reason }` (applied
@@ -1331,7 +1190,7 @@ or of the caller.
 | `DELETE /api/plugin-host/agent/runs/:id` | the same package, for the same user | `{ id, status: "cancelled" }` |
 
 **Scopes and cross-site requests.** An API token reaches these routes only
-with a scope that covers the request (`src/api/plugin-route-guard.ts`): every
+with a scope that covers the request (`rust/crates/octipus-api/src/routes/plugin_pages/protection.rs`): every
 change (install, preview, consent, enable, approvals, secrets, settings,
 uninstall, clearing a revocation, resetting a pin, an admin cancelling
 another user's run) needs `api:admin`, every admin read `api:read`; a user's
@@ -1368,26 +1227,20 @@ same code an install runs, offline: none of these needs a running server.
 
 | Command | What it does |
 | --- | --- |
-| `octi plugin validate <dir> [--json]` | Checks a package the way an install would (the checks of `plugin_validate`): the manifest against the contract, the tree, the files `server` starts from, the contributions; `runtime: "in-process"` is refused. A legacy plugin (`plugin.json`) is checked with the plugin SDK's kit. `--json`: `{"ok","problems":[],"warnings":[]}`; exit 1 when not ok. |
-| `octi plugin hash <dir> [--json]` | The content hash ([Content pinning](#content-pinning)), with the hash install uses, `marketplace.json` left out. Refuses what install refuses: links, special files, more than 200 MB or 20,000 files. `--json`: `{"name","version","contentHash"}`. |
-| `octi plugin pack <dir> --out <file.tar.gz> [--json]` | A reproducible tarball (below). `--json`: `{"file","sha256","contentHash","name","version"}`, `sha256` the hex sha256 of the tarball bytes (what an index lists), `contentHash` the package's. `--out` may not be inside the package. |
-| `octi plugin permissions <dir> [--json]` | What the package asks for, from its parsed manifest alone (below). |
-| `octi plugin sign <dir> --key <file> [--passphrase-file <path\|->] [--json]` | Signs the content hash ([Signed packages](#signed-packages)). `--json`: `{"file","contentHash","keyId"}`. |
-| `octi plugin verify <dir> --pub <file.pub> [--json]` | Checks `octipus-plugin.sig` against the key and the current content hash. Exit 0 when valid, 1 otherwise. `--json`: `{"valid","keyId","contentHash","error"?}` (`keyId`: the key the signature names; `error` only when not valid). Several `--pub` pass when any one verifies. |
-| `octi plugin sign-index <index.json> --key <file> [--passphrase-file <path\|->] [--json]` | Signs a registry index's exact bytes ([Signed registry indexes](#signed-registry-indexes)). `--json`: `{"sigFile","sha256","keyId"}`. |
-| `octi plugin verify-index <index.json> --pub <file.pub>... [--json]` | Checks `<index.json>.sig` over the exact bytes, as `sign-index` signs them. Passes when any one `--pub` verifies, and names it. `--json`: `{"valid","keyId","pub","sha256","error"?}` (`pub`: the path of the key that verified, else null; `sha256`: `sha256:<hex>` of the index bytes). |
-| `octi plugin keygen <prefix> [--passphrase-file <path\|->] [--json]` | A key pair; `--json`: `{"key","pub","keyId","encrypted"}`. Without `--passphrase-file` the private key is written unencrypted, with a loud warning on stderr (a root key must always be encrypted and kept offline). |
-| `octi plugin sign-keys <keys.json> --key <root.key> [--root-pub <file>...] [--passphrase-file <path\|->] [--json]` | Signs the marketplace's keys file with a root key ([Marketplace keys](#marketplace-keys)), after checking it as a host reads it: the schema, no root (the signer, any `--root-pub`) among the signing keys, not expired. `--json`: `{"sigFile","sha256","keyId"}`. |
-| `octi plugin verify-keys <keys.json> --root-pub <file>... [--json]` | Checks `<keys.json>.sig` by a root (the first `--root-pub` is `root`, the second `rootBackup`), the schema, the root revocation rule and `expires`. `--json`: `{"valid","keyId","version","endorsed":[keyId],"revoked":[keyId],"error"?}` (`keyId`: the root that signed). It cannot know which keys earlier files endorsed: a host ignores a revocation of a key no accepted file ever endorsed. |
-| `octi plugin unpack <tarball> --out <dir> [--json]` | Unpacks with the strict tar reader install uses (no links, no path out of the target, no duplicate path, the size and file limits) into a new or empty `<dir>`. `--json`: `{"out","root","sha256","name","version"}` (`root`: the package directory inside `<dir>`; `sha256`: `sha256:<hex>` of the tarball). |
+| `octipus plugin validate <dir> [--json]` | Checks a package the way an install would (the checks of `plugin_validate`): the manifest against the contract, the tree, the files `server` starts from, the contributions; `runtime: "in-process"` is refused. `--json`: `{"ok","problems":[],"warnings":[]}`; exit 1 when not ok. |
+| `octipus plugin hash <dir> [--json]` | The content hash ([Content pinning](#content-pinning)), with the hash install uses, `marketplace.json` left out. Refuses what install refuses: links, special files, more than 200 MB or 20,000 files. `--json`: `{"name","version","contentHash"}`. |
+| `octipus plugin pack <dir> --out <file.tar.gz> [--json]` | Builds a WASM package and produces a reproducible tarball (below). `--json`: `{"file","sha256","contentHash","name","version"}`, `sha256` the hex sha256 of the tarball bytes (what an index lists), `contentHash` the package's. `--out` may not be inside the package. |
+| `octipus plugin permissions <dir> [--json]` | What the package asks for, from its parsed manifest alone (below). |
+| `octipus plugin sign <dir> --key <file> [--passphrase-file <path\|->] [--json]` | Signs the content hash ([Signed packages](#signed-packages)). `--json`: `{"file","contentHash","keyId"}`. |
+| `octipus plugin verify <dir> --pub <file.pub> [--json]` | Checks `octipus-plugin.sig` against the key and the current content hash. Exit 0 when valid, 1 otherwise. `--json`: `{"valid","keyId","contentHash","error"?}` (`keyId`: the key the signature names; `error` only when not valid). Several `--pub` pass when any one verifies. |
+| `octipus plugin sign-index <index.json> --key <file> [--passphrase-file <path\|->] [--json]` | Signs a registry index's exact bytes ([Signed registry indexes](#signed-registry-indexes)). `--json`: `{"sigFile","sha256","keyId"}`. |
+| `octipus plugin verify-index <index.json> --pub <file.pub>... [--json]` | Checks `<index.json>.sig` over the exact bytes, as `sign-index` signs them. Passes when any one `--pub` verifies, and names it. `--json`: `{"valid","keyId","pub","sha256","error"?}` (`pub`: the path of the key that verified, else null; `sha256`: `sha256:<hex>` of the index bytes). |
+| `octipus plugin keygen <prefix> [--passphrase-file <path\|->] [--json]` | A key pair; `--json`: `{"key","pub","keyId","encrypted"}`. Without `--passphrase-file` the private key is written unencrypted, with a loud warning on stderr (a root key must always be encrypted and kept offline). |
 
 Every one exits non-zero on an error (2 for a usage error). With `--json`,
 stdout carries exactly one JSON document (one line) and every diagnostic goes
 to stderr; a command that fails before it has a result (a manifest install
-would refuse, say) prints nothing on stdout. From another directory, call
-`<octipus>/bin/octi plugin …`, or `npx --prefix <octipus> tsx --tsconfig
-<octipus>/tsconfig.json <octipus>/scripts/plugin.ts …` (the tsconfig resolves
-the `@/` imports); relative paths are taken from where you run it.
+would refuse, say) prints nothing on stdout. Relative paths are taken from the directory where you run the command.
 
 **The tarball.** `pack` writes the same bytes for the same files, on Linux and
 macOS, whenever it runs:
@@ -1402,9 +1255,7 @@ macOS, whenever it runs:
   uname and gname; mode `0644` for a file, `0755` for one with an execute bit
   and for a directory;
 - gzip with mtime 0, no file name and OS byte 255, around a raw deflate at
-  level 9. The deflate stream is Node's bundled zlib, the same on every
-  platform for a given Node version; pin Node (24) where tarballs are built
-  and compared.
+  level 9.
 
 Timestamps, owners, umask, permissions other than the execute bit, and the
 order the file system lists entries in do not count. File names are taken
@@ -1417,7 +1268,7 @@ packed with it verifies there.
 **The permissions summary.** `permissions --json` prints what the package
 asks for, from the manifest as install parses it plus two hashes read from
 the package directory (`packagePermissions` in
-`src/plugins/packages/permissions.ts`, so a host recomputes it from a
+`rust/crates/octipus-plugins/src/marketplace/permissions.rs`, so a host recomputes it from a
 downloaded package and compares it with what an index claims):
 
 ```json
@@ -1465,7 +1316,7 @@ downloaded package and compares it with what an index claims):
   The tree hash is sha256 over `octipus-plugin-ui/v1` and one line per file,
   `file <hex sha256 of its bytes> "<path relative to the ui directory>"`,
   sorted by path (code-unit order), each line ending in a newline
-  (`uiTreeHash` in `src/plugins/packages/integrity.ts`).
+  (the UI hash in `rust/crates/octipus-plugins/src/integrity.rs`).
 - `maxProtection` is the manifest's, or the default a host derives when it
   declares none (1 for a package that reaches the network, may fetch any URL
   or runs an agent; else 4). A package with **pages** is 1 whatever it
@@ -1523,10 +1374,9 @@ What that holds depends on the platform:
 
 | Where | A package with hosts | A package without hosts | Status `network.state` |
 |---|---|---|---|
-| Linux, a working bwrap or firejail | Enforced: the server has its own network namespace with only loopback. The proxy's Unix socket is mounted in, and a small launcher (run with Octipus's own Node binary) bridges the namespace's `127.0.0.1` to it, so the proxy is the only way out. | Offline: no network at all. | `restricted` / `offline` |
-| macOS, `/usr/bin/sandbox-exec` present | Enforced: the server runs under a generated Seatbelt profile that denies all network except outbound TCP to the proxy's own port on `localhost`, and the proxy variables point at that port. Anything else — another host, another local port, a Unix socket, DNS — is refused by the kernel. | Offline: the profile allows no network at all. | `restricted` / `offline` |
+| Linux, a working bwrap or firejail | Enforced: the server has its own network namespace with only loopback. The proxy's Unix socket is mounted in, and a Rust bridge bridges the namespace's `127.0.0.1` to it, so the proxy is the only way out. | Offline: no network at all. | `restricted` / `offline` |
 | No working runner, `plugins.sandbox: required` (default), or any marketplace package | Not started. | Not started. | `refused` |
-| A local package under `plugins.sandbox: off` (the only way on Windows) | **Not enforced.** The proxy variables point well-behaved HTTP clients at the proxy, but a direct connection still works. | Not enforced: nothing blocks the network. | `not_enforced` |
+| A local package under `plugins.sandbox: off` | **Not enforced.** The proxy variables point well-behaved HTTP clients at the proxy, but a direct connection still works. | Not enforced: nothing blocks the network. | `not_enforced` |
 
 `GET /api/plugin-packages` reports this per package as `network`
 (`{ state, detail }`), so an operator sees "Network not enforced on this
@@ -1553,7 +1403,7 @@ in the manifest already.
 Plain-HTTP forwarding sends the target's own `Host` (`host[:port]` of the
 requested URL), never the one the client wrote, and drops hop-by-hop headers in
 both directions: `Connection` and every header it lists, `Keep-Alive`,
-`Proxy-*`, `TE`, `Trailer`, `Upgrade` and `Transfer-Encoding` (Node re-frames
+`Proxy-*`, `TE`, `Trailer`, `Upgrade` and `Transfer-Encoding` (the proxy re-frames
 the body itself). When the client goes away the upstream request is aborted,
 and stopping the server's proxy aborts every request still in flight.
 
@@ -1574,57 +1424,7 @@ bwrap needs unprivileged user namespaces. Hosts that restrict them through
 AppArmor — Ubuntu 23.10 and later, 24.04 included, with
 `kernel.apparmor_restrict_unprivileged_userns=1` — need an AppArmor profile
 for `/usr/bin/bwrap` that allows `userns`, or that sysctl set to `0`; otherwise
-bwrap cannot start and the server fails to launch (see
-[MULTI-USER.md](architecture/MULTI-USER.md#operator-runbook)). firejail is
-setuid and not affected. `src/security/shell-sandbox.linux.e2e.test.ts` checks
-both runners for real; CI runs it on Ubuntu.
-
-### macOS: sandbox-exec
-
-On macOS the sandbox is `/usr/bin/sandbox-exec` with a Seatbelt (SBPL)
-profile written for each start (`buildSeatbeltProfile` in
-`src/security/shell-sandbox.ts`). Package servers always use it
-(`plugins.sandbox`, [The sandbox](#the-sandbox)); it never allows anything on
-`/dev/tty`. The shell tool uses it only under `required` (where it would
-otherwise refuse to run); under `auto`, shell commands on macOS keep running
-unwrapped as before. The profile starts from `(deny default)` and allows back
-only:
-
-- **Files:** metadata (names, sizes, times) anywhere, because path resolution
-  stats every parent directory; contents only under the system and runtime
-  directories (`/System`, `/bin`, `/sbin`, `/usr/{bin,sbin,lib,libexec,share}`,
-  `/private/etc`, `/private/var/db/timezone`, the Command Line Tools, the
-  user-level runtime directories the Linux sandbox also exposes, and Octipus's
-  own Node binary), the package directory and the writable ones.
-  Under the Homebrew and MacPorts prefixes (`/opt/homebrew`, `/usr/local`,
-  `/opt/local`) only the program directories are readable (`bin`, `sbin`,
-  `lib`, `libexec`, `share`, `opt`, `Cellar`, `Frameworks`); their `var`
-  (Postgres, MySQL, Redis data — possibly Octipus's own database) and `etc`
-  (service configs) are denied explicitly, except the public CA bundles
-  (`etc/ca-certificates`, `etc/openssl@3/cert.pem` and `certs`).
-  The package directory is read-only: an explicit `deny file-write*` for it,
-  followed by the allow for the writable paths (the last matching rule wins),
-  so a writable directory inside it would stay writable, as with bwrap.
-  Writable: the data directory and a per-start scratch directory, which is
-  the server's `TMPDIR` (there is no private `/tmp` to mount over). The rest
-  of the home directory is unreadable.
-- **Network:** nothing without hosts. With hosts, outbound TCP to
-  `localhost:<proxy port>` only. Unlike Linux, there is no network namespace,
-  so the Unix-socket bridge is not used: its "loopback" would be the host's,
-  and the profile would have to allow loopback broadly for the bridge's own
-  port, which would let the server reach any local service. Allowing exactly
-  the proxy's port is narrower. DNS stays off too: the proxy resolves names.
-- **Processes:** exec, fork and signals within the sandbox, sysctl reads,
-  and a short list of system services (directory services, logging,
-  notifications, preferences). Preferences are readable only in the global
-  domain (`kCFPreferencesAnyApplication`: locale and similar settings), not
-  other apps' domains, which can hold tokens. Node does not read preferences
-  itself; no other domain is known to be needed, so none is listed.
-
-Apple marks `sandbox-exec` as deprecated, but it ships with every current
-macOS release and is used by the system and by other developer tools. If a
-future release removes it, detection finds nothing: `auto` then runs
-unwrapped (`not_enforced`) and `required` refuses to start the server.
+bwrap cannot start and the server fails to launch.
 
 ## Pages
 
@@ -1878,7 +1678,7 @@ the package's `read` tools returns.
   | `text` | `{ text }` (20,000 characters) |
 
   Each may add `updatedAt` (an ISO time); `tone` is `good`, `warn`, `bad` or
-  `neutral`. The answer is checked against the widget's type (src/plugins/packages/dashboard-data.ts),
+  `neutral`. The answer is checked against the widget's type (rust/crates/octipus-api/src/routes/plugin_pages/bridge.rs),
   at most 256 KB of JSON; anything else is shown as the widget's error.
 - **Text is text.** Octipus draws every string as text: no HTML, no
   Markdown, no images.
@@ -2142,8 +1942,7 @@ accepted by the rest of the API (they are neither session nor API tokens).
 
 **Reaching it.** The package calls `http://octipus-host.internal/api/plugin-host/…`
 with `Authorization: Bearer <token>` **through its egress proxy** (`HTTP_PROXY`,
-an absolute-form request; Node's `fetch` needs `NODE_USE_ENV_PROXY=1` or a
-proxy agent). The proxy of a package with host scopes forwards that name, on
+an absolute-form request). The proxy of a package with host scopes forwards that name, on
 port 80, under `/api/plugin-host/` only, to the host's own API port on loopback
 — never resolved through DNS, never another path (`%`, `..` and empty segments
 are refused), port or loopback service, never through `CONNECT` — drops the
@@ -2180,7 +1979,7 @@ Classifying evidence above that level withholds it; it does not lower its label.
 
 `repos:collect` lets a package gather read-only evidence from Git
 repositories and approved HTTP connections without receiving a shell, a file
-read or a credential (`src/plugins/packages/host-collector.ts`). The package
+read or a credential (`rust/crates/octipus-api/src/routes/plugin_host/collector.rs`). The package
 sends a typed request; the host runs it in the background as a
 `background_jobs` row of kind `collector` and the package keeps only the run id.
 
@@ -2232,7 +2031,7 @@ pagination makes the evidence incomplete instead of supplying a value.
 
 `mail:read`, `mail:draft`, `mail:send`, `calendar:read` and `calendar:write`
 let a package work with the calling user's mail and calendars, as that user
-(src/plugins/packages/host-mail.ts, host-calendar.ts, host-sources.ts). The
+(the [host API routes](../rust/crates/octipus-api/src/routes/plugin_host)). The
 user's permission rules apply per source, as for their own agent: a rule
 that denies the source's tool action refuses the request (`403
 denied_by_rule`), and the source's module must be on (`404 module_off`).
@@ -2357,9 +2156,7 @@ replaces the approved one, so leaving it out revokes it). On the admin page,
 the package's row shows the warning, the reason and the sources and has its
 own approve/revoke button; the enable confirmation says whether it is
 approved. Enabling does not ask for it: a package enabled without it works,
-and its model calls stay off CLI lanes. From the command line: `octi plugin
-approve-cli-tools <name>` (asks; `--yes` when not at a terminal, `--revoke`
-to take it back). Only a package that declares `model.trustedInput` can have
+and its model calls stay off CLI lanes. Only a package that declares `model.trustedInput` can have
 it approved. **Every upgrade clears it**, with the host scopes. The approval
 and its revocation are audited (`model_cli_tools_approved`,
 `model_cli_tools_revoked`); the package view carries `modelCliTools`
@@ -2414,7 +2211,7 @@ which every user's calls share ([How a package runs](#how-a-package-runs)).
 - **Per user and per workspace, enforced by the host.** The table
   `plugin_store` keys every entry by package, user, workspace and key; every
   read and write goes through one repository
-  (`src/db/repositories/plugin-store-repository.ts`) bound to the package of
+  ([store.rs](../rust/crates/octipus-api/src/routes/plugin_host/store.rs)) bound to the package of
   the token, the user of the token (or of the signed-in page) and the
   workspace (below).
 
@@ -2588,22 +2385,21 @@ extract its version tarball. Keep the external service's credential in its own
 trusted runtime, and connect through an approved named API connection.
 
 Use `apiVersion: "1.1.0"` for packages with companions. Existing 1.0 manifests
-remain supported. Release this host support and pin the marketplace's
-`OCTIPUS_REF` to the released commit before publishing such a package.
+remain supported.
 
 ## Bundled plugins
 
-Octipus ships two plugins, **the example plugins** ([plugins/README.md](../plugins/README.md)):
-Reader (`plugins/reader`), work done inside one call, and Research
-(`plugins/research`), work that outlives the call (a background run read
+Octipus ships two plugins, **the example plugins** ([Rust package examples](../rust/plugins)):
+Reader ([Rust source](../rust/plugins/reader)), work done inside one call, and Research
+([Rust source](../rust/plugins/research)), work that outlives the call (a background run read
 back by its id). They are the reference implementations of a package plugin:
 tools with effects, host API scopes and a page that calls its tools through
 the bridge. Read them before you write your own. They are examples, not
 product features, so onboarding does not offer them.
 
 The plugins Octipus ships are an explicit list, `SHIPPED_PLUGINS` in
-`src/plugins/packages/bundled.ts` (today `['reader', 'research']`), of package directories
-under `plugins/` in the checkout or install (the Docker image included). Any
+`rust/crates/octipus-plugins/src/service.rs` (today `['reader', 'research']`), of package directories
+under the configured bundled packages directory (`OCTIPUS_BUNDLED_PLUGINS`), or `plugins/` under the backend’s working directory. Release packages need a built WASM component. Any
 other directory under `plugins/` is never listed, installed as bundled or
 treated as a shipped name; Octipus logs it once, as a warning. A bundled
 plugin is an ordinary plugin package; shipping with Octipus gives it no trust
@@ -2611,10 +2407,9 @@ of its own:
 
 - **Listed** on Admin → Plugin packages under *Bundled*, by `GET
   /api/plugin-packages/bundled` (name, version, title, description, the host
-  scopes it asks for, the version installed here) and by `octi plugin bundled`.
+  scopes it asks for, the version installed here) .
 - **Installed** with *Install* on that list, `POST /api/plugin-packages {
-  "bundled": "<name>" }` (`"upgrade": true` for a newer bundled version) or
-  `octi plugin install-bundled <name> [--upgrade]`: exactly an install from
+  "bundled": "<name>" }` (`"upgrade": true` for a newer bundled version): exactly an install from
   its directory, so it is copied, its content hash pinned, its signature
   checked, and it starts **disabled**. The audit row names the source
   (`bundled:<name>`).
@@ -2626,7 +2421,7 @@ of its own:
   taken by another package*, and installing or upgrading the bundle is
   refused (`409`) until that package is uninstalled.
 
-Not yet: bundled plugins are not signed with an Octipus publisher key, so
+Bundled plugins are unsigned, so
 under `plugins.requireSignature` they are refused like any unsigned package.
 
 | Plugin | What it does | Host scopes |
@@ -2636,7 +2431,7 @@ under `plugins.requireSignature` they are refused like any unsigned package.
 
 ## Where plugins live
 
-A plugin you make, by hand, with `octi plugin` or through an agent in
+A plugin you make, by hand, with `octipus plugin` or through an agent in
 [creator mode](#writing-a-plugin-with-an-agent), stays on your machine, whether
 you run a release install or a git checkout:
 
@@ -2654,24 +2449,11 @@ you run a release install or a git checkout:
 - **Only the example plugins ship in `plugins/`.** The repository's
   `.gitignore` ignores every other path under `plugins/`, and Octipus does not
   offer one as bundled. New plugins are not added to the repository.
-- **No plugin system reads plugins from the Octipus checkout.** Plugin
-  packages load from the plugin store above; deprecated legacy plugins
-  (`plugin.json`, [PLUGINS.md](PLUGINS.md)) from `~/.octipus/legacy-plugins/`;
-  in-process extensions from `~/.octipus/extensions/`. The server's working
-  directory is not searched: `<cwd>/extensions/` (where legacy plugins used to
-  load from) and a project's `<cwd>/.octipus/extensions/` are not loaded, and
-  the server logs one warning naming anything it finds there. The
-  repository's `.gitignore` ignores both directories.
+- **Legacy plugins and extensions.** The Rust host reports legacy JavaScript plugins and extensions as disabled. Runtime packages load from the installed package store.
 
 ## Installing and managing
 
-Admins only, on the web page (Admin → Plugin packages: **Installed**,
-**Marketplace** and **Updates**), from the command line (`octi plugin list`,
-`octi plugin install`) or through the API. A package installs from a
-directory on the server, signed or not ([Signed packages](#signed-packages)),
-from an https tarball, signed by a trusted publisher ([Remote
-install](#remote-install)), from a registry or the marketplace by name
-([Marketplace](#marketplace)), or from the plugins shipped with Octipus.
+Use **Admin → Plugin packages** to install a package from a directory, a bundled package, or a supported remote source. Review its declarations and approve its content before enabling it.
 
 ### The install consent
 
@@ -2755,12 +2537,9 @@ guidance under it (information or a warning, never blocking), the upgrade's
 unchanged items ticked and greyed and its new or changed ones marked, and an
 "Enable after install" switch; Install stays disabled until every required
 item is ticked, and for a moment after the list shows (a click aimed at what
-was there before cannot land on it). `octi plugin install` and `upgrade`
-print the declarations and ask for each at a terminal, or take `--accept
-all|<id,id,…>`; without a terminal and without `--accept` they refuse, with
-the list. The separate approvals below (`approveContent`,
+was there before cannot land on it). The separate approvals below (`approveContent`,
 `approveHostScopes`, `approveContributions`, `approveInProcess`) and `POST
-/api/plugin-packages` keep working for scripts and the CLI's other commands.
+/api/plugin-packages` keep working for scripts and API clients.
 
 ### Step by step
 
@@ -2776,8 +2555,7 @@ the list. The separate approvals below (`approveContent`,
    secret (`null` removes it). Secret values are never returned. On the web
    page, **configure** on a package's row shows its settings as a form typed
    by the manifest's fields and each secret as set or not set, with a
-   write-only field to set or replace it and Clear; or `octi plugin set` and
-   `octi plugin secret` ([From the command line](#from-the-command-line)).
+   write-only field to set or replace it and Clear.
 3. **Enable:** `PATCH /api/plugin-packages/:name { "enabled": true }`. Refused
    while a required setting or secret has no value; settings and `enabled` in
    one PATCH are saved together or not at all. A required secret of an enabled
@@ -2796,12 +2574,12 @@ the list. The separate approvals below (`approveContent`,
 5. **Approve changed content:** `PATCH /api/plugin-packages/:name
    { "approveContent": "sha256:<reviewed hash>" }` after a hash mismatch
    ([Content pinning](#content-pinning)), or "Approve this content" on the
-   web page, or `octi plugin approve <name> [--hash sha256:<hex>]`. An
+   web page. An
    in-process plugin also needs `{ "approveInProcess": "sha256:<contentHash>" }`
    before it can be enabled, and again after new content ([Runtimes](#runtimes)).
 6. **Uninstall:** `DELETE /api/plugin-packages/:name` removes the server, the
    files, the data directory, the row and the secrets (**uninstall** on the
-   web page, after a confirmation, or `octi plugin uninstall <name>`).
+   web page, after a confirmation).
 
 `GET /api/plugin-packages` lists installed packages with their manifest,
 settings, which secrets are set, whether the server is connected, why it is
@@ -2816,48 +2594,7 @@ the signature state (`signature`) and what it contributes
 
 ### From the command line
 
-```
-octi plugin list
-octi plugin approve finapi --hash sha256:<actualHash>
-octi plugin approve finapi            # shows the actual hash and asks (at a terminal only)
-octi plugin approve-in-process auditlog --hash sha256:<contentHash>   # an in-process plugin
-octi plugin approve-contributions finapi   # shows its commands, schedules, events, context and prompt text, and asks
-octi plugin approve-contributions finapi --hash sha256:<contributions.hash>
-octi plugin approve-cli-tools digest  # model:cli-tools for a package with model.trustedInput; asks (--yes, --revoke)
-octi plugin set finapi region=eu limit=50 note=   # settings; key= clears one
-octi plugin secret finapi FINAPI_CLIENT_SECRET    # hidden prompt
-octi plugin secret finapi FINAPI_CLIENT_SECRET < secret.txt   # or stdin
-octi plugin secret finapi FINAPI_CLIENT_SECRET --clear
-octi plugin uninstall finapi          # asks; --yes when not at a terminal
-octi plugin bundled                   # the plugins shipped with Octipus
-octi plugin install-bundled reader    # install one, disabled (--upgrade for a newer version)
-octi plugin marketplace [query] [--category productivity]   # what the marketplace and registries offer
-octi plugin updates                   # installed packages with a newer version from the same source
-octi plugin install weekly-review     # from the marketplace: prints what it declares, asks for each item
-octi plugin install weekly-review --accept all --enable   # agree to every item without a terminal
-octi plugin upgrade finapi --registry Acme --version 1.2.0 --accept host:notes:write,schedule:nightly
-```
-
-They call the running backend at `http://localhost:$API_PORT` (3005 by
-default) with the bearer token in `OCTIPUS_API_TOKEN` (an admin's API token,
-Settings → API Tokens; [API.md](API.md#getting-an-api-token)), as `octi
-persona` does. `list` shows each package's state, runtime, signature, network
-state, its recorded and actual hash and, for an in-process plugin, its
-in-process approval. `approve-in-process` works like `approve`, for the
-approved content hash. `approve` without `--hash` refuses when it
-cannot ask (not a terminal) and prints the command to run after reviewing; a
-`409` (the files changed again) is shown and exits non-zero. `set` sends the
-pairs as one settings change (the backend checks them against the manifest;
-all or nothing); exactly `key=` clears a setting, and a value of spaces alone
-is refused. `secret` never takes the value on the command line, where it
-would end up in the shell history and the process list, and a refused command
-line is never repeated back: it reads the value from a prompt that does not
-echo (escape sequences and control characters other than Backspace are
-dropped), or from stdin (one trailing newline dropped), refuses one longer
-than 10,000 characters (what the API accepts), and never prints it. `uninstall` asks at a terminal and is refused elsewhere
-without `--yes`.
-
-Every change is in the audit log (`resource_type = plugin_package`).
+Use `octipus plugin` for local authoring and package validation. Use the admin UI or the [package HTTP routes](../rust/crates/octipus-api/src/routes/plugin_packages.rs) to manage packages on a running backend.
 
 ## Writing a plugin with an agent
 
@@ -2886,23 +2623,15 @@ walks an agent through them:
 
 | Tool | Permission | What it does |
 |---|---|---|
-| `plugin_dev__plugin_api` | read (ALLOW) | The live contract: the manifest's JSON schema (generated from the zod schema an install parses with, so a new manifest field appears in it at once), the rules the schema cannot express, tool effects, events, cron syntax, limits, the MCP stdio contract, the environment a package gets (the host variables, `OCTIPUS_PLUGIN_DATA_DIR`, `OCTIPUS_SETTING_<KEY>`, secrets, proxy variables), the sandbox and network state of this host, the templates, and `install.youCanInstall`. Derived from the code's constants wherever they exist. |
+| `plugin_dev__plugin_api` | read (ALLOW) | The live contract: the manifest schema used by the Rust host, the rules the schema cannot express, tool effects, events, cron syntax, limits, the MCP stdio contract, the environment a package gets (the host variables, `OCTIPUS_PLUGIN_DATA_DIR`, `OCTIPUS_SETTING_<KEY>`, secrets, proxy variables), the sandbox and network state of this host, the templates, and `install.youCanInstall`. Derived from the code's constants wherever they exist. |
 | `plugin_dev__plugin_template` | read (ALLOW) | Without `name`, the templates; with `name`, that template's files (path → text). |
 | `plugin_dev__plugin_validate` | read (ALLOW) | Checks a plugin directory in the agent's workspace the way an install would, without installing: the manifest, its contributions (tools they name, cron, command names Octipus, an extension or an installed package uses), the tree (links, special files, size), and that the files `server.command` / `server.args` name are in the package. Every problem at once, warnings (a command not on `PATH`, an installed name), and the content hash an install would record. |
 | `plugin_dev__plugin_install` | write (ASK, dangerous) | Installs the package from a directory in the agent's workspace with the ordinary directory install, disabled. |
 
-**Templates** live in `src/plugins/templates/` (copied to
-`dist/plugin-templates` by the build): `tool-only` (a read and a write tool and
-a setting), `with-schedule` (a read tool every 15 minutes), `with-command`
-(a slash command) and `with-store` (per-user data in the [store](#store), through
-the host API with the call's token). Each is a complete, valid package: a manifest and a
-dependency-free MCP server in plain `.mjs`. The agent writes a template's files
-into its workspace with the filesystem tool and edits them; a read tool rather
-than a scaffolding write, because the filesystem tool already decides where an
-agent's files go and asks for its writes.
+The [Rust SDK template](../rust/crates/octipus-plugin-sdk/template) includes a manifest and a small MCP server compiled as a WASM component. Use `octipus plugin new` to scaffold it in a directory you control.
 
 Beyond the templates, the skill points the agent to **the example plugins**,
-`plugins/reader` and `plugins/research` ([Bundled plugins](#bundled-plugins)),
+`rust/plugins/reader` and `rust/plugins/research` ([Bundled plugins](#bundled-plugins)),
 as complete packages to read: tools, host scopes and a page through the
 bridge, and (Research) work longer than a call through `agent:run`. The skill
 tells the agent to write its package in its own workspace
@@ -2946,30 +2675,14 @@ is refused early, but only the staged copy decides.)
 There is **no tool to enable or approve** a plugin. The answer gives the
 content hash and the admin page (`<public URL>/admin/plugins`); the admin
 checks the hash, the tools, their effects and hosts, sets settings and
-secrets, and enables it there or with `octi plugin`.
+secrets, and enables it there.
 
 **Authorship.** The `installed`/`upgraded` audit row of an agent's install
 carries `authoredBy: { kind: "agent", userId, sessionId, agentId }`. The
 package view reads it from the latest install or upgrade row
 (`authoredBy: { userId, sessionId, agentId, at }`, null when a person installed
 the current version; no migration), the admin page shows **Authored by an
-agent (session …)** on the row, and `octi plugin list` prints an `authored:`
-line.
-
-## Not yet
-
-- Packages reporting events back on their own (a new invoice in DATEV opening
-  a case): plan point C2b. Today a package learns of host events only through
-  [Events](#events), and acts only through its tools.
-- Search, ratings or publisher pages: a registry is a flat list (signed by
-  its publisher when the host asks for it, [Signed registry
-  indexes](#signed-registry-indexes)).
-- Online revocation for registries other than the marketplace: their keys
-  are revoked on a host only when that host's config says so (`revoked`,
-  `revokedKeys`, `notAfter`).
-- In a shared space, plugin tools follow the rules of personal connections
-  (reads allowed, writes asked or refused); space-level packages come later.
-
+agent (session …)** on the row, and the API exposes the attribution.
 
 ## Guided setup (API 1.2)
 
@@ -3013,8 +2726,7 @@ configured. After a lost response, **Check whether installation already finished
 the installed content hash before allowing another action. A failed readiness check retries
 only that check, without reinstalling the package.
 
-Authors can start with `src/plugins/templates/guided-connection`: a vendorable dependency-free
-host client, minimal MCP server and safe DOM form helpers. Call `plugin_api` with the intended
+Call `plugin_api` with the intended
 protection level, interface and host capabilities before building. Its compatibility preflight
 identifies unsupported combinations early. Host-client helpers use the broker and never expose
 raw vault credentials. `GET /api/plugin-host/connections` returns only metadata for approved
@@ -3033,3 +2745,5 @@ See [the user and agent guide](PLUGIN-DATA-ACCESS.md) for the complete workflow,
 capability limits, update review and recovery. Approval is bound to package bytes;
 changing source does not silently inherit approval. Protected saved data is retained
 while approval is renewed.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

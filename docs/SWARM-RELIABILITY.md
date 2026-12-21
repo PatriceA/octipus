@@ -26,7 +26,7 @@ transcript.
 
 ### Shape
 
-`ChildResult.receipt` (and `SwarmReceipt` in `src/core/swarm/receipt.ts`):
+`ChildResult.receipt` (see [receipt.rs](../rust/crates/octipus-agent/src/swarm/receipt.rs)):
 
 ```jsonc
 {
@@ -66,7 +66,7 @@ transcript.
 
 ### Where it lives
 
-Built in `singleSpawnAndRun` (`src/core/swarm/spawner.ts`) after the child
+The receipt is built after the child
 returns; attached to `ChildResult` and persisted inside the `swarm_nodes.result`
 jsonb (queryable via `result->'receipt'`). No dedicated column.
 
@@ -124,7 +124,7 @@ tokenization cannot see inside the string `sh -c` is handed).
 
 A failed gate is now **re-dispatched once** with the failures quoted back to the
 child, bounded by `swarm.contractRetries` — see the contract-retry loop in
-`spawner.ts`. Failures the child has no power over (no shell tool, a denied
+the child execution path. Failures the child has no power over (no shell tool, a denied
 permission, a denylisted command) are marked non-retryable and surfaced once.
 A retry that fails **more** scorers than the attempt it replaced, and whose
 receipt shows it changed no files and ran no commands, is discarded, and the
@@ -164,7 +164,7 @@ retry first; exhausted or non-retryable failures reach the parent LLM. Failed sc
 </ChildResult>
 ```
 
-**Code:** `src/core/swarm/scorers.ts`, wired in `spawner.ts` + `swarm-tool.ts`.
+**Code:** [scorers.rs](../rust/crates/octipus-agent/src/swarm/scorers.rs).
 
 ---
 
@@ -208,7 +208,7 @@ aid, not on the critical path).
 
 ### Boot sequence
 
-On startup (`src/index.ts`, after DB init) two passes run in order:
+At backend startup two passes run in order:
 
 1. **Orphan reaper** (`reapOrphanedSwarmNodes`) — flips stale `running`
    `swarm_nodes` to `cancelled` and handles detached-uncollected subagents
@@ -217,8 +217,7 @@ On startup (`src/index.ts`, after DB init) two passes run in order:
    in-flight ledger entries and records the durable `reconcile` history on top,
    using the same age threshold.
 
-**Code:** `src/core/swarm/ledger.ts` (pure fold + `SwarmLedger`),
-`ledger-repository.ts`, table in `src/db/schema/run-events.ts`.
+**Code:** [ledger.rs](../rust/crates/octipus-agent/src/swarm/ledger.rs) and the [database migrations](../rust/crates/octipus-db/migrations).
 
 ---
 
@@ -295,3 +294,5 @@ configuration error before spawning. The pipeline also rejects non-text values
 and the literal `[object Object]`; it records a failure instead of passing that
 value to Testing or marking the item delivered. Zero token usage alone does not
 prove that no work happened: inspect the execution receipts and stage output.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

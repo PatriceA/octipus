@@ -6,7 +6,7 @@ How to configure and prompt Octipus to trigger different features.
 
 Before using advanced features, ensure:
 
-1. **Backend running**: `npm run dev` (or `npm run dev`) on port 3005
+1. **Backend running**: `octipus serve` on port 3005
 2. **PostgreSQL**: Docker service running (`docker compose up -d`)
 3. **LLM model available**: At least one model configured in the model registry
    (the embedded Ollama default is `llama3.2`; setup may save a different model)
@@ -143,7 +143,7 @@ retry within the configured bounds.
 
 ### Deprecated Primitives
 
-`spawn_worker` and `spawn_team` are **removed from the LLM-visible tool surface**. If you're reading old prompts or logs that reference them, they now map to `spawn_child`. The internal `worker-spawner.ts` still backs pipeline stages (non-LLM, sequential handover).
+`spawn_worker` and `spawn_team` are **removed from the LLM-visible tool surface**. If you're reading old prompts or logs that reference them, they now map to `spawn_child`.
 
 ## Pipelines (Sequential Stages)
 
@@ -415,3 +415,5 @@ The recommended format — just paste a markdown document:
 1. The agent's role determines available tools
 2. Check which role and topic were selected (visible in response metadata)
 3. Be specific: "use the browser to open..." vs just "check..."
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
