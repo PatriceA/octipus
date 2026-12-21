@@ -47,6 +47,7 @@ pub mod plan;
 pub mod product_docs;
 pub mod profiles;
 pub mod pseudonymize;
+pub mod read_only_turn;
 pub mod recovery;
 pub mod remote_fs;
 pub mod repos;

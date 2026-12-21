@@ -57,7 +57,7 @@ fn mark_remembered(key: String) {
 
 /// The install's models for the memory judge: the bound embedder, the LLM
 /// judge on the background row it names.
-struct Models(Arc<AppState>);
+pub(crate) struct Models(pub(crate) Arc<AppState>);
 
 impl JudgeModels for Models {
     fn embed(&self, text: &str) -> impl Future<Output = Result<Vec<f64>, String>> + Send {
@@ -210,8 +210,7 @@ async fn remember(
 /// `retrieveForContext` + `renderMemoriesBlock`: the long-term memory block
 /// for a turn or a worker's brief; empty when there is none or retrieval
 /// failed (never fails the turn).
-// ponytail: no per-session memory-off switch (group/email audiences); the
-// callers skip those turns they know of. Add it when audiences reach here.
+// The callers skip email, group and space/room sessions (`memoryOff`).
 pub(crate) async fn memory_block(
     db: &PgPool,
     user_id: &str,
@@ -248,8 +247,8 @@ pub(crate) async fn memory_block(
 /// Runs only when the turn's row (the session's newest user row) is typed
 /// by the owner, an embedding model is bound and the cadence is `per_turn`;
 /// up to three earlier turns ride along as context, never as evidence.
-// ponytail: no per-session memory-off switch (`memoryOff`) and no agent
-// scope; add them when a native turn carries them.
+// ponytail: no agent scope (a native turn carries no classifier topic); an
+// email turn is not skipped (the finish hook does not know the channel).
 pub(crate) async fn learn_after_turn(state: Arc<AppState>, db: PgPool, session_id: String) {
     if let Err(err) = learn(&state, &db, &session_id).await {
         tracing::warn!(%err, "memory.updateAfterTurn failed (non-fatal)");
@@ -270,6 +269,14 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         return Ok(());
     }
     let e = |e: sqlx::Error| e.to_string();
+    // Group threads, rooms and space sessions are never learned from.
+    if crate::learning::session_audience(db, session_id)
+        .await
+        .map_err(e)?
+        .personal_memory_off()
+    {
+        return Ok(());
+    }
     let Some((user_id, workspace_id, newest)) =
         sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
             "SELECT s.user_id::text, s.workspace_id::text,

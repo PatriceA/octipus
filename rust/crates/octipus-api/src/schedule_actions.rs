@@ -9,10 +9,10 @@
 //! (`notStarted`) or was dropped by a user's `/stop` (`droppedByStop`) travel
 //! in a task-local around the action ([`scoped`]).
 //!
-//! Not ported: a read-only turn (`readOnly`: no read-only tool gate exists
-//! in Rust), a hook project folder (`projectPath`: no session environment
-//! switch) and inline-UI fallback text. The first two fail closed with a
-//! named error instead of running without their guard. A direct spawn runs outside the session's turn queue.
+//! Not ported: a hook project folder (`projectPath`: no session
+//! environment switch) and inline-UI fallback text; `projectPath` fails
+//! closed with a named error instead of running without its guard. A
+//! `readOnly` turn runs under `octipus_tools::read_only_turn`. A direct spawn runs outside the session's turn queue.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -737,11 +737,6 @@ pub(crate) async fn spawn_agent(
             "A read-only hook runs through the root agent: set \"orchestrated\": true (Route through rootAgent).",
         );
     }
-    if read_only {
-        return failed(
-            "Read-only hook turns (readOnly) do not run in the Rust backend yet: the read-only tool gate is not ported",
-        );
-    }
     let Some(state) = state() else {
         return failed("agent runtime not ready");
     };
@@ -781,6 +776,13 @@ pub(crate) async fn spawn_agent(
     {
         prompt = format!("{digest}\n\n{prompt}");
     }
+    // A read-only turn is told what it may do (`withReadOnly`).
+    if read_only {
+        prompt = format!(
+            "{prompt}\n\n{}",
+            octipus_tools::read_only_turn::instructions(&user)
+        );
+    }
     // A schedule context carries no message: the turn runs on the prompt.
     let message = prompt.clone();
 
@@ -793,6 +795,7 @@ pub(crate) async fn spawn_agent(
                 &message,
                 MessageOptions {
                     channel: Some("hook".into()),
+                    read_only,
                     ..MessageOptions::default()
                 },
             )
@@ -819,7 +822,10 @@ pub(crate) async fn spawn_agent(
                 error: Some(slice(&r.response)),
             };
         }
-        if (truthy(config.get("notifyRoot")) || truthy(config.get("notifyOwner")))
+        // A read-only turn's answer stays in its session: `send_to_user` is
+        // its only way out.
+        if !read_only
+            && (truthy(config.get("notifyRoot")) || truthy(config.get("notifyOwner")))
             && !r.response.is_empty()
         {
             tokio::spawn(notify_owner_with_result(
@@ -836,6 +842,9 @@ pub(crate) async fn spawn_agent(
         }
         data.insert("response".into(), r.response.clone().into());
         data.insert("orchestrated".into(), true.into());
+        if read_only {
+            data.insert("readOnly".into(), true.into());
+        }
         data.insert("outcome".into(), outcome.map_or(Value::Null, Value::from));
         if let Some(t) = &thread_data {
             data.insert("thread".into(), t.clone());
