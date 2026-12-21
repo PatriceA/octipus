@@ -9,14 +9,12 @@
 //! read the reply (a group thread, a room, a space on another install), none
 //! for a turn that came in by email, none without a real user.
 //!
-//! Deviations from Node (recorded in `docs/handoffs/2e2e9836.md`):
-//! - a session in a shared workspace (a space) runs no hook: Node searches
-//!   the space's knowledge with the member's guest folders; until that scope
-//!   is ported here the turn starts without hooks (fail safe, nothing shown);
-//! - a short follow-up is not searched together with the previous typed
-//!   message (`followUpQuery`): it is searched alone, as a self-contained
-//!   message is;
-//! - the notes index is read on every start (Node caches it for a minute).
+//! In a space (a session of a shared workspace) recall searches the space's
+//! knowledge, a guest's only in their folders, and the two note kinds are
+//! skipped (`space`): a member's personal notes stay out of shared work.
+//!
+//! Deviation from Node (recorded in `docs/handoffs/2e2e9836.md`): the notes
+//! index is read on every start (Node caches it for a minute).
 
 pub(crate) mod measure;
 #[cfg(test)]
@@ -60,6 +58,22 @@ pub(crate) struct Start {
     /// count as read only once [`Turn::bind`] names the started agent.
     #[allow(clippy::struct_field_names)] // Node's `accessOnStart`
     pub access_on_start: bool,
+}
+
+/// A [`Start`] with the conversation generation of a message the user typed
+/// (a root turn, a side question): a short one is searched together with the
+/// user's previous typed message of that generation. `None` for automated
+/// turns and workers' briefs (self-contained).
+struct Typed {
+    start: Start,
+    follow_up: Option<String>,
+}
+
+impl std::ops::Deref for Typed {
+    type Target = Start;
+    fn deref(&self) -> &Start {
+        &self.start
+    }
 }
 
 /// An injected item as the record keeps it.
@@ -215,6 +229,45 @@ pub(crate) fn note_tool_use(session_id: &str, group: &str, handler: &str, agent_
 /// `contextForAgentStart`: the blocks for this start and its record. Never
 /// fails: anything that cannot be read starts the agent without hooks.
 pub(crate) async fn context_for_agent_start(state: &AppState, start: Start) -> Outcome {
+    begin(
+        state,
+        Typed {
+            start,
+            follow_up: None,
+        },
+    )
+    .await
+}
+
+/// [`context_for_agent_start`] for a message the user typed in conversation
+/// `generation` (Node: `followUp: true`, a `user`-triggered root turn or a
+/// side question).
+pub(crate) async fn context_for_typed_start(
+    state: &AppState,
+    start: Start,
+    generation: String,
+) -> Outcome {
+    let follow_up = Some(generation);
+    begin(state, Typed { start, follow_up }).await
+}
+
+/// Whether a root turn was typed by its user: the trigger
+/// `AgentService::run_turn` stores on its user row is `user`, not `room` (a
+/// group thread) or `monitor`.
+// ponytail: mirrors the trigger match in `octipus_agent::service`; carry the
+// trigger on `TurnPlan` instead if a third trigger appears.
+pub(crate) fn typed_by_user(channel: Option<&str>, group: bool) -> bool {
+    !group && channel != Some("monitor")
+}
+
+/// The conversation generation of a root turn typed by its user, `None`
+/// for an automated one.
+pub(crate) fn typed_generation(plan: &octipus_agent::service::TurnPlan<'_>) -> Option<String> {
+    typed_by_user(plan.channel, plan.group_context.is_some())
+        .then(|| octipus_agent::service::generation_of(&plan.session.context))
+}
+
+async fn begin(state: &AppState, start: Typed) -> Outcome {
     let Some(native) = state.native.as_ref() else {
         return Outcome::default();
     };
@@ -222,15 +275,26 @@ pub(crate) async fn context_for_agent_start(state: &AppState, start: Start) -> O
         return Outcome::default();
     }
     let db = &native.db;
-    match personal_audience(db, &start.session_id).await {
-        Ok(true) => {}
-        Ok(false) => return Outcome::default(),
+    let space = match audience(db, &start).await {
+        Ok(Audience::Personal) => None,
+        Ok(Audience::Space(id)) => {
+            let Ok(scope) = space_scope(state, &start.user_id, &id).await else {
+                tracing::warn!(
+                    session_id = start.session_id,
+                    workspace_id = id,
+                    "context hooks: no readable membership of the space — agent starts without them"
+                );
+                return Outcome::default();
+            };
+            Some(scope)
+        }
+        Ok(Audience::Shared) => return Outcome::default(),
         Err(err) => {
             tracing::warn!(%err, session_id = start.session_id, event = start.event,
                 "context hooks: could not start — agent starts without them");
             return Outcome::default();
         }
-    }
+    };
     let Some(settings) = native.settings().current().await else {
         return Outcome::default();
     };
@@ -252,25 +316,73 @@ pub(crate) async fn context_for_agent_start(state: &AppState, start: Start) -> O
         .unwrap_or(DEFAULT_MAX_TOKENS);
     let protection_on =
         crate::routes::tool_registry::modules_on(&settings.modules_enabled).contains("protection");
-    run(state, db, &start, max_tokens, protection_on).await
+    run(state, db, &start, space.as_ref(), max_tokens, protection_on).await
 }
 
-/// `sessionAudience` → `audienceAllowsContextHooks`, with spaces left out
-/// (module docs): true for a personal session or one not stored yet.
-async fn personal_audience(db: &PgPool, session_id: &str) -> Result<bool, sqlx::Error> {
-    if !is_uuid(session_id) {
-        return Ok(true);
-    }
-    let row: Option<bool> = sqlx::query_scalar(
-        "SELECT s.kind IS DISTINCT FROM 'room' AND s.group_channel_id IS NULL
-                AND NOT coalesce(s.context ? 'remoteRoom', false)
-                AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = s.workspace_id AND w.kind = 'shared')
-           FROM sessions s WHERE s.id = $1::uuid",
+/// Who reads the replies, as far as hooks care (`sessionAudience` →
+/// `audienceAllowsContextHooks`).
+#[derive(Debug, PartialEq, Eq)]
+enum Audience {
+    Personal,
+    /// A private session in this space: hooks read the space's knowledge.
+    Space(String),
+    /// Others read the reply (a group thread, a room, a space on another install).
+    Shared,
+}
+
+/// `agentKnowledgeScope` in a space: the space's rows, a guest's only in
+/// their folders. Refused unless `user` is a member who may read.
+// ponytail: same rule as `routes::knowledge::knowledge_scope`'s space arm,
+// kept here to stay inside this item's files; extract one shared helper when
+// either side changes.
+async fn space_scope(
+    state: &AppState,
+    user: &str,
+    id: &str,
+) -> Result<KnowledgeScope, crate::routes::spaces::Refusal> {
+    use crate::routes::spaces::{self, Sp};
+
+    let space = Sp::new(state).await?;
+    let member = spaces::require_can(spaces::membership_of(&space, user, id).await?, "read")?;
+    let guest = (member.role == "guest").then(|| octipus_rag::GuestKnowledge {
+        folders: member.scope.map_or_else(Vec::new, |scope| scope.folders),
+        files_root: octipus_rag::posix_join(
+            space
+                .setting("workspace.rootPath")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            &format!("spaces/{id}/files"),
+        ),
+    });
+    Ok(KnowledgeScope::Space {
+        workspace_id: id.to_owned(),
+        guest,
+    })
+}
+
+/// The session's audience; a session not stored yet is the start's
+/// workspace's (a space when it is shared, else personal).
+async fn audience(db: &PgPool, start: &Start) -> Result<Audience, sqlx::Error> {
+    let session = is_uuid(&start.session_id).then_some(start.session_id.as_str());
+    let workspace = start.workspace_id.as_deref().filter(|w| is_uuid(w));
+    let (personal, space): (Option<bool>, Option<String>) = sqlx::query_as(
+        "SELECT (SELECT s.kind IS DISTINCT FROM 'room' AND s.group_channel_id IS NULL
+                        AND NOT coalesce(s.context ? 'remoteRoom', false)
+                   FROM sessions s WHERE s.id = $1::uuid),
+                (SELECT w.id::text FROM workspaces w WHERE w.kind = 'shared' AND w.id =
+                   CASE WHEN EXISTS (SELECT 1 FROM sessions s WHERE s.id = $1::uuid)
+                        THEN (SELECT s.workspace_id FROM sessions s WHERE s.id = $1::uuid)
+                        ELSE $2::uuid END)",
     )
-    .bind(session_id)
-    .fetch_optional(db)
+    .bind(session)
+    .bind(workspace)
+    .fetch_one(db)
     .await?;
-    Ok(row.unwrap_or(true))
+    Ok(match (personal, space) {
+        (Some(false), _) => Audience::Shared,
+        (_, Some(id)) => Audience::Space(id),
+        _ => Audience::Personal,
+    })
 }
 
 /// `runContextHooks`.
@@ -278,7 +390,8 @@ async fn personal_audience(db: &PgPool, session_id: &str) -> Result<bool, sqlx::
 async fn run(
     state: &AppState,
     db: &PgPool,
-    start: &Start,
+    start: &Typed,
+    space: Option<&KnowledgeScope>,
     max_tokens: usize,
     protection_on: bool,
 ) -> Outcome {
@@ -316,7 +429,7 @@ async fn run(
         let config = hook["config"].clone();
         let ran = match tokio::time::timeout(
             left(HOOK_TIMEOUT),
-            run_kind(state, db, start, kind, config, max_tokens),
+            run_kind(state, db, start, space, kind, config, max_tokens),
         )
         .await
         {
@@ -764,24 +877,132 @@ fn head_and_tail(text: &str, max: usize, head: usize) -> String {
 async fn run_kind(
     state: &AppState,
     db: &PgPool,
-    start: &Start,
+    start: &Typed,
+    space: Option<&KnowledgeScope>,
     kind: &str,
     config: Value,
     max_tokens: usize,
 ) -> Result<Ran, String> {
     match kind {
-        "recall" => recall(state, db, start, config, max_tokens).await,
+        "recall" => recall(state, db, start, space, config, max_tokens).await,
+        // Personal notes never reach a space's agent.
+        "note" | "notes_index" if space.is_some() => Ok(Ran::none("skipped", "space")),
         "note" => note(db, start, &config, max_tokens).await,
         "notes_index" => notes_index(db, start, &config, max_tokens).await,
         _ => Err(format!("unknown hook kind {kind}")),
     }
 }
 
-/// `runRecall`.
+/// `PREVIOUS_MESSAGE_CHARS`: the previous message is context for a
+/// follow-up, not the question.
+const PREVIOUS_MESSAGE_CHARS: usize = 500;
+
+/// `followUpQuery`: the message with the previous typed one, or `None`
+/// when it is not a follow-up or there is no other previous message.
+fn follow_up_query(message: &str, previous: Option<&str>) -> Option<String> {
+    let message = message.trim();
+    let previous = previous.map(str::trim).filter(|p| !p.is_empty())?;
+    if previous == message || !evaluation::searches_with_previous(message) {
+        return None;
+    }
+    let previous = head_and_tail(previous, PREVIOUS_MESSAGE_CHARS, PREVIOUS_MESSAGE_CHARS / 2);
+    Some(head_and_tail(
+        &format!("{previous}\n{message}"),
+        MAX_QUERY_CHARS,
+        QUERY_HEAD_CHARS,
+    ))
+}
+
+/// `previousTypedMessage`: the last message the user typed in this session
+/// before `current`, in the conversation generation `generation` the message
+/// was typed in. `None` when there is none, it cannot be read, or the
+/// conversation was cleared meanwhile: the message is then searched alone.
+async fn previous_typed_message(db: &PgPool, start: &Start, generation: &str) -> Option<String> {
+    let rows = octipus_memory::owner_messages::load_recent_owner_messages(
+        db,
+        &start.user_id,
+        &start.session_id,
+        Some(2),
+    )
+    .await
+    .inspect_err(|err| {
+        tracing::warn!(%err, session_id = start.session_id,
+            "context hooks: the previous message could not be read — the message is searched alone");
+    })
+    .ok()?;
+    // The rows are of the generation current at the read; a generation never
+    // comes back, so the same one now means they are the message's own.
+    let current: Option<String> = sqlx::query_scalar(
+        "SELECT coalesce(context->>'conversationGeneration', context->>'clearedAt', '')
+           FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(&start.session_id)
+    .fetch_optional(db)
+    .await
+    .inspect_err(|err| {
+        tracing::warn!(%err, session_id = start.session_id,
+            "context hooks: the conversation generation could not be read — the message is searched alone");
+    })
+    .ok()?;
+    if current.as_deref() != Some(generation) {
+        return None;
+    }
+    let now = start.query.trim();
+    rows.into_iter()
+        .map(|r| r.text.trim().to_owned())
+        .find(|text| !text.is_empty() && text != now)
+}
+
+/// `generateEmbedding(query, 'query')` in the session's context: the
+/// embedder sees the session, so `assertMayLeave` refuses a hosted row when
+/// the session's protection level keeps its content local.
+async fn query_embedding(
+    host: &crate::install_host::InstallHost,
+    query: &str,
+    start: &Start,
+) -> Result<Vec<f64>, String> {
+    use octipus_models::embed::{EmbedContext, EmbedHost, NO_EMBEDDING_MODEL, embed};
+    let row = host
+        .topic_row("embedding")
+        .await
+        .ok_or_else(|| NO_EMBEDDING_MODEL.to_owned())?;
+    let prefix = row.metadata["embedPrefixes"]["query"]
+        .as_str()
+        .unwrap_or_default();
+    let ctx = EmbedContext {
+        user_id: Some(start.user_id.clone()),
+        session_id: Some(start.session_id.clone()).filter(|s| !s.is_empty()),
+        workspace_id: start.workspace_id.clone(),
+        model_config_name: Some(row.name.clone()),
+        ..EmbedContext::default()
+    };
+    embed(
+        host,
+        &[format!("{prefix}{query}")],
+        Some(&row.model_id),
+        &ctx,
+    )
+    .await?
+    .into_iter()
+    .next()
+    .filter(|v| !v.is_empty())
+    .ok_or_else(|| {
+        format!(
+            "Embedding provider returned empty vector for model {}",
+            row.model_id
+        )
+    })
+}
+
+/// `runRecall` (`selectRecallPassages`): the message is searched alone; a
+/// short follow-up gets a second search together with the previous typed
+/// message only when the first left slots free.
+#[allow(clippy::too_many_lines)] // one port of `runRecall` + `selectRecallPassages`
 async fn recall(
     state: &AppState,
     db: &PgPool,
-    start: &Start,
+    start: &Typed,
+    space: Option<&KnowledgeScope>,
     config: Value,
     max_tokens: usize,
 ) -> Result<Ran, String> {
@@ -793,20 +1014,23 @@ async fn recall(
     {
         return Ok(Ran::none("skipped", "no_embedding_model"));
     }
-    if evaluation::short(start.query.trim()) {
+    let message = start.query.trim();
+    // Read only when it can matter: a typed message too short to carry its subject.
+    let previous = match &start.follow_up {
+        Some(generation) if evaluation::searches_with_previous(message) => {
+            previous_typed_message(db, start, generation).await
+        }
+        _ => None,
+    };
+    if evaluation::skips_short(message, previous.as_deref()) {
         return Ok(Ran::none("skipped", "short_message"));
     }
-    let query = &head_and_tail(start.query.trim(), MAX_QUERY_CHARS, QUERY_HEAD_CHARS);
+    let query = &head_and_tail(message, MAX_QUERY_CHARS, QUERY_HEAD_CHARS);
     config.token_budget = config.token_budget.min(max_tokens);
-    let embedding = crate::routes::knowledge::recall_embedding(state, query, &start.user_id).await;
-    if let Err(err) = &embedding {
-        tracing::warn!(user_id = start.user_id, error = %err,
-            "recall: the query could not be embedded — keyword rules only for this turn");
-    }
-    let scope = KnowledgeScope::Personal {
+    let scope = space.cloned().unwrap_or_else(|| KnowledgeScope::Personal {
         user_id: start.user_id.clone(),
         workspace_id: start.workspace_id.clone(),
-    };
+    });
     let options = AnyTermOptions {
         purposes: config.purposes.clone(),
         exclude_product_docs: !config.include_product_docs,
@@ -817,19 +1041,49 @@ async fn recall(
         },
         ..AnyTermOptions::default()
     };
-    let search = octipus_rag::hybrid_search_any_term(
-        db,
-        &scope,
+    let limit = i64::try_from(config.limit * 5).map_err(|e| e.to_string())?;
+    // The session's own embedder: protected content (level 3+) is not sent to
+    // a hosted model, and the refusal leaves the keyword rules to decide.
+    let host = crate::install_host::InstallHost::load(state).await;
+    let search_for = async |q: &str| {
+        let embedding = match &host {
+            Ok(host) => query_embedding(host, q, start).await,
+            Err(err) => Err(err.clone()),
+        };
+        if let Err(err) = &embedding {
+            tracing::warn!(user_id = start.user_id, error = %err,
+                "recall: the query could not be embedded — keyword rules only for this turn");
+        }
+        octipus_rag::hybrid_search_any_term(
+            db,
+            &scope,
+            q,
+            embedding.as_deref().map_err(Clone::clone),
+            limit,
+            &options,
+        )
+        .await
+        .map_err(|e| e.to_string())
+    };
+    let search = search_for(query).await?;
+    let combined = match follow_up_query(message, previous.as_deref()) {
+        Some(q) if evaluation::own_hits(query, &search, &config) < config.limit => {
+            let found = search_for(&q).await?;
+            Some((q, found))
+        }
+        _ => None,
+    };
+    let degraded = search.embedding_error.is_some()
+        || combined
+            .as_ref()
+            .is_some_and(|(_, c)| c.embedding_error.is_some());
+    let (passages, cleared, qualified) = evaluation::select(
         query,
-        embedding.as_deref().map_err(Clone::clone),
-        i64::try_from(config.limit * 5).map_err(|e| e.to_string())?,
-        &options,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    let degraded = search.embedding_error.is_some();
-    let (passages, cleared, qualified) =
-        evaluation::select(query, &search, &config, config.min_similarity);
+        &search,
+        combined.as_ref().map(|(q, c)| (q.as_str(), c)),
+        &config,
+        config.min_similarity,
+    );
     let bar = Some((config.min_similarity, cleared));
     if passages.is_empty() {
         let reason = if qualified {
@@ -843,6 +1097,12 @@ async fn recall(
             ..Ran::none("abstained", reason)
         });
     }
+    // What was searched for what is shown: with the previous message when a
+    // passage came from that search.
+    let shown_query = match &combined {
+        Some((q, _)) if passages.iter().any(|p| p.follow_up) => q.as_str(),
+        _ => query.as_str(),
+    };
     let mut text = HEAD.to_owned();
     for p in &passages {
         text.push_str(&p.label);
@@ -869,7 +1129,7 @@ async fn recall(
         bar,
         shown: passages
             .iter()
-            .map(|p| (p.excerpt.clone(), query.to_owned()))
+            .map(|p| (p.excerpt.clone(), shown_query.to_owned()))
             .collect(),
         levels: items.iter().map(|i| i.source_id.clone()).collect(),
         access: items.iter().map(|i| i.id.clone()).collect(),
@@ -1046,6 +1306,50 @@ mod tests {
         let q = head_and_tail(&text, MAX_QUERY_CHARS, QUERY_HEAD_CHARS);
         assert!(q.encode_utf16().count() <= MAX_QUERY_CHARS, "{}", q.len());
         assert!(q.starts_with("pasted words") && q.ends_with("QUESTION?") && q.contains("\n…\n"));
+    }
+
+    #[test]
+    fn only_a_user_triggered_root_turn_is_typed() {
+        assert!(typed_by_user(None, false));
+        assert!(typed_by_user(Some("web"), false));
+        assert!(!typed_by_user(Some("monitor"), false));
+        assert!(!typed_by_user(Some("web"), true));
+    }
+
+    #[test]
+    fn only_a_short_message_naming_something_is_searched_with_the_previous_one() {
+        let prev = Some("What do we charge for a website?");
+        let q = follow_up_query("Enterprise?", prev).unwrap();
+        assert_eq!(q, "What do we charge for a website?\nEnterprise?");
+        assert!(follow_up_query("And for teams?", prev).is_some());
+        // An acknowledgement, a word naming nothing, a long message, no or the same previous.
+        assert!(follow_up_query("thanks!", prev).is_none());
+        assert!(follow_up_query("why?", prev).is_none());
+        assert!(follow_up_query("How much does the enterprise website plan cost?", prev).is_none());
+        assert!(follow_up_query("Enterprise?", None).is_none());
+        assert!(follow_up_query("Enterprise?", Some(" Enterprise? ")).is_none());
+        // Alone "Enterprise?" is skipped; after a typed message it is searched.
+        assert!(evaluation::skips_short("Enterprise?", None));
+        assert!(!evaluation::skips_short("Enterprise?", prev));
+        assert!(evaluation::skips_short("why?", prev) && evaluation::skips_short("ok", prev));
+        // The previous message is context: at most 500 characters of it.
+        let long = format!("{} end", "word ".repeat(300));
+        let q = follow_up_query("Enterprise?", Some(&long)).unwrap();
+        assert!(
+            q.ends_with("\nEnterprise?") && q.encode_utf16().count() < 520,
+            "{q}"
+        );
+    }
+
+    #[test]
+    fn follow_up_query_stops_combining_at_four_distinctive_words() {
+        let previous = Some("What did the pricing policy say?");
+        assert_eq!(
+            follow_up_query("Enterprise hosting costs?", previous).as_deref(),
+            Some("What did the pricing policy say?\nEnterprise hosting costs?")
+        );
+        assert!(follow_up_query("Enterprise hosting costs annually?", previous).is_none());
+        assert!(follow_up_query("Enterprise?", Some(" \n\t ")).is_none());
     }
 
     #[test]

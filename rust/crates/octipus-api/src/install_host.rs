@@ -150,13 +150,31 @@ impl InstallHost {
             .filter(|u| !u.is_empty())
     }
 
-    /// `config.litellm` (`LITELLM_URL`, `LITELLM_API_KEY`).
+    /// `config.litellm`: the Settings keys (`litellm.proxyUrl`, `.apiKey`,
+    /// `.timeout`, `.maxRetries`), as the knowledge route reads them, else
+    /// the legacy loader's `LITELLM_URL`/`LITELLM_API_KEY`.
     fn litellm_proxy(&self) -> Option<LiteLlmProxy> {
+        let text = |key: &str| {
+            self.service
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
         Some(LiteLlmProxy {
-            url: self.env("LITELLM_URL")?,
-            api_key: self.env("LITELLM_API_KEY"),
-            timeout: Duration::from_mins(2),
-            max_retries: 3,
+            url: text("litellm.proxyUrl").or_else(|| self.env("LITELLM_URL"))?,
+            api_key: text("litellm.apiKey").or_else(|| self.env("LITELLM_API_KEY")),
+            timeout: self
+                .service
+                .get("litellm.timeout")
+                .and_then(Value::as_u64)
+                .map_or(Duration::from_mins(2), Duration::from_millis),
+            max_retries: self
+                .service
+                .get("litellm.maxRetries")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(3),
         })
     }
 
