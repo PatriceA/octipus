@@ -237,7 +237,7 @@ async function callEveryTool(runner: TestRunner): Promise<void> {
       res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' });
       res.end(body);
     })().catch((err: Error) => {
-      if (!res.headersSent) res.writeHead(502);
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(String(err.message));
     });
   });

@@ -18,7 +18,7 @@ test('every full-stack exclusion names an existing spec, has a reason and is lis
   assert.ok(files.length > 0);
   for (const file of files) {
     assert.ok(existsSync(resolve(HERE, '../tests/web', file)), `${file} does not exist`);
-    assert.match(readme, new RegExp(`^\\| \`${file.replace(/\./g, '\\.')}\` \\|`, 'm'), `${file} missing from README`);
+    assert.match(readme, new RegExp(`^\\| \`${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\` \\|`, 'm'), `${file} missing from README`);
   }
   for (const reason of [...Object.values(excluded.specs), ...Object.values(excluded.tests).flatMap(Object.values)]) {
     assert.ok(reason.length > 20, 'reason too short');

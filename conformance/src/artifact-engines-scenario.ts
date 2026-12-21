@@ -59,7 +59,7 @@ const q = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
 
 /** The inline (bundle) script of an embed page, the CSP's script hashes and the viewer token's presence. */
 function embedParts(html: string): { script: string | undefined; hashes: string[] } {
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script\s*>/gi)].map((m) => m[1]);
   const csp = /http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)?.[1] ?? '';
   const hashes = [...csp.matchAll(/sha256-([A-Za-z0-9+/=]+)/g)].map((m) => m[1]);
   return { script: scripts[0], hashes };

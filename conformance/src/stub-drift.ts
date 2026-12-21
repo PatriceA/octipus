@@ -133,7 +133,7 @@ export async function checkStubs(origin: string, token: string, stubs: Record<st
 
 export function renderReport(checks: StubCheck[], backendLabel: string): string {
   const count = (v: StubCheck['verdict']) => checks.filter((c) => c.verdict === v).length;
-  const cell = (s: string) => s.replace(/\|/g, '\\|');
+  const cell = (s: string) => s.replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
   return [
     '# Web E2E stub drift report',
     '',
