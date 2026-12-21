@@ -71,6 +71,8 @@ pub(crate) struct AgentSettings {
     pub(crate) max_iterations: usize,
     pub(crate) context_window: usize,
     pub(crate) token_budget: u64,
+    /// `agent.maxConcurrentAgents`.
+    pub(crate) max_concurrent: usize,
     pub(crate) root: String,
     pub(crate) modules_on: Vec<String>,
 }
@@ -118,6 +120,7 @@ impl AgentSettings {
             context_window: count(get("agent.contextWindowSize"))
                 .map_or(DEFAULT_CONTEXT_WINDOW, as_usize),
             token_budget: count(get("agent.maxTokenBudget")).unwrap_or(DEFAULT_TOKEN_BUDGET),
+            max_concurrent: count(get("agent.maxConcurrentAgents")).map_or(MAX_AGENTS, as_usize),
             root: service
                 .map(crate::routes::tools::workspace_config)
                 .map(|c| c.root_path)
@@ -1121,6 +1124,82 @@ pub(crate) async fn route(
     })
 }
 
+/// `getQuotaManager().willExceed(user, 'concurrentAgents', 1)` and
+/// `checkSpend` before a spawn.
+struct Admission {
+    state: std::sync::Weak<AppState>,
+    db: PgPool,
+}
+
+impl octipus_agent::agent_manager::SpawnAdmission for Admission {
+    fn concurrent_agents<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let default = match self.state.upgrade() {
+                Some(state) => AgentSettings::read(&state).await.max_concurrent,
+                None => MAX_AGENTS,
+            };
+            // Fail open on a DB error, as the spend check does.
+            let Ok((own, current)) = sqlx::query_as::<_, (Option<i32>, i64)>(
+                "SELECT (SELECT max_concurrent_agents FROM user_quotas WHERE user_id = $1::uuid),
+                        (SELECT count(*) FROM agents WHERE user_id = $1 AND status = 'running')",
+            )
+            .bind(user_id)
+            .fetch_one(&self.db)
+            .await
+            else {
+                return Ok(());
+            };
+            let max = own.map_or(default as i64, i64::from);
+            if current + 1 > max {
+                return Err(format!(
+                    "Quota exceeded for concurrentAgents: {current}/{max}. Raise the cap at /admin/quotas or via agent.maxConcurrentAgents."
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    fn spend<'a>(
+        &'a self,
+        opts: &'a SpawnOptions,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), octipus_agent::agent_manager::SpendCheck>>
+    {
+        use octipus_agent::agent_manager::SpendCheck;
+        Box::pin(async move {
+            // ponytail: sponsored spawns skip the space-budget half of
+            // `checkSpend`; add when the space budgets are ported.
+            if opts.funding.as_deref() == Some("sponsor") {
+                return Ok(());
+            }
+            let role = if opts.role.is_empty() {
+                "general"
+            } else {
+                &opts.role
+            };
+            match crate::routes::plugin_host::check_spend_for_role(
+                &self.db,
+                &opts.user_id,
+                opts.workspace_id.as_deref(),
+                Some(&opts.session_id),
+                Some(role),
+            )
+            .await
+            {
+                Ok(None) => Ok(()),
+                Ok(Some(message)) => Err(SpendCheck::Exceeded(message)),
+                Err(e) => Err(SpendCheck::Unavailable(format!("{e:?}"))),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "admission_tests.rs"]
+mod admission_tests;
+
 /// What `POST /api/agents` asks for, resolved.
 pub(crate) struct WorkerSpec {
     pub session_id: String,
@@ -1147,7 +1226,12 @@ impl AgentHost {
         });
         bridge_agent_events(&manager, &hub);
         let persistence = AgentPersistence::attach(db.clone(), &manager);
-        let runner = RootTurnRunner::new(hub, manager).with_pool(db.clone());
+        let runner = RootTurnRunner::new(hub, manager)
+            .with_pool(db.clone())
+            .with_admission(Arc::new(Admission {
+                state: Arc::downgrade(state),
+                db: db.clone(),
+            }));
         let store: Arc<dyn ChatStore> = Arc::new(PgChatStore(db.clone()));
         let weak = Arc::downgrade(state);
         let weak_root = Arc::downgrade(state);
@@ -1244,6 +1328,29 @@ impl AgentHost {
         &self.service.runner.manager
     }
 
+    /// Node's `spawn`: the live `agent.maxConcurrentAgents` cap, then the
+    /// quota and spend checks, then the registration. Every worker spawn
+    /// goes through here; the root turns do through the runner's admission.
+    pub(crate) async fn spawn(
+        &self,
+        opts: SpawnOptions,
+    ) -> Result<Arc<AgentHandle>, octipus_agent::agent_manager::SpawnRefused> {
+        self.sync_cap().await;
+        let admission = Admission {
+            state: self.state.clone(),
+            db: self.db.clone(),
+        };
+        self.manager().spawn_admitted(opts, &admission).await
+    }
+
+    /// Apply `agent.maxConcurrentAgents` (Node reads it live on each spawn).
+    async fn sync_cap(&self) {
+        if let Some(state) = self.state.upgrade() {
+            self.manager()
+                .set_max_concurrent(AgentSettings::read(&state).await.max_concurrent);
+        }
+    }
+
     fn workers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Worker>> {
         self.workers.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1274,7 +1381,6 @@ impl AgentHost {
             retry_backoff: Duration::from_secs(2),
         };
         let handle = self
-            .manager()
             .spawn(SpawnOptions {
                 session_id: spec.session_id.clone(),
                 user_id: spec.user_id.clone(),
@@ -1292,6 +1398,7 @@ impl AgentHost {
                 )),
                 ..SpawnOptions::default()
             })
+            .await
             .map_err(|e| e.to_string())?;
         let executor = tools(
             &state,

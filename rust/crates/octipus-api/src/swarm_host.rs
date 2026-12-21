@@ -947,32 +947,35 @@ impl ChildRun<'_> {
             return fail("agent runtime not ready".into());
         };
         let manager = host.manager();
-        let handle = match manager.spawn(SpawnOptions {
-            id: Some(node.id.clone()),
-            session_id: self.caller.session_id.clone(),
-            user_id: self.caller.user_id.clone(),
-            workspace_id: self.caller.workspace_id.clone(),
-            funding: Some("own".into()),
-            topic: self.topic.clone(),
-            model: self.row.model_id.clone(),
-            role: self.role.to_owned(),
-            parent_agent_id: Some(self.parent_id.clone()),
-            model_name: Some(self.row.name.clone()),
-            delegation_dispatch_id: Some(self.dispatch.to_owned()),
-            // Node's ambient run id: a child's events carry the turn's.
-            run_id: manager
-                .get(&self.parent_id)
-                .and_then(|p| p.context().run_id),
-            origin: Some(octipus_agent::persistence::resolve_agent_origin(
-                Some(&self.parent_id),
-                "user",
-                // ponytail: Node's ambient request channel; a root turn of
-                // another channel (slack, voice) passes it with its item.
-                Some("api"),
-                &octipus_agent::persistence::AmbientOrigin::default(),
-            )),
-            ..SpawnOptions::default()
-        }) {
+        let handle = match host
+            .spawn(SpawnOptions {
+                id: Some(node.id.clone()),
+                session_id: self.caller.session_id.clone(),
+                user_id: self.caller.user_id.clone(),
+                workspace_id: self.caller.workspace_id.clone(),
+                funding: Some("own".into()),
+                topic: self.topic.clone(),
+                model: self.row.model_id.clone(),
+                role: self.role.to_owned(),
+                parent_agent_id: Some(self.parent_id.clone()),
+                model_name: Some(self.row.name.clone()),
+                delegation_dispatch_id: Some(self.dispatch.to_owned()),
+                // Node's ambient run id: a child's events carry the turn's.
+                run_id: manager
+                    .get(&self.parent_id)
+                    .and_then(|p| p.context().run_id),
+                origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                    Some(&self.parent_id),
+                    "user",
+                    // ponytail: Node's ambient request channel; a root turn of
+                    // another channel (slack, voice) passes it with its item.
+                    Some("api"),
+                    &octipus_agent::persistence::AmbientOrigin::default(),
+                )),
+                ..SpawnOptions::default()
+            })
+            .await
+        {
             Ok(h) => h,
             Err(e) => return fail(e.to_string()),
         };
