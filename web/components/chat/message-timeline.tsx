@@ -69,6 +69,7 @@ export interface ChatMessageData {
   inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
   /** A reply received in this open tab, never reconstructed from history. */
   arrivedLiveAt?: number;
+  activityOnly?: boolean;
   /**
    * Images and speech the turn made for the person, shown under the answer:
    * live from the turn result's `media`, on reload from the row's
@@ -165,7 +166,7 @@ const ROLE_BADGE_COLORS: Record<string, string> = {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   const mins = Math.floor(ms / 60_000);
@@ -185,7 +186,7 @@ function getRoleBadgeColor(role: string): string {
 // ElapsedTimer
 // ---------------------------------------------------------------------------
 
-function ElapsedTimer({ startTime, active = true }: { startTime: number; active?: boolean }) {
+export function ElapsedTimer({ startTime, active = true }: { startTime: number; active?: boolean }) {
   // Stopwatch seed — intentionally time-based and re-synced every 100ms by the
   // interval below; an inactive (completed) timer must still show its frozen
   // elapsed, so the initial value has to read the clock.
@@ -548,7 +549,7 @@ function statusDot(status?: string, terminal?: boolean) {
 // One tool call in the expanded list: a human title (falls back to the raw
 // name), an inline input subject / args summary as a secondary line, a
 // duration, and a collapsible result preview.
-function ToolCallRow({ tc, onOpenFile, terminal }: { tc: ToolCall; onOpenFile?: (path: string) => void; terminal?: boolean }) {
+export function ToolCallRow({ tc, onOpenFile, terminal }: { tc: ToolCall; onOpenFile?: (path: string) => void; terminal?: boolean }) {
   const [open, setOpen] = useState(false);
   const label = tc.title || tc.name;
   // Secondary line: the input subject (Thread 1) or the CLI args summary
@@ -899,6 +900,7 @@ export interface TranscriptPosition {
 interface MessageTimelineProps {
   transcriptPositions?: Map<string, TranscriptPosition>;
   historyReady?: boolean;
+  separateActivity?: boolean;
   /** Public room activity; answer deltas keep their existing audience. */
   companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
   companionAppearance?: CompanionAppearance;
@@ -955,6 +957,7 @@ export default function MessageTimeline({
   sessionId,
   transcriptPositions,
   historyReady,
+  separateActivity = false,
   emptyLabel = 'Start a conversation',
   untrusted = false,
   companionName = 'Octipus',
@@ -1129,6 +1132,7 @@ export default function MessageTimeline({
 
       {/* Timeline entries */}
       {timeline.map((entry, idx) => {
+        if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
             return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} companionName={companionName} companionAppearance={companionAppearance} motionPaused={motionPaused} /></div>;
@@ -1156,14 +1160,14 @@ export default function MessageTimeline({
           appearance={companionActivity ? companionActivity.appearance : companionAppearance}
           state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : 'working')}
           animated={connected && !motionPaused} streaming>
-          {(!connected || waitingForInput) && <p role="status" className="text-sm text-on-surface-variant">
+          {!separateActivity && (!connected || waitingForInput) && <p role="status" className="text-sm text-on-surface-variant">
             {!connected ? 'Connection lost — activity may be out of date.' : 'Waiting for your input'}
           </p>}
           <div className={assistantBubbleClass} data-testid="assistant-message-body">
             <StreamingContent text={streamingText} untrusted={untrusted} onOpenFile={onOpenFile} />
           </div>
         </AssistantMessageFrame>
-      ) : (messages.length > 0 || isLoading || waitingForInput || listening || companionActivity || backgroundWorkRunning) && (
+      ) : !separateActivity && (messages.length > 0 || isLoading || waitingForInput || listening || companionActivity || backgroundWorkRunning) && (
         <div className="flex items-start gap-3 py-3" data-testid="companion-activity">
           <CompanionAvatar appearance={companionActivity ? companionActivity.appearance : companionAppearance} state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : isLoading || backgroundWorkRunning ? 'working' : listening ? 'listening' : 'idle')} animated={connected && !motionPaused} />
           <div className="min-w-0 flex-1">
