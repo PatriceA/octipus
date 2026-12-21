@@ -57,6 +57,7 @@ struct Waiter {
 #[derive(Debug, Default)]
 struct Lane {
     running: bool,
+    running_owner: Option<String>,
     waiters: Vec<Waiter>,
 }
 
@@ -99,6 +100,7 @@ impl SessionTurns {
         let lane = st.lanes.entry(session_id.to_owned()).or_default();
         let place = if !lane.running && lane.waiters.is_empty() {
             lane.running = true;
+            lane.running_owner = opts.owner;
             Place::Running
         } else {
             let (tx, rx) = oneshot::channel();
@@ -140,6 +142,7 @@ impl SessionTurns {
             // A receiver dropped between its own cleanup and this handover is
             // gone: pass the lane on to the one after it.
             if next.tx.send(Ok(())).is_ok() {
+                lane.running_owner = next.owner;
                 return;
             }
         }
@@ -193,6 +196,24 @@ impl SessionTurns {
             .lanes
             .get(session_id)
             .map_or(0, |l| l.waiters.len())
+    }
+
+    /// A snapshot of this user's (running turn, waiting turns), keyed by session.
+    #[must_use]
+    pub fn activity_for(&self, user: &str) -> HashMap<String, (bool, usize)> {
+        self.state()
+            .lanes
+            .iter()
+            .filter_map(|(id, lane)| {
+                let running = lane.running_owner.as_deref() == Some(user);
+                let queued = lane
+                    .waiters
+                    .iter()
+                    .filter(|waiter| waiter.owner.as_deref() == Some(user))
+                    .count();
+                (running || queued > 0).then(|| (id.clone(), (running, queued)))
+            })
+            .collect()
     }
 
     /// Run `turn` once the session's earlier turns are done
@@ -317,6 +338,29 @@ mod tests {
         drop(c);
         assert!(!turns.is_running("s"));
         assert_eq!(turns.queued("s"), 0);
+    }
+
+    #[tokio::test]
+    async fn activity_counts_only_owned_turns_and_follows_handover() {
+        let turns = SessionTurns::default();
+        let for_user = |id: &str| TurnOptions {
+            owner: Some(id.into()),
+            ..TurnOptions::default()
+        };
+        let held = turns.reserve("session", for_user("owner"));
+        let mut next = turns.reserve("session", for_user("other"));
+        let last = turns.reserve("session", for_user("owner"));
+        assert_eq!(turns.activity_for("owner")["session"], (true, 1));
+        assert_eq!(turns.activity_for("other")["session"], (false, 1));
+        assert!(turns.activity_for("unrelated").is_empty());
+        drop(held);
+        next.ready().await.unwrap();
+        assert_eq!(turns.activity_for("owner")["session"], (false, 1));
+        assert_eq!(turns.activity_for("other")["session"], (true, 0));
+        drop(last);
+        drop(next);
+        assert!(turns.activity_for("owner").is_empty());
+        assert!(turns.activity_for("other").is_empty());
     }
 
     #[tokio::test]

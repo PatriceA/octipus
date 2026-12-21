@@ -22,7 +22,7 @@ export const destinationGroups: DestinationGroup[] = [
   { title: 'Daily work', description: 'Today, sessions, to-dos and activity', entries: [
     { id: 'today', title: 'Today', href: '/today', aliases: 'agenda my day daily', space: 'local' },
     { id: 'sessions', title: 'Sessions', href: '/chat', aliases: 'chat conversations drafts', space: 'local' },
-    { id: 'todos', title: 'To-dos', href: '/tasks', aliases: 'tasks board lists' },
+    { id: 'todos', title: 'To-dos', href: '/tasks', aliases: 'tasks board lists todo todos' },
     { id: 'assigned', title: 'To-dos · Assigned to me', href: '/my-work', aliases: 'my work outputs tasks assignments all spaces' },
     { id: 'activity', title: 'Activity', href: '/notifications', aliases: 'notifications approvals inbox failures alerts waiting needs me' },
   ] },
@@ -85,3 +85,25 @@ export const adminDestinations: Destination[] = [
   { id: 'marketplace', title: 'Plugin marketplace', href: '/admin/plugins/marketplace', admin: true },
   { id: 'updates', title: 'Plugin updates', href: '/admin/plugins/updates', admin: true },
 ];
+
+/** Match the most specific permitted catalog entry without discarding the actual route. */
+export function destinationForLocation(entries: readonly Destination[], href: string): Destination | undefined {
+  if (!href.startsWith('/') || href.startsWith('//')) return undefined;
+  const base = 'https://octipus.invalid';
+  const url = new URL(href, base);
+  if (url.origin !== base || url.searchParams.has('new')) return undefined;
+  let match: Destination | undefined;
+  let specificity = -1;
+  for (const entry of entries) {
+    const candidate = new URL(entry.href, base);
+    if (candidate.pathname !== url.pathname) continue;
+    // The Settings index must not act as a fallback for a hidden or unknown tab.
+    if (candidate.pathname === '/settings' && url.searchParams.has('tab') && !candidate.searchParams.has('tab')) continue;
+    const params = [...candidate.searchParams];
+    if (params.length > specificity && params.every(([key, value]) => url.searchParams.get(key) === value)) {
+      match = entry;
+      specificity = params.length;
+    }
+  }
+  return match;
+}

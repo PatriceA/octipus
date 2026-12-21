@@ -275,3 +275,20 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+.workspace-run-badge {
+  position: absolute;
+  top: 0.125rem;
+  right: 0.125rem;
+  min-width: 1rem;
+  border-radius: 0.5rem;
+  padding-inline: 0.2rem;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 0.625rem;
+  line-height: 1rem;
+}
+
+.workspace-work-dialog {
+  max-width: min(30rem, calc(100vw - 1.5rem));
+}
