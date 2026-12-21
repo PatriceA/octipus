@@ -177,6 +177,233 @@ impl SummaryModels for Models {
             Ok(SummaryModel::of(row, model))
         })
     }
+
+    fn compact_cli<'a>(
+        &'a self,
+        session_id: &'a str,
+        requester: &'a str,
+        instructions: &'a str,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let state = self.0.upgrade().ok_or("front shut down")?;
+            compact_cli(&state, session_id, requester, instructions).await
+        })
+    }
+}
+
+/// `compactCliConversation`, called under the conversation lock. Never
+/// replaces or clears a vendor id. The pass runs on the row the vendor
+/// conversation ran on (an install row, or the requester's own personal one),
+/// never on another member's subscription.
+// ponytail: no global CLI slot (`acquireCliSlot`) is held around the pass.
+#[allow(clippy::too_many_lines)] // one pass, in Node's order
+async fn compact_cli(
+    state: &Arc<AppState>,
+    session_id: &str,
+    requester: &str,
+    instructions: &str,
+) -> Result<String, String> {
+    use octipus_tools::cli_agent::{
+        compaction as vendor,
+        worker::{CredentialOwner, cli_env_for, cli_tool_for, discover_codex_mcp_servers},
+    };
+    let db = state.db().map_err(|e| e.to_string())?.clone();
+    let (user, workspace, context): (String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT user_id::text, workspace_id::text, context::text FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(session_id)
+    .fetch_one(&db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let context: Value = context
+        .and_then(|c| serde_json::from_str(&c).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    // `rootCliConversation`: the latest root agent's own vendor conversation.
+    let generation = octipus_tools::cli_agent::session_store::session_generation(&context);
+    let cleared = context["clearedAt"].as_str().filter(|c| !c.is_empty());
+    let latest: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM agents
+          WHERE session_id = $1::uuid AND user_id = $2 AND parent_agent_id IS NULL
+            AND coalesce(metadata->>'companionBriefing', 'false') <> 'true'
+            AND (metadata->>'root' = 'true'
+                 OR (NOT (coalesce(metadata, '{}'::jsonb) ? 'root') AND role IN ('general', 'orchestrator')))
+          ORDER BY created_at DESC, id DESC LIMIT 1",
+    )
+    .bind(session_id)
+    .bind(&user)
+    .fetch_optional(&db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let (key, record) = context["cliSessions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !k.contains("::"))
+        .filter(|(_, r)| r["generation"].as_str() == Some(generation.as_str()))
+        .filter(|(_, r)| cleared.is_none_or(|c| r["lastUsedAt"].as_str().is_some_and(|u| u > c)))
+        .find(|(_, r)| latest.is_some() && r["ownerAgentId"].as_str() == latest.as_deref())
+        .ok_or("CLI session has no owning agent; cannot safely resolve its provider.")?;
+    let adapter = key.split("@@").next().unwrap_or_default();
+    let owner_agent = latest.unwrap_or_default();
+    let model_id: Option<String> = sqlx::query_scalar(
+        "SELECT model FROM agents WHERE id = $1::uuid AND session_id = $2::uuid AND user_id = $3",
+    )
+    .bind(&owner_agent)
+    .bind(session_id)
+    .bind(&user)
+    .fetch_optional(&db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let model_id = model_id.ok_or("CLI session owner is unavailable.")?;
+    let tool = cli_tool_for(&model_id)
+        .filter(|t| t.adapter == adapter)
+        .ok_or("CLI session adapter no longer matches its model.")?;
+    // The row the vendor session ran on: its credentials own the conversation.
+    let registry = octipus_models::registry::ModelRegistry::new(db.clone());
+    let named = match record["modelName"].as_str() {
+        Some(n) => registry
+            .get_model_any_state(n)
+            .await
+            .map_err(|e| e.to_string())?,
+        None => None,
+    };
+    let row = match named {
+        Some(r) => Some(r),
+        None => registry
+            .get_model_by_model_id(&model_id, Some(&user))
+            .await
+            .map_err(|e| e.to_string())?,
+    }
+    .filter(|r| r.provider == "cli");
+    if row
+        .as_ref()
+        .and_then(|r| r.owner_user_id.as_deref())
+        .is_some_and(|o| o != requester)
+    {
+        return Err("This CLI conversation runs on another member's personal model; only they can compact it.".into());
+    }
+    let owner: Option<CredentialOwner> = match &row {
+        Some(r) => crate::cli_host::credential_owner(state, r, Some(requester)).await?,
+        None => None,
+    };
+    if owner.as_ref().map(|o| o.user_id.as_str()) != record["credentialOwner"].as_str() {
+        return Err("CLI session credentials no longer match its model.".into());
+    }
+    let settings = row
+        .as_ref()
+        .and_then(|r| {
+            serde_json::from_value::<octipus_tools::cli_agent::args::CliSettings>(
+                r.metadata["cliAgent"].clone(),
+            )
+            .ok()
+        })
+        .unwrap_or_default();
+    let provider_env = crate::cli_host::provider_env(state, tool, &settings).await?;
+    let agent = crate::agent_host::AgentSettings::read(state).await;
+    let process: Vec<(String, String)> = std::env::vars().collect();
+    let env = cli_env_for(
+        owner.as_ref(),
+        tool,
+        &provider_env,
+        settings.inherit_api_keys == Some(true),
+        &process,
+        &crate::agent_host::install_root(&agent.root),
+    )?;
+    let cwd =
+        crate::agent_host::workspace_root(&db, &agent.root, &user, workspace.as_deref()).await;
+    let ctx = crate::routes::settings::ctx(state)
+        .await
+        .map_err(|e| e.to_string())?;
+    let binary = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name)
+        .await
+        .ok_or_else(|| format!("CLI tool \"{}\" is not installed on this system", tool.name))?;
+    let id = record["id"].as_str().unwrap_or_default();
+    let mut noop = None;
+    let (usage, done) = match adapter {
+        "Claude Code" => {
+            let model = std::env::var("CLAUDE_MODEL").ok().filter(|m| !m.is_empty()).or(settings.model.clone());
+            vendor::compact_claude(&binary, &env, &cwd, id, model.as_deref(), owner.is_some(), instructions).await
+        }
+        "Codex CLI" if !instructions.is_empty() => (
+            vendor::CompactUsage::default(),
+            Err("Codex native compaction does not accept focus instructions; use /compact without arguments.".into()),
+        ),
+        "Codex CLI" => {
+            let servers = match discover_codex_mcp_servers(&cwd, &env).await {
+                Ok(s) => s.into_iter().map(|s| s.name).collect::<Vec<_>>(),
+                Err(e) => return Err(e),
+            };
+            vendor::compact_codex(&binary, &env, &cwd, id, &servers).await
+        }
+        "Muse Code" if !instructions.is_empty() => (
+            vendor::CompactUsage::default(),
+            Err("Muse Code native compaction does not accept focus instructions; use /compact without arguments.".into()),
+        ),
+        "Muse Code" => {
+            // A config home with no tools: compaction calls none.
+            let home_dir = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
+            let tmp = std::env::temp_dir();
+            let mcp = octipus_tools::cli_agent::args::McpLaunch { command: String::new(), args: Vec::new() };
+            let bin = binary.to_string_lossy().into_owned();
+            let setup = octipus_tools::cli_agent::vendors::MuseSetup { tmp_dir: &tmp, home: &home_dir, binary: &bin, env: &env, mcp: &mcp };
+            let workspace = octipus_tools::cli_agent::vendors::muse_workspace_for(&tmp, &cwd.to_string_lossy())?;
+            let home = octipus_tools::cli_agent::vendors::prepare_muse_home(&setup, &workspace, &[]).await?;
+            let mut muse_env = env.clone();
+            muse_env.retain(|(k, _)| k != "XDG_CONFIG_HOME");
+            muse_env.push(("XDG_CONFIG_HOME".into(), home.to_string_lossy().into_owned()));
+            let out = vendor::compact_muse(&binary, &muse_env, &cwd, id).await;
+            octipus_tools::cli_agent::vendors::dispose_muse_home(&home, &env, &home_dir);
+            match out {
+                Ok(n) => {
+                    noop = n;
+                    (vendor::CompactUsage::default(), Ok(()))
+                }
+                Err(e) => (vendor::CompactUsage::default(), Err(e)),
+            }
+        }
+        other => (
+            vendor::CompactUsage::default(),
+            Err(format!("Native compaction is not supported for {other}; the existing session was retained.")),
+        ),
+    };
+    // `recordProviderUsage(…, 'compaction', …)`, whether or not the pass completed.
+    if let Some(r) = &row {
+        let mut meta = serde_json::Map::new();
+        meta.insert("purpose".into(), "cli_compaction".into());
+        meta.insert("incomplete".into(), done.is_err().into());
+        let logged = registry
+            .log_usage_with_cost(
+                &octipus_models::registry::UsageCall {
+                    user_id: requester,
+                    model_name: &r.name,
+                    input_tokens: usage.input_tokens,
+                    output_tokens: usage.output_tokens,
+                    provider: Some(&r.provider),
+                    lookup_by_model_id: false,
+                },
+                octipus_models::UsageOptions {
+                    session_id: Some(session_id.to_owned()),
+                    request_type: Some("compaction".into()),
+                    metadata: Some(meta),
+                    cached_input_tokens: usage.cache_read_tokens,
+                    cache_creation_tokens: usage.cache_creation_tokens,
+                    usage_available: Some(usage.available),
+                    workspace_id: workspace.clone(),
+                    ..Default::default()
+                },
+            )
+            .await;
+        if let Err(err) = logged {
+            tracing::warn!(?err, "CLI compaction usage not logged");
+        }
+    }
+    done?;
+    Ok(match noop {
+        Some(reason) => format!(
+            "Muse Code had nothing to compact ({reason}). Continuing with the same CLI session."
+        ),
+        None => format!("{adapter} conversation compacted. Continuing with the same CLI session."),
+    })
 }
 
 #[cfg(test)]

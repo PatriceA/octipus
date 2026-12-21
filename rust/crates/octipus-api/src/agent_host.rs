@@ -1160,6 +1160,7 @@ pub(crate) struct WorkerSpec {
 impl AgentHost {
     /// The runtime over `db`, on `shared` (the dark gateway's hub and agent
     /// manager) when there is one.
+    #[allow(clippy::too_many_lines)] // the service's wiring, one builder chain
     pub(crate) fn new(
         state: &Arc<AppState>,
         db: PgPool,
@@ -1238,6 +1239,9 @@ impl AgentHost {
                             db: db.clone(),
                         },
                     ))
+                    .with_commands(Arc::new(crate::gateway::handlers::commands::RestCommands(
+                        Arc::downgrade(state),
+                    )))
                     .with_compactor(Arc::new(crate::gateway::handlers::compaction::compactor(
                         state,
                         db.clone(),

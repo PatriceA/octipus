@@ -6,7 +6,7 @@
 #[path = "models_admin.rs"]
 pub(crate) mod admin;
 #[path = "models_cli.rs"]
-mod cli;
+pub(crate) mod cli;
 #[path = "models_hwfit.rs"]
 mod hwfit;
 #[path = "models_me.rs"]
