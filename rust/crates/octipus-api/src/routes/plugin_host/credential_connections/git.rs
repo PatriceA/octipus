@@ -275,7 +275,7 @@ async fn run(
     if op == Op::Push
         && refspecs
             .iter()
-            .any(|r| r.trim_start_matches('+').starts_with("HEAD:"))
+            .any(|r| r.strip_prefix('+').unwrap_or(r).starts_with("HEAD:"))
     {
         let head = git
             .call(&["rev-parse", "--verify", "HEAD"], cwd, None, None)

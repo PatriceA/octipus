@@ -371,7 +371,7 @@ impl Audio {
                     "Path '{req}' is outside allowed workspace directories"
                 )));
             }
-            let inside = octipus_tools::paths::relative(&fs.root, &t);
+            let inside = octipus_tools::paths::relative(&real, &t);
             if (ctx.in_space || ctx.space.is_some()) && is_agent_config_path(&inside) {
                 return Err(not_executed(format!(
                     "{inside} is a coding agent's configuration and cannot be written in a shared space, where it would act in other members' runs"

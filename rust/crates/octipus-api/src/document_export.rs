@@ -301,6 +301,11 @@ fn runs_to_text(runs: &Runs) -> String {
 }
 
 fn xml(t: &str) -> String {
+    // XML 1.0 forbids these; Word/Excel refuse the whole file.
+    let t: String = t
+        .chars()
+        .filter(|c| !matches!(c, '\0'..='\x08' | '\x0B' | '\x0C' | '\x0E'..='\x1F' | '\u{FFFE}' | '\u{FFFF}'))
+        .collect();
     t.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -756,6 +761,7 @@ mod tests {
     /// styled runs, an xlsx a sheet named after the heading with numbers as numbers.
     #[test]
     fn docx_and_xlsx_share_the_parser() {
+        assert_eq!(xml("a\u{0}b\u{8}c\u{B}\u{1F}d\u{FFFE}e&"), "abcde&amp;");
         let md = "## Totals\n\n| name | qty | phone |\n| --- | --- | --- |\n| **a** | 12.5 | 0123 |\n\n- one\n  - two\n";
         let docx = render(&req("docx", md)).unwrap();
         let doc = part(&docx, "word/document.xml");
