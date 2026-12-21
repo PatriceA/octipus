@@ -15,6 +15,7 @@
 //! and 1); a depth-2 child gets no meta-tools.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use std::time::Duration;
@@ -45,7 +46,8 @@ use sqlx::{AssertSqlSafe, PgPool};
 use crate::AppState;
 use crate::agent_host::{AgentSettings, KeyedProvider, capabilities, is_small, usable_window};
 use crate::swarm_ext::{
-    ApiRouteHost, PlanStep, child_resume_key, dev_project, parse_plan, plan_tool_gaps, render_plan,
+    ApiRouteHost, FORK_REFUSAL, PlanStep, child_resume_key, dev_project, fork_allowed,
+    fork_refused, fork_task_message, maintenance_review, parse_plan, plan_tool_gaps, render_plan,
     scoped_tools, space_role, valid_resume_key,
 };
 use octipus_tools::cli_agent::session_store::resume_style;
@@ -164,9 +166,6 @@ const HANDOFF_FIELDS: [&str; 5] = [
 ];
 
 /// `validateSpawnChildArgs`.
-// ponytail: `fork: true` starts an ordinary child, as Node does for a parent
-// that cannot be forked: this backend's loop keeps no seed of its
-// conversation (`forkSnapshot`); give `Agent` a snapshot to fork for real.
 #[allow(clippy::too_many_lines)] // one port of validateSpawnChildArgs
 fn validate(args: &Value) -> Result<Params, String> {
     let s = |k: &str| args.get(k).and_then(Value::as_str);
@@ -755,6 +754,30 @@ async fn run_child(
         space_role: space,
         sponsor: None,
     };
+    // A fork continues the parent's conversation (swarm/fork.ts); a parent
+    // that has not reached a tool call (a vendor CLI) or a child meant to be
+    // independent gets an ordinary child. Only a real fork skips the lane's
+    // availability check: one that falls back runs on the lane model.
+    let parent_handle = state
+        .agents
+        .get()
+        .and_then(|h| h.manager().get(&parent.node.id));
+    let fork_seed = if params.fork {
+        let maintenance = maintenance_review(&caller.db, &caller.session_id).await;
+        let seed = fork_allowed(params.role, &params.topic, maintenance)
+            .then(|| parent_handle.as_ref().and_then(|h| h.fork_seed()))
+            .flatten();
+        if seed.is_none() {
+            tracing::info!(
+                parent_agent_id = %parent.node.id,
+                role = params.role,
+                "spawn_child fork: not forkable here; starting an ordinary child"
+            );
+        }
+        seed
+    } else {
+        None
+    };
     let route = match resolve_child_model(
         &registry,
         &host,
@@ -764,7 +787,7 @@ async fn run_child(
         Some(&params.topic),
         PreSpawn {
             allow_backup: params.allow_backup,
-            skip: false,
+            skip: fork_seed.is_some(),
         },
     )
     .await
@@ -790,6 +813,23 @@ async fn run_child(
     let row = match protect_row(&state, &caller, row).await {
         Ok(r) => r,
         Err(e) => return refused(e),
+    };
+    // The fork's own row: the model its seed was sent on.
+    let fork_row = match (&fork_seed, &parent_handle) {
+        (Some(seed), Some(h)) => {
+            let choice = ModelChoice {
+                model_id: seed.model.clone(),
+                name: h.context().model_name.unwrap_or_default(),
+            };
+            match row_for(&registry, &host, &who, &caller.user_id, &choice).await {
+                Ok(r) => protect_row(&state, &caller, r)
+                    .await
+                    .ok()
+                    .filter(|r| r.model_id == seed.model),
+                Err(_) => None,
+            }
+        }
+        _ => None,
     };
     let settings = AgentSettings::read(&state).await;
     let caps = capabilities(&state, &caller.db).await;
@@ -869,8 +909,8 @@ async fn run_child(
     let scope = ScopeContext {
         plan_mode: crate::swarm_ext::plan_mode(&caller.db, &caller.session_id).await,
         space,
-        // ponytail: the parent's `listen` trigger is not on its context
-        // here, so a listen turn in a writable space is not read-only.
+        // No turn runs natively with the `listen` trigger (listen runs no
+        // agent turn here), so no parent is a listen turn: nothing to pass.
         trigger: None,
     };
     let mut globals: Vec<CatalogTool> = worker_global_tools(&caps_ref);
@@ -879,6 +919,9 @@ async fn run_child(
             .iter()
             .filter_map(|n| catalog_tool(n)),
     );
+    // The process-wide tools every worker registers: what a fork's
+    // inherited handlers keep when the rest (bound to the parent) are refused.
+    let global_names: HashSet<String> = globals.iter().map(|t| t.name.clone()).collect();
     if can_spawn {
         globals.extend(role.meta.iter().cloned());
     }
@@ -942,6 +985,19 @@ async fn run_child(
     };
     ancestry.push(params.task_brief.clone());
     let ancestry: Vec<String> = ancestry.iter().map(|e| clip(e)).collect();
+    let start_row = fork_row.as_ref().unwrap_or(&row);
+    let fork_run = match (fork_row.as_ref(), &fork_seed, &parent_handle) {
+        (Some(_), Some(seed), Some(h)) => {
+            let names: Vec<String> = seed.specs.iter().map(|t| t.name.clone()).collect();
+            let globals: HashSet<&str> = global_names.iter().map(String::as_str).collect();
+            Some(ForkRun {
+                refused: fork_refused(&names, &globals),
+                parent_role: h.context().role,
+                seed: Arc::clone(seed),
+            })
+        }
+        _ => None,
+    };
     let store: Arc<dyn SwarmStore> = Arc::new(PgSwarmStore::new(caller.db.clone()));
     let graph = state
         .agents
@@ -959,7 +1015,7 @@ async fn run_child(
             // Node's `swarmNodeRepository.create` passes neither.
             user_id: None,
             workspace_id: None,
-            model: &row.model_id,
+            model: &start_row.model_id,
             planned: !params.plan.is_empty(),
             events: events.as_ref().map(|e| e as &dyn SwarmEvents),
         }),
@@ -988,7 +1044,7 @@ async fn run_child(
         state: &state,
         caller: &caller,
         parent_id: parent.node.id.clone(),
-        row: &row,
+        row: start_row,
         registry: &registry,
         host: &host,
         who: &who,
@@ -1008,7 +1064,8 @@ async fn run_child(
         allowed,
         resume_key,
         requested_model: route.routed.model_id.clone(),
-        start_model: route.model.model_id.clone(),
+        start_model: start_row.model_id.clone(),
+        fork: fork_run,
         allow_backup: params.allow_backup,
         inherited_tree: parent.tree.clone(),
         worktree_wanted: params.role == "coding",
@@ -1070,17 +1127,34 @@ async fn run_child(
         host: &host,
         who: &who,
     };
+    let forking = child.fork.is_some();
     let routing = Routing {
-        model: route.model.clone(),
+        model: if forking {
+            ModelChoice {
+                model_id: start_row.model_id.clone(),
+                name: start_row.name.clone(),
+            }
+        } else {
+            route.model.clone()
+        },
         route: route.route(),
         reason: SpawnReason::Normal,
         requested_model: route.routed.model_id.clone(),
         lane: route.lane.clone(),
         allow_backup: params.allow_backup,
         backup: Some(&backup),
-        message: message.clone(),
+        // A fork's one new message; the ordinary child's (with the context
+        // block) is what an attempt on another model runs instead.
+        message: if forking {
+            fork_task_message(&params.task_brief, &params.shape, params.max_tokens)
+        } else {
+            message.clone()
+        },
         contract_retries: cfg.contract_retries,
-        fork: None,
+        fork: forking.then(|| octipus_agent::swarm::Fork {
+            model_id: start_row.model_id.clone(),
+            ordinary_message: message.clone(),
+        }),
         wants_file_evidence: wants_files,
         scorers,
         scorer_host: scorer_host.as_ref().map(|h| h as &dyn ScorerHost),
@@ -1178,6 +1252,27 @@ fn steer_into(handle: Arc<AgentHandle>, steering: Steering) -> SteerFn {
     })
 }
 
+/// What an attempt that runs as the fork inherits (`ForkSeed`).
+struct ForkRun {
+    seed: Arc<octipus_agent::agent_manager::ForkSeed>,
+    /// `forkRefusedTools`: inherited handlers bound to the parent run.
+    refused: Vec<String>,
+    /// The tools run under the parent's role: the fork holds no tool its
+    /// parent does not.
+    parent_role: String,
+}
+
+/// An executor answering [`FORK_REFUSAL`] for the parent-bound handlers.
+fn refusing(inner: ToolExecutor, names: Vec<String>) -> ToolExecutor {
+    Arc::new(move |name, args| {
+        if names.iter().any(|n| n == name) {
+            Some(Box::pin(async { Err(FORK_REFUSAL.to_owned()) }))
+        } else {
+            inner(name, args)
+        }
+    })
+}
+
 /// One child: what every attempt of it runs with.
 struct ChildRun<'a> {
     state: &'a Arc<AppState>,
@@ -1221,6 +1316,8 @@ struct ChildRun<'a> {
     attempt_tree: Mutex<Option<std::path::PathBuf>>,
     /// The spawn's `DelegationAttempt` records, every attempt's.
     history: Mutex<Vec<Value>>,
+    /// A real fork: its seed and the inherited handlers it refuses.
+    fork: Option<ForkRun>,
     /// Set once the worktree was settled; a child dropped before that
     /// (parent cancelled mid-run) settles it from [`Drop`].
     settled: std::sync::atomic::AtomicBool,
@@ -1422,6 +1519,8 @@ impl ChildRun<'_> {
         started: impl FnOnce(&str, Arc<AgentHandle>, Steering),
     ) -> AttemptOutcome {
         let message = attempt.message.as_str();
+        // A fork attempt on the seed's model; any other runs the ordinary child.
+        let fork = self.fork.as_ref().filter(|_| attempt.fork);
         let fail = |e: String| AttemptOutcome {
             result: Err(ChildError::Other(e)),
             counters: None,
@@ -1522,7 +1621,7 @@ impl ChildRun<'_> {
                 user_id: self.caller.user_id.clone(),
                 session_id: self.caller.session_id.clone(),
                 workspace_id: self.caller.workspace_id.clone(),
-                role: self.role.to_owned(),
+                role: fork.map_or_else(|| self.role.to_owned(), |f| f.parent_role.clone()),
                 root: false,
                 topic: Some(self.topic.clone()),
                 model_name: Some(row.name.clone()),
@@ -1539,12 +1638,20 @@ impl ChildRun<'_> {
             },
         );
         let counters = Arc::new(Counters::default());
+        let executor = match fork {
+            Some(f) => refusing(executor, f.refused.clone()),
+            None => executor,
+        };
         let counted = counters.wrap(executor);
-        let tools = octipus_agent::service::executed_tools(self.specs, Some(&counted));
+        let tools = octipus_agent::service::executed_tools(
+            fork.map_or(self.specs, |f| &f.seed.specs),
+            Some(&counted),
+        );
         let registered = self.registered.clone();
         let cli_executor = counted.clone();
+        let is_fork = fork.is_some();
         let fallback: ToolExecutor = Arc::new(move |name, args| {
-            if registered.iter().any(|n| n == name) {
+            if is_fork || registered.iter().any(|n| n == name) {
                 counted(name, args)
             } else {
                 None
@@ -1568,21 +1675,21 @@ impl ChildRun<'_> {
         };
         let store = Arc::clone(&host.store);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
-        let composition = measure_agent_prompt(
-            self.system,
-            self.role,
-            &row.model_id,
-            u64::try_from(row.context_window).ok().filter(|w| *w > 0),
-            self.specs,
-            message,
-            Utc::now(),
-        );
-        merge_metadata(
-            &self.caller.db,
-            &id,
-            json!({"promptComposition": composition}),
-        )
-        .await;
+        let meta = match fork {
+            // A fork's requests route as its parent's, and it refuses the
+            // handlers bound to the parent (`forkMetadata`).
+            Some(f) => json!({"fork": {}, "forkRefusedTools": f.refused}),
+            None => json!({"promptComposition": measure_agent_prompt(
+                self.system,
+                self.role,
+                &row.model_id,
+                u64::try_from(row.context_window).ok().filter(|w| *w > 0),
+                self.specs,
+                message,
+                Utc::now(),
+            )}),
+        };
+        merge_metadata(&self.caller.db, &id, meta).await;
         let mut agent = Agent::new(
             KeyedProvider::new(self.state, row.clone())
                 .in_session(self.caller.session_id.clone())
@@ -1590,23 +1697,33 @@ impl ChildRun<'_> {
                 // A CLI row works in the child's worktree under its key.
                 .with_cli_scope(self.resume_key.clone(), tree.clone()),
             config,
-            self.system.to_owned(),
+            fork.map_or_else(|| self.system.to_owned(), |_| String::new()),
             tools,
-        )
-        // The date rides in the brief (`composeChildMessage`): no stamp on
-        // the system prompt, as Node's child sends none.
-        .with_prompt_context(self.prompt_tail.clone())
-        .with_handle(Arc::clone(&handle))
-        .with_tool_sink(tools_sink)
-        .with_usage_sink(Arc::new(move |call| {
-            let (store, usage) = (Arc::clone(&store), usage.clone());
-            Box::pin(async move {
-                if let Err(err) = store.log_usage(&usage, &call).await {
-                    tracing::error!(%err, "Usage persistence failed");
-                }
-            })
-        }))
-        .with_tool_fallback(fallback);
+        );
+        agent = match fork {
+            // A fork starts from its parent's conversation, system messages
+            // included, and adds nothing ahead of it: a byte there is a cold
+            // prefix.
+            Some(f) => {
+                agent.load_history(f.seed.messages.iter().cloned());
+                agent
+            }
+            // The date rides in the brief (`composeChildMessage`): no stamp on
+            // the system prompt, as Node's child sends none.
+            None => agent.with_prompt_context(self.prompt_tail.clone()),
+        };
+        let mut agent = agent
+            .with_handle(Arc::clone(&handle))
+            .with_tool_sink(tools_sink)
+            .with_usage_sink(Arc::new(move |call| {
+                let (store, usage) = (Arc::clone(&store), usage.clone());
+                Box::pin(async move {
+                    if let Err(err) = store.log_usage(&usage, &call).await {
+                        tracing::error!(%err, "Usage persistence failed");
+                    }
+                })
+            }))
+            .with_tool_fallback(fallback);
         started(&id, Arc::clone(&handle), agent.steering());
         self.hooks.bind(&id);
         let at = self.open_attempt(&id, row, attempt.route).await;

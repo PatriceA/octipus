@@ -24,7 +24,7 @@ use octipus_models::{
 };
 use serde_json::{Value, json};
 
-use crate::agent_manager::{AgentEventKind, AgentHandle};
+use crate::agent_manager::{AgentEventKind, AgentHandle, ForkSeed};
 use crate::compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CompactionOptions, calculate_total_tokens,
     compact_messages_with_summary, should_compact_tool_outputs, strip_signed_reasoning,
@@ -503,6 +503,16 @@ impl<M: ChatModel> Agent<M> {
         completion: Completion,
     ) -> Result<(usize, Vec<String>), AgentError> {
         let calls = completion.tool_calls;
+        // A fork of this run starts from the request that produced these calls.
+        // ponytail: copies the conversation once per tool round; share it
+        // behind an Arc if that shows up next to the model call it follows.
+        if let Some(handle) = &self.handle {
+            handle.set_fork_seed(ForkSeed {
+                messages: self.messages.clone(),
+                specs: self.tool_specs(),
+                model: self.config.model.clone(),
+            });
+        }
         let mut assistant = Message::assistant(completion.content, calls.clone());
         assistant.reasoning_content = completion.reasoning_content;
         assistant.provider_raw = completion.provider_raw;

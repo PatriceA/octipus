@@ -308,6 +308,60 @@ impl RouteHost for ApiRouteHost {
     }
 }
 
+/// `FORK_REFUSAL`: what a fork's inherited parent-bound handler answers.
+pub(crate) const FORK_REFUSAL: &str = "This is a fork: it does the one task it was given with its tools and cannot delegate, collect or steer children, submit plans or use the conversation's own meta-tools. Do the task directly and put the result in your reply.";
+
+/// `forkAllowed`: never a child meant to be independent of its parent: a
+/// reviewer, the verify lane or a maintenance review.
+pub(crate) fn fork_allowed(role: &str, topic: &str, maintenance_review: bool) -> bool {
+    !maintenance_review && role != "review" && topic != "verify"
+}
+
+/// `forkTaskMessage`: the fork's one new message.
+pub(crate) fn fork_task_message(brief: &str, shape: &str, max_tokens: f64) -> String {
+    let tokens = if max_tokens > 0.0 {
+        format!(
+            ", at most about {} tokens",
+            octipus_agent::classifier::js_number(max_tokens)
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "SYSTEM: You are now a FORK of this conversation, started to do one task while the conversation continues without you. Everything above is context you already have; do not redo work it shows as done. Do ONLY this task with your tools, then reply with the result — your reply goes back to the conversation, not to the user: Return it as {shape}{tokens}.\n\n{brief}"
+    )
+}
+
+/// `forkRefusedTools`: the inherited handlers bound to the parent run, those
+/// with no tool group that are not one of the process-wide tools every worker
+/// registers.
+pub(crate) fn fork_refused(names: &[String], globals: &HashSet<&str>) -> Vec<String> {
+    names
+        .iter()
+        .filter(|n| {
+            !globals.contains(n.as_str())
+                && octipus_agent::service::compose::catalog_tool(n)
+                    .is_none_or(|t| t.tool_id.is_none())
+        })
+        .cloned()
+        .collect()
+}
+
+/// `session.context.companionMaintenance`: the session reviews a change, so
+/// its children must stay independent of it.
+pub(crate) async fn maintenance_review(db: &PgPool, session: &str) -> bool {
+    sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT (context->'companionMaintenance') NOT IN ('null'::jsonb, 'false'::jsonb) FROM sessions WHERE id::text = $1",
+    )
+    .bind(session)
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .flatten()
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -363,5 +417,19 @@ mod tests {
             names(scoped_tools(tools(), Some(&parent), open)),
             ["filesystem__write_file"]
         );
+    }
+
+    #[test]
+    fn forks_refuse_parent_bound_tools_and_independent_children() {
+        assert!(fork_allowed("coding", "build", false));
+        assert!(!fork_allowed("review", "build", false));
+        assert!(!fork_allowed("coding", "verify", false));
+        assert!(!fork_allowed("coding", "build", true));
+        let m = fork_task_message("do it", "summary", 2000.0);
+        assert!(m.starts_with("SYSTEM: You are now a FORK"));
+        assert!(m.ends_with("Return it as summary, at most about 2000 tokens.\n\ndo it"));
+        let names = ["spawn_child".to_owned(), "list_tools".to_owned()];
+        let globals = HashSet::from(["list_tools"]);
+        assert_eq!(fork_refused(&names, &globals), ["spawn_child"]);
     }
 }

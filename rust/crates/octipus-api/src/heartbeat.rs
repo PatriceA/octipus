@@ -2581,6 +2581,9 @@ async fn run_task(
             Err(e) => refused(e.to_string()),
             Ok(_) => {
                 created = true;
+                if let Err(e) = persist_task_provenance(db, user, &session, task_id).await {
+                    refused(e)
+                } else {
                 let standing = standing_note(db, user).await;
                 let message = [
                     standing,
@@ -2613,6 +2616,7 @@ async fn run_task(
                 };
                 let _ = board(db, user, &session, role, "add_task_comment", json!({ "id": task_id, "body": body })).await;
                 r
+                }
             }
         }
     };
@@ -2667,6 +2671,90 @@ async fn run_task(
     result
 }
 
+/// `persistHeartbeatTaskProvenance(taskProvenance(user, [task]))`: the task's
+/// source protection level and flow label (its `sourceRef`, raised by the
+/// owner's session it names) go onto the session the run uses, so work born
+/// of a protected conversation stays protected.
+// ponytail: stored only; Node also raises the running session's in-memory
+// level and flow taint, which this runtime does not keep.
+async fn persist_task_provenance(
+    db: &PgPool,
+    user: &str,
+    session: &str,
+    task_id: &str,
+) -> Result<(), String> {
+    const FLAGS: [&str; 3] = ["private", "secret", "suspicious"];
+    let source: Option<String> = sqlx::query_scalar(
+        "SELECT source_ref::text FROM tasks WHERE id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(task_id)
+    .bind(user)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?
+    .flatten();
+    let Some(Value::Object(r)) = source.and_then(|s| serde_json::from_str(&s).ok()) else {
+        return Ok(());
+    };
+    let mut level = r
+        .get("protectionLevel")
+        .and_then(Value::as_i64)
+        .filter(|l| (1..=4).contains(l))
+        .unwrap_or(1);
+    let mut label = serde_json::Map::new();
+    for flag in FLAGS {
+        if let Some(v) = r
+            .get("flowLabel")
+            .and_then(|f| f.get(flag))
+            .filter(|v| js::truthy(v))
+        {
+            label.insert(
+                flag.into(),
+                Value::String(v.as_str().map_or_else(|| v.to_string(), str::to_owned)),
+            );
+        }
+    }
+    if let Some(sid) = r
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|s| uuid::Uuid::parse_str(s).is_ok())
+    {
+        let row: Option<(Option<i16>, Option<String>)> = sqlx::query_as(
+            "SELECT protection_level, flow_label::text FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid",
+        )
+        .bind(sid)
+        .bind(user)
+        .fetch_optional(db)
+        .await
+        .map_err(|e| e.to_string())?;
+        if let Some((l, flow)) = row {
+            level = level.max(i64::from(l.unwrap_or(1)));
+            if let Some(Value::Object(f)) = flow.and_then(|f| serde_json::from_str(&f).ok()) {
+                label.extend(f);
+            }
+        }
+    }
+    if level == 1 && label.is_empty() {
+        return Ok(());
+    }
+    let stored = sqlx::query(
+        "UPDATE sessions SET protection_level = greatest(coalesce(protection_level, 1), $3::int),
+                flow_label = coalesce(flow_label, '{}'::jsonb) || $4::jsonb
+          WHERE id = $1::uuid AND user_id = $2::uuid",
+    )
+    .bind(session)
+    .bind(user)
+    .bind(i32::try_from(level).unwrap_or(1))
+    .bind(Value::Object(label).to_string())
+    .execute(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if stored.rows_affected() == 0 {
+        return Err("Heartbeat source protection could not be persisted".into());
+    }
+    Ok(())
+}
+
 /// `taskPipelineDescription`: the task as its owner wrote it.
 fn task_pipeline_description(id: &str, title: &str, notes: Option<&str>) -> String {
     let mut parts = vec![title.trim().to_owned()];
@@ -2684,8 +2772,6 @@ fn task_pipeline_description(id: &str, title: &str, notes: Option<&str>) -> Stri
 /// first ready task it can claim runs through the template as an unattended
 /// pipeline run; the run's outcome closes the task (done), or hands it back
 /// to its owner. Awaited by the heartbeat, which keeps the hook's lease.
-// ponytail: Node also records the task's provenance on the hook session
-// (`persistHeartbeatTaskProvenance`); not ported, the run itself is.
 #[allow(clippy::too_many_lines)] // one port of runRoleTaskPipeline
 async fn run_role_pipeline(
     state: &Arc<AppState>,
@@ -2837,14 +2923,19 @@ async fn run_role_pipeline(
             tokio::spawn(comment_text(text));
         }
     };
-    let ran = crate::routes::pipelines::run_unattended(
-        state,
-        (user, session),
-        (&template_id, &template),
-        (&title, &description),
-        started,
-    )
-    .await;
+    let ran = match persist_task_provenance(db, user, session, &task_id).await {
+        Err(e) => Err(e),
+        Ok(()) => {
+            crate::routes::pipelines::run_unattended(
+                state,
+                (user, session),
+                (&template_id, &template),
+                (&title, &description),
+                started,
+            )
+            .await
+        }
+    };
     renew.abort();
     watch.abort();
     let (mut status, mut summary) = ("failed".to_owned(), String::new());

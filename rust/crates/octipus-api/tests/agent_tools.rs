@@ -1572,6 +1572,48 @@ async fn swarm_child_follows_session_protection_and_runs_role_tools() {
     drop(pg);
 }
 
+/// `spawn_child` with `fork`: the child's first request is the parent's last
+/// one (same system message, same tools, the conversation so far) plus the
+/// one fork-task message, and it runs to completion on its own node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swarm_fork_continues_the_parents_conversation() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "FORK-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "FORK-CHILD check it", "fork": true})),
+        ]}),
+        json!({"when": "FORK-CHILD", "content": "FORK-DONE"}),
+        json!({"when": SPAWNED, "content": "ROOT-DONE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "FORK-RUN delegate it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (child, _) = settled_child(&pool, "coding").await;
+    assert_eq!(child, "completed");
+    let chats = fake.chats.lock().unwrap().clone();
+    let fork = chats
+        .iter()
+        .find(|c| c["messages"].to_string().contains("You are now a FORK"))
+        .expect("the fork's request");
+    let parent = &chats[0];
+    assert_eq!(
+        fork["messages"][0], parent["messages"][0],
+        "same system message"
+    );
+    assert_eq!(fork["tools"], parent["tools"], "same tools");
+    let sent = fork["messages"].to_string();
+    assert!(sent.contains("FORK-RUN delegate it"), "{sent}");
+    assert!(sent.contains("FORK-CHILD check it"), "{sent}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Review KI-C #1 (KI #67): a root turn of a level-2 session on a remote
 /// model sends personal data as placeholders (instrumented.ts `prepare`) and
 /// stores the reply with the real values back; at level 3 the remote call is
