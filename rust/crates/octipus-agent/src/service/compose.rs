@@ -758,11 +758,28 @@ struct Presets {
 
 #[derive(Deserialize)]
 struct Preset {
+    id: String,
     is_default: bool,
+    defaults: PresetDefaults,
     name: String,
     pronouns: String,
     tone: String,
     persona_prompt: String,
+}
+
+#[derive(Deserialize)]
+struct PresetDefaults {
+    narration: String,
+}
+
+/// The default preset's profile fields: id, name, pronouns, tone, narration
+/// (what a new assistant profile is created from).
+#[must_use]
+pub fn default_persona_fields() -> Option<[String; 5]> {
+    let presets: Presets =
+        serde_json::from_str(include_str!("../../../../../contract/persona.json")).ok()?;
+    let p = presets.presets.into_iter().find(|p| p.is_default)?;
+    Some([p.id, p.name, p.pronouns, p.tone, p.defaults.narration])
 }
 
 /// The persona block `before-agent-start` inserts for a user without a

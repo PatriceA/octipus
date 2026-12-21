@@ -151,7 +151,7 @@ pub fn stage_scope(
     StageScope(agent_id.to_owned())
 }
 
-fn stage_metadata(agent_id: &str) -> Map<String, Value> {
+pub(crate) fn stage_metadata(agent_id: &str) -> Map<String, Value> {
     STAGE_SCOPE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

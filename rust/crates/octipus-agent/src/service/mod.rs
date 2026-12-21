@@ -34,7 +34,7 @@ use tokio::time::{Duration, Instant};
 
 pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
-    compose_root, default_persona_block, executed_tools,
+    compose_root, default_persona_block, default_persona_fields, executed_tools,
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,

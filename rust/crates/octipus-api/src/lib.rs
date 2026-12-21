@@ -39,6 +39,7 @@ mod plugin_runtime;
 pub mod plugin_ticks;
 pub mod reminders;
 pub mod repo_graph;
+mod root_tools;
 mod routes;
 pub mod schedule_actions;
 pub mod schedule_fire;
