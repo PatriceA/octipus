@@ -172,14 +172,20 @@ pub(crate) enum Provider {
     Twilio {
         account_sid: String,
         auth_token: String,
+        /// `fromNumber`: `voice.phoneNumber`, else the vault's `<carrier>_phone_number`.
+        from: String,
     },
     Telnyx {
         api_key: String,
         public_key: Option<String>,
+        from: String,
+        /// `telnyx_connection_id`.
+        connection_id: String,
     },
     Plivo {
         auth_id: String,
         auth_token: String,
+        from: String,
     },
 }
 
@@ -281,6 +287,7 @@ impl Provider {
             Self::Twilio {
                 account_sid,
                 auth_token,
+                ..
             } => {
                 client
                     .post(format!(
@@ -295,6 +302,7 @@ impl Provider {
             Self::Plivo {
                 auth_id,
                 auth_token,
+                ..
             } => {
                 client
                     .delete(format!("{PLIVO_API}/Account/{auth_id}/Call/{call_id}/"))
@@ -319,6 +327,107 @@ impl Provider {
         }
     }
 
+    /// `initiateCall(options)`: the carrier's id for the new outbound call.
+    pub(crate) async fn initiate_call(
+        &self,
+        to: &str,
+        webhook_url: &str,
+        timeout: Option<u32>,
+    ) -> Result<(String, String, Map<String, Value>), String> {
+        let client = http();
+        let (name, from, res) = match self {
+            Self::Twilio {
+                account_sid,
+                auth_token,
+                from,
+            } => {
+                let form = {
+                    let mut form = url::form_urlencoded::Serializer::new(String::new());
+                    form.append_pair("To", to)
+                        .append_pair("From", from)
+                        .append_pair("Url", webhook_url)
+                        .append_pair("Method", "POST")
+                        .append_pair("StatusCallback", &format!("{webhook_url}/status"))
+                        .append_pair("StatusCallbackMethod", "POST");
+                    if let Some(t) = timeout {
+                        form.append_pair("Timeout", &t.to_string());
+                    }
+                    form.finish()
+                };
+                let res = client
+                    .post(format!("{TWILIO_API}/Accounts/{account_sid}/Calls.json"))
+                    .basic_auth(account_sid, Some(auth_token))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .body(form)
+                    .send()
+                    .await;
+                ("Twilio", from, res)
+            }
+            Self::Telnyx {
+                api_key,
+                from,
+                connection_id,
+                ..
+            } => {
+                let mut body = json!({
+                    "connection_id": connection_id, "to": to, "from": from,
+                    "webhook_url": webhook_url, "answering_machine_detection": "disabled",
+                });
+                if let Some(t) = timeout {
+                    body["timeout_secs"] = t.into();
+                }
+                let res = client
+                    .post(format!("{}/calls", telnyx_base()))
+                    .bearer_auth(api_key)
+                    .json(&body)
+                    .send()
+                    .await;
+                ("Telnyx", from, res)
+            }
+            Self::Plivo {
+                auth_id,
+                auth_token,
+                from,
+            } => {
+                let mut body = json!({
+                    "from": from, "to": to, "answer_url": webhook_url, "answer_method": "POST",
+                    "hangup_url": format!("{webhook_url}/status"), "hangup_method": "POST",
+                });
+                if let Some(t) = timeout {
+                    body["ring_timeout"] = t.into();
+                }
+                let res = client
+                    .post(format!("{PLIVO_API}/Account/{auth_id}/Call/"))
+                    .basic_auth(auth_id, Some(auth_token))
+                    .json(&body)
+                    .send()
+                    .await;
+                ("Plivo", from, res)
+            }
+        };
+        let res = res.map_err(|e| e.to_string())?;
+        let status = res.status();
+        let text = res.text().await.unwrap_or_default();
+        if !status.is_success() {
+            return Err(format!(
+                "{name} call initiation failed ({}): {text}",
+                status.as_u16()
+            ));
+        }
+        let data: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut metadata = Map::new();
+        let id = match self {
+            Self::Twilio { .. } => data["sid"].as_str(),
+            Self::Plivo { .. } => data["request_uuid"].as_str(),
+            Self::Telnyx { .. } => {
+                metadata.insert("sessionId".into(), data["data"]["call_session_id"].clone());
+                data["data"]["call_control_id"].as_str()
+            }
+        };
+        let id = id.ok_or("The carrier answered without a call id")?;
+        Ok((id.to_owned(), from.clone(), metadata))
+    }
+
     /// `checkHealth()`.
     pub(crate) async fn health(&self) -> Value {
         let client = http();
@@ -326,6 +435,7 @@ impl Provider {
             Self::Twilio {
                 account_sid,
                 auth_token,
+                ..
             } => {
                 if account_sid.is_empty() || auth_token.is_empty() {
                     return json!({ "healthy": false, "error": "Twilio credentials not configured" });
@@ -375,6 +485,7 @@ impl Provider {
             Self::Plivo {
                 auth_id,
                 auth_token,
+                ..
             } => {
                 if auth_id.is_empty() || auth_token.is_empty() {
                     return json!({ "healthy": false, "error": "Plivo credentials not configured" });
@@ -1951,14 +2062,18 @@ mod tests {
             "twilio" => Provider::Twilio {
                 account_sid: "AC123".into(),
                 auth_token: "twilio-secret".into(),
+                from: String::new(),
             },
             "plivo" => Provider::Plivo {
                 auth_id: "MA123".into(),
                 auth_token: "plivo-secret".into(),
+                from: String::new(),
             },
             _ => Provider::Telnyx {
                 api_key: "KEY".into(),
                 public_key: public_key.map(str::to_owned),
+                from: String::new(),
+                connection_id: String::new(),
             },
         }
     }
