@@ -1143,6 +1143,19 @@ impl RunHost for Host {
             crate::skill_tools::role_skill_index(&state, &self.user, &role, native.as_deref()).await
         })
     }
+    fn plugin_sections(&self, role: &str) -> BoxFuture<'_, Vec<String>> {
+        let role = role.to_owned();
+        Box::pin(async move {
+            let Some(state) = self.state.upgrade() else {
+                return Vec::new();
+            };
+            let sections = crate::agent_host::plugin_sections(&state, &role).await;
+            sections
+                .into_iter()
+                .map(|(_, text)| text.trim_start().to_owned())
+                .collect()
+        })
+    }
     /// `workPlanRepository.read`: a session that is not the user's has no plan.
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {

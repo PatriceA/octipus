@@ -308,6 +308,11 @@ pub trait RunHost: WorkerHost {
         role: &str,
         native_prefix: Option<&str>,
     ) -> BoxFuture<'_, Result<String, String>>;
+    /// `pluginPromptSections(role)`: the text of each installed plugin's
+    /// prompt contribution for this role.
+    fn plugin_sections(&self, _role: &str) -> BoxFuture<'_, Vec<String>> {
+        Box::pin(async { Vec::new() })
+    }
     /// `workPlanRepository.read(session, user)`: `{ revision, current }`.
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>>;
     /// `runPermissionProfile(context)`.
@@ -1401,6 +1406,9 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
         let index = self.skill_index().await;
         if !index.is_empty() {
             self.add_system_message(index);
+        }
+        for section in self.host.plugin_sections(&self.role).await {
+            self.add_system_message(section);
         }
         let context = self.control_context().await.map_err(CliError::plain)?;
         self.push("user", format!("{RUN_CONTEXT}{context}"));

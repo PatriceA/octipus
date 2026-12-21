@@ -215,16 +215,55 @@ async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, St
     crate::routes::voice::reply::provider_for(&sp, row).await
 }
 
+/// A row's model for the eval runner: an HTTP provider, or a vendor CLI
+/// (no `Provider`; the agent path's `KeyedProvider` runs it).
+pub(super) enum Client {
+    Api(Box<Provider>),
+    Cli(Box<crate::agent_host::KeyedProvider>),
+}
+
+/// What [`complete`] runs a request on.
+pub(super) trait Complete {
+    async fn run(&self, req: &Request) -> Result<Completion, String>;
+}
+
+impl Complete for Provider {
+    async fn run(&self, req: &Request) -> Result<Completion, String> {
+        self.complete(req).await.map_err(|e| e.message)
+    }
+}
+
+impl Complete for Client {
+    async fn run(&self, req: &Request) -> Result<Completion, String> {
+        use octipus_agent::ChatModel;
+        match self {
+            Self::Api(p) => p.complete(req).await,
+            Self::Cli(k) => k.complete(req).await,
+        }
+        .map_err(|e| e.message)
+    }
+}
+
+/// [`provider`], or the CLI model of a `cli` row.
+pub(super) async fn client(state: &Arc<AppState>, row: &ModelConfigRow) -> Result<Client, String> {
+    if row.provider == "cli" {
+        return Ok(Client::Cli(Box::new(
+            crate::agent_host::KeyedProvider::new(state, row.clone()),
+        )));
+    }
+    provider(state, row).await.map(|p| Client::Api(Box::new(p)))
+}
+
 /// One completion, its usage recorded.
 async fn complete(
     state: &AppState,
-    client: &Provider,
+    client: &impl Complete,
     row: &ModelConfigRow,
     req: &Request,
     user: Option<&str>,
     funding: Option<Funding>,
 ) -> Result<Completion, String> {
-    let done = client.complete(req).await.map_err(|e| e.message)?;
+    let done = client.run(req).await?;
     if let Ok(db) = state.db() {
         UsageLog {
             db: db.clone(),

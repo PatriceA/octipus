@@ -90,13 +90,33 @@ impl Install {
 
     /// The row's provider with its install key (`resolveModelKey`, then the
     /// provider's env or vault key).
+    // ponytail: this standalone run has no settings store: litellm and a bare
+    // ollama row read `LITELLM_URL` / `OLLAMA_URL` from the environment, and
+    // vertex (a service account in the server's vault) is refused; run those
+    // through `/api/evaluations/eval/run`.
     async fn provider(&self, row: &ModelConfigRow) -> Result<Provider, String> {
+        let env = |v: &str| std::env::var(v).ok().filter(|s| !s.is_empty());
         let endpoint = row.endpoint.as_deref().filter(|e| !e.is_empty());
         let custom = match row.provider.as_str() {
             "custom-openai" => Some(Dialect::OpenAi),
             "custom-anthropic" => Some(Dialect::Anthropic),
+            "custom-gemini" => Some(Dialect::Gemini),
             _ => None,
         };
+        if row.provider == "litellm" {
+            let base = env("LITELLM_URL").ok_or("LITELLM_URL is not set")?;
+            let base = base.trim_end_matches('/');
+            let base = if base.ends_with("/v1") {
+                base.into()
+            } else {
+                format!("{base}/v1")
+            };
+            return Provider::new("litellm", Dialect::OpenAi, base, env("LITELLM_API_KEY"))
+                .map_err(|e| e.to_string());
+        }
+        if row.provider == "vertex" {
+            return Err("The vertex provider needs the server's vault; run this eval through /api/evaluations/eval/run.".into());
+        }
         let (dialect, base) = if let Some(d) = custom {
             let url =
                 endpoint.ok_or_else(|| format!("Model \"{}\" has no endpoint URL.", row.name))?;
@@ -108,7 +128,12 @@ impl Install {
                     row.provider
                 )
             })?;
-            (d, endpoint.unwrap_or(default).to_owned())
+            let base = match (row.provider.as_str(), endpoint) {
+                (_, Some(url)) => url.to_owned(),
+                ("ollama", None) => env("OLLAMA_URL").ok_or("Ollama URL not configured")?,
+                _ => default.to_owned(),
+            };
+            (d, base)
         };
         let key = resolve_model_key(self, row, None, None)
             .await
@@ -123,6 +148,40 @@ impl Install {
         Ok(match (custom, row.metadata.get("customProvider")) {
             (Some(_), Some(c)) => p.with_custom(CustomEndpoint::from_metadata(c)),
             _ => p,
+        })
+    }
+
+    /// A vendor CLI row: one tool-less completion (`cli_agent::complete`) on
+    /// the binary found on `PATH`.
+    async fn cli_complete(&self, row: &ModelConfigRow, ask: &Ask<'_>) -> Result<Reply, String> {
+        use octipus_tools::cli_agent::complete as one_shot;
+        let tool = octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id)
+            .ok_or_else(|| format!("No CLI tool found for model \"{}\"", row.model_id))?;
+        let binary = crate::routes::onboarding::summary::cli_binary_in(tool.name, None, None)
+            .ok_or_else(|| format!("CLI tool \"{}\" is not installed on this system", tool.name))?;
+        let process: Vec<(String, String)> = std::env::vars().collect();
+        let tmp = std::env::temp_dir();
+        let a = one_shot::complete(one_shot::OneShot {
+            tool,
+            binary: &binary,
+            prompt: one_shot::build_prompt(Some(ask.system), ask.user),
+            allow_cli_tools: false,
+            inherit_api_keys: row.metadata.pointer("/cliAgent/inheritApiKeys")
+                == Some(&serde_json::Value::Bool(true)),
+            owner: None,
+            // ponytail: no vault here, so z.ai GLM / Kimi rows run without
+            // their account env; run those through /api/evaluations instead.
+            provider_env: Vec::new(),
+            process_env: &process,
+            tmp_dir: &tmp,
+            workspace_root: &tmp,
+            timeout: one_shot::COMPLETION_TIMEOUT,
+        })
+        .await?;
+        Ok(Reply {
+            content: a.content,
+            input_tokens: a.input_tokens,
+            output_tokens: a.output_tokens,
         })
     }
 }
@@ -156,6 +215,9 @@ impl Llm for Install {
     fn complete<'a>(&'a self, ask: Ask<'a>) -> BoxFut<'a, Result<Reply, String>> {
         Box::pin(async move {
             let row = self.row(ask.model).await?;
+            if row.provider == "cli" {
+                return self.cli_complete(&row, &ask).await;
+            }
             let provider = self.provider(&row).await?;
             let req = Request {
                 model: row.model_id.clone(),
@@ -172,5 +234,33 @@ impl Llm for Install {
                 output_tokens: done.usage.output_tokens,
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn non_preset_rows_are_built_or_refused_plainly() {
+        let install = Install {
+            db: PgPool::connect_lazy("postgres://x@127.0.0.1/x").unwrap(),
+            keys: None,
+        };
+        let mut gemini = crate::agent_host::raw_row("custom-gemini", "m");
+        gemini.endpoint = Some("https://example.com".into());
+        assert_eq!(
+            install.provider(&gemini).await.unwrap().name(),
+            "custom-gemini"
+        );
+        let vertex = crate::agent_host::raw_row("vertex", "m");
+        assert!(
+            install
+                .provider(&vertex)
+                .await
+                .err()
+                .unwrap()
+                .contains("vault")
+        );
     }
 }
