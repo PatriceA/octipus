@@ -550,6 +550,12 @@ pub enum Ask {
         summary: String,
         recovery_action_ids: Vec<String>,
     },
+    /// The permission profile a run was created with: Approve / Deny, once.
+    Profile {
+        node: String,
+        summary: String,
+        question: String,
+    },
     /// QA retries exhausted: Continue Anyway / Abort Pipeline.
     QaEscalation {
         node: String,
@@ -814,6 +820,37 @@ pub struct RunConfig {
     /// environment autonomy (`executionEnvironmentFor` returns nothing for a
     /// space caller, whatever the owner's own environments say).
     pub space: bool,
+}
+
+/// What `createAndRunPipeline` takes besides the run config.
+#[derive(Debug, Clone, Default)]
+pub struct CreateOptions {
+    /// `maxParallelItems`: the lane count the caller asked for (1..=32).
+    pub max_parallel_items: Option<u8>,
+    /// The parsed `permissionProfile`, to be approved once before any stage.
+    pub permission_profile: Option<Value>,
+}
+
+/// `permissionProfileDisclosure`: what approving a profile covers.
+#[must_use]
+pub fn profile_disclosure(profile: &Value) -> &'static str {
+    if profile["executionScope"] == "run" {
+        "Approve shell work for this pipeline in the selected repositories and their subdirectories, across stages, retries and resumes. This includes new commands, scripts, remote deployment, cleanup, privileged commands when policy permits, and network use of credentials and private data, including data read later in the run. This is not a network destination allowlist. No per-command approval is needed within this scope. Existing DENY rules, filesystem boundaries and shared-workspace restrictions still apply. Approval ends when the pipeline ends or the profile is replaced."
+    } else {
+        "Approve the listed commands and command families for this pipeline. New operations outside this legacy scope still require approval; overnight mode denies and records them."
+    }
+}
+
+/// Is the run `status` already (a stop that raced the approval)?
+async fn update_status_is(db: &PgPool, id: &str, status: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT status::text = $2 FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .bind(status)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(false))
 }
 
 /// The execution environment whose `pipelineAutonomy` lets the walker sign
@@ -1514,6 +1551,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
         specs: &[StageSpec],
         on_created: impl FnOnce(&str),
     ) -> Result<(String, String)> {
+        self.create_and_run_with(cfg, specs, &CreateOptions::default(), on_created)
+            .await
+    }
+
+    /// [`Self::create_and_run`] with the caller's lane count and the run's
+    /// requested permission profile (`createAndRunPipeline`'s `options`).
+    ///
+    /// # Errors
+    /// As [`Self::create_and_run`].
+    #[allow(clippy::too_many_lines)] // one port of one Node method
+    pub async fn create_and_run_with(
+        &self,
+        cfg: &RunConfig,
+        specs: &[StageSpec],
+        options: &CreateOptions,
+        on_created: impl FnOnce(&str),
+    ) -> Result<(String, String)> {
         if cfg.max_retries.is_some_and(|m| m > 10) {
             return Err(invalid("maxRetries must be an integer between 0 and 10"));
         }
@@ -1527,8 +1581,12 @@ impl<E: PipelineEffects> PipelineManager<E> {
         if let Some(m) = cfg.max_retries {
             metadata["maxRetries"] = json!(m);
         }
-        // Node `createPipeline`: the loop's template default, else 1.
-        let max_parallel = graph
+        if let Some(profile) = &options.permission_profile {
+            metadata["requestedPermissionProfile"] = profile.clone();
+        }
+        // Node `createPipeline`: the user's value, else the loop's template
+        // default, else 1.
+        let max_parallel = options.max_parallel_items.map(i32::from).unwrap_or_else(|| graph
             .nodes
             .iter()
             .filter(|n| n.parent_key.is_some())
@@ -1538,7 +1596,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .and_then(|i| specs.get(i))
                     .and_then(|sp| sp.max_parallel_items)
             })
-            .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1));
+            .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1)));
         let id: String = sqlx::query_scalar(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
                  description, status, current_node_key, metadata, max_parallel_items)
@@ -1654,6 +1712,74 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .await;
             cfg.attended = Some(false);
         }
+        let mut approved_run_gates = false;
+        if let (Some(profile), None) = (&options.permission_profile, self.autonomy(&cfg).await?) {
+            let node = graph
+                .nodes
+                .iter()
+                .min_by_key(|n| n.ordinal)
+                .map(|n| n.name.clone())
+                .unwrap_or_default();
+            let answer = self
+                .effects
+                .ask(
+                    &id,
+                    Ask::Profile {
+                        node,
+                        summary: format!(
+                            "Approve this permission profile once for pipeline \"{}\":\n{}",
+                            cfg.title,
+                            serde_json::to_string_pretty(profile).unwrap_or_default()
+                        ),
+                        question: format!(
+                            "{} allowCheckpointReplay permits repeating completed effects from a saved stage; uncertain outcomes still require inspection.",
+                            profile_disclosure(profile)
+                        ),
+                    },
+                )
+                .await;
+            if !answer.approved
+                || crate::pipeline_stops::reply_answer(answer.response.as_deref().unwrap_or_default())
+                != Some(true)
+            {
+                let stopped = update_status_is(&self.db, &id, "stopped").await?;
+                if stopped {
+                    return Ok((
+                        id,
+                        "Pipeline stopped before its permission profile was approved.".into(),
+                    ));
+                }
+                update_pipeline(
+                    &self.db,
+                    &id,
+                    PipelineUpdate {
+                        status: Some("paused"),
+                        summary: Some("Run permission profile was not approved; no stage has run."),
+                        ..PipelineUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok((id, "Permission profile not approved.".into()));
+            }
+            update_pipeline(
+                &self.db,
+                &id,
+                PipelineUpdate {
+                    status: Some("running"),
+                    merge: Some(json!({ "permissionProfile": {
+                        "profile": profile, "repoPath": profile["repoPath"],
+                        "approvedBy": cfg.user_id,
+                        "approvedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    }})),
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+            if profile["overnight"] == true {
+                cfg.attended = Some(false);
+            }
+            approved_run_gates = profile["autoApproveGates"] == true;
+        }
         let run = Run {
             id: id.clone(),
             cfg: &cfg,
@@ -1662,7 +1788,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             cancel: CancellationToken::new(),
             recheck_environment: None,
             recheck_policy: None,
-            approved_run_gates: false,
+            approved_run_gates,
         };
         let result = self.run_graph(&run, None).await?;
         Ok((id, result))

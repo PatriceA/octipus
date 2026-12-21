@@ -975,6 +975,11 @@ pub(crate) fn render(
             question,
             options,
         } => (node, title, question, options, "question"),
+        Ask::Profile {
+            node,
+            summary,
+            question,
+        } => (node, summary, question, opts(&["Approve", "Deny"]), "gate"),
         Ask::Budget {
             node,
             summary,
