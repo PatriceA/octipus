@@ -421,6 +421,23 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             "spawn_child" => Some(Box::pin(async move { Ok(spawn(caller, args).await) })),
             "collect_children" => Some(Box::pin(async move { Ok(collect(caller, args).await) })),
             "steer_child" => Some(Box::pin(async move { Ok(steer(&caller, &args)) })),
+            "list_skills"
+            | "get_skill"
+            | "update_skill"
+            | "read_skill_resource"
+            | "run_skill_script"
+            | "create_pipeline"
+            | "invoke_recipe"
+            | "list_recipes"
+            | "list_pipeline_templates"
+            | "get_pipeline_status"
+            | "resume_pipeline"
+            | "stop_pipeline" => {
+                let name = name.to_owned();
+                Some(Box::pin(async move {
+                    crate::skill_tools::call(&caller, &name, args).await
+                }))
+            }
             // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).
             "remember_this" => Some(Box::pin(async move {
                 Ok(crate::meta_tools::remember_this(&caller, &args)
@@ -638,6 +655,10 @@ async fn run_child(
         // `${systemPrompt}\n\n${guidance}`.trim()
         let joined = format!("{system}\n\n{}", role.delegation_guidance);
         joined.trim().clone_into(&mut system);
+    }
+    // Enabled plugin packages' sections for this role (static, install-wide).
+    for (_, text) in crate::agent_host::plugin_sections(&state, params.role).await {
+        system.push_str(&text);
     }
     let system = without_off_modules(&system, &modules, &caps_ref);
     let mut specs: Vec<ToolSpec> = worker_global_tools(&caps_ref)
@@ -1303,7 +1324,7 @@ fn trigger_hit(triggers: &str, brief: &str) -> bool {
 }
 
 /// One index line (`buildPromptSummary` of a skill).
-fn skill_line(id: &str, name: &str, description: &str) -> String {
+pub(crate) fn skill_line(id: &str, name: &str, description: &str) -> String {
     let desc = description.split_whitespace().collect::<Vec<_>>().join(" ");
     let desc = if desc.chars().count() > 200 {
         format!("{}…", desc.chars().take(197).collect::<String>())
