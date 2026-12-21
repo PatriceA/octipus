@@ -139,6 +139,22 @@ fn sandbox_args(
     a
 }
 
+/// The sandbox binds the whole space workspace writable, so only a member who
+/// may write (never a guest, whose reach is limited to folders) in a live space
+/// may run a script.
+fn space_gate(role: &str, archived: bool) -> Result<(), String> {
+    if archived {
+        return Err("This space is archived; skill scripts cannot run.".into());
+    }
+    if !crate::routes::spaces::can(Some(role), "run_agent_write") {
+        return Err(
+            "Your role in this space cannot run skill scripts (they write to the space workspace)."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_lines)] // one port of one Node function
 pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Result<String, String> {
     let params: Vec<String> = match args.get("args") {
@@ -208,6 +224,9 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
     }
     // No additional workspace prefixes: they must not widen the writable mount.
     let principal = principal(c).await;
+    if let Some((_, role, archived)) = crate::routes::sessions::space_of(&principal) {
+        space_gate(role, archived)?;
+    }
     let fs = crate::routes::sessions::files::session_fs(state, &principal, &session, &[])
         .await
         .map_err(|_| "The session workspace is unavailable.".to_owned())?;
@@ -244,7 +263,9 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
         return Err("Skill execution cancelled.".into());
     }
     let scratch = std::env::temp_dir().join(format!("octipus-skill-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&scratch)
+        .map_err(|e| e.to_string())?;
     let out = launch(
         &sandbox.binary,
         &scratch,
@@ -348,5 +369,25 @@ mod tests {
             &a[a.len() - 4..],
             ["--", "/usr/bin/node", "/skills/x/run.mjs", "a"]
         );
+    }
+
+    #[test]
+    fn space_gate_and_workspace_bind() {
+        assert!(space_gate("owner", false).is_ok());
+        assert!(space_gate("editor", false).is_ok());
+        assert!(space_gate("owner", true).is_err());
+        for r in ["viewer", "commenter", "guest"] {
+            assert!(space_gate(r, false).is_err(), "{r}");
+        }
+        let a = sandbox_args(
+            Path::new("/s"),
+            "/ws",
+            Path::new("/b"),
+            "/ws",
+            Path::new("/usr/bin/node"),
+            Path::new("/b/x.js"),
+            &[],
+        );
+        assert!(a.windows(3).any(|w| w == ["--bind", "/ws", "/ws"]));
     }
 }

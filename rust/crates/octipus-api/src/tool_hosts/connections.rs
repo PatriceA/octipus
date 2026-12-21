@@ -339,10 +339,13 @@ impl Connections {
             .and_then(Value::as_array)
             .map(|a| a.iter().map(string_of).collect())
             .unwrap_or_default();
-        let ms = args
-            .get("timeout")
-            .and_then(Value::as_u64)
-            .unwrap_or(600_000);
+        let ms = match args.get("timeout") {
+            None | Some(Value::Null) => 600_000,
+            Some(v) => v
+                .as_u64()
+                .filter(|n| (1..=1_800_000).contains(n))
+                .ok_or_else(|| failed("Git timeout must be 1–1800000 milliseconds"))?,
+        };
         let host_account = ctx.account_authority && env.is_some_and(|e| e.backend == Backend::Host);
         let dirs: Vec<String> = if host_account {
             env.map(|e| e.path_directories.clone()).unwrap_or_default()
