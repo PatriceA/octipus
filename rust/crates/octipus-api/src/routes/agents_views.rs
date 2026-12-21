@@ -1669,7 +1669,7 @@ pub(crate) async fn activity(
             json!({ "error": "Session not found" }),
         ));
     }
-    match read_activity(&state, db, &c, session_id, &q).await {
+    match read_activity(&state, db, &c.user.id, c.ws, session_id, &q).await {
         Ok(v) => Ok(Reply::ok(v)),
         Err(err) => {
             tracing::warn!(
@@ -1685,17 +1685,37 @@ pub(crate) async fn activity(
     }
 }
 
+/// `get_agent_activity` of an agent turn: `readAgentActivity` for `user` in
+/// workspace `ws`, scoped to one session they may control.
+pub(crate) async fn tool_activity(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session_id: &str,
+    q: &HashMap<String, String>,
+) -> Result<Value, Failure> {
+    let db = state.db()?;
+    let reachable = match find_any(db, session_id).await? {
+        Some(s) => s.workspace_id() == ws && may_control(state, &s, user).await?,
+        None => false,
+    };
+    if !reachable {
+        return Ok(json!({ "error": "Session not found" }));
+    }
+    read_activity(state, db, user, ws, session_id, q).await
+}
+
 /// `readAgentActivity` past the route's session check. Its own session
 /// re-reads find the session the route just authorized, so they are skipped.
 #[allow(clippy::too_many_lines)] // Node's one function
 async fn read_activity(
     state: &AppState,
     db: &PgPool,
-    c: &Caller<'_>,
+    user_id: &str,
+    workspace: Option<&str>,
     session_id: &str,
     q: &HashMap<String, String>,
 ) -> Result<Value, Failure> {
-    let workspace = c.ws;
     let limit = activity_limit(q.get("limit").map(String::as_str));
     let agent_id = q.get("agentId").map(String::as_str);
     if agent_id.is_some_and(|a| !agent_id_shape(a)) {
@@ -1720,7 +1740,7 @@ async fn read_activity(
              ORDER BY a.id LIMIT $7",
             agent_json("a")
         )))
-        .bind(&c.user.id)
+        .bind(user_id)
         .bind(workspace)
         .bind(session_id)
         .bind(q.get("dispatchId"))
@@ -1737,7 +1757,7 @@ async fn read_activity(
             if !access.contains_key(&sid) {
                 let ok = match find_any(db, &sid).await? {
                     Some(t) if t.workspace_id() == workspace => {
-                        may_control(state, &t, &c.user.id).await?
+                        may_control(state, &t, user_id).await?
                     }
                     _ => false,
                 };
@@ -1843,7 +1863,7 @@ async fn read_activity(
         "nextEventCursor": shown.last().map_or(json!(after), |e| or_null(e, "id")),
         "taskStateBoundary": TASK_STATE_BOUNDARY,
     });
-    let secrets = vault_values(state, &c.user.id, workspace).await?;
+    let secrets = vault_values(state, user_id, workspace).await?;
     Ok(redact_credential_data(&result, &secrets))
 }
 

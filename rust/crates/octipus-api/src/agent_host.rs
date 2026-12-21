@@ -1343,6 +1343,7 @@ impl AgentHost {
             } else {
                 Vec::new()
             };
+            crate::root_tools::register_status_slot(&session_id, &plan.last_status);
             let workspace = plan.session.workspace_id.clone();
             let lane = select_lane(plan.message, plan.classification);
             let message = plan.message.to_owned();
