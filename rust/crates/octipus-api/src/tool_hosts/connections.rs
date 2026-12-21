@@ -6,10 +6,7 @@
 //! profile's origin, path prefix and methods, no redirect followed, every
 //! credential variant masked out of the answer) and the Git broker for
 //! `git_fetch`.
-//!
-//! Not ported: `git_push` (the broker's `git-receive-pack` and HEAD write, see
-//! the note in `credential_connections/git.rs`), which answers that it was
-//! not run, so nothing is pushed.
+//! `git_push` is the same broker over `git-receive-pack`.
 
 use std::time::Duration;
 
@@ -21,7 +18,7 @@ use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup};
 use serde_json::{Map, Value, json};
 
 use super::route::{Front, block, failed, schema, string_of};
-use crate::routes::plugin_host::credential_connections::git::{self, Fetch};
+use crate::routes::plugin_host::credential_connections::git::{self, Fetch, Op};
 use crate::routes::plugin_host::credential_connections::{
     Authed, Caller, authenticated, available, connection_for, read_bounded, summary,
 };
@@ -317,10 +314,11 @@ impl Connections {
         Ok(redact_credential_data(&out, &secrets))
     }
 
-    async fn fetch(
+    async fn transfer(
         &self,
         args: &Map<String, Value>,
         ctx: &ToolContext,
+        op: Op,
     ) -> Result<Value, ToolError> {
         let native = self.native()?;
         if ctx.in_space {
@@ -355,7 +353,7 @@ impl Connections {
             args.get("path").map_or_else(String::new, string_of),
             args.get("remotePath").map_or_else(String::new, string_of),
         );
-        git::fetch(
+        let (stdout, stderr) = git::transfer(
             native,
             &profile,
             &Self::caller(ctx),
@@ -367,12 +365,11 @@ impl Connections {
                 path_dirs: &dirs,
                 timeout: Duration::from_millis(ms),
             },
+            op,
         )
         .await
         .map_err(ToolError::Failed)?;
-        // ponytail: git's own stdout/stderr are not captured by the broker port;
-        // the fetch either succeeded (exit 0) or failed with its masked text.
-        Ok(json!({ "exitCode": 0, "stdout": "", "stderr": "" }))
+        Ok(json!({ "exitCode": 0, "stdout": stdout, "stderr": stderr }))
     }
 }
 
@@ -397,15 +394,18 @@ impl ToolGroup for Connections {
     ) -> Result<Value, ToolError> {
         match name {
             "list" => block(async {
-                let list: Vec<Value> = self.profiles(ctx).await?.iter().filter_map(summary).collect();
+                let list: Vec<Value> = self
+                    .profiles(ctx)
+                    .await?
+                    .iter()
+                    .filter_map(summary)
+                    .collect();
                 Ok(Value::Array(list))
             })?,
             "request" => block(self.request(args, ctx, false))?,
             "get" => block(self.request(args, ctx, true))?,
-            "git_fetch" => block(self.fetch(args, ctx))?,
-            "git_push" => Err(ToolError::NotExecuted(
-                "git_push is not available on this backend yet; nothing was pushed. Use the git tool's push, or ask the owner.".into(),
-            )),
+            "git_fetch" => block(self.transfer(args, ctx, Op::Fetch))?,
+            "git_push" => block(self.transfer(args, ctx, Op::Push))?,
             _ => Ok(json!({ "error": format!("Tool 'connections__{name}' not found") })),
         }
     }

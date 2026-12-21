@@ -28,11 +28,12 @@
 //!
 //! `cases`, `records`, `mcp_admin`, `repo_registry`, `connections` and
 //! `artifacts_toolbox` front the native routes and services of this process
-//! ([`route_groups`]); `connections` has no `git_push` yet.
+//! ([`route_groups`]).
 //!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `companion`, `plugin-dev`, `skill-distill`.
+//! port yet: `companion` beyond its four read tools
+//! (`list`, `read`, `read_part`, `inspect_session`).
 //!
 //! Public for the crate's integration tests only.
 
@@ -701,8 +702,8 @@ async fn build_groups(
 }
 
 /// The groups that front a native route or service of this process: `cases`,
-/// `records`, `mcp_admin`, `repo_registry`, `connections` and
-/// `artifacts_toolbox`.
+/// `records`, `mcp_admin`, `repo_registry`, `connections`,
+/// `artifacts_toolbox` and `skill-distill`.
 fn route_groups(
     state: &Arc<AppState>,
     db: &PgPool,
@@ -720,11 +721,31 @@ fn route_groups(
             Arc::clone(&levels),
             &entity_types,
         )),
-        Arc::new(tool_hosts::records::Records::new(front.clone(), levels)),
+        Arc::new(tool_hosts::records::Records::new(
+            front.clone(),
+            Arc::clone(&levels),
+        )),
+        Arc::new(tool_hosts::companion::Companion::new(front.clone(), levels)),
         Arc::new(tool_hosts::mcp_admin::McpAdmin::new(front.clone())),
         Arc::new(tool_hosts::repo_registry::RepoRegistry::new(front.clone())),
         Arc::new(tool_hosts::connections::Connections::new(front)),
         Arc::new(tool_hosts::artifacts_toolbox::ArtifactsToolbox::new()),
+        Arc::new(tool_hosts::skill_distill::SkillDistill::new(Arc::clone(
+            state,
+        ))),
+        Arc::new(tool_hosts::plugin_dev::PluginDev::new(
+            Arc::clone(state),
+            crate::routes::tools::workspace_config(&settings.service),
+            format!(
+                "{}/admin/plugins",
+                settings
+                    .service
+                    .get("oauth.publicUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+            ),
+        )),
     ]
 }
 

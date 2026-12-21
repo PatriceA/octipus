@@ -26,7 +26,7 @@ use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
 /// One `trajectory_runs` row as Drizzle returns it (schema order).
-const ROW_JSON: &str = r#"json_build_object(
+pub(crate) const ROW_JSON: &str = r#"json_build_object(
     'id', t.id, 'userId', t.user_id, 'workspaceId', t.workspace_id, 'rootSessionId', t.root_session_id,
     'outcome', t.outcome,
     'startedAt', to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -36,7 +36,7 @@ const ROW_JSON: &str = r#"json_build_object(
 
 /// Owner (`$1`, NULL for an admin) and `workspaceFilter` (`$2`, the
 /// principal's personal workspace or NULL).
-const SCOPE: &str = "($1::uuid IS NULL OR t.user_id = $1::uuid)
+pub(crate) const SCOPE: &str = "($1::uuid IS NULL OR t.user_id = $1::uuid)
     AND ($2::uuid IS NULL OR t.workspace_id = $2::uuid OR t.workspace_id IS NULL)
     AND (t.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = t.workspace_id AND pw.kind = 'personal'))";
 
