@@ -471,8 +471,12 @@ fn all(
 
 /// Whether this process has a provider of that name (the router's list).
 fn known_provider(name: &str) -> bool {
-    matches!(name, "custom-openai" | "custom-anthropic" | "litellm")
-        || Provider::preset(name).is_some()
+    // vertex, custom-gemini and an endpoint-less ollama row are built by
+    // `provider_for`'s probe fallback.
+    matches!(
+        name,
+        "custom-openai" | "custom-anthropic" | "custom-gemini" | "litellm" | "vertex"
+    ) || Provider::preset(name).is_some()
 }
 
 /// `runConformanceTests(client, models, providers, { tests, timeout, userId })`.
