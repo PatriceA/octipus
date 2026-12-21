@@ -12233,3 +12233,91 @@ unbind decodes `externalId` once, and Node decodes it a second time
 `tests/r1_channel_unbind.rs::unbind_decodes_the_external_id_once` and is
 `octipus-known-issues.md` entry 80. No recording uses a `%` escape, so it adds
 no compare difference.
+
+## Final summary and handoff (item bba0f02f) — 2026-12-21
+
+This section closes pipeline `1b1a42d5`. It reports only results that a command produced, either in this stage or in a named earlier gate record. Where a result comes from an earlier commit, the commit and run are named. Nothing was pushed, and no GitHub issue or pull request was opened, commented on or merged during this item.
+
+### State of `rust-port`
+
+- Tree checked: lane `octipus/lane-bba0f02f-e5f57d50` at `1f091ebd` (the merge of the context-hooks lane `cbd396e1` into `rust-port`).
+- Plan state at the start of this item (`plan__list_items`): 254 items done, 142 skipped, 1 running (this item). No item is pending or blocked. Most skipped items were superseded or merged into later items such as R1 `61804377`, KI-C `ad09077b` and 6ab `2e2e9836`/`b5fb2e55`. The user skipped the marketplace item `32681921`.
+- Decisions D1–D5 are unchanged. D6 (WASM components under wasmtime), D7 (soak on a dump of the local database), D11 (nextest and the gate-run supervisor), D13 and D14 (no Node at runtime) were recorded by their items. On 18 Dec 2026 the user decided that Windows is supported only through WSL2 or Docker. On 20 Dec 2026 the user decided that functional parity is the bar: harmless deviations are accepted when they are documented.
+
+### Definition of done (§1)
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| Backend in Rust, no Node proxy | Met | `9b8242fb` deleted `proxy.rs`, `OCTIPUS_UPSTREAM_URL`, the upstream health probe and the upstream metric. `GET /health` answers `{"status":"ok"}`. |
+| MCP server in Rust | Met | `mcp-server/` is deleted. `octipus-mcp` serves all 88 tools (`npm run coverage`: MCP 88/88). |
+| Plugins in Rust | Met, with the marketplace skipped by the user | All 82 plugin ops are native (P3r, `e4b3812a`). Per D6 the plugin runtime is WASM under wasmtime. Marketplace item `32681921` was skipped. |
+| No TS/JS dependency in the backend | Met for the build and the runtime | See the Node-dependency check below. |
+| web/ and the TUIs unchanged | Met | `src/` keeps only `client`, `modules`, `shared`, `tui-*` and `test-helpers` (321 files). This is the client closure that D3 keeps. `src/db` is gone. |
+| Migrations as plain SQL in Rust (Phase 7) | Met | `f14052fd` moved them to `rust/crates/octipus-db/migrations/` (214 SQL files, the last one `0213_parallel_plan_items.sql`). `764f992b` checks Node-era upgrades against the Rust-owned suffix. |
+
+### Node-dependency check (this stage, at `1f091ebd`)
+
+- `grep -rn -E 'Command::new\("(node|npm|npx|tsx)"\)' crates --include='*.rs'` from `rust/` returns one hit, `crates/octipus-models/src/js.rs:421`. That hit is inside `#[cfg(test)] mod tests` (line 298), where a float-formatting parity test compares against Node. It is not production code.
+- `cargo tree -e normal --prefix none -p octipus | grep -icE '^(node|napi|deno|v8)[ -]'` prints 0.
+- `rust/Dockerfile` uses Node only in the `web` build stage (`FROM node:24.22.1-bookworm AS web`) to build the web bundle. The runtime stage is `debian:bookworm-slim`. The last image check found no `node`, no `npm` and no `node_modules` in the image: `install-fresh.sh` at `4f4df4ef`, run `20261219T032655Z-1674687-8531`, exit 0, recorded in `docs/handoffs/b5fb2e55.md`. Not rerun here.
+- Node remains only as the frozen conformance reference (`conformance/node-reference/`). It runs only in tests.
+
+### Proxy table, final state
+
+There is no proxy. `rust/crates/octipus-api/native-routes.json` lists 88 groups and 823 routes, all served by Rust. No route is forwarded and no request is handed over to Node. Paths that Rust does not serve answer 503 (`front.rs`, `native.rs` tests). The cron topic owner defaults to the Rust process, and the retired value `node` is rejected.
+
+### Gate record reused (D11)
+
+The latest full gate ran at `2e0edf92` (`docs/handoffs/cbd396e1.md`, "Gate record (after the LiteLLM fix)"). `git diff --stat 2e0edf92 1f091ebd` touches only `docs/handoffs/cbd396e1.md` and `docs/plans/octipus-known-issues.md`, so that record still covers the product code. It reported:
+
+| Command | Exit | Counts |
+|---|---:|---|
+| `cargo fmt --all --check` | 0 | Clean |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 0 | |
+| `cargo deny check` | 0 | Advisories, bans, licenses and sources OK |
+| `scripts/gate-run.sh start` (`cargo nextest run --workspace --no-fail-fast`, run `20261221T015017Z-15771-31800`) | 0 | 3,379 passed, 0 failed, 47 skipped; `cleanup=ok` |
+| `npm test` (conformance) | 0 | 524 passed, 0 failed |
+| `npm run lint` (conformance) | 0 | 121 files |
+| `npm run typecheck` (conformance) | 0 | |
+| `npm run coverage` (conformance) | 0 | HTTP 797/797, WS 26/26 c2s and 24/24 s2c, MCP 88/88 |
+
+This stage reran the following from `rust/` at `1f091ebd`: `cargo fmt --all --check` (exit 0), `cargo deny check` (exit 0, `advisories ok, bans ok, licenses ok, sources ok`) and `cargo clippy --all-targets --all-features -- -D warnings` (exit 0). This stage did not rerun the full workspace suite or the conformance suite.
+
+### Coverage
+
+`npm run coverage`: HTTP 797/797 operations, WS 26/26 client-to-server and 24/24 server-to-client messages, MCP 88/88 tools (the 2e0edf92 record above). The plan's request listed 796 HTTP operations. The contract now has 797 because of the model-list alias (`e171cceb`).
+
+### Differential conformance and full-stack E2E (last runs, not rerun here)
+
+These come from `docs/handoffs/b5fb2e55.md`, run `20261219T022404Z-481341-17469`:
+
+- `CONFORMANCE_TARGET=node npm run compare`: exit 0, 59/59 equal.
+- `CONFORMANCE_TARGET=rust npm run compare`: exit 1. All strict differences match the attributed deviations #78, #79 and #85–#88. Section 1 point 2 permits this through the reviewed list ("Item #30 … accepted conformance deviations" above). No normalisation rule hides these differences.
+- `BACKEND=rust npm run fullstack -- --workers=2 --timeout=90000 --reporter=dot`: exit 0, 83 passed. The API was real and the model provider was fake.
+- `install-fresh.sh` and `upgrade-from-node.sh`: both exit 0. The upgrade run left 146 table snapshots unchanged across migrate and seed.
+- Database-copy soak (D7, `docs/handoffs/2e2e9836.md`): HTTP and cost verdict green. Both backends had a 0.74 % rate of 5xx or transport errors. p95 latency was 47 ms for Node and 70 ms for Rust.
+
+Product code has changed since `b5fb2e55` (the KI-C and context-hooks merges). These compares and the full-stack run were not repeated on `1f091ebd`. The coverage gate and the workspace suite were repeated.
+
+### Accepted deviations from Node
+
+| Id / KI | Deviation |
+|---|---|
+| D-R1-1 / #78 | Raw document download returns the file bytes. Node returns `{path, size}`. |
+| D-R1-2 / #79 | The audit row records the 503 actually sent by the unconfigured Teams callback. Node records 200. |
+| D-R1-3 / #79, #88 | The `mcp` capability path names the native `octipus-mcp` binary. |
+| D-R1-4 / #80 | Channel unbind decodes `externalId` once. Node decodes it twice. |
+| #85 | Model health reports the bootstrap provider that Node's stale cache hides. |
+| #87 | A scheduled backup without `pg_dump` reports a different error text. |
+| #89 | No native Windows backend. Windows runs through WSL2 or Docker (user, 18 Dec). |
+| `octipus doctor` | Hints still say `npm run setup`/`npm run dev`, because `ops_parity` compares them byte for byte with the frozen Node doctor (`rust/crates/octipus-cli/src/doctor.rs:134,147,172`). |
+
+### Open items for the user
+
+1. **KI #72:** license review of the redistributed embedded Postgres shared libraries (`docs/handoffs/9ad3da88.md`). An owner must sign it off before the distribution ships.
+2. **KI #91:** after a lane merges, the next item does not start while a stale decision is still recorded. **KI #92:** fan-out subagents build without a disk, RAM or concurrency cap (only a host-side mitigation is in place). Both are pipeline-host issues, found on 19 Dec, and neither has an owner item.
+3. **KI #31 recurrence (20 Dec, `7f4ce9e7`):** a monitor wake-up delivered as steering during a running turn caused the same `ede_diagnostic` failure on the running Node host. The Rust fix `39054a5c` classifies interrupted turns by the worker's own state. That should cover this case too, but no test yet uses a monitor wake-up as the trigger.
+4. **KI #51/#52:** the mobile-client halves (showing escalation and question prompts) are deferred. Clients are outside the port. **KI #38:** the TUI resize e2e flake is deferred to the TUI renderer.
+5. **Upstream patches** under `docs/plans/upstream/` (9 files) were never sent by this pipeline. Any outward action needs the user's own decision.
+6. **Leftover clean-ups from the cutover:** `scripts/install.sh`, `install.ps1` and `update.mjs` still install a Node checkout (`rust/scripts/install-fresh.sh` is the model). `bin/octi` still contains unreachable Node-backend functions. No plan item tracks these.
+7. **Nothing is pushed.** `rust-port` exists only locally. Pushing it or opening a pull request is the user's decision.
