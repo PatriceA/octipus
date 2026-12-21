@@ -528,6 +528,12 @@ pub(crate) async fn create(
 // One route body, kept in Node's order (its thrown messages come in that order).
 #[allow(clippy::too_many_lines)]
 async fn create_task(s: &Scope<'_>, input: &NewTask<'_>) -> Result<Reply, Thrown> {
+    create_value(s, input).await.map(Reply::ok)
+}
+
+// One route body, kept in Node's order (its thrown messages come in that order).
+#[allow(clippy::too_many_lines)]
+async fn create_value(s: &Scope<'_>, input: &NewTask<'_>) -> Result<Value, Thrown> {
     let b = input.b;
     let quick = match input.quick {
         Some(text) => {
@@ -646,10 +652,138 @@ async fn create_task(s: &Scope<'_>, input: &NewTask<'_>) -> Result<Reply, Thrown
     } else {
         s.with_state(vec![task]).await?.pop()
     };
-    Ok(Reply::ok(match view {
+    Ok(match view {
         Some(v) => with_notes(s, v).await?,
         None => Value::Null,
-    }))
+    })
+}
+
+/// `/todo <text>` (src/core/commands/todo.ts): the capture line read by the
+/// quick-add parser and filed in the user's own list, as `POST /api/tasks`
+/// with `quick`. The reply names the title and what the parser understood.
+///
+/// # Errors
+/// The message the command shows after `Error executing /todo:`.
+pub(crate) async fn quick_todo(
+    state: &Arc<AppState>,
+    user: &str,
+    workspace: Option<&str>,
+    text: &str,
+) -> Result<String, String> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    let space = None;
+    let gateway = state.gateway();
+    let s = Scope {
+        db,
+        user,
+        ws: workspace,
+        admin: false,
+        tz: None,
+        hub: gateway.map(|g| g.hub().as_ref()),
+        space,
+        gateway: None,
+    };
+    let timezone = super::rank::resolve_tz(db, user, None)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let parsed = quick_parse(db, None, (user, workspace), text, &timezone)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let body = Map::new();
+    let input = NewTask {
+        title: None,
+        quick: Some(text),
+        priority: None,
+        important: None,
+        sort: None,
+        my_day: None,
+        note: None,
+        anchor: None,
+        b: &body,
+    };
+    let task = create_value(&s, &input).await.map_err(|t| match t {
+        Thrown::Fail(f) => f.message(),
+        Thrown::Link(_, m) => m.to_owned(),
+    })?;
+    Ok(format!(
+        "Added to-do **{}**{}.",
+        str_of(&task, "title").unwrap_or_default(),
+        todo_details(&parsed)
+    ))
+}
+
+/// `todoDetails`: " — due Tue, Nov 24, 15:00 · high priority · #personal · weekly", or nothing.
+fn todo_details(parsed: &Value) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(date) = parsed["due"]["date"].as_str()
+        && let Ok(day) = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+    {
+        let mut when = day.format("%a, %b %-d").to_string();
+        if let Some(time) = parsed["due"]["time"].as_str() {
+            when = format!("{when}, {time}");
+        }
+        parts.push(format!("due {when}"));
+    }
+    match parsed["priority"].as_i64() {
+        Some(1) => parts.push("low priority".into()),
+        Some(2) => parts.push("medium priority".into()),
+        Some(3) => parts.push("high priority".into()),
+        _ => {}
+    }
+    if parsed["important"] == true {
+        parts.push("important".into());
+    }
+    if let Some(c) = parsed["category"].as_str().filter(|c| !c.is_empty()) {
+        parts.push(format!("#{c}"));
+    }
+    if let Some(r) = repeat_label(&parsed["repeat"]) {
+        parts.push(r);
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" — {}", parts.join(" · "))
+    }
+}
+
+/// `repeatLabel(rule).toLowerCase()`.
+fn repeat_label(rule: &Value) -> Option<String> {
+    const SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let unit = rule.get("unit").and_then(Value::as_str)?;
+    let n = rule.get("interval").and_then(Value::as_i64).unwrap_or(1);
+    let days: Vec<i64> = rule
+        .get("weekdays")
+        .and_then(Value::as_array)
+        .map(|d| d.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    let every = if n == 1 {
+        format!("Every {unit}")
+    } else {
+        format!("Every {n} {unit}s")
+    };
+    let label = if unit == "week" && n == 1 && days == [1, 2, 3, 4, 5] {
+        "Weekdays".to_owned()
+    } else if unit == "week" && !days.is_empty() {
+        let names: Vec<&str> = days
+            .iter()
+            .filter_map(|d| usize::try_from(*d).ok().and_then(|d| SHORT.get(d).copied()))
+            .collect();
+        format!(
+            "{} on {}",
+            if n == 1 { "Weekly" } else { every.as_str() },
+            names.join(", ")
+        )
+    } else if n == 1 {
+        match unit {
+            "day" => "Daily".into(),
+            "week" => "Weekly".into(),
+            "month" => "Monthly".into(),
+            _ => "Yearly".into(),
+        }
+    } else {
+        every
+    };
+    Some(label.to_lowercase())
 }
 
 /// `discardNew`: the to-do this call made, removed plainly (no series, no
@@ -1320,5 +1454,19 @@ mod tests {
         assert!(check_ids(&body(json!({ "blockedBy": vec!["a"; 101] })), false).is_err());
         assert!(check_ids(&body(json!({ "blockedBy": [1] })), false).is_err());
         assert_eq!(suffix().len(), 4);
+    }
+
+    #[test]
+    fn todo_reply_details_follow_node() {
+        let parsed = json!({
+            "due": { "date": "2026-11-24", "time": "15:00" }, "priority": 3,
+            "important": true, "category": "personal",
+            "repeat": { "unit": "week", "interval": 1, "weekdays": [1, 2, 3, 4, 5] },
+        });
+        assert_eq!(
+            super::todo_details(&parsed),
+            " — due Tue, Nov 24, 15:00 · high priority · important · #personal · weekdays"
+        );
+        assert_eq!(super::todo_details(&json!({})), "");
     }
 }

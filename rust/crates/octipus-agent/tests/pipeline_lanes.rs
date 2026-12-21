@@ -1174,7 +1174,7 @@ impl PipelineEffects for Fx {
                 }
                 return Answer::default();
             }
-            Ask::Decision { .. } | Ask::Provider { .. } => {
+            Ask::Decision { .. } | Ask::Provider { .. } | Ask::Profile { .. } => {
                 return Answer::default();
             }
             // #57: the resume replay review is approved.

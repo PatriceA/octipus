@@ -2180,7 +2180,7 @@ pub(crate) async fn turn_environment(
 }
 
 /// `executionEnvironmentDescription`.
-fn environment_description(profile: Option<&Value>) -> Value {
+pub(crate) fn environment_description(profile: Option<&Value>) -> Value {
     let Some(p) = profile else {
         return json!({ "backend": "legacy", "note": "No environment selected. Existing sandbox, CLI and credential settings apply. Configure Settings → Environments & Access for a consistent runtime." });
     };

@@ -301,7 +301,8 @@ pub(crate) struct RestCommands(pub(crate) std::sync::Weak<crate::AppState>);
 
 /// The names `src/core/commands` serves that this registry owns (`stop` is `/abort`).
 const REST_NAMES: &[&str] = &[
-    "status", "stop", "clear", "compact", "model", "models", "plan", "cost", "skills",
+    "status", "stop", "clear", "compact", "model", "models", "plan", "cost", "skills", "capture",
+    "todo", "docs", "eval",
 ];
 
 impl octipus_agent::service::commands::CommandPort for RestCommands {
@@ -320,6 +321,22 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
             let db = state.db().ok()?.clone();
             if name == "models" {
                 return Some(models_table(&db, user_id).await);
+            }
+            let args = js_trim(input.split_once(char::is_whitespace).map_or("", |(_, a)| a));
+            match name.as_str() {
+                "capture" => return Some(capture_command(&db, user_id, args).await),
+                "todo" => return Some(todo_command(&state, user_id, args).await),
+                "docs" => return Some(docs_command(args)),
+                "eval" => {
+                    let admin = is_admin(&db, user_id).await.unwrap_or(false);
+                    return Some(
+                        crate::routes::evaluations::jobs::eval_command(
+                            &state, user_id, admin, args,
+                        )
+                        .await,
+                    );
+                }
+                _ => {}
             }
             let (gw, dispatcher) = (state.gateway()?, state.gateway_handler()?);
             let now = chrono::Utc::now().timestamp_millis();
@@ -352,6 +369,86 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
             })
         })
     }
+}
+
+/// `/capture <text>`: a timestamped line in today's daily note.
+async fn capture_command(db: &PgPool, user: &str, text: &str) -> String {
+    use crate::routes::notes_write::{Captured, Scope, capture_line, normalize_day};
+    if text.is_empty() {
+        return "Usage: `/capture <text>` — appends a timestamped line to today's daily note."
+            .into();
+    }
+    let Some(day) = normalize_day(None) else {
+        return "Error executing /capture: no date".into();
+    };
+    match capture_line(db, Scope { user, ws: None }, &day, text, false).await {
+        Ok(Captured::Note(note)) => {
+            format!(
+                "Captured to **{}**.",
+                note["slug"].as_str().unwrap_or_default()
+            )
+        }
+        Ok(Captured::Archived { slug, .. }) => format!(
+            "Error executing /capture: The note at {slug} is archived: restore it, or start a fresh one"
+        ),
+        Ok(Captured::Refused(_)) => {
+            format!("Error executing /capture: Daily note daily/{day} could not take the capture")
+        }
+        Err(e) => format!("Error executing /capture: {e:?}"),
+    }
+}
+
+/// `/todo <text>`: a to-do in the user's own list, read by the quick-add parser.
+async fn todo_command(state: &Arc<crate::AppState>, user: &str, text: &str) -> String {
+    if text.is_empty() {
+        return "Usage: `/todo <text>` — adds a to-do. Dates (\"tomorrow 3pm\", \"fri\"), `!high`, `#list` and \"every week\" are understood.".into();
+    }
+    crate::routes::tasks::quick_todo(state, user, None, text)
+        .await
+        .unwrap_or_else(|e| format!("Error executing /todo: {e}"))
+}
+
+/// `/docs <keywords>`: the bundled manual searched locally, no model.
+fn docs_command(query: &str) -> String {
+    if query.is_empty() {
+        return "Usage: `/docs <keywords>` — e.g. `/docs Telegram setup` or `/docs model provider`.".into();
+    }
+    let unavailable = "The bundled Octipus manual is unavailable. Check that this installation includes the docs directory; no embedding model is needed.";
+    let Some(root) = crate::routes::voice::speech::octipus_root() else {
+        return unavailable.into();
+    };
+    let docs = octipus_tools::product_docs::ProductDocs::new(root.join("docs"));
+    let Ok(Value::Array(hits)) = docs.search(&json!(query), Some(&json!(8))) else {
+        return unavailable.into();
+    };
+    if hits.is_empty() {
+        return format!(
+            "No bundled product documentation matches \"{query}\". Try specific feature or setting names."
+        );
+    }
+    let list: Vec<String> = hits
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let excerpt: String = h["excerpt"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(500)
+                .collect();
+            format!(
+                "{}. **{}** — docs/{}:{}\n{excerpt}",
+                i + 1,
+                h["heading"].as_str().unwrap_or_default(),
+                h["file"].as_str().unwrap_or_default(),
+                h["line"]
+            )
+        })
+        .collect();
+    format!(
+        "**Product documentation — \"{query}\":**\n\n{}",
+        list.join("\n\n")
+    )
 }
 
 /// `/models` (src/core/commands/models.ts).

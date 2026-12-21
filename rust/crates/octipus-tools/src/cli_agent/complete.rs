@@ -22,6 +22,25 @@ use super::worker::{CliTool, CredentialOwner, cli_env_for, discover_codex_mcp_se
 
 type Env = Vec<(String, String)>;
 
+/// `acquireCliSlot`: at most `OCTIPUS_CLI_MAX_CONCURRENT` (default 2) one-shot
+/// completions and compaction passes run at once; the rest queue.
+#[allow(clippy::expect_used, clippy::missing_panics_doc)] // the semaphore is never closed
+pub async fn acquire_cli_slot() -> tokio::sync::OwnedSemaphorePermit {
+    static SLOTS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::LazyLock::new(|| {
+            let max = std::env::var("OCTIPUS_CLI_MAX_CONCURRENT")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .map_or(2, |n| n.max(1));
+            std::sync::Arc::new(tokio::sync::Semaphore::new(max))
+        });
+    // The semaphore is never closed.
+    std::sync::Arc::clone(&SLOTS)
+        .acquire_owned()
+        .await
+        .expect("CLI slot semaphore is never closed")
+}
+
 /// How long one completion may run (`execCli`'s default timeout).
 pub const COMPLETION_TIMEOUT: Duration = Duration::from_mins(5);
 
@@ -339,7 +358,9 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
         req.process_env,
         req.workspace_root,
     )?;
+    let slot = acquire_cli_slot().await;
     let stdout = exec(req.binary, &args, &env, &cwd, &req.prompt, req.timeout).await;
+    drop(slot);
     drop(fresh);
     let stdout = stdout.map_err(|e| {
         if tool.is_quota_error(&e) {

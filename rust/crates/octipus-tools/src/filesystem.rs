@@ -484,6 +484,26 @@ struct Target {
     path: String,
 }
 
+/// `resolveForRead(rawPath, context)`: the path as the read tools resolve it
+/// and the root of the sandbox it passed, for tools that read a directory.
+///
+/// # Errors
+/// The sandbox's refusal in the tool's words.
+pub fn resolve_for_read(
+    config: &WorkspaceConfig,
+    ctx: &ToolContext,
+    raw: &str,
+) -> Result<(String, String), ToolError> {
+    let call = Call {
+        args: &Map::new(),
+        ctx,
+        config,
+    };
+    let fs = call.workspace()?;
+    let path = call.resolve_session_aware(raw, &fs)?;
+    Ok((path, fs.root))
+}
+
 struct Call<'a> {
     args: &'a Map<String, Value>,
     ctx: &'a ToolContext,

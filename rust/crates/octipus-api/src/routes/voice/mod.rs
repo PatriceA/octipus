@@ -23,7 +23,7 @@ pub(crate) mod media;
 mod media_call;
 #[cfg(test)]
 mod media_parity;
-mod profiles;
+pub(crate) mod profiles;
 pub(crate) mod reply;
 pub(crate) mod speech;
 pub(crate) mod speech_text;

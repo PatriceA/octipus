@@ -63,6 +63,94 @@ pub fn in_process_approved(row: &PackageRow) -> bool {
 /// The plugins Octipus ships (`SHIPPED_PLUGINS`).
 pub const SHIPPED_PLUGINS: [&str; 2] = ["reader", "research"];
 
+/// `PluginValidation`.
+#[derive(Debug, Clone, Default)]
+pub struct Validation {
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub content_hash: Option<String>,
+    pub problems: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+impl Validation {
+    #[must_use]
+    pub fn ok(&self) -> bool {
+        self.problems.is_empty()
+    }
+}
+
+/// The refusal an agent gets for an in-process plugin, at validation and at install.
+pub const IN_PROCESS_REFUSAL: &str = "runtime \"in-process\": an agent cannot install a plugin that runs in the server process. Write a sandboxed package instead (leave runtime out, or \"package\"): a server, its tools and their effects.";
+
+/// An argument that names a file of the package, by its look: a path or a script extension.
+fn names_a_file(arg: &str) -> bool {
+    let scheme = crate::zod::re(r"^[a-z][a-z0-9+.-]*://");
+    let ext = crate::zod::re(r"(?i)\.(?:m?js|cjs|ts|mts|py|rb|sh|php|pl|jar|wasm)$");
+    !arg.starts_with('-')
+        && (arg.contains(['/', '\\']) || ext.is_match(arg))
+        && !scheme.is_match(arg)
+}
+
+/// Whether `rel` stays inside the package: relative, no `..` segment out of it.
+fn inside_package(rel: &str) -> bool {
+    !Path::new(rel).is_absolute()
+        && !rel
+            .replace('\\', "/")
+            .split('/')
+            .fold((0_i32, false), |(d, out), seg| {
+                let d = match seg {
+                    ".." => d - 1,
+                    "" | "." => d,
+                    _ => d + 1,
+                };
+                (d, out || d < 0)
+            })
+            .1
+}
+
+/// `serverProblems`: the files `server.command` and `server.args` start the package from.
+fn server_problems(dir: &Path, server: &Value, warnings: &mut Vec<String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let is_file = |rel: &str| std::fs::symlink_metadata(dir.join(rel)).is_ok_and(|m| m.is_file());
+    let command = s(server, "command");
+    if Path::new(command).is_absolute() {
+        warnings.push(format!("server.command: {command} is an absolute path; it ties the package to hosts that have it there"));
+    } else if command.contains(['/', '\\']) {
+        if !inside_package(command) {
+            problems.push(format!(
+                "server.command: {command} leads outside the package"
+            ));
+        } else if !is_file(command) {
+            problems.push(format!(
+                "server.command: {command} is not a file in the package"
+            ));
+        }
+    } else {
+        let on_path = std::env::var_os("PATH").is_some_and(|p| {
+            std::env::split_paths(&p).any(|d| {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::metadata(d.join(command))
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        });
+        if !on_path {
+            warnings.push(format!("server.command: \"{command}\" is not on this host's PATH; the server would not start here"));
+        }
+    }
+    for arg in arr(server, "args").iter().filter_map(Value::as_str) {
+        if !names_a_file(arg) {
+            continue;
+        }
+        if !inside_package(arg) {
+            problems.push(format!("server.args: {arg} leads outside the package (the server runs from the package directory; reference its own files)"));
+        } else if !is_file(arg) {
+            problems.push(format!("server.args: {arg} is not a file in the package"));
+        }
+    }
+    problems
+}
+
 /// A refusal (`PluginPackageError`).
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
@@ -281,6 +369,8 @@ pub struct InstallOptions {
     pub trust_only: Option<Vec<TrustedPublisher>>,
     /// `consent`: the admin's consent from an install preview.
     pub consent: Option<InstallConsent>,
+    /// `authoredBy`: the agent that wrote the package, kept in the audit row.
+    pub authored_by: Option<Value>,
 }
 
 /// `InstallConsent`: checked on the staged copy before anything is claimed;
@@ -896,6 +986,99 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         Ok(manifest)
     }
 
+    /// `validatePluginDirectory` (src/plugins/packages/authoring/validate.ts):
+    /// what an install of `dir` would refuse, all at once, without installing.
+    ///
+    /// # Errors
+    /// A database failure.
+    pub async fn validate_directory(&self, dir: &Path) -> Res<Validation> {
+        let mut v = Validation::default();
+        if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+            v.problems
+                .push(format!("{} is not a directory", dir.display()));
+            return Ok(v);
+        }
+        let Ok(raw) = std::fs::read_to_string(dir.join(MANIFEST_FILE)) else {
+            v.problems.push(format!(
+                "No {MANIFEST_FILE} at the root of {}",
+                dir.display()
+            ));
+            return Ok(v);
+        };
+        let json: Value = match serde_json::from_str(&raw) {
+            Ok(j) => j,
+            Err(e) => {
+                v.problems
+                    .push(format!("{MANIFEST_FILE} is not valid JSON: {e}"));
+                return Ok(v);
+            }
+        };
+        if json.get("runtime").and_then(Value::as_str) == Some("in-process") {
+            v.problems.push(IN_PROCESS_REFUSAL.to_owned());
+        }
+        let manifest = match Self::read_manifest(dir) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                v.problems
+                    .extend(e.problems.iter().map(|p| format!("{MANIFEST_FILE}: {p}")));
+                None
+            }
+        };
+        let tree = check_package_tree(dir);
+        if let Err(e) = &tree {
+            v.problems.push(e.clone());
+        }
+        let Some(m) = manifest else {
+            return Ok(v);
+        };
+        v.name = Some(s(&m, "name").to_owned());
+        v.version = Some(s(&m, "version").to_owned());
+        if runtime_of(&m) == "in-process" {
+            return Ok(v);
+        }
+        if let Some(server) = m.get("server") {
+            v.problems
+                .extend(server_problems(dir, server, &mut v.warnings));
+        }
+        v.problems
+            .extend(self.contribution_install_problems(&m, dir).await?);
+        v.warnings.extend(model_trust_warnings(&m));
+        if let Some(current) = self.find_row(s(&m, "name")).await? {
+            v.warnings.push(format!(
+                "{} is installed (version {}): plugin_install with upgrade: true replaces it, only if an agent of the same user installed it",
+                current.name, current.version
+            ));
+        }
+        if tree.is_ok() {
+            v.content_hash = hash_package_content(dir, s(&m, "name"), s(&m, "version"), true).ok();
+        }
+        Ok(v)
+    }
+
+    /// `agentAuthorship(name)`: the user of the agent that installed the current version of `name`.
+    ///
+    /// # Errors
+    /// A database failure.
+    pub async fn agent_authorship(&self, name: &str) -> Res<Option<String>> {
+        let last: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT (details->'authoredBy')::text FROM audit_log WHERE resource_type = 'plugin_package' AND resource_id = $1 AND details->>'op' IN ('installed', 'upgraded') ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(name)
+        .fetch_optional(&self.db)
+        .await?;
+        Ok(last
+            .flatten()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .filter(|b| b.get("kind").and_then(Value::as_str) == Some("agent"))
+            .and_then(|b| b.get("userId").and_then(Value::as_str).map(str::to_owned)))
+    }
+
+    /// `isBundledName`.
+    #[must_use]
+    pub fn is_bundled_name(&self, name: &str) -> bool {
+        self.bundled_dir(name).is_some()
+    }
+
     /// `findRow`.
     ///
     /// # Errors
@@ -1478,6 +1661,9 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
         details.insert("signedBy".into(), staged.signed_by.clone().into());
         details.insert("keyId".into(), staged.key_id.clone().into());
         details.insert("runtime".into(), runtime_of(&staged.manifest).into());
+        if let Some(by) = &opts.authored_by {
+            details.insert("authoredBy".into(), by.clone());
+        }
         if let Some(src) = &opts.source {
             details.insert("source".into(), src.clone().into());
         }
@@ -3315,6 +3501,27 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
             descriptions,
             model_cli_tools,
         }))
+    }
+}
+
+#[cfg(test)]
+mod authoring_tests {
+    use super::*;
+
+    #[test]
+    fn server_files_stay_inside_the_package() {
+        assert!(inside_package("server.mjs") && inside_package("a/../b.mjs"));
+        assert!(
+            !inside_package("../x.mjs")
+                && !inside_package("/etc/x")
+                && !inside_package("a/../../x")
+        );
+        assert!(
+            names_a_file("server.mjs")
+                && names_a_file("lib/x")
+                && !names_a_file("--flag")
+                && !names_a_file("https://x/y.js")
+        );
     }
 }
 

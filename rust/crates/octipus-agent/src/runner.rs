@@ -251,6 +251,8 @@ pub struct Agent<M> {
     system_slots: usize,
     /// Registered tools not advertised to the model.
     fallback: Option<ToolExecutor>,
+    /// Tools whose call ends the run's tool use (`final`).
+    final_tools: Vec<String>,
     /// Where this turn's messages after its user message start in `messages`.
     turn_from: usize,
     /// This turn's messages a compaction took out of `messages`.
@@ -291,6 +293,7 @@ impl<M: ChatModel> Agent<M> {
             system_split: None,
             system_slots: 1,
             fallback: None,
+            final_tools: Vec::new(),
             turn_from: 0,
             turn_compacted: Vec::new(),
         }
@@ -302,6 +305,14 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_tool_fallback(mut self, fallback: ToolExecutor) -> Self {
         self.fallback = Some(fallback);
+        self
+    }
+
+    /// Tools that are `final`: once one runs, tools are off for the rest of
+    /// the run and the next reply is the answer (`ToolExecutor`'s `tool.final`).
+    #[must_use]
+    pub fn with_final_tools(mut self, names: Vec<String>) -> Self {
+        self.final_tools = names;
         self
     }
 
@@ -578,6 +589,9 @@ impl<M: ChatModel> Agent<M> {
                 .map(|(c, o)| tool_events::observed(c, o))
                 .collect();
             handle.emit(AgentEventKind::Observation, json!({"results": results}));
+        }
+        if calls.iter().any(|c| self.final_tools.contains(&c.name)) {
+            self.tools_disabled = true;
         }
         let mut errors = Vec::new();
         for (call, result) in calls.iter().zip(outcomes) {

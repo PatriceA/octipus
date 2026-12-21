@@ -195,7 +195,6 @@ impl SummaryModels for Models {
 /// replaces or clears a vendor id. The pass runs on the row the vendor
 /// conversation ran on (an install row, or the requester's own personal one),
 /// never on another member's subscription.
-// ponytail: no global CLI slot (`acquireCliSlot`) is held around the pass.
 #[allow(clippy::too_many_lines)] // one pass, in Node's order
 async fn compact_cli(
     state: &Arc<AppState>,
@@ -319,6 +318,7 @@ async fn compact_cli(
         .ok_or_else(|| format!("CLI tool \"{}\" is not installed on this system", tool.name))?;
     let id = record["id"].as_str().unwrap_or_default();
     let mut noop = None;
+    let _slot = octipus_tools::cli_agent::complete::acquire_cli_slot().await;
     let (usage, done) = match adapter {
         "Claude Code" => {
             let model = std::env::var("CLAUDE_MODEL").ok().filter(|m| !m.is_empty()).or(settings.model.clone());

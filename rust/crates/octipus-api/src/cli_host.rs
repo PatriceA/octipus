@@ -27,7 +27,7 @@ use octipus_models::{
     ClassifiedError, Completion, FailoverReason, RecoveryAction, Request, Role, Usage,
 };
 use octipus_tools::cli_agent::agent_run::{
-    HistoryLoad, PendingDetached, PermissionRun, ToolFault, ToolOutcome,
+    HistoryLoad, PendingDetached, PermissionRun, RunEnvironment, ToolFault, ToolOutcome,
 };
 use octipus_tools::cli_agent::args::{CliSettings, McpLaunch};
 use octipus_tools::cli_agent::session_store::session_generation;
@@ -56,6 +56,11 @@ pub(crate) struct CliTurn {
     pub(crate) resume_key: Option<String>,
     /// A swarm child's worktree (`metadata.worktreePath`): the CLI's cwd.
     pub(crate) worktree: Option<PathBuf>,
+    /// The agent the turn runs as, when it has a row (a worker's id keys its
+    /// pipeline scope); a root run finds its own.
+    pub(crate) agent_id: Option<String>,
+    pub(crate) topic: String,
+    pub(crate) role: String,
 }
 
 /// The install's vault, as [`resolve_model_key`] reads a personal row's token.
@@ -69,6 +74,58 @@ impl KeyVault for Vault<'_> {
             .await
             .map_err(|e| format!("{e:?}"))
     }
+}
+
+/// A host variable shorter than this is no credential worth masking
+/// (`MIN_INHERITED_SECRET_LENGTH`); a vault binding is masked whatever its length.
+const MIN_INHERITED_SECRET_LENGTH: usize = 8;
+
+/// `nativeCliEnvironment` for a host-identity environment: the owner's own
+/// home, configuration and SSH agent under the vendor's login variables.
+fn native_cli_environment(path_dirs: &[String], host: &Env, vendor: Env) -> Env {
+    use octipus_tools::environment::runtime_path;
+    let host_get = |k: &str| host.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let home = std::env::home_dir().unwrap_or_default();
+    let home_s = home.to_string_lossy().into_owned();
+    let vendor_path = vendor
+        .iter()
+        .find(|(n, _)| n == "PATH")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    let mut env: Env = host.clone();
+    let mut put = |k: &str, v: String| {
+        env.retain(|(n, _)| n != k);
+        env.push((k.to_owned(), v));
+    };
+    for (k, v) in vendor {
+        put(&k, v);
+    }
+    put("HOME", home_s.clone());
+    put("USERPROFILE", home_s.clone());
+    put(
+        "XDG_CONFIG_HOME",
+        host_get("XDG_CONFIG_HOME").unwrap_or_else(|| format!("{home_s}/.config")),
+    );
+    put(
+        "GH_CONFIG_DIR",
+        host_get("GH_CONFIG_DIR").unwrap_or_else(|| format!("{home_s}/.config/gh")),
+    );
+    put(
+        "GIT_CONFIG_GLOBAL",
+        host_get("GIT_CONFIG_GLOBAL").unwrap_or_else(|| format!("{home_s}/.gitconfig")),
+    );
+    let path = path_dirs
+        .iter()
+        .cloned()
+        .chain([vendor_path, host_get("PATH").unwrap_or_default()])
+        .collect::<Vec<_>>()
+        .join(":");
+    put("PATH", runtime_path(&path));
+    // `shellSshAgent(false)`: the forwarded agent, else the host's own socket.
+    if let Some(sock) = host_get("SSH_AUTH_SOCK") {
+        put("SSH_AUTH_SOCK", sock);
+    }
+    env
 }
 
 /// `cliCredentialOwnerFor`: `None` for an install row; a personal row's owner
@@ -386,15 +443,28 @@ async fn agent_run(
             |p| p.to_string_lossy().into_owned(),
         );
     let root = turn.is_some_and(|t| t.root) && !session_id.is_empty();
-    let agent_id = root_agent(state, &session_id, &user)
-        .filter(|_| root)
-        .map_or_else(|| uuid::Uuid::new_v4().to_string(), |a| a.id());
+    let topic = turn.map_or("general", |t| t.topic.as_str()).to_owned();
+    let role = turn.map_or("general", |t| t.role.as_str()).to_owned();
+    // `executionEnvironmentFor(context)`: a removed or disabled one refuses the run.
+    let profile =
+        crate::routes::sessions::turn_environment(state, &user, workspace.as_deref(), &session_id)
+            .await
+            .map_err(fatal)?
+            .map(|(profile, _)| profile);
+    let agent_id = turn
+        .and_then(|t| t.agent_id.clone())
+        .or_else(|| {
+            root_agent(state, &session_id, &user)
+                .filter(|_| root)
+                .map(|a| a.id())
+        })
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let worker_setup = WorkerSetup {
         agent_id: agent_id.clone(),
         session_id: session_id.clone(),
         model: row.model_id.clone(),
-        role: "general".into(),
+        role: role.clone(),
         root,
         resume_key: turn.and_then(|t| t.resume_key.clone()),
         room: false,
@@ -430,7 +500,7 @@ async fn agent_run(
     let run_setup = RunSetup {
         user_id: user.clone(),
         workspace_id: workspace.clone(),
-        topic: "general".into(),
+        topic: topic.clone(),
         attended: root,
         host_services: false,
         inline_ui_offered: false,
@@ -452,6 +522,9 @@ async fn agent_run(
         user,
         workspace,
         agent_id: agent_id.clone(),
+        topic,
+        role,
+        profile,
         root,
         history: Mutex::new(history),
         executor: turn.and_then(|t| t.executor.clone()),
@@ -556,6 +629,10 @@ struct Host {
     user: String,
     workspace: Option<String>,
     agent_id: String,
+    topic: String,
+    role: String,
+    /// The session's execution environment profile, if one is selected.
+    profile: Option<Value>,
     root: bool,
     history: Mutex<Vec<CliMessage>>,
     executor: Option<ToolExecutor>,
@@ -595,7 +672,7 @@ impl Host {
             user_id: self.user.clone(),
             session_id: self.session_id.clone(),
             workspace_id: self.workspace.clone(),
-            role: "general".into(),
+            role: self.role.clone(),
             root: self.root,
             attended: Some(self.root),
             trigger: "user".into(),
@@ -643,6 +720,16 @@ impl Host {
         }
         let denied = "Octipus permission was denied or not granted. Do not bypass this decision.";
         let tool_id = format!("cli-native:{name}");
+        // A read-only turn refuses before anyone is asked.
+        if let Some(r) = octipus_tools::read_only_turn::refusal(
+            &self.session_id,
+            &self.user,
+            &tool_id,
+            &name,
+            Some(&input),
+        ) {
+            return Ok(reply(false, &format!("Octipus {r}"), &input));
+        }
         let scope = Scope {
             user_id: self.user.clone(),
             session_id: self.session_id.clone(),
@@ -748,15 +835,13 @@ impl WorkerHost for Host {
                 .await?
                 .map(|s| s.context)
                 .unwrap_or_default();
-            // ponytail: overrides match the "general" topic/role the run is set up with;
-            // pass the turn's lane and role through CliTurn when overrides per lane matter.
             let settings = apply_session_cli_settings(
                 row_settings(&self.row),
                 ctx.get("cliOverrides").unwrap_or(&Value::Null),
                 (
                     &self.row.name,
-                    "general",
-                    "general",
+                    &self.topic,
+                    &self.role,
                     tool.map_or("", |t| t.adapter),
                 ),
             )?;
@@ -957,14 +1042,79 @@ impl WorkerHost for Host {
             Ok((mask(stderr), run_error.map(mask)))
         })
     }
-    // ponytail: `nativeCliEnvironment`'s host-identity environments are not
-    // modelled by this host; the run keeps the vendor env as built.
+    /// `nativeCliEnvironment` (a host-identity environment keeps the owner's
+    /// workstation configuration) then `environmentCredentialOptions`: the
+    /// environment's PATH and vault-bound credentials, whose values are masked.
     fn runtime_env(
         &self,
         env: Env,
-        _skip_native: bool,
+        skip_native: bool,
     ) -> BoxFuture<'_, Result<(Env, Vec<String>), String>> {
-        ok(Ok((env, Vec::new())))
+        Box::pin(async move {
+            use octipus_tools::environment::{Backend, host_child_env, runtime_path};
+            let (Some(profile), Some(state)) = (&self.profile, self.state.upgrade()) else {
+                return Ok((env, Vec::new()));
+            };
+            let native = state
+                .native
+                .as_ref()
+                .ok_or("native route without a database")?;
+            let environment = crate::routes::settings_host::probe::runtime_environment(
+                &self.db,
+                native,
+                profile,
+                &self.agent_id,
+                true,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            let host_identity = environment.backend == Backend::Host && environment.host_identity;
+            let mut env = env;
+            let mut secrets: Vec<String> = Vec::new();
+            if host_identity {
+                let host = host_child_env();
+                secrets = host
+                    .iter()
+                    .filter(|(k, v)| {
+                        octipus_tools::git::is_sensitive_env_name(k)
+                            && v.len() >= MIN_INHERITED_SECRET_LENGTH
+                    })
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                if !skip_native {
+                    env = native_cli_environment(&environment.path_directories, &host, env);
+                }
+            }
+            let get = |e: &Env, k: &str| e.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+            let set = |e: &mut Env, k: &str, v: String| {
+                e.retain(|(n, _)| n != k);
+                e.push((k.to_owned(), v));
+            };
+            if environment.backend != Backend::Ssh && !environment.path_directories.is_empty() {
+                let path = get(&env, "PATH")
+                    .or_else(|| std::env::var("PATH").ok())
+                    .unwrap_or_default();
+                let joined = environment
+                    .path_directories
+                    .iter()
+                    .cloned()
+                    .chain([path])
+                    .collect::<Vec<_>>()
+                    .join(":");
+                set(&mut env, "PATH", runtime_path(&joined));
+            }
+            for b in &environment.credentials {
+                let Some(v) = &b.value else {
+                    return Err(format!(
+                        "Credential {} is unavailable, expired or not permitted for execution environments. Connect it in Secrets and test readiness again.",
+                        b.secret
+                    ));
+                };
+                set(&mut env, &b.variable, v.0.clone());
+                secrets.push(v.0.clone());
+            }
+            Ok((env, secrets))
+        })
     }
     fn cli_binary(&self, _binary: &str) -> String {
         self.binary.to_string_lossy().into_owned()
@@ -1013,9 +1163,9 @@ impl WorkerHost for Host {
             user_id: self.user.clone(),
             workspace_id: self.workspace.clone(),
             funding: None,
-            topic: "general".into(),
+            topic: self.topic.clone(),
             model: self.row.model_id.clone(),
-            role: "general".into(),
+            role: self.role.clone(),
             root: self.root,
             spoken: false,
             model_name: Some(self.row.name.clone()),
@@ -1147,6 +1297,19 @@ impl RunHost for Host {
             crate::skill_tools::role_skill_index(&state, &self.user, &role, native.as_deref()).await
         })
     }
+    fn plugin_sections(&self, role: &str) -> BoxFuture<'_, Vec<String>> {
+        let role = role.to_owned();
+        Box::pin(async move {
+            let Some(state) = self.state.upgrade() else {
+                return Vec::new();
+            };
+            let sections = crate::agent_host::plugin_sections(&state, &role).await;
+            sections
+                .into_iter()
+                .map(|(_, text)| text.trim_start().to_owned())
+                .collect()
+        })
+    }
     /// `workPlanRepository.read`: a session that is not the user's has no plan.
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
         Box::pin(async move {
@@ -1165,8 +1328,46 @@ impl RunHost for Host {
             ))
         })
     }
+    /// `runPermissionProfile(context)`: the pipeline profile a stage worker runs under.
     fn permission_run(&self) -> BoxFuture<'_, Result<Option<PermissionRun>, String>> {
-        ok(Ok(None))
+        Box::pin(async move {
+            let mut caller = self.caller();
+            caller.metadata = crate::turn_tools::stage_metadata(&self.agent_id);
+            let Some(run) =
+                octipus_tools::run_grants::run_permission_profile(&self.db, &caller).await
+            else {
+                return Ok(None);
+            };
+            let p = &run.profile;
+            Ok(Some(PermissionRun {
+                pipeline_id: run.pipeline_id.clone(),
+                approved_at: run
+                    .metadata
+                    .get("permissionProfile")
+                    .and_then(|v| v.get("approvedAt"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                execution_scope: serde_json::to_value(p.execution_scope)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned)),
+                repositories: std::iter::once(p.repo_path.clone())
+                    .chain(p.repo_paths.iter().cloned())
+                    .collect(),
+                commands: p
+                    .commands
+                    .iter()
+                    .map(|c| octipus_tools::cli_agent::command::redacted_command(c))
+                    .collect(),
+            }))
+        })
+    }
+    fn environment(&self) -> Option<RunEnvironment> {
+        let p = self.profile.as_ref()?;
+        Some(RunEnvironment {
+            description: crate::routes::sessions::environment_description(Some(p)),
+            host_services: p["hostServices"] == true,
+            background_ask: p["background"] == "ask",
+        })
     }
     // ponytail: detached children are awaited by spawn_child itself (zero
     // detach cap), so the run has none to collect.

@@ -347,7 +347,7 @@ where
 
 /// `ensureSkillEmbeddings()`: DB skills whose embedding is missing or whose
 /// `description_hash` no longer matches.
-async fn ensure_skill_embeddings(db: &PgPool) -> Result<usize, Failure> {
+pub(super) async fn ensure_skill_embeddings(db: &PgPool) -> Result<usize, Failure> {
     if !crate::routes::knowledge::embedding_on(db).await? {
         return Ok(0);
     }
@@ -386,7 +386,7 @@ fn description_hash(name: &str, description: &str) -> String {
 
 /// `ensureProposalEmbeddings(userId)`: open or still-suppressed rejected
 /// non-patch proposals without an embedding, newest first.
-async fn ensure_proposal_embeddings(db: &PgPool, user: &str) -> Result<usize, Failure> {
+pub(super) async fn ensure_proposal_embeddings(db: &PgPool, user: &str) -> Result<usize, Failure> {
     if !crate::routes::knowledge::embedding_on(db).await? {
         return Ok(0);
     }

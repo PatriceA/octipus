@@ -4,6 +4,8 @@
 
 use std::sync::Weak;
 
+use base64::Engine as _;
+use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
 use octipus_tools::ToolContext;
 use octipus_tools::browser::SavedLogin;
 use octipus_tools::browser_ext::BrowserExtHost;
@@ -37,10 +39,59 @@ impl BrowserExtHost for ApiBrowserExt {
         data: Value,
     ) -> Result<Value, String> {
         let state = self.state.upgrade().ok_or("server is shutting down")?;
-        // ponytail: also masks the user's other vault values (a superset of the Logins Node masks).
-        let secrets = crate::routes::agents_views::vault_values(&state, user_id, workspace_id)
-            .await
-            .map_err(|e| format!("{e:?}"))?;
+        let native = state
+            .native
+            .as_ref()
+            .ok_or("native route without a database")?;
+        let keys = native.vault_keys().await.map_err(|e| format!("{e:?}"))?;
+        // `redactLoginDiagnostics`: the user's Logins only (personal, and the workspace's).
+        let rows: Vec<(String, Option<String>, String, String, String, i32)> = sqlx::query_as(
+            "SELECT scope::text, workspace_id::text, encrypted_value, encryption_iv,
+                    encryption_auth_tag, key_version
+             FROM vault WHERE user_id = $1 AND credential_type::text = 'login'
+               AND (scope = $2::vault_scope
+                    OR ($3::uuid IS NOT NULL AND scope = 'workspace' AND workspace_id = $3::uuid))",
+        )
+        .bind(user_id)
+        .bind(crate::routes::vault::infer_scope(user_id))
+        .bind(workspace_id)
+        .fetch_all(&native.db)
+        .await
+        .map_err(|e| e.to_string())?;
+        let mut secrets = Vec::new();
+        for (scope, ws, value, iv, tag, version) in rows {
+            let ct = VaultCiphertext {
+                encrypted_value: value,
+                encryption_iv: iv,
+                encryption_auth_tag: tag,
+                key_version: version,
+            };
+            let raw = keys
+                .decrypt_row(
+                    VaultKeyRow {
+                        scope: &scope,
+                        user_id,
+                        workspace_id: ws.as_deref(),
+                    },
+                    &ct,
+                )
+                .map_err(|e| e.to_string())?
+                .plaintext;
+            if let Ok(login) = serde_json::from_str::<Value>(&raw) {
+                let field = |k: &str| {
+                    login
+                        .get(k)
+                        .and_then(Value::as_str)
+                        .filter(|v| !v.is_empty())
+                };
+                if let (Some(name), Some(pass)) = (field("username"), field("password")) {
+                    let pair =
+                        base64::engine::general_purpose::STANDARD.encode(format!("{name}:{pass}"));
+                    secrets.extend([name.to_owned(), pass.to_owned(), pair]);
+                }
+            }
+            secrets.push(raw);
+        }
         Ok(redact_credential_data(&data, &secrets))
     }
 

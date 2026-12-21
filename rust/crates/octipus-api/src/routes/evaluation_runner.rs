@@ -13,7 +13,7 @@ use octipus_models::{Funding, Message, Request, js};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::{args_of, complete, elapsed_ms, extra_body, provider, slice16, tool_spec};
+use super::{args_of, client, complete, elapsed_ms, extra_body, slice16, tool_spec};
 use crate::AppState;
 
 fn iso_now() -> String {
@@ -44,7 +44,7 @@ pub(super) async fn run(
     // A raw id with no row has no provider here (Node's name heuristic):
     // each point then carries the error, as a failed completion does.
     let client = match &row {
-        Some(r) => provider(state, r).await,
+        Some(r) => client(state, r).await,
         None => Err(format!("No provider for model \"{model}\"")),
     };
     let mut stamped = Vec::with_capacity(points.len());
@@ -145,7 +145,7 @@ fn pass_fail(s: f64) -> &'static str {
 
 /// `runEvaluation(dataset, evaluators, { name, concurrency: 3 })`.
 async fn run_evaluation(
-    state: &AppState,
+    state: &Arc<AppState>,
     dataset: &[Value],
     evaluators: &[&'static str],
     name: Option<String>,
@@ -198,7 +198,7 @@ async fn run_evaluation(
 
 /// One point's result: up to 3 evaluators at once, scores in the order
 /// they finish.
-async fn point(state: &AppState, dp: &Value, evaluators: &[&'static str]) -> Value {
+async fn point(state: &Arc<AppState>, dp: &Value, evaluators: &[&'static str]) -> Value {
     let runs: Vec<BoxFuture<'_, Value>> = evaluators
         .iter()
         .map(|e| evaluate(state, e, dp).boxed())
@@ -220,7 +220,7 @@ async fn point(state: &AppState, dp: &Value, evaluators: &[&'static str]) -> Val
 }
 
 /// `defineEvaluator(...).evaluate(dp)`; a thrown evaluator is `UNKNOWN`.
-async fn evaluate(state: &AppState, e: &str, dp: &Value) -> Value {
+async fn evaluate(state: &Arc<AppState>, e: &str, dp: &Value) -> Value {
     let output = dp["output"].as_str().unwrap_or_default();
     if output.is_empty() || output.starts_with("[Error") {
         return score(e, 0.0, "FAIL", "No model output");
@@ -420,7 +420,7 @@ fn clamp10(v: &Value) -> f64 {
 }
 
 /// `llmJudge(prompt)`: `(score 0-10, reasoning)`.
-async fn judge(state: &AppState, prompt: &str) -> (f64, String) {
+async fn judge(state: &Arc<AppState>, prompt: &str) -> (f64, String) {
     let Ok(db) = state.db() else {
         return (0.5, "No model configured for evaluation".into());
     };
@@ -445,10 +445,10 @@ async fn judge(state: &AppState, prompt: &str) -> (f64, String) {
         ..Request::default()
     };
     let call = async {
-        let client = provider(state, &row).await?;
+        let llm = client(state, &row).await?;
         let first = complete(
             state,
-            &client,
+            &llm,
             &row,
             &req(1024, true),
             None,
@@ -458,7 +458,7 @@ async fn judge(state: &AppState, prompt: &str) -> (f64, String) {
         if js::trim(&first.content).is_empty() {
             return complete(
                 state,
-                &client,
+                &llm,
                 &row,
                 &req(256, false),
                 None,

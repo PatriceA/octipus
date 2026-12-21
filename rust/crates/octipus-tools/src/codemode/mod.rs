@@ -241,7 +241,8 @@ fn truncate_middle(text: &str, max_chars: usize) -> String {
 }
 
 /// `keywordRank`: count query words in name + description.
-fn keyword_rank(tools: &[ToolSummary], query: &str, limit: usize) -> Vec<ToolSummary> {
+#[must_use]
+pub fn keyword_rank(tools: &[ToolSummary], query: &str, limit: usize) -> Vec<ToolSummary> {
     let query = query.to_lowercase();
     // `split(/\W+/)`: JavaScript's `\W` is ASCII-only.
     let words: Vec<&str> = query

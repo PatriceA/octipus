@@ -183,6 +183,9 @@ pub struct TurnPlan<'a> {
     pub channel: Option<&'a str>,
     /// A shared channel's transcript, already bounded and fenced by its adapter.
     pub group_context: Option<&'a str>,
+    /// A read-only hook turn (`security/read-only-turn.ts`): the factory
+    /// marks the session for the turn's length.
+    pub read_only: bool,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -367,6 +370,8 @@ pub struct MessageOptions {
     pub attached_files: Vec<Value>,
     /// A public group turn reads only the supplied shared context.
     pub group_context: Option<String>,
+    /// The turn may only read (a `readOnly` hook): see [`TurnPlan::read_only`].
+    pub read_only: bool,
 }
 
 /// `SteerAttempt`.
@@ -923,6 +928,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 attached_files: &opts.attached_files,
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
+                read_only: opts.read_only,
             })
             .await
             .map_err(fail)?;
@@ -1515,6 +1521,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             reservation,
             attached_files: Vec::new(),
             group_context: None,
+            read_only: false,
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

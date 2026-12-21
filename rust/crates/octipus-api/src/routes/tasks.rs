@@ -207,7 +207,7 @@ pub(crate) mod space;
 mod upsert;
 pub(crate) use upsert::resolve_template;
 mod write;
-pub(crate) use upsert::{create, link_note, role_agents, unlink_note, update};
+pub(crate) use upsert::{create, link_note, quick_todo, role_agents, unlink_note, update};
 pub(crate) use write::{
     checkout, comment, create_list, delete, delete_list, move_to_list, release, rename_list,
     todos_from_note,

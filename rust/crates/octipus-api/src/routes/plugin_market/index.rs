@@ -1463,6 +1463,7 @@ pub(crate) async fn resolve_registry_install(ctx: &Ctx, req: &RegistryInstall) -
             None
         },
         consent: None,
+        authored_by: None,
     };
     let mut guidance = match &entry.permissions {
         Some(p) => permissions_guidance(p),

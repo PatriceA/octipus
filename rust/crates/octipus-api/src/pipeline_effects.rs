@@ -551,7 +551,7 @@ impl NativeEffects {
                 workspace_id: o.workspace.clone(),
                 role: run.role.clone(),
                 root: false,
-                topic: Some(topic),
+                topic: Some(topic.clone()),
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
@@ -607,7 +607,8 @@ impl NativeEffects {
         let mut agent = Agent::new(
             KeyedProvider::new(&state, row.clone())
                 .in_session(o.session.clone())
-                .with_cli_turn(Some(executor.clone()), false),
+                .with_cli_turn(Some(executor.clone()), false)
+                .with_cli_scope(Some(id.clone()), topic, run.role.clone()),
             config,
             role.system.clone(),
             tools,
@@ -916,7 +917,7 @@ async fn snapshot(root: &str) -> Option<WorkspaceSnapshot> {
 
 /// The approval prompt for each question (Node's call sites of
 /// `requestPipelineApproval`): node, summary, question, buttons and kind.
-#[allow(clippy::needless_pass_by_value)] // the question is consumed into text
+#[allow(clippy::needless_pass_by_value, clippy::too_many_lines)] // the question is consumed into text; one arm per prompt
 pub(crate) fn render(
     title: &str,
     ask: Ask,
@@ -976,6 +977,11 @@ pub(crate) fn render(
             question,
             options,
         } => (node, title, question, options, "question"),
+        Ask::Profile {
+            node,
+            summary,
+            question,
+        } => (node, summary, question, opts(&["Approve", "Deny"]), "gate"),
         Ask::Budget {
             node,
             summary,

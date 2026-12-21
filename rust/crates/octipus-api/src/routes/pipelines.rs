@@ -77,7 +77,7 @@ pub(crate) fn api_routes() -> Vec<(&'static str, MethodRouter<Arc<AppState>>)> {
 
 // ── rows ─────────────────────────────────────────────────────────────────
 
-fn pipeline_json() -> String {
+pub(crate) fn pipeline_json() -> String {
     format!(
         "json_build_object('id', p.id, 'rootAgentId', p.root_agent_id, 'sessionId', p.session_id,
         'userId', p.user_id, 'workspaceId', p.workspace_id, 'title', p.title, 'type', p.type,
@@ -416,14 +416,19 @@ fn only(b: &Map<String, Value>, allowed: &[&str]) -> Out<()> {
     }
 }
 
-struct CreateBody {
-    template: String,
-    description: String,
-    title: Option<String>,
-    session: Option<String>,
-    max_retries: Option<f64>,
-    approval_timeout: Option<f64>,
-    params: Map<String, Value>,
+pub(crate) struct CreateBody {
+    pub(crate) template: String,
+    pub(crate) description: String,
+    pub(crate) title: Option<String>,
+    pub(crate) session: Option<String>,
+    pub(crate) max_retries: Option<f64>,
+    pub(crate) approval_timeout: Option<f64>,
+    pub(crate) params: Map<String, Value>,
+    /// `permissionProfile`: approved once by the owner before any stage.
+    pub(crate) permission_profile: Option<Value>,
+    pub(crate) max_parallel_items: Option<f64>,
+    /// `context.attended`: a chat turn can answer prompts; the API cannot.
+    pub(crate) attended: bool,
 }
 
 /// `POST /api/pipelines`'s schema.
@@ -439,6 +444,7 @@ fn create_body(b: &Map<String, Value>) -> Out<CreateBody> {
             "permissionProfile",
             "approvalTimeoutMs",
             "params",
+            "maxParallelItems",
         ],
     )?;
     let template = opt_string(b, "templateName")?.filter(|s| js::utf16_len(s) >= 1);
@@ -462,6 +468,9 @@ fn create_body(b: &Map<String, Value>) -> Out<CreateBody> {
         session: opt_string(b, "sessionId")?,
         max_retries,
         approval_timeout,
+        permission_profile: b.get("permissionProfile").filter(|v| !v.is_null()).cloned(),
+        max_parallel_items: opt_number(b, "maxParallelItems")?,
+        attended: false,
         params: b
             .get("params")
             .and_then(Value::as_object)
@@ -609,8 +618,23 @@ pub(crate) async fn create(
                 return Err(invalid());
             };
             let body = create_body(&b)?;
-            let w = who(&p)?;
-            let db = db(&state)?;
+            create_run(&state, &p, body).await
+        }
+        .await,
+    )
+}
+
+/// The refusals, then the run, answered 202 as soon as it has an id.
+#[allow(clippy::too_many_lines)] // one port of the route
+pub(crate) async fn create_run(
+    state: &Arc<AppState>,
+    p: &Principal,
+    body: CreateBody,
+) -> Out<Reply> {
+    {
+        {
+            let w = who(p)?;
+            let db = db(state)?;
             let templates = available_templates(db, Some(&w.id)).await?;
             let wanted = body.template.to_lowercase();
             let matched = templates.iter().find(|t| {
@@ -626,8 +650,10 @@ pub(crate) async fn create(
                     }),
                 ));
             };
-            let (template_id, template_name) =
-                (str_of(matched, "id").to_owned(), str_of(matched, "name").to_owned());
+            let (template_id, template_name) = (
+                str_of(matched, "id").to_owned(),
+                str_of(matched, "name").to_owned(),
+            );
             if let Some(session) = &body.session {
                 // `repos.sessions.findById`: the caller's own session.
                 let found: bool = is_uuid(session)
@@ -645,7 +671,9 @@ pub(crate) async fn create(
             // ponytail: a space run needs `resolveAgentScope` (member role,
             // space trigger and funding); refused loudly until it is ported.
             if w.space.is_some() {
-                return Err(fail("Pipelines in a shared space are not supported natively yet"));
+                return Err(fail(
+                    "Pipelines in a shared space are not supported natively yet",
+                ));
             }
             let registry = octipus_models::registry::ModelRegistry::new(db.clone());
             if registry.get_default_model().await?.is_none() {
@@ -654,14 +682,23 @@ pub(crate) async fn create(
                     "No default model configured — bind one on the Models page first",
                 );
             }
-            let manager = walker(&state)?;
-            let title_source = body.title.as_deref().filter(|t| !t.is_empty()).unwrap_or(&body.description);
+            let manager = walker(state)?;
+            let title_source = body
+                .title
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .unwrap_or(&body.description);
             let title = title_source[..js::utf16_to_byte(title_source, 100)].to_owned();
             let session = if let Some(s) = body.session.clone() {
                 s
             } else {
                 {
-                    let channel: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
+                    let channel: String = uuid::Uuid::new_v4()
+                        .simple()
+                        .to_string()
+                        .chars()
+                        .take(8)
+                        .collect();
                     let workspace = match &p.workspace {
                         Some(Workspace::Personal { id }) => Some(id.clone()),
                         _ => None,
@@ -684,7 +721,10 @@ pub(crate) async fn create(
                     .fetch_one(db)
                     .await?;
             let Some(steps) = template_steps(db, &w.id, &template_id).await? else {
-                return refused(StatusCode::BAD_REQUEST, format!("Unknown pipeline template \"{template_name}\""));
+                return refused(
+                    StatusCode::BAD_REQUEST,
+                    format!("Unknown pipeline template \"{template_name}\""),
+                );
             };
             let specs = crate::agent_host::pipeline_effects::template_specs(db, &steps)
                 .await
@@ -692,7 +732,8 @@ pub(crate) async fn create(
             let max_retries = match body.max_retries {
                 None => None,
                 Some(m) if m.fract() == 0.0 && (0.0..=10.0).contains(&m) => {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // checked above
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    // checked above
                     Some(m as u32)
                 }
                 Some(_) => {
@@ -702,10 +743,66 @@ pub(crate) async fn create(
                     );
                 }
             };
-            let sp = Sp::new(&state).await?;
+            let max_parallel = match body.max_parallel_items {
+                None => None,
+                Some(m) if m.fract() == 0.0 && (1.0..=32.0).contains(&m) => {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    // checked above
+                    Some(m as u8)
+                }
+                Some(_) => {
+                    return refused(
+                        StatusCode::BAD_REQUEST,
+                        "maxParallelItems must be an integer from 1 to 32",
+                    );
+                }
+            };
+            let profile = match &body.permission_profile {
+                None => None,
+                Some(raw) => {
+                    if !profile_valid(raw) {
+                        return refused(StatusCode::BAD_REQUEST, "Invalid run permission profile");
+                    }
+                    let profile = complete_profile(raw);
+                    assert_no_credential_templates([], Some(&profile)).map_err(fail)?;
+                    // Stage shells accept the server-configured additional repositories too.
+                    let sp = Sp::new(state).await?;
+                    let extra =
+                        super::tools::workspace_config(&sp.settings().service).additional_paths;
+                    let in_scope = match super::sessions::find_any(db, &session).await? {
+                        Some(s) => {
+                            match super::sessions::files::session_fs(state, p, &s, &extra).await {
+                                Ok(fs) => std::iter::once(&profile["repoPath"])
+                                    .chain(profile["repoPaths"].as_array().into_iter().flatten())
+                                    .filter_map(Value::as_str)
+                                    .all(|repo| fs.resolve(repo).is_ok()),
+                                Err(_) => false,
+                            }
+                        }
+                        None => false,
+                    };
+                    if !in_scope {
+                        return refused(
+                            StatusCode::BAD_REQUEST,
+                            "A repository is outside the accessible workspace directories",
+                        );
+                    }
+                    Some(profile)
+                }
+            };
+            let options = octipus_agent::pipeline_walk::CreateOptions {
+                max_parallel_items: max_parallel,
+                permission_profile: profile,
+            };
+            let sp = Sp::new(state).await?;
             #[allow(clippy::cast_possible_truncation)] // a configured token count
             let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
-            let root: String = uuid::Uuid::new_v4().simple().to_string().chars().take(12).collect();
+            let root: String = uuid::Uuid::new_v4()
+                .simple()
+                .to_string()
+                .chars()
+                .take(12)
+                .collect();
             let cfg = RunConfig {
                 root_agent_id: format!("pipeline-api-{root}"),
                 session_id: session.clone(),
@@ -716,8 +813,8 @@ pub(crate) async fn create(
                 description: body.description.clone(),
                 params: template_params(&body.params),
                 max_retries,
-                // `channelCanPrompt('api')`.
-                attended: Some(false),
+                // `channelCanPrompt('api')`; a chat turn that started it can answer.
+                attended: Some(body.attended),
                 default_token_budget: budget,
                 remote: false,
                 space: false,
@@ -731,7 +828,11 @@ pub(crate) async fn create(
             let send = {
                 let tx = Arc::clone(&tx);
                 move |r: Result<String, String>| {
-                    if let Some(tx) = tx.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+                    if let Some(tx) = tx
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take()
+                    {
                         let _ = tx.send(r);
                     }
                 }
@@ -744,8 +845,12 @@ pub(crate) async fn create(
                     walk.effects().set_approval_timeout(id, timeout);
                     send_id(Ok(id.to_owned()));
                 };
-                match Box::pin(walk.create_and_run(&cfg, &specs, created)).await {
-                    Ok(_) => tracing::info!(session_id = log_session, template = log_template, "API-started pipeline finished"),
+                match Box::pin(walk.create_and_run_with(&cfg, &specs, &options, created)).await {
+                    Ok(_) => tracing::info!(
+                        session_id = log_session,
+                        template = log_template,
+                        "API-started pipeline finished"
+                    ),
                     Err(err) => {
                         tracing::error!(%err, session_id = log_session, template = log_template, "API-started pipeline failed");
                         send(Err(err.to_string()));
@@ -759,11 +864,13 @@ pub(crate) async fn create(
                     json!({ "pipelineId": id, "sessionId": session, "template": template_name, "status": "running" }),
                 )),
                 Ok(Err(message)) => refused(StatusCode::BAD_REQUEST, message),
-                Err(_) => refused(StatusCode::BAD_REQUEST, "pipeline finished without ever reporting an id"),
+                Err(_) => refused(
+                    StatusCode::BAD_REQUEST,
+                    "pipeline finished without ever reporting an id",
+                ),
             }
         }
-        .await,
-    )
+    }
 }
 
 /// `createAndRunPipeline` for a background caller (a role heartbeat): the

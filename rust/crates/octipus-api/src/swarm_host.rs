@@ -523,6 +523,24 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
     let own = Arc::clone(&shared);
     let out: ToolExecutor = Arc::new(move |name, args| {
         let caller = caller.clone();
+        // A read-only turn may not delegate, remember or change the plan
+        // (security/read-only-turn.ts); `get_work_plan` only reads.
+        if matches!(
+            name,
+            "spawn_child"
+                | "collect_children"
+                | "steer_child"
+                | "remember_this"
+                | "update_work_plan"
+        ) && let Some(refused) = octipus_tools::read_only_turn::refusal(
+            &caller.session_id,
+            &caller.user_id,
+            "agent",
+            name,
+            None,
+        ) {
+            return Some(Box::pin(async move { Err(refused) }));
+        }
         match name {
             // The root's discovery and meta-tools no group serves.
             n if crate::root_tools::SERVED.contains(&n) => {
@@ -538,17 +556,16 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             | "get_skill"
             | "update_skill"
             | "read_skill_resource"
-            | "run_skill_script"
-            | "create_pipeline"
-            | "invoke_recipe"
-            | "list_recipes"
-            | "list_pipeline_templates"
-            | "get_pipeline_status"
-            | "resume_pipeline"
-            | "stop_pipeline" => {
+            | "run_skill_script" => {
                 let name = name.to_owned();
                 Some(Box::pin(async move {
                     crate::skill_tools::call(&caller, &name, args).await
+                }))
+            }
+            n if crate::pipeline_tools::TOOLS.contains(&n) => {
+                let name = n.to_owned();
+                Some(Box::pin(async move {
+                    crate::pipeline_tools::call(&caller, &name, args).await
                 }))
             }
             // The root's other meta-tools (meta-tools.ts, work-plan-tools.ts).
@@ -884,14 +901,22 @@ async fn run_child(
     } else {
         String::new()
     };
-    let memory = crate::meta_tools::memory_block(
-        &caller.db,
-        &caller.user_id,
-        caller.workspace_id.as_deref(),
-        Some(params.role),
-        &params.task_brief,
-    )
-    .await;
+    // Never in a space, room or group session (`sessionAudience`).
+    let memory = if crate::learning::session_audience(&caller.db, &caller.session_id)
+        .await
+        .is_ok_and(crate::learning::Audience::personal_memory_off)
+    {
+        String::new()
+    } else {
+        crate::meta_tools::memory_block(
+            &caller.db,
+            &caller.user_id,
+            caller.workspace_id.as_deref(),
+            Some(params.role),
+            &params.task_brief,
+        )
+        .await
+    };
     if can_spawn {
         // `${systemPrompt}\n\n${guidance}`.trim()
         let joined = format!("{system}\n\n{}", role.delegation_guidance);
@@ -1637,6 +1662,15 @@ impl ChildRun<'_> {
                 ..self.caller.clone()
             },
         );
+        // `list_tools` shows this child what its role may use.
+        let _tool_set = crate::root_tools::ToolSet::new(
+            &id,
+            self.specs
+                .iter()
+                .map(|t| t.name.clone())
+                .chain(self.registered.iter().cloned())
+                .collect(),
+        );
         let counters = Arc::new(Counters::default());
         let executor = match fork {
             Some(f) => refusing(executor, f.refused.clone()),
@@ -1694,8 +1728,9 @@ impl ChildRun<'_> {
             KeyedProvider::new(self.state, row.clone())
                 .in_session(self.caller.session_id.clone())
                 .with_cli_turn(Some(cli_executor), false)
+                .with_cli_scope(Some(id.clone()), self.topic.clone(), self.role)
                 // A CLI row works in the child's worktree under its key.
-                .with_cli_scope(self.resume_key.clone(), tree.clone()),
+                .with_cli_tree(self.resume_key.clone(), tree.clone()),
             config,
             fork.map_or_else(|| self.system.to_owned(), |_| String::new()),
             tools,
