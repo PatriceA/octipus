@@ -891,7 +891,13 @@ interface FileChangeGroup {
   timestamp: number;
 }
 
+export interface TranscriptPosition {
+  top: number;
+  following: boolean;
+}
+
 interface MessageTimelineProps {
+  transcriptPositions?: Map<string, TranscriptPosition>;
   /** Public room activity; answer deltas keep their existing audience. */
   companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
   companionAppearance?: CompanionAppearance;
@@ -946,6 +952,7 @@ export default function MessageTimeline({
   streamingText,
   onOpenFile,
   sessionId,
+  transcriptPositions,
   emptyLabel = 'Start a conversation',
   untrusted = false,
   companionName = 'Octipus',
@@ -958,8 +965,10 @@ export default function MessageTimeline({
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const [showScrollBtn, setShowScrollBtn] = useState(false);
-  const isNearBottomRef = useRef(true);
+  const savedPosition = sessionId ? transcriptPositions?.get(sessionId) : undefined;
+  const [showScrollBtn, setShowScrollBtn] = useState(savedPosition?.following === false);
+  const isNearBottomRef = useRef(savedPosition?.following ?? true);
+  const pendingTop = useRef(savedPosition?.following === false ? savedPosition.top : null);
   const [motionPaused, setMotionPaused] = useState(false);
 
   const backgroundWorkRunning = Array.from(trackedAgents.values()).some(agent => agent.status === 'running')
@@ -1058,27 +1067,38 @@ export default function MessageTimeline({
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
-  useLayoutEffect(() => {
-    if (isNearBottomRef.current) scrollToBottom();
-  }, [timeline, streamingText, isLoading, scrollToBottom]);
+  const restorePosition = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (pendingTop.current !== null && el.scrollHeight - el.clientHeight >= pendingTop.current) {
+      el.scrollTop = pendingTop.current;
+      pendingTop.current = null;
+    } else if (isNearBottomRef.current) {
+      scrollToBottom();
+    }
+  }, [scrollToBottom]);
+
+  useLayoutEffect(restorePosition, [timeline, streamingText, isLoading, restorePosition]);
 
   useEffect(() => {
     const observer = new ResizeObserver(() => {
-      if (isNearBottomRef.current) scrollToBottom();
+      restorePosition();
     });
     if (contentRef.current) observer.observe(contentRef.current);
     if (scrollRef.current) observer.observe(scrollRef.current);
     return () => observer.disconnect();
-  }, [scrollToBottom]);
+  }, [restorePosition]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (pendingTop.current !== null) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom < 120;
     isNearBottomRef.current = nearBottom;
+    if (sessionId) transcriptPositions?.set(sessionId, { top: el.scrollTop, following: nearBottom });
     setShowScrollBtn(!nearBottom);
-  }, []);
+  }, [sessionId, transcriptPositions]);
 
   return (
     <div
@@ -1161,7 +1181,7 @@ export default function MessageTimeline({
       {/* Scroll-to-bottom button */}
       {showScrollBtn && (
         <button
-          onClick={scrollToBottom}
+          onClick={() => { pendingTop.current = null; scrollToBottom(); }}
           className="sticky bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container/90 border border-outline-variant/10 shadow-lg text-xs text-on-surface-variant hover:text-on-surface transition-colors backdrop-blur-xs"
         >
           <ChevronDown className="h-3.5 w-3.5" />

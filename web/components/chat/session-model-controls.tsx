@@ -191,6 +191,7 @@ function OverrideForm({
     queryKey: ['session-cli-catalog', sessionId, binding.modelName],
     enabled: binding.modelSelectable !== false,
     staleTime: 300000,
+    refetchOnMount: 'always',
     retry: false,
     queryFn: () =>
       api.get<{ models: Array<{ id: string; label: string }>; error?: string }>(
@@ -210,6 +211,9 @@ function OverrideForm({
           <p>Model</p>
           <CliModelPicker
             label={`Model for ${binding.topic} ${binding.modelName}`}
+            searchable
+            provider={binding.modelName}
+            onOpen={() => { void catalog.refetch({ cancelRefetch: false }); }}
             value={model}
             onChange={setModel}
             models={catalog.data?.models.length ? catalog.data.models : binding.models}

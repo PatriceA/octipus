@@ -46,6 +46,10 @@ import type { ClientMessage, GatewayEvent, GatewayMessage } from '@/lib/gateway'
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
+import SessionModelControlsPanel from '@/components/chat/session-model-controls';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
+import { useSessionValue } from '@/components/chat/use-session-value';
+import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
 /**
@@ -171,10 +175,14 @@ function latestUserMessageTime(messages: ChatMessageData[]): number {
 }
 
 
+const NO_FILE_REFS: Array<{ path: string; version: string }> = [];
+
 export default function ChatPage() {
   const { activeWorkspace } = useWorkspace();
   const router = useRouter();
   const companionChat = useCompanionChat();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const [showComposerModels, setShowComposerModels] = useState(false);
   const companionSessionId = activeWorkspace?.kind === 'personal' ? companionChat.data?.supervisorSessionId : null;
   // The tab's one gateway connection, shared with the permission prompts and
   // the rest of the app (lib/gateway.ts).
@@ -190,6 +198,7 @@ export default function ChatPage() {
   const [mounted, setMounted] = useState(false);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [sessionListError, setSessionListError] = useState<string | null>(null);
+  const transcriptPositions = useRef(new Map<string, TranscriptPosition>());
   const [historyErrors, setHistoryErrors] = useState<Record<string, string>>({});
   /** Sessions whose agents' durable history is still being paged in, a page per load. */
   const [historyBackfill, setHistoryBackfill] = useState<ReadonlySet<string>>(() => new Set());
@@ -237,14 +246,14 @@ export default function ChatPage() {
   const compactSessionButtonRef = useRef<HTMLButtonElement>(null);
   const compactSessionDrawerRef = useRef<HTMLDivElement>(null);
   // In-chat file view (Thread 2): the path currently open in the FileViewer.
-  const [openFilePath, setOpenFilePath] = useState<string | null>(null);
+  const [openFilePath, setOpenFilePath] = useSessionValue<string | null>(activeSessionId, null);
   // Edit-and-continue: files attached to the NEXT chat turn. The agent re-reads
   // each at send time and sees its current contents (no copy-paste). Deduped by
   // path so re-attaching just refreshes the version.
-  const [attachedFiles, setAttachedFiles] = useState<Array<{ path: string; version: string }>>([]);
+  const [attachedFiles, setAttachedFiles] = useSessionValue(activeSessionId, NO_FILE_REFS);
   const attachFile = useCallback((ref: { path: string; version: string }) => {
     setAttachedFiles((prev) => [...prev.filter((f) => f.path !== ref.path), ref].slice(-10));
-  }, []);
+  }, [setAttachedFiles]);
   // Chat/work split (Thread 3): per-message deliverable override. 'auto' lets
   // the classifier/root agent decide; 'chat' forces inline; 'file' forces a
   // file deliverable. Sticky across messages until the user changes it.
@@ -293,6 +302,7 @@ export default function ChatPage() {
 
   // Active session state
   const activeState = activeSessionId ? sessionStates.get(activeSessionId) : null;
+  const destinationReady = !activeSessionId || sessions.some(session => session.id === activeSessionId) || appliedMessageLoadsRef.current.has(activeSessionId);
   const messages = activeState?.messages || [welcomeMessage()];
   const trackedAgents = activeState?.trackedAgents || new Map();
   const teams = activeState?.teams || new Map();
@@ -1619,15 +1629,13 @@ export default function ChatPage() {
 
   const selectSession = (id: string) => {
     if (id === activeSessionId) return;
+    setShowComposerModels(false);
     setActiveSessionId(id);
     loadSessionMessages(id);
     setIsLoading(false);
     setStatusMessage(null);
 
-    if (!sessionStates.has(id)) {
-      updateSessionState(id, () => newSessionState());
-      loadSessionMessages(id);
-    }
+
   };
 
   // A companion notification opens its conversation with `?session=`; on an
@@ -2234,6 +2242,7 @@ export default function ChatPage() {
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
             sessionId={activeSessionId ?? undefined}
+            transcriptPositions={transcriptPositions.current}
           />
         </InlineUiProvider>
 
@@ -2292,6 +2301,20 @@ export default function ChatPage() {
               ))}
             </div>
           </div>
+          {desktop && activeSessionId && <div className="border-t border-outline-variant/30 px-3 py-1 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span role="status">{[...permissions, ...approvals].some(request => request.sessionId === activeSessionId)
+                ? 'Waiting for your input'
+                : connectionStatus !== 'connected' ? 'Reconnecting'
+                  : statusMessage || (isLoading || Array.from(trackedAgents.values()).some(agent => agent.status === 'running') ? 'Working' : 'Ready')}</span>
+              <button type="button" className="rounded px-2 py-1 text-primary hover:bg-surface-container-high"
+                aria-expanded={showComposerModels} onClick={() => setShowComposerModels(value => !value)}>Session models</button>
+            </div>
+            {showComposerModels && <div className="max-h-64 space-y-3 overflow-auto p-2">
+              <Link href="/models" className="text-primary underline">Model defaults and providers</Link>
+              <SessionModelControlsPanel key={activeSessionId} sessionId={activeSessionId} />
+            </div>}
+          </div>}
           <PromptInput
             onSend={sendMessage}
             sessionId={activeSessionId}
@@ -2302,7 +2325,8 @@ export default function ChatPage() {
                the dialog then adds a second, empty one. A running turn does not
                block: the server delivers the message to it as guidance. */
             disabled={showNewSessionDialog}
-            placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : activeSessionId ? 'Send a message or change direction...' : 'Create a session to start chatting'}
+            sendBlocked={!destinationReady}
+            placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : !destinationReady ? 'Type while the session loads…' : activeSessionId ? 'Send a message or change direction...' : 'Create a session to start chatting'}
             voiceError={voiceStartError}
             voiceAvailable={voiceAvailable}
             realtimeMode={voiceActive}

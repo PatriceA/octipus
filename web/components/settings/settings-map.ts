@@ -6,7 +6,7 @@ export interface SettingsEntry {
 }
 export const settingsGroups: Array<{ name: string; description: string; icon: string; entries: SettingsEntry[] }> = [
   { name: 'You & your workspace', description: 'Your profile, preferences, and devices.', icon: 'user', entries: [
-    { title: 'Appearance', tab: 'appearance', keywords: 'theme dark light mode display colors' },
+    { title: 'Appearance', tab: 'appearance', keywords: 'theme dark light mode display colors desktop preview launcher workspace layout' },
     { title: 'Profile', tab: 'general', keywords: 'account username email skill distil offer time zone timezone' },
     { title: 'Companion appearance', href: '/persona', keywords: 'name persona personality instructions' },
     { title: 'Notifications', tab: 'notifications', keywords: 'alerts sound' },

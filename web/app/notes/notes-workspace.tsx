@@ -87,7 +87,8 @@ export function NotesWorkspace() {
   // Commenters and viewers in a space (and everyone in an archived one) read.
   const { canWrite } = useWorkspaceAccess();
   // Space notes are live documents (§7.6): edited together, saved by the hub.
-  const isSpace = useWorkspace().activeWorkspace?.kind === 'shared';
+  const { activeWorkspace, isLoading: workspaceLoading } = useWorkspace();
+  const isSpace = activeWorkspace?.kind === 'shared';
   const [ctxTab, setCtxTab] = useState<'links' | 'history' | 'proposals'>('links');
   const qc = useQueryClient();
   const router = useRouter();
@@ -240,14 +241,17 @@ export function NotesWorkspace() {
     else setActionError(`No note “${target}” yet. Create it with New, and links to it will find it.`);
   }
 
-  async function openNew(folder?: string) {
-    if (!(await note.leave())) return;
+  async function openNew(folder?: string, fromLauncher = false) {
+    if (!(await note.leave())) {
+      if (fromLauncher) router.replace(notesHref({ note: selectedId, graph: view === 'graph' }));
+      return;
+    }
     note.startNew(folder);
     setComposing(true);
     setMode('edit');
     // From an open note, Back returns to it. (A new note saved just now by
     // `leave` put its own id in the address: that one is replaced.)
-    if (selectedId || view !== 'list') router.push(notesHref());
+    if (!fromLauncher && (selectedId || view !== 'list')) router.push(notesHref());
     else router.replace(notesHref());
   }
 
@@ -377,6 +381,19 @@ export function NotesWorkspace() {
     onMoveTo: (n: NoteRow, folder: string) => void navActions.current.dropOnFolder(n, folder),
     onRestore: (n: NoteRow) => void navActions.current.restoreNote(n.id, n.title, false),
   }), []);
+
+  const requestedNew = searchParams.get('new') === '1';
+  const handledNew = useRef(false);
+  useEffect(() => {
+    if (!requestedNew) {
+      handledNew.current = false;
+      return;
+    }
+    if (workspaceLoading || handledNew.current) return;
+    handledNew.current = true;
+    if (canWrite) void navActions.current.openNew(undefined, true);
+    else router.replace(notesHref({ note: selectedId, graph: view === 'graph' }));
+  }, [requestedNew, canWrite, workspaceLoading, router, selectedId, view]);
 
   // Keyboard: N a new note, / search, T today's note, Esc in the text lets
   // go of it (so these work). Never while typing in a field.

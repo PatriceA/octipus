@@ -110,7 +110,8 @@ test.describe('to-dos', () => {
     await expect(capture).toHaveValue('Watch the film "tomorrow" !high');
     await expect(chips).toHaveText(['High']);
     await capture.press('Enter');
-    await expect.poll(() => server.calls.filter((c) => c.method === 'POST').at(-1)?.body).toMatchObject({ title: 'Watch the film tomorrow', priority: 3, dueAt: null });
+    await expect.poll(() => server.calls.filter((c) => c.method === 'POST').at(-1)?.body).toMatchObject({ title: 'Watch the film tomorrow', priority: 3 });
+    expect(server.calls.filter((c) => c.method === 'POST').at(-1)?.body).not.toHaveProperty('dueAt');
 
     // In a list, a to-do lands in that list; a bare day is sent as a day.
     await page.getByTestId('todo-list-list:Personal').click();
