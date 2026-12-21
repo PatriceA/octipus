@@ -4,12 +4,18 @@ import { type ThemePreference, useTheme } from '@/lib/theme';
 import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { characters, useDesktopCompanion } from '@/components/desktop/companion';
 import Link from 'next/link';
+import { CompanionSupervisionSwitch } from '@/components/desktop/companion-supervision-switch';
+import { useAuth } from '@/lib/auth-context';
+import { useWorkspace } from '@/lib/workspace-context';
 
 export function AppearanceTab() {
   const { preference, setTheme } = useTheme();
   const [error, setError] = useState('');
   const { layout, setLayout } = useWorkspaceLayout();
   const companion = useDesktopCompanion();
+  const { user } = useAuth();
+  const { activeWorkspace } = useWorkspace();
+  const companionScope = user && activeWorkspace?.kind === 'personal' ? `${user.id}/${activeWorkspace.id}` : null;
   return <div className="space-y-4">
     <h2>Appearance</h2>
     <p className="text-sm text-on-surface-variant">Choose a comfortable workspace. Your choice is saved in this browser and also applies to the sign-in screen.</p>
@@ -32,8 +38,17 @@ export function AppearanceTab() {
     {layout === 'desktop' && <fieldset className="space-y-3 rounded-xl border border-outline-variant p-4">
       <legend>Desktop companion</legend>
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={companion.shown} onChange={event => companion.setShown(event.target.checked)} />
+        <input type="checkbox" checked={companion.shown && !(companionScope && companion.disabledWorkspaces[companionScope])}
+          disabled={!!(companionScope && companion.disabledWorkspaces[companionScope])} onChange={event => companion.setShown(event.target.checked)} />
         Show companion on this device
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={companion.updates} onChange={event => companion.setUpdates(event.target.checked)} />
+        Show session updates in companion
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={companion.motion} onChange={event => companion.setMotion(event.target.checked)} />
+        Animate companion
       </label>
       <label className="block text-sm">Character
         <select className="ml-2 rounded-lg border border-outline-variant bg-surface-container-high p-2"
@@ -46,6 +61,7 @@ export function AppearanceTab() {
       </label>
       <button type="button" className="mr-4 text-sm text-primary underline" onClick={companion.resetPosition}>Reset companion position</button>
       <Link href="/companion" className="text-sm text-primary underline">Background supervision settings</Link>
+      {companionScope && activeWorkspace && user && <CompanionSupervisionSwitch key={companionScope} workspaceId={activeWorkspace.id} userId={user.id} />}
     </fieldset>}
     {error && <p role="alert" className="text-error text-sm">{error}</p>}
   </div>;

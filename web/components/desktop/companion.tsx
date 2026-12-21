@@ -7,6 +7,7 @@ import { persist } from 'zustand/middleware';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import { workspaceDeskSchema } from '../../../src/shared/workspace-desk';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
+import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
@@ -17,6 +18,12 @@ type Position = { x: number; y: number };
 const defaultPosition = { x: 1, y: 1 };
 interface CompanionPresence {
   shown: boolean;
+  motion: boolean;
+  updates: boolean;
+  disabledWorkspaces: Record<string, boolean>;
+  setMotion: (enabled: boolean) => void;
+  setUpdates: (enabled: boolean) => void;
+  setWorkspaceDisabled: (key: string, disabled: boolean) => void;
   character: Character;
   position: Position;
   setShown: (shown: boolean) => void;
@@ -27,6 +34,14 @@ interface CompanionPresence {
 export const useDesktopCompanion = create<CompanionPresence>()(
   persist(set => ({
     shown: true,
+    motion: true,
+    updates: true,
+    disabledWorkspaces: {},
+    setMotion: motion => set({ motion }),
+    setUpdates: updates => set({ updates }),
+    setWorkspaceDisabled: (key, disabled) => set(state => ({
+      disabledWorkspaces: { ...state.disabledWorkspaces, [key]: disabled },
+    })),
     character: 'pebble',
     position: defaultPosition,
     setShown: shown => set({ shown }),
@@ -50,14 +65,17 @@ const motionAllowed = () => !document.hidden && !matchMedia(motionQuery).matches
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
 export function DesktopCompanion() {
-  const shown = useDesktopCompanion(state => state.shown);
+  const { user } = useAuth();
   const { activeWorkspace } = useWorkspace();
-  return shown && activeWorkspace?.kind === 'personal' ? <Companion key={activeWorkspace.id} workspaceId={activeWorkspace.id} /> : null;
+  const scope = user && activeWorkspace?.kind === 'personal' ? `${user.id}/${activeWorkspace.id}` : null;
+  const shown = useDesktopCompanion(state => state.shown && (!scope || !state.disabledWorkspaces[scope]));
+  return shown && scope && activeWorkspace ? <Companion key={activeWorkspace.id} workspaceId={activeWorkspace.id} /> : null;
 }
 
 function Companion({ workspaceId }: { workspaceId: string }) {
-  const { character, position, setPosition } = useDesktopCompanion();
-  const canAnimate = useSyncExternalStore(subscribeMotion, motionAllowed, () => false);
+  const { character, position, setPosition, motion: animate, updates } = useDesktopCompanion();
+  const deviceAllowsMotion = useSyncExternalStore(subscribeMotion, motionAllowed, () => false);
+  const canAnimate = animate && deviceAllowsMotion;
   const railRef = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const drag = useRef<{ pointer: number; x: number; y: number; start: Position; moved: boolean } | null>(null);
@@ -72,9 +90,9 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   const snapshot = useQuery({
     queryKey: ['workspace-desk', workspaceId],
     queryFn: async () => workspaceDeskSchema.parse(await api.get('/sessions/desk')),
-    enabled: open,
+    enabled: open && updates,
     retry: false,
-    refetchInterval: open ? 15000 : false,
+    refetchInterval: open && updates ? 15000 : false,
     staleTime: 10000,
   });
   const conversation = useQuery({
@@ -102,8 +120,9 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     }
   }
 
-  const blockers = (snapshot.data?.sessions ?? []).filter(session => session.state === 'needs_you' || session.state === 'blocked');
-  const working = (snapshot.data?.sessions ?? []).filter(session => session.state === 'working');
+  const sessions = updates ? snapshot.data?.sessions ?? [] : [];
+  const blockers = sessions.filter(session => session.state === 'needs_you' || session.state === 'blocked');
+  const working = sessions.filter(session => session.state === 'working');
   const motion = blockers.length ? 'attention' : busy ? 'working' : open ? 'listening' : working.length ? 'working' : 'idle';
   const characterPath = `/desktop-companion/${characters.includes(character) ? character : 'pebble'}`;
   const current = offset ?? position;
@@ -157,7 +176,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
           <h2 id="desktop-companion-title" className="font-semibold">Octipus companion</h2>
           <button type="button" aria-label="Close companion" className="rounded-lg p-2 hover:bg-surface-container-high" onClick={() => setOpen(false)}><X size={18} aria-hidden /></button>
         </div>
-        {snapshot.isError && <p role="status" className="text-sm text-on-surface-variant">Session overview could not refresh.</p>}
+        {updates && snapshot.isError && <p role="status" className="text-sm text-on-surface-variant">Session overview could not refresh.</p>}
         {blockers.length > 0 && <section aria-label="Sessions needing attention" className="space-y-1">
           <h3 className="text-sm font-semibold">Needs attention</h3>
           {blockers.slice(0, 4).map(session => <Link key={session.id}

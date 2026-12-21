@@ -204,10 +204,31 @@ async fn companion_settings_bodies_and_paths_stay_native() {
     .unwrap();
     assert_eq!((model.as_str(), approved), ("Ctrl", true));
 
-    // Disabling keeps the session and its model; no second session.
+    // A provider can disappear before the user turns off supervision.
+    sqlx::query("DELETE FROM model_config WHERE name = 'Ctrl'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body, _) = put(json!({ "enabled": false, "modelName": "Ctrl" }), 0).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"],
+        "Companion settings changed; refresh before saving"
+    );
     let (status, body, _) = put(json!({ "enabled": false, "modelName": "Ctrl" }), 1).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["supervisorSessionId"], sid);
+    assert_eq!(body["modelName"], "Ctrl");
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["revision"], 2);
+    for settings in [
+        json!({ "enabled": true, "modelName": "Ctrl" }),
+        json!({ "enabled": false, "modelName": "missing" }),
+    ] {
+        let (status, body, _) = put(settings, 2).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert_eq!(body["error"], CONFLICT);
+    }
     let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
         .fetch_one(&pool)
         .await
