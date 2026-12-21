@@ -150,7 +150,7 @@ test('quick capture persists a to-do through the Rust API', async ({ authenticat
   await quickAdd.getByRole('textbox').fill('Review workspace launch');
   await quickAdd.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(quickAdd).toBeHidden();
-  await page.goto('/tasks');
+  await page.goto('/tasks?list=all');
   await expect(page.getByText('Review workspace launch', { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByText('Review workspace launch', { exact: true })).toBeVisible();
