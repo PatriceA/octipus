@@ -15,7 +15,7 @@ use futures_util::future::BoxFuture;
 use octipus_agent::service::compose::{
     CatalogTool, catalog_tool, registered_root_tools, worker_global_tools,
 };
-use octipus_agent::service::{ChatStore, NewMessage, PgChatStore, ToolExecutor};
+use octipus_agent::service::{ChatStore, NewMessage, PgChatStore};
 use octipus_models::ToolCall;
 use octipus_tools::ToolError;
 use octipus_tools::codemode::{
@@ -62,7 +62,8 @@ struct Cm {
 
 struct Host {
     tools: Arc<Mutex<Vec<HostTool>>>,
-    outer: ToolExecutor,
+    // Weak: the executor owns `Shared`, which owns this host.
+    outer: Outer,
 }
 
 impl CodemodeHost for Host {
@@ -83,9 +84,15 @@ impl CodemodeHost for Host {
     }
 
     fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
-        let run = (self.outer)(&call.name, call.arguments);
+        let outer = self.outer.upgrade();
+        let run = outer.as_ref().and_then(|o| o(&call.name, call.arguments));
         let name = call.name;
         Box::pin(async move {
+            if outer.is_none() {
+                return Err(ToolError::Failed(
+                    "codemode: the tool executor is gone".into(),
+                ));
+            }
             let (result, error) = match run {
                 None => (
                     Value::Null,
@@ -385,7 +392,8 @@ async fn codemode(caller: &Caller, args: Value, shared: &Shared) -> Result<Strin
     let outer = shared
         .outer
         .get()
-        .and_then(Weak::upgrade)
+        .filter(|o| o.strong_count() > 0)
+        .cloned()
         .ok_or("codemode: the tool executor is gone")?;
     let cm = shared.codemode.get_or_init(|| {
         let tools = Arc::new(Mutex::new(Vec::new()));
@@ -839,9 +847,10 @@ async fn resolve_tool_action(caller: &Caller, args: &Value) -> Result<String, St
         "kind": "inspection", "agentId": agent, "outcome": outcome, "evidence": capped,
         "at": chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
     });
-    sqlx::query(
+    let done = sqlx::query(
         "UPDATE tool_actions SET reviewed_at = now(), review_id = $4
-          WHERE user_id = $1 AND session_id = $2 AND id::text = $3",
+          WHERE user_id = $1 AND session_id = $2 AND id::text = $3
+            AND reviewed_at IS NULL AND status IN ('started', 'uncertain')",
     )
     .bind(&caller.user_id)
     .bind(&caller.session_id)
@@ -850,6 +859,9 @@ async fn resolve_tool_action(caller: &Caller, args: &Value) -> Result<String, St
     .execute(&caller.db)
     .await
     .map_err(|e| e.to_string())?;
+    if done.rows_affected() == 0 {
+        return Err("Uncertain action already resolved".into());
+    }
     Ok(json!({ "id": id, "resolved": true, "outcome": outcome, "evidence": evidence }).to_string())
 }
 

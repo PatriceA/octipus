@@ -51,6 +51,17 @@ enum Gate {
     Clear,
 }
 
+/// Clears the one-shot gate of its turn on drop.
+struct Release(Option<String>);
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Some(t) = &self.0 {
+            gate(t, &Gate::Clear);
+        }
+    }
+}
+
 fn gate(key: &str, op: &Gate) -> bool {
     let mut g = CREATED.lock().unwrap_or_else(PoisonError::into_inner);
     match op {
@@ -166,11 +177,12 @@ async fn create(
     } else {
         args.clone()
     };
-    let turn = agent(c, state).map_or_else(|| c.session_id.clone(), |a| a.id);
+    // No live agent: no turn to key the gate on, so none (it would outlive the turn).
+    let turn = agent(c, state).map(|a| a.id);
     let key = text(&args, "clientRequestId")
         .map(|k| k.trim().to_owned())
         .filter(|k| !k.is_empty());
-    if gate(&turn, &Gate::Check) {
+    if turn.as_deref().is_some_and(|t| gate(t, &Gate::Check)) {
         return Err(ONCE.into());
     }
     let wanted = js_str(&args["templateName"]);
@@ -218,7 +230,11 @@ async fn create(
         max_parallel_items: number("maxParallelItems"),
         attended: true,
     };
-    gate(&turn, &Gate::Set);
+    // Released on drop unless the pipeline started: any `?` below lets the model retry.
+    let mut release = Release(turn.clone());
+    if let Some(t) = &turn {
+        gate(t, &Gate::Set);
+    }
     let start =
         || async { crate::routes::spaces::done(pipelines::create_run(state, &p, build()).await) };
     let (status, body, replayed) = if let Some(key) = &key {
@@ -266,6 +282,7 @@ async fn create(
         )
     };
     if status < 300 && body.get("pipelineId").is_some() {
+        release.0 = None;
         let id = js_str(&body["pipelineId"]);
         if !replayed {
             return Ok(json!({ "id": id, "status": "running", "message": "Pipeline started. Use get_pipeline_status to monitor or collect_children to await its outcome; do not claim completion until it finishes." }).to_string());
@@ -279,8 +296,7 @@ async fn create(
         return Ok(json!({ "id": id, "status": current.unwrap_or_else(|| "running".into()), "replayed": true,
             "message": format!("Pipeline {id} was already created for this clientRequestId; it was not started again. Use get_pipeline_status to monitor it.") }).to_string());
     }
-    // Not created: release the gate so the model can retry with fixed input.
-    gate(&turn, &Gate::Clear);
+    // Not created: `release` frees the gate so the model can retry with fixed input.
     let key = key.unwrap_or_default();
     match body["code"].as_str() {
         Some("idempotency_key_reused") => Ok(format!(
@@ -764,6 +780,13 @@ async fn profile_in_scope(
         .all(|r| fs.resolve(r).is_ok())
 }
 
+/// `approved && replyAnswer(response) === 'approve'`.
+fn granted(a: &Value) -> bool {
+    a["approved"] == true
+        && octipus_agent::pipeline_stops::reply_answer(a["response"].as_str().unwrap_or_default())
+            == Some(true)
+}
+
 /// The approval prompt of a token-pool or profile change.
 async fn ask(c: &Caller, state: &Arc<AppState>, summary: &str, question: &str) -> bool {
     let me = agent(c, state);
@@ -785,7 +808,7 @@ async fn ask(c: &Caller, state: &Arc<AppState>, summary: &str, question: &str) -
         .ask(state, ask, Duration::from_hours(1), cancel)
         .await
     {
-        Ok(a) => a["approved"] == true,
+        Ok(a) => granted(&a),
         Err(err) => {
             tracing::error!(?err, "pipeline approval failed");
             false
@@ -1586,6 +1609,16 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn approval_needs_an_approving_answer() {
+        let g = |v| super::granted(&v);
+        assert!(g(json!({"approved": true, "response": "Approve"})));
+        assert!(g(json!({"approved": true, "response": "approved"})));
+        assert!(!g(json!({"approved": true, "response": "Deny"})));
+        assert!(!g(json!({"approved": true, "response": "maybe later"})));
+        assert!(!g(json!({"approved": false, "response": "Approve"})));
+    }
 
     #[test]
     fn status_helpers_follow_node() {
