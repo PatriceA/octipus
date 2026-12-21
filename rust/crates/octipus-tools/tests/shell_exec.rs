@@ -208,21 +208,26 @@ fn a_blown_deadline_is_reported_apart_from_the_exit_code() {
 fn a_cancellation_is_reported_apart_from_a_deadline() {
     let abort = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&abort);
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(100));
-        flag.store(true, Ordering::SeqCst);
-    });
     let r = exec::exec(
-        "sleep 5",
+        "echo ready; exec sleep 30",
         &cwd(),
         &ExecOptions {
+            timeout: ms(10_000),
+            unsafe_shell: true,
             abort: Some(abort),
+            // Only the child can emit the stdout marker. Cancel once it is alive.
+            on_data: Some(Arc::new(move |stream, bytes| {
+                if matches!(stream, exec::Stream::Stdout) && !bytes.is_empty() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            })),
             ..ExecOptions::default()
         },
     )
     .unwrap();
     assert!(r.aborted && r.killed && !r.timed_out, "{r:?}");
     assert!(!r.not_executed);
+    assert_eq!(r.stdout.trim(), "ready");
 }
 
 #[test]
