@@ -309,16 +309,11 @@ async fn a_space_session_recalls_the_space_and_a_guest_only_their_folders() {
         workspace_id: Some(S.into()),
         ..start(SPACE, Some("web"))
     };
-    let out = context_for_agent_start(&state, member).await;
+    let text = context_for_agent_start(&state, member).await.text;
+    assert!(text.contains("4,950") && text.contains("9,999"), "{text}");
     assert!(
-        out.text.contains("4,950") && out.text.contains("9,999"),
-        "{}",
-        out.text
-    );
-    assert!(
-        !out.text.contains("1,111") && !out.text.contains("Team Secret"),
-        "{}",
-        out.text
+        !text.contains("1,111") && !text.contains("Team Secret"),
+        "{text}"
     );
 
     sqlx::query("UPDATE workspace_members SET scope = '{\"folders\":[]}' WHERE user_id = $1::uuid")
@@ -330,6 +325,21 @@ async fn a_space_session_recalls_the_space_and_a_guest_only_their_folders() {
     assert!(out.text.is_empty(), "{}", out.text);
     let hooks = record(&db, out.turn.as_mut().unwrap()).await;
     assert_eq!(hooks[0]["reason"], "nothing_relevant", "{hooks}");
+
+    // The existing session remains after access is revoked.
+    let rows_before_revocation = rows(&db).await;
+    sqlx::query(
+        "DELETE FROM workspace_members WHERE workspace_id = $1::uuid AND user_id = $2::uuid
+         RETURNING user_id",
+    )
+    .bind(S)
+    .bind(G)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let out = context_for_agent_start(&state, guest()).await;
+    assert!(out.text.is_empty() && out.turn.is_none());
+    assert_eq!(rows(&db).await, rows_before_revocation);
 }
 
 #[tokio::test]

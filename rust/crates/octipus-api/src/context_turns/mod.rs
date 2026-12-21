@@ -1342,6 +1342,17 @@ mod tests {
     }
 
     #[test]
+    fn follow_up_query_stops_combining_at_four_distinctive_words() {
+        let previous = Some("What did the pricing policy say?");
+        assert_eq!(
+            follow_up_query("Enterprise hosting costs?", previous).as_deref(),
+            Some("What did the pricing policy say?\nEnterprise hosting costs?")
+        );
+        assert!(follow_up_query("Enterprise hosting costs annually?", previous).is_none());
+        assert!(follow_up_query("Enterprise?", Some(" \n\t ")).is_none());
+    }
+
+    #[test]
     fn fit_tokens_cuts_on_a_word_and_marks_it() {
         assert_eq!(fit_tokens("short", 10), "short");
         let long = "word ".repeat(400);
