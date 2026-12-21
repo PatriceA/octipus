@@ -179,6 +179,54 @@ async fn compat_models(install: &Install<'_>, provider: &str) -> Option<Vec<Valu
     (!models.is_empty()).then_some(models)
 }
 
+type Catalog =
+    std::collections::HashMap<&'static str, (std::time::Instant, Result<Vec<String>, String>)>;
+
+/// `makeAnthropicCliModelCatalog`: the account's distinct model ids.
+async fn account_models(
+    install: &Install<'_>,
+    provider: &'static str,
+    name: &str,
+) -> Result<Vec<String>, String> {
+    static CACHE: LazyLock<std::sync::Mutex<Catalog>> = LazyLock::new(Default::default);
+    let fresh = |c: &Catalog| {
+        c.get(provider)
+            .filter(|(until, _)| std::time::Instant::now() < *until)
+            .map(|(_, r)| r.clone())
+    };
+    if let Some(r) = fresh(
+        &CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    ) {
+        return r;
+    }
+    let listed = compat_models(install, provider).await;
+    let (ttl, out) = match listed {
+        Some(models) => {
+            let mut ids: Vec<String> = Vec::new();
+            for m in &models {
+                let id = m["id"].as_str().unwrap_or_default().to_owned();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            (Duration::from_mins(5), Ok(ids))
+        }
+        None => (
+            Duration::from_secs(30),
+            Err(format!(
+                "{name} model catalog unavailable. Check this CLI's vendor API key and Anthropic endpoint; coding-plan and pay-as-you-go credentials may differ. Retry after 30 seconds."
+            )),
+        ),
+    };
+    CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(provider, (std::time::Instant::now() + ttl, out.clone()));
+    out
+}
+
 /// `toolConfig.buildEnv(settings)` of the z.ai GLM / Kimi variants: the
 /// Anthropic-compatible endpoint, the vendor key and the account model, as
 /// env pairs for the `claude` binary.
@@ -191,7 +239,7 @@ pub(crate) async fn provider_env(
     settings: &octipus_tools::cli_agent::args::CliSettings,
 ) -> Result<Vec<(String, String)>, String> {
     let install = Install { state };
-    let provider = tool.model_provider;
+    let provider: &'static str = tool.model_provider;
     let (key_env, vault, model_env, default_model) = if provider == "zai" {
         (
             "ZAI_API_KEY",
@@ -227,14 +275,15 @@ pub(crate) async fn provider_env(
     let model = if let Some(m) = model {
         m
     } else {
-        let models = compat_models(&install, provider).await.unwrap_or_default();
+        // `listModels()`: one catalog per adapter, cached 5 min (30 s after a failure).
+        let name = tool.name;
+        let models = account_models(&install, provider, name).await?;
         let [only] = models.as_slice() else {
             return Err(format!(
-                "{}: select an account model in Models before running this CLI.",
-                tool.name
+                "{name}: select an account model in Models before running this CLI."
             ));
         };
-        only["id"].as_str().unwrap_or_default().to_owned()
+        only.clone()
     };
     Ok(vec![
         ("ANTHROPIC_BASE_URL".into(), base),

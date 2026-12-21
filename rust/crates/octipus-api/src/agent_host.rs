@@ -382,7 +382,28 @@ impl KeyedProvider {
     /// The turn's tools, for a CLI row: its vendor CLI reaches them through
     /// the run's MCP bridge. Ignored by API rows (the loop runs them).
     pub(crate) fn with_cli_turn(mut self, executor: Option<ToolExecutor>, root: bool) -> Self {
-        self.cli = Some(crate::cli_host::CliTurn { executor, root });
+        self.cli = Some(crate::cli_host::CliTurn {
+            executor,
+            root,
+            agent_id: None,
+            topic: "general".into(),
+            role: "general".into(),
+        });
+        self
+    }
+
+    /// The turn's own agent, lane and role (after [`Self::with_cli_turn`]).
+    pub(crate) fn with_cli_scope(
+        mut self,
+        agent_id: Option<String>,
+        topic: impl Into<String>,
+        role: impl Into<String>,
+    ) -> Self {
+        if let Some(c) = self.cli.as_mut() {
+            c.agent_id = agent_id;
+            c.topic = topic.into();
+            c.role = role.into();
+        }
         self
     }
 
@@ -828,7 +849,9 @@ async fn root_setup(
             crate::swarm_host::executor(executor, caller)
         })
     };
-    let client = client.with_cli_turn(executor.clone(), true);
+    let client = client
+        .with_cli_turn(executor.clone(), true)
+        .with_cli_scope(None, lane, "general");
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -1246,7 +1269,7 @@ impl octipus_agent::agent_manager::SpawnAdmission for Admission {
             else {
                 return Ok(());
             };
-            let max = own.map_or(default as i64, i64::from);
+            let max = own.map_or(i64::try_from(default).unwrap_or(i64::MAX), i64::from);
             if current + 1 > max {
                 return Err(format!(
                     "Quota exceeded for concurrentAgents: {current}/{max}. Raise the cap at /admin/quotas or via agent.maxConcurrentAgents."
@@ -1352,10 +1375,10 @@ impl AgentHost {
             let generation = crate::context_turns::typed_generation(plan);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
-                root_setup(
+                Box::pin(root_setup(
                     state, db, user, session_id, workspace, lane, files, message, remote?, email,
                     group, channel, generation,
-                )
+                ))
                 .await
             })
         })
@@ -1535,7 +1558,9 @@ impl AgentHost {
         };
         let store = Arc::clone(&self.store);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
-        let client = client.with_cli_turn(executor.clone(), false);
+        let client = client
+            .with_cli_turn(executor.clone(), false)
+            .with_cli_scope(Some(handle.id()), handle.context().topic, "general");
         let mut agent = Agent::new(
             client,
             config,

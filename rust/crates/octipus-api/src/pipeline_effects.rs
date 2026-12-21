@@ -551,7 +551,7 @@ impl NativeEffects {
                 workspace_id: o.workspace.clone(),
                 role: run.role.clone(),
                 root: false,
-                topic: Some(topic),
+                topic: Some(topic.clone()),
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
@@ -607,7 +607,8 @@ impl NativeEffects {
         let mut agent = Agent::new(
             KeyedProvider::new(&state, row.clone())
                 .in_session(o.session.clone())
-                .with_cli_turn(Some(executor.clone()), false),
+                .with_cli_turn(Some(executor.clone()), false)
+                .with_cli_scope(Some(id.clone()), topic, run.role.clone()),
             config,
             role.system.clone(),
             tools,

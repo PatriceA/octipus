@@ -2010,7 +2010,7 @@ async fn trigger(
             )
             .await;
         }
-        spawn_agent(
+        Box::pin(spawn_agent(
             state,
             db,
             &hook,
@@ -2019,7 +2019,7 @@ async fn trigger(
             dispatch,
             now,
             cancel,
-        )
+        ))
         .await
     })
     .await
