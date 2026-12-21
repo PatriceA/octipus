@@ -916,7 +916,7 @@ async fn snapshot(root: &str) -> Option<WorkspaceSnapshot> {
 
 /// The approval prompt for each question (Node's call sites of
 /// `requestPipelineApproval`): node, summary, question, buttons and kind.
-#[allow(clippy::needless_pass_by_value)] // the question is consumed into text
+#[allow(clippy::needless_pass_by_value, clippy::too_many_lines)] // the question is consumed into text; one arm per prompt
 pub(crate) fn render(
     title: &str,
     ask: Ask,
@@ -976,6 +976,11 @@ pub(crate) fn render(
             question,
             options,
         } => (node, title, question, options, "question"),
+        Ask::Profile {
+            node,
+            summary,
+            question,
+        } => (node, summary, question, opts(&["Approve", "Deny"]), "gate"),
         Ask::Budget {
             node,
             summary,
