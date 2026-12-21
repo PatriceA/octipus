@@ -757,7 +757,12 @@ async fn root_setup(
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
-        hooks.text + &attached_files_context(&root, &files)
+        let memory = if email || group {
+            String::new()
+        } else {
+            crate::meta_tools::memory_block(&db, &user, workspace.as_deref(), None, &message).await
+        };
+        memory + &hooks.text + &attached_files_context(&root, &files)
     };
     let executor = if group {
         None

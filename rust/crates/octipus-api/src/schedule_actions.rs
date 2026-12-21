@@ -9,10 +9,10 @@
 //! (`notStarted`) or was dropped by a user's `/stop` (`droppedByStop`) travel
 //! in a task-local around the action ([`scoped`]).
 //!
-//! Not ported: a read-only turn (`readOnly`), a thread key (`threadKey`), a
-//! hook project folder (`projectPath`) and inline-UI fallback text. The first
-//! three fail closed with a named error instead of running without their
-//! guard. A direct spawn runs outside the session's turn queue.
+//! Not ported: a read-only turn (`readOnly`: no read-only tool gate exists
+//! in Rust), a hook project folder (`projectPath`: no session environment
+//! switch) and inline-UI fallback text. The first two fail closed with a
+//! named error instead of running without their guard. A direct spawn runs outside the session's turn queue.
 
 use std::cell::Cell;
 use std::future::Future;
@@ -429,7 +429,8 @@ async fn create_hook_session(db: &PgPool, id: &str, user: &str) -> Result<(), sq
         "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, title, status)
          VALUES ($1::uuid, $2::uuid,
                  (SELECT id FROM workspaces WHERE user_id = $2::uuid AND is_default = true LIMIT 1),
-                 'hook', $1, 'hook conversation', 'active')",
+                 'hook', $1, 'hook conversation', 'active')
+         ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
     .bind(user)
@@ -571,6 +572,128 @@ async fn away_digest(
     }
 }
 
+/// `resolveThreadSession`'s answer: the thread's session, or why the event
+/// has none (it runs in the hook's own session).
+struct Thread {
+    key: Option<String>,
+    session: Option<String>,
+    created: bool,
+    reason: Option<String>,
+}
+
+impl Thread {
+    /// `threadData`.
+    fn data(&self) -> Value {
+        match &self.key {
+            None => json!({ "key": null, "reason": self.reason }),
+            // ponytail: `threadEndActions` close a thread on a webhook
+            // payload action; a schedule context carries none, so `ended`
+            // is always false here.
+            Some(k) => {
+                json!({ "key": k, "sessionId": self.session, "created": self.created, "ended": false })
+            }
+        }
+    }
+}
+
+/// `renderThreadKey` + `checkThreadKey` + `threadSession`: one session per
+/// rendered `threadKey`; a key that does not render runs in the hook's own
+/// session.
+async fn resolve_thread(
+    db: &PgPool,
+    config: &Value,
+    ctx: &Value,
+    hook: &DueHook,
+) -> Result<Option<Thread>, String> {
+    const MAX_KEY: usize = 300;
+    let Some(template) = config
+        .get("threadKey")
+        .and_then(Value::as_str)
+        .map(js::trim)
+        .filter(|t| !t.is_empty())
+    else {
+        return Ok(None);
+    };
+    let re = regex::Regex::new(r"\{\{([^}]+)\}\}").map_err(|e| e.to_string())?;
+    let rendered = re.replace_all(template, |c: &regex::Captures| {
+        let found = c[1].trim().split('.').try_fold(ctx, |v, p| v.get(p));
+        match found {
+            Some(Value::String(s)) => s.clone(),
+            Some(v @ (Value::Number(_) | Value::Bool(_))) => v.to_string(),
+            _ => c[0].to_owned(),
+        }
+    });
+    let key = js::trim(&rendered);
+    let none = |reason: String| {
+        tracing::info!(hook_id = %hook.id, %reason, "Hook event has no thread; running in the hook session");
+        Ok(Some(Thread {
+            key: None,
+            session: None,
+            created: false,
+            reason: Some(reason),
+        }))
+    };
+    if key.is_empty() {
+        return none("the thread key rendered empty".into());
+    }
+    if let Some(m) = re.captures(key) {
+        return none(format!("the event has no {}", m[1].trim()));
+    }
+    if key.chars().count() > MAX_KEY {
+        return none(format!(
+            "the thread key is longer than {MAX_KEY} characters"
+        ));
+    }
+    let e = |e: sqlx::Error| e.to_string();
+    // An idle thread (30 days) is forgotten: its next event starts anew.
+    sqlx::query("DELETE FROM hook_thread_sessions WHERE hook_id = $1::uuid AND thread_key = $2 AND last_used_at < now() - interval '30 days'")
+        .bind(&hook.id).bind(key).execute(db).await.map_err(e)?;
+    let candidate = uuid::Uuid::new_v4().to_string();
+    let inserted: Option<String> = sqlx::query_scalar(
+        "INSERT INTO hook_thread_sessions (hook_id, thread_key, session_id) VALUES ($1::uuid, $2, $3::uuid)
+         ON CONFLICT DO NOTHING RETURNING session_id::text",
+    )
+    .bind(&hook.id).bind(key).bind(&candidate).fetch_optional(db).await.map_err(e)?;
+    let (session, created) = if let Some(s) = inserted {
+        sqlx::query("DELETE FROM hook_thread_sessions WHERE hook_id = $1::uuid AND last_used_at < now() - interval '30 days'")
+            .bind(&hook.id).execute(db).await.map_err(e)?;
+        (s, true)
+    } else {
+        let s: Option<String> = sqlx::query_scalar(
+            "UPDATE hook_thread_sessions SET last_used_at = now() WHERE hook_id = $1::uuid AND thread_key = $2 RETURNING session_id::text",
+        )
+        .bind(&hook.id).bind(key).fetch_optional(db).await.map_err(e)?;
+        // ponytail: ended between insert and update (only a concurrent
+        // `endThread` does that, and it is not ported): fail, Node retries once.
+        (
+            s.ok_or_else(|| {
+                format!(
+                    "Thread {key} of hook {} could not be claimed or read back",
+                    hook.id
+                )
+            })?,
+            false,
+        )
+    };
+    if !owns(db, &session, &hook.user_id).await.map_err(e)? {
+        return Err(format!(
+            "Thread session {session} of hook {} belongs to another user",
+            hook.id
+        ));
+    }
+    // The first turn creates the row in Node (`resolveSession`); a deleted
+    // session is recreated under the same id.
+    create_hook_session(db, &session, &hook.user_id)
+        .await
+        .map_err(e)?;
+    Ok(Some(Thread {
+        key: Some(key.to_owned()),
+        session: Some(session),
+        created,
+        reason: None,
+    }))
+}
+
 /// `executeSpawnAgent` for a schedule (or a manually fired) hook.
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn spawn_agent(
@@ -619,29 +742,30 @@ pub(crate) async fn spawn_agent(
             "Read-only hook turns (readOnly) do not run in the Rust backend yet: the read-only tool gate is not ported",
         );
     }
-    if config
-        .get("threadKey")
-        .and_then(Value::as_str)
-        .is_some_and(|k| !js::trim(k).is_empty())
-    {
-        return failed("Thread sessions (threadKey) do not run in the Rust backend yet");
-    }
     let Some(state) = state() else {
         return failed("agent runtime not ready");
     };
     let Some(host) = state.agents.get().cloned() else {
         return failed("agent runtime not ready");
     };
-    let session = match hook_session(db, &hook).await {
-        Ok(Some(s)) => s,
-        Ok(None) => {
-            return failed(format!(
-                "Hook {} was deleted before its first run started",
-                hook.id
-            ));
-        }
-        Err(e) => return failed(e.to_string()),
+    let thread = match resolve_thread(db, config, ctx, &hook).await {
+        Ok(t) => t,
+        Err(e) => return failed(e),
     };
+    let session = match thread.as_ref().and_then(|t| t.session.clone()) {
+        Some(s) => s,
+        None => match hook_session(db, &hook).await {
+            Ok(Some(s)) => s,
+            Ok(None) => {
+                return failed(format!(
+                    "Hook {} was deleted before its first run started",
+                    hook.id
+                ));
+            }
+            Err(e) => return failed(e.to_string()),
+        },
+    };
+    let thread_data = thread.as_ref().map(Thread::data);
     if config.get("projectPath").is_some() {
         return failed("Hook project folders (projectPath) do not run in the Rust backend yet");
     }
@@ -713,6 +837,9 @@ pub(crate) async fn spawn_agent(
         data.insert("response".into(), r.response.clone().into());
         data.insert("orchestrated".into(), true.into());
         data.insert("outcome".into(), outcome.map_or(Value::Null, Value::from));
+        if let Some(t) = &thread_data {
+            data.insert("thread".into(), t.clone());
+        }
         return ActionResult {
             success: !failed_turn,
             error: failed_turn.then(|| {
@@ -841,7 +968,10 @@ pub(crate) async fn spawn_agent(
     }
     ActionResult {
         success: true,
-        data: Some(json!({ "agentId": agent_id })),
+        data: Some(match thread_data {
+            Some(t) => json!({ "agentId": agent_id, "thread": t }),
+            None => json!({ "agentId": agent_id }),
+        }),
         error: None,
     }
 }

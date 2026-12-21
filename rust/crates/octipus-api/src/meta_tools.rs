@@ -207,6 +207,43 @@ async fn remember(
     }))
 }
 
+/// `retrieveForContext` + `renderMemoriesBlock`: the long-term memory block
+/// for a turn or a worker's brief; empty when there is none or retrieval
+/// failed (never fails the turn).
+// ponytail: no per-session memory-off switch (group/email audiences); the
+// callers skip those turns they know of. Add it when audiences reach here.
+pub(crate) async fn memory_block(
+    db: &PgPool,
+    user_id: &str,
+    workspace_id: Option<&str>,
+    agent_scope: Option<&str>,
+    query: &str,
+) -> String {
+    use octipus_memory::repository::MemoryAccessScope;
+    use octipus_memory::retrieval::{
+        DEFAULT_MEMORY_TOKEN_BUDGET, MemoryContextScope, render_memories_block,
+        retrieve_for_context,
+    };
+    let scope = MemoryContextScope {
+        access: MemoryAccessScope {
+            user_id: user_id.to_owned(),
+            agent_scope: agent_scope.map(str::to_owned),
+            workspace_id: workspace_id.map(str::to_owned),
+        },
+        limit: Some(20),
+        query: Some(query.to_owned()),
+        token_budget: None,
+    };
+    let embed = |q: String| async move { crate::note_embed::embed_document(&q).await };
+    match retrieve_for_context(db, &scope, Some(embed)).await {
+        Ok(rows) => render_memories_block(&rows, DEFAULT_MEMORY_TOKEN_BUDGET),
+        Err(err) => {
+            tracing::warn!(%err, "memory.retrieveForContext failed — proceeding without memories");
+            String::new()
+        }
+    }
+}
+
 /// `fireMemoryUpdate`: after a root turn, learn from the owner's own words.
 /// Runs only when the turn's row (the session's newest user row) is typed
 /// by the owner, an embedding model is bound and the cadence is `per_turn`;
