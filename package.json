@@ -33,19 +33,19 @@
     "audit:all": "node scripts/audit-all.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-tui": "1.8.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "chalk": "6.0.1",
     "domhandler": "^6.0.1",
     "htmlparser2": "^12.0.0",
     "node-diff3": "^4.0.0",
-    "ws": "8.23.1",
+    "ws": "8.23.3",
     "yjs": "^13.6.33",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
-    "@biomejs/biome": "2.6.10",
-    "@playwright/test": "1.65.2",
+    "@biomejs/biome": "2.6.11",
+    "@playwright/test": "1.66.1",
     "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "^5.1.2",
     "@xterm/headless": "^6.0.0",
@@ -55,10 +55,10 @@
     "tree-sitter-python": "0.25.0",
     "tree-sitter-rust": "0.24.0",
     "tree-sitter-typescript": "0.23.2",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
     "vitest": "^5.0.0",
-    "web-tree-sitter": "0.27.2"
+    "web-tree-sitter": "0.27.3"
   },
   "engines": {
     "node": ">=24.22.1"
