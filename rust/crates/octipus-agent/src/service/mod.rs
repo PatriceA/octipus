@@ -445,6 +445,8 @@ pub struct AgentService<F> {
     store: Arc<dyn ChatStore>,
     factory: F,
     side: Option<Arc<dyn SideQuestion>>,
+    /// Runs the slash commands `commands::answer` does not own.
+    commands: Option<Arc<dyn commands::CommandPort>>,
     /// The between-turn checkpoint pass (`maybeCompactSession`).
     compactor: Option<Arc<crate::session_compaction::SessionCompactor>>,
     config: ServiceConfig,
@@ -500,6 +502,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             store,
             factory,
             side: None,
+            commands: None,
             compactor: None,
             config: ServiceConfig::default(),
             interjects: Mutex::default(),
@@ -600,6 +603,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// Compact the session after each answered turn, as Node's
+    /// Slash commands a [`commands::CommandPort`] serves (`handleCommand`).
+    #[must_use]
+    pub fn with_commands(mut self, port: Arc<dyn commands::CommandPort>) -> Self {
+        self.commands = Some(port);
+        self
+    }
+
     /// `maybeCompactSession` after the answer is stored.
     #[must_use]
     pub fn with_compactor(
@@ -676,11 +686,55 @@ impl<F: RootAgentFactory> AgentService<F> {
         message: &str,
         opts: &MessageOptions,
     ) -> MessageResult {
+        // A command outside the conversation lock: `/compact` takes it itself.
+        if let Some(done) = self.port_command(session_id, user_id, message, opts).await {
+            return done;
+        }
         crate::session_compaction::with_session_conversation(
             session_id,
             Box::pin(self.handle_locked(session_id, user_id, message, opts)),
         )
         .await
+    }
+
+    /// `handleCommand` through the [`commands::CommandPort`]: the caller's own
+    /// session only, never by mail or in a group.
+    async fn port_command(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+    ) -> Option<MessageResult> {
+        let port = self.commands.as_ref()?;
+        if !message.starts_with('/')
+            || opts.channel.as_deref() == Some("email")
+            || opts.group_context.is_some()
+        {
+            return None;
+        }
+        let owned = matches!(
+            self.store.session(session_id).await,
+            Ok(Some(s)) if s.user_id == user_id && s.kind != "room"
+        );
+        if !owned {
+            return None;
+        }
+        let reply = port.run(session_id, user_id, message).await?;
+        for (role, content) in [("user", message), ("assistant", reply.as_str())] {
+            if let Err(err) = self
+                .store
+                .create_message(row(session_id, role, content, None, json!({})), None)
+                .await
+            {
+                tracing::warn!(?err, session_id, "Command reply not stored");
+            }
+        }
+        Some(MessageResult::plain(
+            reply,
+            Some(session_id),
+            Classification::fixed("casual", 1.0),
+        ))
     }
 
     async fn handle_locked(

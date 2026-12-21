@@ -436,7 +436,14 @@ async fn complete(
     };
     let cli = row.provider == "cli";
     let done = if cli {
-        cli_complete(host, &row, system.map(&out).as_deref(), &out(prompt)).await?
+        cli_complete(
+            host,
+            &row,
+            &g.user_id,
+            system.map(&out).as_deref(),
+            &out(prompt),
+        )
+        .await?
     } else {
         KeyedProvider::new(&host.state, row.clone())
             .complete(&req)
@@ -464,6 +471,7 @@ async fn complete(
 async fn cli_complete(
     host: &Host,
     row: &octipus_models::registry::ModelConfigRow,
+    user: &str,
     system: Option<&str>,
     prompt: &str,
 ) -> Result<octipus_models::Completion, Failure> {
@@ -474,13 +482,9 @@ async fn cli_complete(
             row.model_id
         )));
     };
-    // ponytail: a personal CLI row's owner login (`cliCredentialOwnerFor`) is
-    // not resolved by this backend yet; it is refused, never run on the install's login.
-    if row.owner_user_id.is_some() {
-        return Err(Failure::internal(
-            "model.complete: a personal CLI model cannot answer a plugin call; bind an install CLI or an API model to the lane",
-        ));
-    }
+    let owner = crate::cli_host::credential_owner(&host.state, row, Some(user))
+        .await
+        .map_err(|e| Failure::internal(format!("model.complete: {e}")))?;
     let ctx = crate::routes::settings::ctx(&host.state).await?;
     let Some(binary) = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name).await else {
         return Err(Failure::internal(format!(
@@ -490,6 +494,15 @@ async fn cli_complete(
     };
     let process: Vec<(String, String)> = std::env::vars().collect();
     let tmp = std::env::temp_dir();
+    let settings = row
+        .metadata
+        .get("cliAgent")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let provider_env = crate::cli_host::provider_env(&host.state, tool, &settings)
+        .await
+        .map_err(|e| Failure::internal(format!("model.complete: {e}")))?;
     let started = std::time::Instant::now();
     let answer = one_shot::complete(one_shot::OneShot {
         tool,
@@ -501,10 +514,15 @@ async fn cli_complete(
             .pointer("/cliAgent/inheritApiKeys")
             .and_then(Value::as_bool)
             == Some(true),
-        owner: None,
+        owner: owner.as_ref(),
+        provider_env,
         process_env: &process,
         tmp_dir: &tmp,
-        workspace_root: &tmp,
+        workspace_root: &crate::agent_host::install_root(
+            &crate::agent_host::AgentSettings::read(&host.state)
+                .await
+                .root,
+        ),
         timeout: one_shot::COMPLETION_TIMEOUT,
     })
     .await

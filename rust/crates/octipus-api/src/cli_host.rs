@@ -17,9 +17,12 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use octipus_agent::ToolExecutor;
-use octipus_agent::root_turn::{TurnEvent, TurnEventKind, turn_event_to_gateway};
+use octipus_agent::agent_manager::{AgentContext, AgentEvent, AgentEventKind, AgentStatus};
+use octipus_agent::root_turn::{
+    TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
+};
 use octipus_agent::swarm::ChildResult;
-use octipus_models::registry::ModelConfigRow;
+use octipus_models::registry::{KeyVault, ModelConfigRow, resolve_model_key};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, RecoveryAction, Request, Role, Usage,
 };
@@ -29,8 +32,8 @@ use octipus_tools::cli_agent::agent_run::{
 use octipus_tools::cli_agent::args::{CliSettings, McpLaunch};
 use octipus_tools::cli_agent::session_store::session_generation;
 use octipus_tools::cli_agent::worker::{
-    ContextRow, Cursor, INTERRUPT_ACK, Message as CliMessage, QuotaStatus, ResolvedSettings,
-    ToolDef, WorkerHost, WorkerSetup, cli_tool_for,
+    ContextRow, CredentialOwner, Cursor, INTERRUPT_ACK, Message as CliMessage, QuotaStatus,
+    ResolvedSettings, ToolDef, WorkerHost, WorkerSetup, cli_tool_for,
 };
 use octipus_tools::cli_agent::{CliAgentRun, PermissionFn, RunHost, RunSetup};
 use octipus_tools::middleware::{ApprovalCall, Caller, Route, route_approval};
@@ -51,8 +54,127 @@ pub(crate) struct CliTurn {
     pub(crate) root: bool,
 }
 
+/// The install's vault, as [`resolve_model_key`] reads a personal row's token.
+struct Vault<'a>(&'a AppState);
+
+impl KeyVault for Vault<'_> {
+    async fn get_by_name(&self, owner: &str, name: &str) -> Result<Option<String>, String> {
+        let native = self.0.native.as_ref().ok_or("vault unavailable")?;
+        let keys = native.vault_keys().await.map_err(|e| e.to_string())?;
+        crate::routes::vault::get_by_name(&native.db, &keys, owner, name)
+            .await
+            .map_err(|e| format!("{e:?}"))
+    }
+}
+
+/// `cliCredentialOwnerFor`: `None` for an install row; a personal row's owner
+/// and their stored token. A personal row without a token fails loud, and
+/// runs only for its owner (`resolveModelKey`), never on the install's login.
+///
+/// # Errors
+/// Another user's row, or a personal row with no token.
+pub(crate) async fn credential_owner(
+    state: &AppState,
+    row: &ModelConfigRow,
+    requester: Option<&str>,
+) -> Result<Option<CredentialOwner>, String> {
+    let Some(owner) = row.owner_user_id.clone() else {
+        return Ok(None);
+    };
+    let token = resolve_model_key(&Vault(state), row, requester, None)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| {
+            octipus_models::registry::ModelKeyError::Missing(row.name.clone()).to_string()
+        })?;
+    Ok(Some(CredentialOwner {
+        user_id: owner,
+        token,
+    }))
+}
+
+/// The row's `cliAgent` settings.
+fn row_settings(row: &ModelConfigRow) -> CliSettings {
+    row.metadata
+        .get("cliAgent")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default()
+}
+
+/// `applySessionCliSettings`: the session's override for this row, topic and
+/// role laid over the row's settings. Never touches permissions or credentials.
+fn apply_session_cli_settings(
+    mut base: CliSettings,
+    entries: &Value,
+    scope: (&str, &str, &str, &str),
+) -> Result<CliSettings, String> {
+    let (model_name, topic, role, adapter) = scope;
+    let find = |r: Option<&str>| {
+        entries.as_array().into_iter().flatten().find(|e| {
+            e["modelName"] == model_name
+                && e["topic"] == topic
+                && e.get("role")
+                    .and_then(Value::as_str)
+                    .filter(|r| !r.is_empty())
+                    == r
+        })
+    };
+    let (default, agent) = (find(None), find(Some(role)));
+    let field = |k: &str| {
+        agent
+            .and_then(|e| e.get(k))
+            .or_else(|| default.and_then(|e| e.get(k)))
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    if default.is_none() && agent.is_none() {
+        return Ok(base);
+    }
+    if let Some(m) = field("model") {
+        if !crate::routes::sessions::valid_cli_model(&m) {
+            return Err("Invalid session CLI model identifier".into());
+        }
+        base.model = Some(m);
+        base.session_model_override = true;
+    }
+    if let Some(e) = field("effort") {
+        if !crate::routes::sessions::cli_efforts(adapter).contains(&e.as_str()) {
+            return Err(format!("Reasoning effort is not supported by {adapter}"));
+        }
+        // Replace an old typed effort flag rather than send conflicting controls.
+        let flag = if adapter == "Muse Code" {
+            "--reasoning-effort"
+        } else {
+            "--effort"
+        };
+        let mut kept = Vec::new();
+        let mut args = base.extra_args.take().unwrap_or_default().into_iter();
+        while let Some(a) = args.next() {
+            if a == flag {
+                args.next();
+            } else if !a.starts_with(&format!("{flag}=")) {
+                kept.push(a);
+            }
+        }
+        base.extra_args = Some(kept);
+        base.effort = Some(e);
+    }
+    Ok(base)
+}
+
 fn fatal(m: impl Into<String>) -> ClassifiedError {
     ClassifiedError::new(FailoverReason::AbortFatal, RecoveryAction::Abort, m.into())
+}
+
+/// `cliQuestionsSchema`: at least one question, each with text.
+fn questions_ok(input: &Value) -> bool {
+    input["questions"].as_array().is_some_and(|q| {
+        !q.is_empty()
+            && q.iter()
+                .all(|q| q["question"].as_str().is_some_and(|t| !t.is_empty()))
+    })
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -134,14 +256,16 @@ pub(crate) async fn complete(
 ) -> Result<Completion, ClassifiedError> {
     let tool = cli_tool_for(&row.model_id)
         .ok_or_else(|| fatal(format!("No CLI tool found for model \"{}\"", row.model_id)))?;
-    // ponytail: a personal CLI row's owner login (`cliCredentialOwnerFor`) is
-    // not resolved yet; refused, never run on the install's login.
-    if row.owner_user_id.is_some() {
-        return Err(fatal(format!(
-            "{} is a personal CLI model; this backend runs install CLI models only for now.",
-            row.name
-        )));
-    }
+    let requester = match session {
+        Some(id) => session_row(state.db().map_err(|e| fatal(e.to_string()))?, id)
+            .await
+            .map_err(fatal)?
+            .and_then(|s| s.user_id),
+        None => None,
+    };
+    let owner = credential_owner(state, row, requester.as_deref())
+        .await
+        .map_err(fatal)?;
     let ctx = crate::routes::settings::ctx(state)
         .await
         .map_err(|e| fatal(e.to_string()))?;
@@ -165,6 +289,12 @@ pub(crate) async fn complete(
             .join("\n\n");
         let process: Env = std::env::vars().collect();
         let tmp = std::env::temp_dir();
+        let root = crate::agent_host::install_root(
+            &crate::agent_host::AgentSettings::read(state).await.root,
+        );
+        let provider_env = provider_env(state, tool, &row_settings(row))
+            .await
+            .map_err(fatal)?;
         let a = one_shot::complete(one_shot::OneShot {
             tool,
             binary: &binary,
@@ -175,10 +305,11 @@ pub(crate) async fn complete(
             allow_cli_tools: false,
             inherit_api_keys: row.metadata.pointer("/cliAgent/inheritApiKeys")
                 == Some(&Value::Bool(true)),
-            owner: None,
+            owner: owner.as_ref(),
+            provider_env,
             process_env: &process,
             tmp_dir: &tmp,
-            workspace_root: &tmp,
+            workspace_root: &root,
             timeout: one_shot::COMPLETION_TIMEOUT,
         })
         .await
@@ -192,10 +323,26 @@ pub(crate) async fn complete(
         };
         return Ok(answer(a.content, usage, a.model, started));
     }
-    agent_run(state, row, session, turn, req, binary, started).await
+    agent_run(state, row, session, turn, req, binary, started, owner).await
 }
 
-#[allow(clippy::too_many_lines)] // the run's setup, in Node's order
+/// `toolConfig.buildEnv(settings)` for the z.ai GLM / Kimi variants; empty
+/// for every other CLI.
+///
+/// # Errors
+/// No key or no account model for the variant.
+pub(crate) async fn provider_env(
+    state: &AppState,
+    tool: &octipus_tools::cli_agent::worker::CliTool,
+    settings: &CliSettings,
+) -> Result<Env, String> {
+    if tool.adapter == "Claude Code" && tool.name != "Claude Code" {
+        return crate::routes::models::cli::provider_env(state, tool, settings).await;
+    }
+    Ok(Vec::new())
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)] // the run's setup, in Node's order
 async fn agent_run(
     state: &Arc<AppState>,
     row: &ModelConfigRow,
@@ -204,6 +351,7 @@ async fn agent_run(
     req: &Request,
     binary: PathBuf,
     started: Instant,
+    owner: Option<CredentialOwner>,
 ) -> Result<Completion, ClassifiedError> {
     let db = state.db().map_err(|e| fatal(e.to_string()))?.clone();
     let session_id = session.unwrap_or_default().to_owned();
@@ -234,7 +382,9 @@ async fn agent_run(
             |p| p.to_string_lossy().into_owned(),
         );
     let root = turn.is_some_and(|t| t.root) && !session_id.is_empty();
-    let agent_id = uuid::Uuid::new_v4().to_string();
+    let agent_id = root_agent(state, &session_id, &user)
+        .filter(|_| root)
+        .map_or_else(|| uuid::Uuid::new_v4().to_string(), |a| a.id());
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let worker_setup = WorkerSetup {
         agent_id: agent_id.clone(),
@@ -292,6 +442,7 @@ async fn agent_run(
         db,
         rules,
         row: row.clone(),
+        owner,
         binary,
         session_id,
         user,
@@ -331,13 +482,61 @@ async fn agent_run(
         .unwrap_or_else(PoisonError::into_inner)
         .pop_if(|m| m.role == "user")
         .map(|m| m.content);
-    let text = run.run(last).await.map_err(|e| fatal(e.message))?;
+    // Guidance sent while the vendor CLI runs reaches it as live input
+    // (`CliAgentRun.steer`): the root loop only drains its queue between calls.
+    let steering = root_agent(state, &host.session_id, &host.user)
+        .filter(|_| root)
+        .and_then(|a| state.agents.get()?.service.runner.steering(&a.id()));
+    let watcher = steering.map(|queue| {
+        let run = Arc::downgrade(&run);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let Some(run) = run.upgrade() else { break };
+                for m in queue.drain() {
+                    run.steer(CliMessage {
+                        role: "user".into(),
+                        content: m.content,
+                    });
+                }
+            }
+        })
+    });
+    let text = run.run(last).await;
+    if let Some(w) = watcher {
+        w.abort();
+    }
+    let text = text.map_err(|e| fatal(e.message))?;
     let usage = host
         .usage
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     Ok(answer(text, usage, &row.model_id, started))
+}
+
+/// The session's running root agent of `user`: the run is its vendor
+/// conversation's owner (`ownerAgentId`) and takes its steering.
+fn root_agent(
+    state: &AppState,
+    session: &str,
+    user: &str,
+) -> Option<Arc<octipus_agent::agent_manager::AgentHandle>> {
+    state
+        .agents
+        .get()?
+        .service
+        .runner
+        .manager
+        .get_by_session(session)
+        .into_iter()
+        .find(|a| {
+            let c = a.context();
+            c.root
+                && c.user_id == user
+                && !c.companion_briefing
+                && a.status() == AgentStatus::Running
+        })
 }
 
 /// The services one CLI run reaches.
@@ -347,6 +546,7 @@ struct Host {
     db: PgPool,
     rules: Rules,
     row: ModelConfigRow,
+    owner: Option<CredentialOwner>,
     binary: PathBuf,
     session_id: String,
     user: String,
@@ -402,6 +602,7 @@ impl Host {
     /// `answerCliPermissionRequest`: Claude's stdio permission tool. Bridged
     /// Octipus tools pass (the executor checks them); a native vendor tool
     /// goes through the `cli-native:<tool>` permission and approval route.
+    #[allow(clippy::too_many_lines)] // Node's answerCliPermissionRequest, in order
     async fn permit(self: Arc<Self>, raw: Value) -> Result<Value, String> {
         let request_id = raw["request_id"].clone();
         let name = raw["request"]["tool_name"]
@@ -412,7 +613,7 @@ impl Host {
             .as_object()
             .cloned()
             .unwrap_or_default();
-        let reply = |allow: bool, message: &str| {
+        let reply = |allow: bool, message: &str, input: &Map<String, Value>| {
             let response = if allow {
                 json!({ "behavior": "allow", "updatedInput": input, "toolUseID": raw["request"]["tool_use_id"] })
             } else {
@@ -424,13 +625,16 @@ impl Host {
             return Ok(reply(
                 self.executor.is_some(),
                 "Octipus tool is not available to this active agent. Do not bypass this decision.",
+                &input,
             ));
         }
-        // ponytail: AskUserQuestion's answers are not relayed yet.
-        if name == "AskUserQuestion" {
+        // A malformed question denies this one call; it must not end the run.
+        let question = name == "AskUserQuestion";
+        if question && !questions_ok(&raw["request"]["input"]) {
             return Ok(reply(
                 false,
-                "Octipus cannot show this question here. State the question in your final answer.",
+                "Octipus could not show this question: its input is malformed. Ask again with a non-empty question and labelled options.",
+                &input,
             ));
         }
         let denied = "Octipus permission was denied or not granted. Do not bypass this decision.";
@@ -453,6 +657,12 @@ impl Host {
             false,
         )
         .await?;
+        // A stored ALLOW authorizes asking, but cannot invent the user's answers.
+        let level = if question && check.level != permissions::Level::Deny {
+            permissions::Level::Ask
+        } else {
+            check.level
+        };
         let caller = self.caller();
         let call = ApprovalCall {
             tool_id: tool_id.clone(),
@@ -461,17 +671,12 @@ impl Host {
             args: Some(input.clone()),
             scoped_args: input.clone(),
         };
-        let routed = route_approval(
-            &self.db,
-            &caller,
-            &call,
-            check.level,
-            check.reason,
-            check.source,
-        )
-        .await
-        .map_err(|e| e.message().to_owned())?;
-        let allowed = match routed.route {
+        let routed = route_approval(&self.db, &caller, &call, level, check.reason, check.source)
+            .await
+            .map_err(|e| e.message().to_owned())?;
+        let mut input = input;
+        let mut asked = None;
+        let mut allowed = match routed.route {
             Route::Execute => true,
             Route::AskHuman => {
                 let id = octipus_tools::approval::request(
@@ -485,48 +690,136 @@ impl Host {
                 .await
                 .map_err(|e| e.message().to_owned())?;
                 self.publish(TurnEventKind::ApprovalRequired, json!({ "requestId": id, "toolName": format!("CLI: {name}"), "args": input, "toolId": tool_id }));
-                octipus_tools::approval::wait(&self.db, &id).await
+                let ok = octipus_tools::approval::wait(&self.db, &id).await;
+                asked = Some(id);
+                ok
             }
             Route::Deny | Route::Blocked => false,
         };
+        if allowed && question {
+            // `parseCliAnswers` over the approval's resolution.
+            let resolution: Option<String> = match &asked {
+                Some(id) => sqlx::query_scalar(
+                    "SELECT resolution FROM permission_requests
+                      WHERE id = $1::uuid AND user_id::text = $2 AND status = 'approved'",
+                )
+                .bind(id)
+                .bind(&self.user)
+                .fetch_optional(&self.db)
+                .await
+                .map_err(|e| e.to_string())?
+                .flatten(),
+                None => None,
+            };
+            match octipus_agent::permissions::parse_cli_answers(
+                &Value::Object(input.clone()),
+                resolution.as_deref(),
+            ) {
+                Ok(answers) => {
+                    input.insert("answers".into(), Value::Object(answers));
+                }
+                Err(e) => {
+                    tracing::warn!(agent = %self.agent_id, error = %e, "CLI question answers could not be read");
+                    allowed = false;
+                }
+            }
+        }
         let why = routed
             .reason
             .map(|r| format!("Octipus {r}. Do not bypass this decision."));
         Ok(reply(
             allowed,
             why.as_deref().filter(|_| !allowed).unwrap_or(denied),
+            &input,
         ))
     }
 }
 
 impl WorkerHost for Host {
     fn cli_settings(&self) -> BoxFuture<'_, Result<ResolvedSettings, String>> {
-        let settings: CliSettings = self
-            .row
-            .metadata
-            .get("cliAgent")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
-        // ponytail: session `cliOverrides` and the z.ai/Kimi `buildEnv`
-        // account are not applied; add with the Models page's CLI overrides.
-        ok(Ok(ResolvedSettings {
-            settings,
-            model_name: Some(self.row.name.clone()),
-            owner: None,
-            provider_env: None,
-        }))
+        Box::pin(async move {
+            let state = self.state.upgrade().ok_or("front shut down")?;
+            let tool = cli_tool_for(&self.row.model_id);
+            let ctx = session_row(&self.db, &self.session_id)
+                .await?
+                .map(|s| s.context)
+                .unwrap_or_default();
+            // ponytail: overrides match the "general" topic/role the run is set up with;
+            // pass the turn's lane and role through CliTurn when overrides per lane matter.
+            let settings = apply_session_cli_settings(
+                row_settings(&self.row),
+                ctx.get("cliOverrides").unwrap_or(&Value::Null),
+                (
+                    &self.row.name,
+                    "general",
+                    "general",
+                    tool.map_or("", |t| t.adapter),
+                ),
+            )?;
+            let env = match tool {
+                Some(t) => provider_env(&state, t, &settings).await?,
+                None => Vec::new(),
+            };
+            Ok(ResolvedSettings {
+                settings,
+                model_name: Some(self.row.name.clone()),
+                owner: self.owner.clone(),
+                provider_env: (!env.is_empty()).then(|| {
+                    env.into_iter()
+                        .map(|(k, v)| (k, Value::String(v)))
+                        .collect()
+                }),
+            })
+        })
     }
-    fn quota_status(&self, _key: &str) -> BoxFuture<'_, Result<QuotaStatus, String>> {
-        ok(Ok(QuotaStatus::default()))
+    /// `QuotaTracker.getStatus`: the `quota:<key>` entry of `kv_store`.
+    fn quota_status(&self, key: &str) -> BoxFuture<'_, Result<QuotaStatus, String>> {
+        let key = format!("quota:{key}");
+        Box::pin(async move {
+            let value: Option<String> = sqlx::query_scalar(
+                "SELECT value FROM kv_store WHERE key = $1 AND (expires_at IS NULL OR expires_at > now())",
+            )
+            .bind(key)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            let state: Value = value
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
+            Ok(QuotaStatus {
+                exhausted: state["exhausted"] == true,
+                resets_at: state["resetsAt"].as_str().map(str::to_owned),
+            })
+        })
     }
+    /// `QuotaTracker.markExhausted`: kept until the reset, else an hour.
     fn mark_exhausted(
         &self,
         key: &str,
         resets_at: Option<String>,
     ) -> BoxFuture<'_, Result<(), String>> {
-        tracing::warn!(key, ?resets_at, "CLI quota exhausted");
-        ok(Ok(()))
+        let key = format!("quota:{key}");
+        Box::pin(async move {
+            tracing::warn!(%key, ?resets_at, "Provider quota marked as exhausted");
+            let value = json!({
+                "exhausted": true,
+                "exhaustedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                "resetsAt": resets_at,
+            });
+            sqlx::query(
+                "INSERT INTO kv_store (key, value, expires_at)
+                 VALUES ($1, $2, now() + make_interval(secs => coalesce(
+                   greatest(1, ceil(extract(epoch FROM ($3::text::timestamptz - now()))))::float8, 3600)))
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at",
+            )
+            .bind(key)
+            .bind(value.to_string())
+            .bind(resets_at)
+            .execute(&self.db)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        })
     }
     fn session_context(&self, session_id: &str) -> BoxFuture<'_, Result<Option<Value>, String>> {
         let id = session_id.to_owned();
@@ -635,13 +928,33 @@ impl WorkerHost for Host {
         u.available = true;
         ok(())
     }
+    /// `redactAgentDiagnostics`: the vault values masked out of the failure text.
     fn redact(
         &self,
         stderr: String,
         run_error: Option<String>,
     ) -> BoxFuture<'_, Result<(String, Option<String>), String>> {
-        ok(Ok((stderr, run_error)))
+        Box::pin(async move {
+            let state = self.state.upgrade().ok_or("front shut down")?;
+            let values = crate::routes::agents_views::vault_values(
+                &state,
+                &self.user,
+                self.workspace.as_deref(),
+            )
+            .await
+            .map_err(|_| "Failure details withheld: credential redaction unavailable")?;
+            let mask = |t: String| match octipus_tools::credential_redaction::redact_credential_data(
+                &Value::String(t),
+                &values,
+            ) {
+                Value::String(s) => s,
+                _ => String::new(),
+            };
+            Ok((mask(stderr), run_error.map(mask)))
+        })
     }
+    // ponytail: `nativeCliEnvironment`'s host-identity environments are not
+    // modelled by this host; the run keeps the vendor env as built.
     fn runtime_env(
         &self,
         env: Env,
@@ -668,11 +981,59 @@ impl WorkerHost for Host {
         self.publish(TurnEventKind::StatusUpdate, json!({ "message": text }));
         ok(())
     }
+    /// The agent manager's `bridgeEventsToGateway` for this run: streamed text,
+    /// tool events and status reach the client like a native turn's.
     fn emit(&self, kind: &str, data: Value) {
-        // ponytail: the vendor's stream (text deltas, tool events) is not
-        // relayed to the client; the final answer is. Relay through the
-        // agent handle when live streaming of CLI turns is wanted.
-        tracing::debug!(agent = %self.agent_id, kind, %data, "CLI agent event");
+        let kind = match kind {
+            // The root agent's own loop reports its status, result and error.
+            "status_change" | "complete" | "error" if self.root => return,
+            "thought" => AgentEventKind::Thought,
+            "action" => AgentEventKind::Action,
+            "observation" => AgentEventKind::Observation,
+            "error" => AgentEventKind::Error,
+            "complete" => AgentEventKind::Complete,
+            "permission_request" => AgentEventKind::PermissionRequest,
+            "status_change" => AgentEventKind::StatusChange,
+            _ => return,
+        };
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let (Some(agents), false) = (state.agents.get(), self.session_id.is_empty()) else {
+            return;
+        };
+        let now = chrono::Utc::now();
+        let ctx = AgentContext {
+            id: self.agent_id.clone(),
+            session_id: self.session_id.clone(),
+            user_id: self.user.clone(),
+            workspace_id: self.workspace.clone(),
+            funding: None,
+            topic: "general".into(),
+            model: self.row.model_id.clone(),
+            role: "general".into(),
+            root: self.root,
+            spoken: false,
+            model_name: Some(self.row.name.clone()),
+            run_id: None,
+            content_storage_off: false,
+            companion_briefing: false,
+            execution_environment_id: None,
+            pipeline_owned: false,
+            status: AgentStatus::Running,
+            created_at: now,
+            updated_at: now,
+            completed_at: None,
+        };
+        let event = AgentEvent {
+            kind,
+            agent_id: self.agent_id.clone(),
+            data,
+            timestamp: now,
+        };
+        if let Some(e) = agent_event_to_gateway(&event, &ctx) {
+            agents.service.runner.hub.publish_event(e);
+        }
     }
 }
 
@@ -782,8 +1143,23 @@ impl RunHost for Host {
             crate::skill_tools::role_skill_index(&state, &self.user, &role, native.as_deref()).await
         })
     }
+    /// `workPlanRepository.read`: a session that is not the user's has no plan.
     fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
-        ok(Ok(json!({ "revision": 0, "current": null })))
+        Box::pin(async move {
+            if !is_uuid(&self.session_id) || !is_uuid(&self.user) {
+                return Ok(json!({ "revision": 0, "current": null }));
+            }
+            let plan = crate::gateway::handlers::commands::read_plan(
+                &self.db,
+                &self.session_id,
+                &self.user,
+            )
+            .await?;
+            Ok(plan.map_or_else(
+                || json!({ "revision": 0, "current": null }),
+                |p| serde_json::to_value(p).unwrap_or_default(),
+            ))
+        })
     }
     fn permission_run(&self) -> BoxFuture<'_, Result<Option<PermissionRun>, String>> {
         ok(Ok(None))
@@ -866,5 +1242,29 @@ mod tests {
                 ("user", "again")
             ]
         );
+    }
+
+    #[test]
+    fn session_override_replaces_model_and_effort_flag_only_for_its_scope() {
+        let base = CliSettings {
+            extra_args: Some(vec!["--effort".into(), "low".into(), "--x".into()]),
+            ..CliSettings::default()
+        };
+        let entries = json!([
+            { "modelName": "m", "topic": "general", "model": "opus", "effort": "high" },
+            { "modelName": "m", "topic": "general", "role": "general", "effort": "max" },
+        ]);
+        let scope = ("m", "general", "general", "Claude Code");
+        let got = apply_session_cli_settings(base.clone(), &entries, scope).unwrap();
+        assert_eq!(got.model.as_deref(), Some("opus"));
+        assert!(got.session_model_override);
+        assert_eq!(got.effort.as_deref(), Some("max"));
+        assert_eq!(got.extra_args, Some(vec!["--x".into()]));
+        let other =
+            apply_session_cli_settings(base, &entries, ("n", "general", "general", "Claude Code"))
+                .unwrap();
+        assert_eq!(other.model, None);
+        let bad = json!([{ "modelName": "m", "topic": "general", "effort": "nope" }]);
+        assert!(apply_session_cli_settings(CliSettings::default(), &bad, scope).is_err());
     }
 }

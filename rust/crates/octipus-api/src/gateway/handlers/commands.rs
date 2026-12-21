@@ -296,6 +296,92 @@ fn stop_reply(stopped: usize, dropped: usize, none: &str) -> String {
     )
 }
 
+/// The chat service's slash commands (src/core/commands) over this registry.
+pub(crate) struct RestCommands(pub(crate) std::sync::Weak<crate::AppState>);
+
+/// The names `src/core/commands` serves that this registry owns (`stop` is `/abort`).
+const REST_NAMES: &[&str] = &[
+    "status", "stop", "clear", "compact", "model", "models", "plan", "cost", "skills",
+];
+
+impl octipus_agent::service::commands::CommandPort for RestCommands {
+    fn run<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        input: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            let state = self.0.upgrade()?;
+            let name = input.split_whitespace().next()?[1..].to_lowercase();
+            if !REST_NAMES.contains(&name.as_str()) {
+                return None;
+            }
+            let db = state.db().ok()?.clone();
+            if name == "models" {
+                return Some(models_table(&db, user_id).await);
+            }
+            let (gw, dispatcher) = (state.gateway()?, state.gateway_handler()?);
+            let now = chrono::Utc::now().timestamp_millis();
+            let conn = ConnectionContext {
+                connection_id: String::new(),
+                user_id: user_id.to_owned(),
+                session_id: Some(session_id.to_owned()),
+                client_type: "rest".into(),
+                ip: String::new(),
+                connected_at: now,
+                last_activity_at: now,
+                event_subscriptions: Vec::new(),
+                resources: std::collections::HashSet::default(),
+                artifact_id: None,
+                workspace_id: None,
+                scopes: Vec::new(),
+                voice_session_id: None,
+                hydration_queue: None,
+                is_admin: false,
+                client_version: None,
+                metadata: serde_json::Map::default(),
+            };
+            let out = dispatcher
+                .execute(gw, &db, &conn, Some(session_id), input)
+                .await;
+            Some(match out {
+                Ok(Some(o)) => o.text,
+                Ok(None) => return None,
+                Err(e) => format!("Error executing /{name}: {e}"),
+            })
+        })
+    }
+}
+
+/// `/models` (src/core/commands/models.ts).
+async fn models_table(db: &PgPool, user: &str) -> String {
+    let registry = ModelRegistry::new(db.clone());
+    let Ok(models) = enabled_models(&registry, user).await else {
+        return "Failed to load models. Check the backend logs.".into();
+    };
+    if models.is_empty() {
+        return "No models configured. Add models in the Models page.".into();
+    }
+    let rows: Vec<String> = models
+        .iter()
+        .map(|m| {
+            format!(
+                "| {}{} | {} | {} | Active |",
+                m.name,
+                if m.is_default { " (default)" } else { "" },
+                m.provider,
+                m.model_id
+            )
+        })
+        .collect();
+    format!(
+        "**Available Models** ({})\n\n| Name | Provider | Model ID | Status |\n|------|----------|----------|--------|\n{}",
+        models.len(),
+        rows.join("\n")
+    )
+}
+
 impl Dispatcher {
     /// `handleCommand`.
     pub(super) async fn command(
@@ -415,7 +501,13 @@ impl Dispatcher {
 
     async fn run(&self, name: &str, ctx: &Ctx<'_>) -> Result<Out, String> {
         match name {
-            "work-plan" | "work-plan-status" | "plan-feedback" => work_plan(name, ctx).await,
+            "work-plan" | "work-plan-status" | "plan-feedback" => {
+                let cli = ctx
+                    .session
+                    .filter(|_| name == "work-plan")
+                    .and_then(|s| self.cli_capabilities(s));
+                work_plan(name, ctx, cli).await
+            }
             "model" => self.model(ctx).await,
             "help" => help(ctx).await,
             "status" => text(self.status(ctx)),
@@ -427,7 +519,7 @@ impl Dispatcher {
                 text(
                     super::compaction::compactor(&state, db)
                         .with_hub(std::sync::Arc::clone(ctx.gw.hub()))
-                        .compact_session_command(ctx.session, ctx.raw)
+                        .compact_session_command_for(ctx.session, ctx.raw, Some(ctx.user))
                         .await,
                 )
             }
@@ -485,6 +577,24 @@ impl Dispatcher {
             "version" => text(format!("Octipus v{} (Rust)", env!("CARGO_PKG_VERSION"))),
             _ => Err("not available on this server yet".into()),
         }
+    }
+
+    /// `describeCliCapabilities` of the session's running (else latest) root
+    /// agent, when its model is a CLI.
+    fn cli_capabilities(&self, session: &str) -> Option<String> {
+        let mut roots: Vec<_> = self
+            .agents
+            .get_by_session(session)
+            .into_iter()
+            .filter(|a| a.context().root)
+            .collect();
+        roots.sort_by_key(|a| std::cmp::Reverse(a.context().created_at));
+        let root = roots
+            .iter()
+            .find(|a| a.status() == AgentStatus::Running)
+            .or_else(|| roots.first())?;
+        let tool = octipus_tools::cli_agent::worker::cli_tool_for(&root.context().model)?;
+        Some(crate::routes::models::cli::description(tool.adapter))
     }
 
     /// `/skills`: the TUI picks its session id before the first message, so
@@ -1032,7 +1142,7 @@ async fn help(ctx: &Ctx<'_>) -> Result<Out, String> {
 }
 
 /// `/work-plan`, `/work-plan-status` and `/plan-feedback`.
-async fn work_plan(name: &str, ctx: &Ctx<'_>) -> Result<Out, String> {
+async fn work_plan(name: &str, ctx: &Ctx<'_>, cli: Option<String>) -> Result<Out, String> {
     let status = name == "work-plan-status";
     let Some(session) = ctx.session else {
         return text(if status { "" } else { "No active session." });
@@ -1054,9 +1164,12 @@ async fn work_plan(name: &str, ctx: &Ctx<'_>) -> Result<Out, String> {
         });
     }
     if name == "work-plan" {
-        // ponytail: Node appends the running root's CLI capabilities; no
-        // root agent runs in this process yet (c9764a53).
-        return text(format_work_plan(&state, false));
+        let mut plan = format_work_plan(&state, false);
+        if let Some(cli) = cli {
+            plan.push_str("\n\nCLI: ");
+            plan.push_str(&cli);
+        }
+        return text(plan);
     }
     let Some(current) = &state.current else {
         return text("No plan published yet.");
@@ -1092,7 +1205,7 @@ async fn work_plan(name: &str, ctx: &Ctx<'_>) -> Result<Out, String> {
 }
 
 /// `workPlanRepository.read`, `None` for `Session not found`.
-async fn read_plan(
+pub(crate) async fn read_plan(
     db: &PgPool,
     session: &str,
     user: &str,
