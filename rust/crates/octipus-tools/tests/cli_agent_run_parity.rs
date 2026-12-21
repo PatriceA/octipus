@@ -1138,6 +1138,11 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     // list is re-embedded in request bodies and spawn stdin (`runningMs\\\":1`).
     // Match the whole key and integer token, preserving both the escape run
     // and delimiter. Similar keys and malformed/non-integer timings must differ.
+    // The owned temp dir is named after the uid, which differs per machine.
+    let text = Regex::new(r"octipus-owned-temp-\d+")
+        .unwrap()
+        .replace_all(&text, "octipus-owned-temp-<UID>")
+        .into_owned();
     let text = Regex::new(r#"("runningMs(?:\\)*"):\d+([,}])"#)
         .unwrap()
         .replace_all(&text, "${1}:0${2}")

@@ -1026,6 +1026,11 @@ fn normalise(t: &Value, root: &Path, fingerprints: bool) -> Value {
     if fingerprints {
         numbered(r#""fingerprint":"([0-9a-f]{16})""#, "FP", &mut text);
     }
+    // The owned temp dir is named after the uid, which differs per machine.
+    let text = Regex::new(r"octipus-owned-temp-\d+")
+        .unwrap()
+        .replace_all(&text, "octipus-owned-temp-<UID>")
+        .into_owned();
     let text = Regex::new(r"202\d-\d\d-\d\dT\d\d[:-]\d\d[:-]\d\d[.-]\d{3}Z")
         .unwrap()
         .replace_all(&text, "<TS>");

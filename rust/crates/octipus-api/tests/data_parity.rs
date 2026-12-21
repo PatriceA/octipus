@@ -614,7 +614,11 @@ async fn rows(db: &PgPool) -> Value {
 fn mask(v: &Value, root: &Path) -> Value {
     let text = v.to_string().replace(&*root.to_string_lossy(), "<root>");
     let elapsed = regex::Regex::new(r#""elapsedMs":\d+"#).unwrap();
-    serde_json::from_str(&elapsed.replace_all(&text, r#""elapsedMs":0"#)).unwrap()
+    let text = elapsed.replace_all(&text, r#""elapsedMs":0"#);
+    // Node 26.13 appends the path to an async EISDIR read, 26.15 does not.
+    let eisdir =
+        regex::Regex::new(r"(EISDIR: illegal operation on a directory, read) '[^']*'").unwrap();
+    serde_json::from_str(&eisdir.replace_all(&text, "$1")).unwrap()
 }
 
 fn snapshot(env: &Env, answers: Vec<Value>, rows: Value) -> Value {

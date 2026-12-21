@@ -53,7 +53,8 @@ impl Reaper {
     /// own teardown to keep that window to the test's death.
     pub fn arm_process_group(pgid: u32, dir: &std::path::Path) -> Self {
         Self::arm_cleanup(
-            r#"kill -KILL -- "-$1" 2>/dev/null; rm -rf -- "$2""#,
+            // `-s KILL --`: dash (Ubuntu's /bin/sh) rejects `kill -KILL -- -PGID`.
+            r#"kill -s KILL -- "-$1" 2>/dev/null; rm -rf -- "$2""#,
             &[&pgid.to_string(), &dir.to_string_lossy()],
         )
     }

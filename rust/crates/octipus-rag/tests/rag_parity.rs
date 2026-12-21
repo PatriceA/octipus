@@ -285,8 +285,11 @@ fn normalise(v: &mut Value, mask_times: bool) {
             }
             o.values_mut().for_each(|x| normalise(x, mask_times));
         }
+        // ponytail: 6 decimals, because pgvector's float32 maths differs in
+        // the 7th between CPUs (CI runner vs the recording machine).
         Value::Number(n) => {
-            *n = serde_json::Number::from_f64(n.as_f64().unwrap()).unwrap();
+            let x = (n.as_f64().unwrap() * 1e6).round() / 1e6;
+            *n = serde_json::Number::from_f64(x).unwrap();
         }
         _ => {}
     }
@@ -295,7 +298,11 @@ fn normalise(v: &mut Value, mask_times: bool) {
 fn recorded() -> Vec<Value> {
     let text = std::fs::read_to_string(fixture())
         .expect("fixtures/rag-ranking.json (record with RECORD_RAG_FIXTURE=1)");
-    serde_json::from_str(&text).unwrap()
+    let mut v: Vec<Value> = serde_json::from_str(&text).unwrap();
+    for x in &mut v {
+        normalise(x, true);
+    }
+    v
 }
 
 /// Node and Rust on the same database: equal, scores included; and Node's

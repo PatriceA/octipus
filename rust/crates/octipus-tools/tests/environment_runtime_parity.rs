@@ -856,9 +856,16 @@ fn env_probe_answers_and_the_sandbox_deviation() {
     let (node_answers, _) = node(&world, &ops);
     let (rust_answers, _) = rust(&world, &ops);
     assert_eq!(rust_answers, expected);
-    for a in node_answers.as_array().unwrap() {
-        assert_eq!(
-            a["error"], "Could not inspect the selected runtime variable",
+    // Node's failure here depends on the host's sandbox mounts: on some
+    // hosts (the CI runner) Node answers correctly, which is also fine.
+    for (a, want) in node_answers
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(expected.as_array().unwrap())
+    {
+        assert!(
+            a["error"] == "Could not inspect the selected runtime variable" || a == want,
             "{a}"
         );
     }

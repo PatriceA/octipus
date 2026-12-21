@@ -363,9 +363,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"
@@ -400,9 +400,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: 2026-11-29\\n\\n---\\n\\n[assistant] First answer.\\n\\nagain\"}}\n"
@@ -809,9 +809,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-dead-session/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"
@@ -846,9 +846,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-dead-session/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: 2026-11-29\\n\\n---\\n\\nagain\"}}\n"
@@ -885,9 +885,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-dead-session/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN3>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN3>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN3>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN3>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN3>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN3>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\\n\\n[Octipus] First answer.\\n\\nagain\"}}\n"
@@ -1184,9 +1184,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-prompt-too-long/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n"
@@ -1223,9 +1223,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-prompt-too-long/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n"
@@ -1437,9 +1437,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-budget-kill/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n"
@@ -1666,9 +1666,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-child-turn-limit/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"work\"}}\n"
@@ -1882,9 +1882,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-permission-relay/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"list\"}}\n{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"command\":\"ls\"}}}}\n"
@@ -2046,9 +2046,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-permission-failure/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"list\"}}\n"
@@ -2385,9 +2385,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-steering/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"type\":\"control_request\",\"request_id\":\"<UUID3>\",\"request\":{\"subtype\":\"interrupt\"}}\n{\"type\":\"user\",\"uuid\":\"<UUID1>\",\"message\":{\"role\":\"user\",\"content\":\"Also update the README.\"}}\n"
@@ -2621,9 +2621,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-user-stop/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}\n"
@@ -2765,9 +2765,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-quota/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}\n"
@@ -2983,9 +2983,9 @@
         "env": [
           "HOME=<ROOT>/home",
           "PATH=<ROOT>/claude-masked-estimate/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": ""
@@ -3213,9 +3213,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/codex-thread/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "Codex agent.\n\n---\n\ndo it"
@@ -3427,9 +3427,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-budget-exact/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n"
@@ -3672,9 +3672,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-budget-one-below/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"spend\"}}\n"
@@ -3888,9 +3888,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-permission-denied/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"list\"}}\n{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"r1\",\"response\":{\"behavior\":\"deny\",\"message\":\"Policy refused\"}}}\n"
@@ -4129,9 +4129,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-prompt-retry-exhausted/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n"
@@ -4168,9 +4168,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-prompt-retry-exhausted/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"big\"}}\n"
@@ -4507,9 +4507,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-steering-burst/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"type\":\"control_request\",\"request_id\":\"<UUID3>\",\"request\":{\"subtype\":\"interrupt\"}}\n{\"type\":\"user\",\"uuid\":\"<UUID1>\",\"message\":{\"role\":\"user\",\"content\":\"Also update the README.\"}}\n"
@@ -4767,9 +4767,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-space-run/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<SPACE_HOME>/.config",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -5026,9 +5026,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-space-read-only/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<SPACE_HOME>/.config",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -5498,9 +5498,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-interrupt-timeout/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"type\":\"control_request\",\"request_id\":\"<UUID3>\",\"request\":{\"subtype\":\"interrupt\"}}\n{\"type\":\"user\",\"uuid\":\"<UUID1>\",\"message\":{\"role\":\"user\",\"content\":\"Also update the README.\"}}\n"
@@ -5770,9 +5770,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-interrupt-timeout-cancelled/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"fix it\"}}\n{\"type\":\"control_request\",\"request_id\":\"<UUID2>\",\"request\":{\"subtype\":\"interrupt\"}}\n"
@@ -6143,9 +6143,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-null-generation-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"
@@ -6180,9 +6180,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/claude-null-generation-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
         "stdin": "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: 2026-11-29\\n\\n---\\n\\n[assistant] First answer.\\n\\nagain\"}}\n"
@@ -6419,9 +6419,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/muse-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -6441,9 +6441,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/muse-resume/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH2>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -6682,9 +6682,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/muse-session-log-gone/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -6704,9 +6704,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/muse-session-log-gone/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN2>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN2>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH2>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -6847,9 +6847,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/muse-allowance-spent/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -6973,9 +6973,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/muse-quota-stderr/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -7098,9 +7098,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/vibe-buffered/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "VIBE_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -7236,9 +7236,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/vibe-quota/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "VIBE_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -7482,9 +7482,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/grok-run/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>/.config",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
@@ -7622,9 +7622,9 @@
           "OCTIPUS_AGENT_KEY=cap-key",
           "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
           "PATH=<ROOT>/grok-quota/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
-          "TEMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMP=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
-          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-1000/<RUN1>/files",
+          "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+          "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
           "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>/.config",
           "npm_config_store_dir=/tmp/octipus-pnpm-store"
         ],
