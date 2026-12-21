@@ -5,6 +5,7 @@ pub(crate) mod artifacts;
 pub(crate) mod artifacts_toolbox;
 pub(crate) mod browser_ext;
 pub(crate) mod cases;
+pub(crate) mod companion;
 pub(crate) mod connections;
 pub(crate) mod email;
 pub(crate) mod inline_ui;

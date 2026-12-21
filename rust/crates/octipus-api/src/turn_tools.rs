@@ -33,7 +33,8 @@
 //!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `audio`, `companion`.
+//! port yet: `audio`, and `companion` beyond its four read tools
+//! (`list`, `read`, `read_part`, `inspect_session`).
 //!
 //! Public for the crate's integration tests only.
 
@@ -709,7 +710,11 @@ fn route_groups(
             Arc::clone(&levels),
             &entity_types,
         )),
-        Arc::new(tool_hosts::records::Records::new(front.clone(), levels)),
+        Arc::new(tool_hosts::records::Records::new(
+            front.clone(),
+            Arc::clone(&levels),
+        )),
+        Arc::new(tool_hosts::companion::Companion::new(front.clone(), levels)),
         Arc::new(tool_hosts::mcp_admin::McpAdmin::new(front.clone())),
         Arc::new(tool_hosts::repo_registry::RepoRegistry::new(front.clone())),
         Arc::new(tool_hosts::connections::Connections::new(front)),
