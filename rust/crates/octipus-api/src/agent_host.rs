@@ -667,13 +667,30 @@ fn finish_root_turn(
     db: PgPool,
 ) -> octipus_agent::service::TurnFinished {
     Arc::new(move |session_id, result| {
+        // The end of a read-only hook turn's mark (a no-op for any other).
+        octipus_tools::read_only_turn::end(session_id);
         let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
         if !cleared && let Some(state) = state.upgrade() {
             tokio::spawn(crate::meta_tools::learn_after_turn(
-                state,
+                Arc::clone(&state),
                 db.clone(),
                 session_id.to_owned(),
             ));
+            // `enqueueTurnLearning`: a successful turn that has run enough
+            // tool calls queues a learning check.
+            if result.outcome == Some(octipus_agent::root_turn::TurnOutcome::Success)
+                && let Some(agent_id) = result.agent_id.clone()
+            {
+                let (db, session_id) = (db.clone(), session_id.to_owned());
+                tokio::spawn(async move {
+                    if let Err(err) =
+                        crate::learning::enqueue_turn_learning(&state, &db, &session_id, &agent_id)
+                            .await
+                    {
+                        tracing::error!(%err, %session_id, "Could not enqueue learning check");
+                    }
+                });
+            }
         }
         let Some(turn) = root_turns().remove(session_id) else {
             return;
@@ -709,6 +726,7 @@ async fn root_setup(
     group: bool,
     channel: Option<String>,
     generation: Option<String>,
+    read_only: bool,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
@@ -770,6 +788,15 @@ async fn root_setup(
     if group && row.provider == "cli" {
         return Err("A public group turn needs an API or local model".into());
     }
+    // A vendor CLI may run its own tools without asking, which Octipus could
+    // not refuse (agent-manager.ts).
+    if read_only && row.provider == "cli" {
+        return Err(format!(
+            "{} is a CLI agent, which can run its own tools without asking: a read-only hook turn runs on API models only. Bind this hook's topic to an API model.",
+            row.name
+        ));
+    }
+    let ro_session = read_only.then(|| session_id.clone());
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
     let client = KeyedProvider::new(&state, row.clone()).in_session(session_id.clone());
@@ -777,7 +804,12 @@ async fn root_setup(
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
-        let memory = if email || group {
+        let memory = if email
+            || group
+            || crate::learning::session_audience(&db, &session_id)
+                .await
+                .is_ok_and(crate::learning::Audience::personal_memory_off)
+        {
             String::new()
         } else {
             crate::meta_tools::memory_block(&db, &user, workspace.as_deref(), None, &message).await
@@ -828,6 +860,11 @@ async fn root_setup(
             crate::swarm_host::executor(executor, caller)
         })
     };
+    // Marked inside the session's turn, so a turn queued ahead (the user's)
+    // runs before it, unmarked; `finish_root_turn` clears it.
+    if let Some(id) = &ro_session {
+        octipus_tools::read_only_turn::begin(id);
+    }
     let client = client.with_cli_turn(executor.clone(), true);
     Ok(TurnSetup {
         model: RootModel {
@@ -1368,11 +1405,12 @@ impl AgentHost {
             let message = plan.message.to_owned();
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);
+            let read_only = plan.read_only;
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 root_setup(
                     state, db, user, session_id, workspace, lane, files, message, remote?, email,
-                    group, channel, generation,
+                    group, channel, generation, read_only,
                 )
                 .await
             })

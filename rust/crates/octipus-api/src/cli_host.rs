@@ -639,6 +639,16 @@ impl Host {
         }
         let denied = "Octipus permission was denied or not granted. Do not bypass this decision.";
         let tool_id = format!("cli-native:{name}");
+        // A read-only turn refuses before anyone is asked.
+        if let Some(r) = octipus_tools::read_only_turn::refusal(
+            &self.session_id,
+            &self.user,
+            &tool_id,
+            &name,
+            Some(&input),
+        ) {
+            return Ok(reply(false, &format!("Octipus {r}"), &input));
+        }
         let scope = Scope {
             user_id: self.user.clone(),
             session_id: self.session_id.clone(),

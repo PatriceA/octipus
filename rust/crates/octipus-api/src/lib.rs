@@ -29,6 +29,7 @@ mod federation;
 pub mod gateway;
 mod host_schema;
 mod install_host;
+pub(crate) mod learning;
 pub mod listen_tick;
 pub(crate) mod meta_tools;
 mod native;
