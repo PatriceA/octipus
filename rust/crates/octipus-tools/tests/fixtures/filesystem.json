@@ -10,7 +10,7 @@
     "error": "ENOENT: no such file or directory, open '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/missing.txt'"
   },
   {
-    "error": "EISDIR: illegal operation on a directory, read '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+    "error": "EISDIR: illegal operation on a directory, read"
   },
   {
     "notExecuted": "Path '/etc/hostname' is outside allowed workspace directories"
@@ -838,7 +838,7 @@
     }
   },
   {
-    "error": "EISDIR: illegal operation on a directory, read '<root>/users/11111111-1111-4111-8111-111111111111/workspaces/default/files/sub'"
+    "error": "EISDIR: illegal operation on a directory, read"
   },
   {
     "notExecuted": "Missing required parameter \"content\". The tool call arguments may have been truncated or malformed."

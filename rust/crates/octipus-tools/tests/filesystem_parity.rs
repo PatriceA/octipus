@@ -126,6 +126,11 @@ impl World {
                     .replace(&self.root, "<root>")
                     .replace(&self.scratch, "<tmp>")
                     .replace(&format!("{today}-"), "<date>-");
+                // Node 26.13 appends the path to an async EISDIR read, 26.15 does not.
+                *s = regex::Regex::new(r"(EISDIR: illegal operation on a directory, read) '[^']*'")
+                    .unwrap()
+                    .replace_all(s, "$1")
+                    .into_owned();
             }
             Value::Array(a) => a.iter_mut().for_each(|x| self.normalise(x)),
             Value::Object(o) => {

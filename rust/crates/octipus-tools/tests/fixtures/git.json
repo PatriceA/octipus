@@ -638,7 +638,7 @@
   },
   {
     "action": "read",
-    "error": "fatal: not a git repository (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n"
+    "error": "fatal: not a git repository\n"
   },
   {
     "action": "read",

@@ -233,7 +233,17 @@ impl World {
     /// The world path, commit ids and times written the same way for every run.
     fn normalise(&self, v: &mut Value) {
         match v {
-            Value::String(s) => *s = normalise_text(&s.replace(&*self.d.to_string_lossy(), "<D>")),
+            Value::String(s) => {
+                // git words this by whether the temp dir is its own mount.
+                let s2 = s
+                    .replace(&*self.d.to_string_lossy(), "<D>")
+                    .replace(" (or any of the parent directories): .git", "")
+                    .replace(
+                        " (or any parent up to mount point /)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).",
+                        "",
+                    );
+                *s = normalise_text(&s2);
+            }
             Value::Array(a) => a.iter_mut().for_each(|x| self.normalise(x)),
             Value::Object(o) => o.values_mut().for_each(|x| self.normalise(x)),
             _ => {}
