@@ -417,8 +417,7 @@ async fn save_plan(caller: &Caller, revision: u64, next: &WorkPlanState) -> Resu
 
 /// `exit_plan_mode`: the finished proposal saved on the visible work plan
 /// (`submitWorkPlan`). Plan mode stays on.
-// ponytail: not `final` (the Rust loop has no terminal tools); the note
-// tells the model to stop, as Node's does.
+// `final`: the loop turns tools off once it ran (`Agent::with_final_tools`).
 pub(crate) async fn exit_plan_mode(caller: &Caller, args: &Value) -> Result<String, String> {
     let details = args
         .get("plan")

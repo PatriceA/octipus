@@ -153,12 +153,24 @@ fn context(row: &ModelRow, user: &str, ws: Option<&str>) -> EmbedContext {
 /// No install state or embedding row ([`NO_EMBEDDING_MODEL`]), or the
 /// provider failed.
 pub(crate) async fn embed_document(text: &str) -> Result<Vec<f64>, String> {
+    embed_side(text, "document").await
+}
+
+/// [`embed_document`] for a search query (`'query'` side, its prefix).
+///
+/// # Errors
+/// As [`embed_document`].
+pub(crate) async fn embed_query(text: &str) -> Result<Vec<f64>, String> {
+    embed_side(text, "query").await
+}
+
+async fn embed_side(text: &str, side: &str) -> Result<Vec<f64>, String> {
     let (host, row) = bound().await?;
     let ctx = EmbedContext {
         model_config_name: Some(row.name.clone()),
         ..EmbedContext::default()
     };
-    let texts = [format!("{}{text}", prefix(&row, "document"))];
+    let texts = [format!("{}{text}", prefix(&row, side))];
     embed(&host, &texts, Some(&row.model_id), &ctx)
         .await?
         .pop()
