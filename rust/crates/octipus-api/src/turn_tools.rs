@@ -24,12 +24,14 @@
 //! runs the enabled in-process plugins' `tool:before`/`tool:after` hooks
 //! around the middleware ([`with_hooks`], Node's `executeWithMiddleware`).
 //!
+//! `cases`, `records`, `mcp_admin`, `repo_registry`, `connections` and
+//! `artifacts_toolbox` front the native routes and services of this process
+//! ([`route_groups`]); `connections` has no `git_push` yet.
+//!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `artifacts`, `artifacts_toolbox`, `audio`, `browser-ext`,
-//! `cases`, `companion`, `connections`, `documents`, `email-processor`,
-//! `inline-ui`, `mcp_admin`, `plugin-dev`, `protection`, `records`,
-//! `repo_registry`, `skill-distill`, `visual`, `voice`.
+//! port yet: `artifacts`, `audio`, `browser-ext`, `companion`, `documents`,
+//! `plugin-dev`, `skill-distill`, `visual`, `voice`.
 //!
 //! Public for the crate's integration tests only.
 
@@ -433,6 +435,7 @@ async fn build_groups(
     groups.push(Arc::new(tool_hosts::protection::Protection::new(
         db.clone(),
     )));
+    groups.extend(route_groups(state, &db, settings, protection_on));
     groups.push(Arc::new(tool_hosts::inline_ui::InlineUi::new()));
     // `isToolOn`: an off module's groups are in no turn and no direct call.
     let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
@@ -441,6 +444,34 @@ async fn build_groups(
     groups.push(Arc::new(Monitor::new(db, groups.clone())));
     groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
     Ok(groups)
+}
+
+/// The groups that front a native route or service of this process: `cases`,
+/// `records`, `mcp_admin`, `repo_registry`, `connections` and
+/// `artifacts_toolbox`.
+fn route_groups(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    settings: &crate::pipeline::settings::Settings,
+    protection_on: bool,
+) -> Vec<Arc<dyn ToolGroup>> {
+    use tool_hosts::route::Front;
+    let front = Front::new(Arc::clone(state));
+    let levels = Arc::new(SessionLevels::new(db.clone(), protection_on));
+    let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
+    let entity_types = crate::routes::cases::entity_types_on(&on);
+    vec![
+        Arc::new(tool_hosts::cases::Cases::new(
+            front.clone(),
+            Arc::clone(&levels),
+            &entity_types,
+        )),
+        Arc::new(tool_hosts::records::Records::new(front.clone(), levels)),
+        Arc::new(tool_hosts::mcp_admin::McpAdmin::new(front.clone())),
+        Arc::new(tool_hosts::repo_registry::RepoRegistry::new(front.clone())),
+        Arc::new(tool_hosts::connections::Connections::new(front)),
+        Arc::new(tool_hosts::artifacts_toolbox::ArtifactsToolbox::new()),
+    ]
 }
 
 /// `data`, the OAuth groups and `email-processor` (which reads through
