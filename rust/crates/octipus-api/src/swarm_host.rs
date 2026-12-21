@@ -400,7 +400,7 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
-    fn parent_id(&self, state: &AppState) -> Option<String> {
+    pub(crate) fn parent_id(&self, state: &AppState) -> Option<String> {
         match &self.parent {
             crate::turn_tools::AgentRef::Fixed(id) => Some(id.clone()),
             crate::turn_tools::AgentRef::RootOf(session) => crate::agent_host::live_manager(state)?
@@ -415,9 +415,18 @@ impl Caller {
 
 /// `inner` with the swarm tools of `caller`'s parent served here.
 pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecutor {
-    Arc::new(move |name, args| {
+    let shared = Arc::new(crate::root_tools::Shared::default());
+    let own = Arc::clone(&shared);
+    let out: ToolExecutor = Arc::new(move |name, args| {
         let caller = caller.clone();
         match name {
+            // The root's discovery and meta-tools no group serves.
+            n if crate::root_tools::SERVED.contains(&n) => {
+                let (n, shared) = (n.to_owned(), Arc::clone(&shared));
+                Some(Box::pin(async move {
+                    crate::root_tools::call(&n, &caller, args, &shared).await
+                }))
+            }
             "spawn_child" => Some(Box::pin(async move { Ok(spawn(caller, args).await) })),
             "collect_children" => Some(Box::pin(async move { Ok(collect(caller, args).await) })),
             "steer_child" => Some(Box::pin(async move { Ok(steer(&caller, &args)) })),
@@ -452,7 +461,10 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
             })),
             _ => inner.as_ref().and_then(|e| e(name, args)),
         }
-    })
+    });
+    // codemode's nested calls go through this executor itself.
+    own.outer.set(Arc::downgrade(&out)).ok();
+    out
 }
 
 /// The parent of `caller`, its swarm and the configured level defaults.
