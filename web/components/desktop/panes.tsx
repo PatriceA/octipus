@@ -1,34 +1,25 @@
-import { ArrowUpRight, Columns2, Maximize, Minimize, Move, X } from 'lucide-react';
-import { Component, createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import { NavigationType, UNSAFE_LocationContext, useLocation, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Columns2, Maximize, Minimize, Move, X } from 'lucide-react';
+import { Component, createContext, Suspense, useContext, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { NavigationType, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation, useNavigate } from 'react-router-dom';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
+import { ModuleGate } from '@/components/module-gate';
 import { useAuth } from '@/lib/auth-context';
-import { usePageOn } from '@/lib/modules';
 import { useWorkspace } from '@/lib/workspace-context';
 import { overlayOpen } from '@/lib/shortcut-guard';
+import { cn } from '@/lib/utils';
+import { destinationForLocation } from './destinations';
+import { DesktopPageContext } from './page-context';
 import { usePaneStore, type Pane, type PaneBounds, type PaneLayout } from './pane-store';
+import { useDestinationGroups } from './use-destinations';
+import { isFullBleedPage, windowLocation } from './window-pages';
 
-const pages = {
-  '/today': { title: 'Today', View: lazy(() => import('@/app/today/page')) },
-  '/tasks': { title: 'To-dos', View: lazy(() => import('@/app/tasks/page')) },
-  '/notes': { title: 'Notes', View: lazy(() => import('@/app/notes/page')) },
-  '/my-work': { title: 'Assigned to me', View: lazy(() => import('@/app/my-work/page')) },
-  '/notifications': { title: 'Activity', View: lazy(() => import('@/app/notifications/page')) },
-  '/agents': { title: 'Mission control', View: lazy(() => import('@/app/agents/page')) },
-} as const;
-
-type PanePath = keyof typeof pages;
 const noPanes: Pane[] = [];
-const pathOf = (href: string) => href.split(/[?#]/, 1)[0];
-const panePath = (href: string): PanePath | undefined => {
-  const path = pathOf(href);
-  return Object.hasOwn(pages, path) ? path as PanePath : undefined;
-};
 
 interface DesktopPanes {
   panes: Pane[];
   hidden: Pane[];
   canOpen: (href: string) => boolean;
+  title: (href: string) => string;
   open: (href: string) => void;
   focus: (id: string) => void;
   close: (id: string) => void;
@@ -39,6 +30,7 @@ interface DesktopPanes {
   layout: PaneLayout;
   setLayout: (layout: PaneLayout) => void;
   setBounds: (id: string, bounds: PaneBounds) => void;
+  setHref: (id: string, href: string) => void;
   setFocus: (focus: string | null) => void;
   capacity: number;
   setDimensions: (size: { width: number; height: number }) => void;
@@ -56,23 +48,35 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   const setPanes = usePaneStore(state => state.setPanes);
   const layout = usePaneStore(state => (key ? state.layouts[key] : undefined) ?? 'tiles');
   const saveLayout = usePaneStore(state => state.setLayout);
-  const pageOn = usePageOn();
+  const { groups, available: destinationAvailable } = useDestinationGroups();
+  const entries = groups.flatMap(group => group.entries);
+  const primaryHref = location.pathname + location.search + location.hash;
+  const primaryIdentity = windowLocation(primaryHref)?.identity;
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
-  const [focus, setFocus] = useState<string | null>(null);
+  const [focusedWindow, setFocusedWindow] = useState<{ pane: string; desk: string | null; location: string } | null>(null);
+  const focus = focusedWindow?.location === location.key && focusedWindow.desk === key ? focusedWindow.pane : null;
+  const setFocus = (pane: string | null) => setFocusedWindow(pane ? { pane, desk: key, location: location.key } : null);
   const [selected, setSelected] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.defaultPrevented && !overlayOpen()) setFocus(null);
+      if (event.key === 'Escape' && !event.defaultPrevented && !overlayOpen()) setFocusedWindow(null);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, []);
 
   const available = (href: string) => {
-    const path = panePath(href);
-    return !!key && !!path && path !== location.pathname && pageOn(path)
-      && (activeWorkspace?.kind !== 'remote' || path === '/notes' || path === '/tasks' || path === '/notifications');
+    const target = windowLocation(href);
+    if (!key || !target || target.identity === primaryIdentity || !destinationForLocation(entries, href)) return false;
+    return destinationAvailable({ id: '', title: '', href: target.url.pathname });
+  };
+  const title = (href: string) => {
+    const entry = destinationForLocation(entries, href);
+    const parent = entry?.parent ? entries.find(candidate => candidate.id === entry.parent) : undefined;
+    if (entry && parent && entry.href.split('?')[0] === parent.href.split('?')[0]) return parent.title;
+    return entry && parent ? entry.title.replace(`${parent.title} · `, '') : entry?.title
+      ?? (href === '/' ? 'Desktop' : 'Current page');
   };
   const panes = stored.filter(pane => available(pane.href));
   const ordered = selected ? [...panes.filter(pane => pane.id === selected), ...panes.filter(pane => pane.id !== selected)] : panes;
@@ -84,23 +88,23 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   const shown = validFocus ? panes.filter(pane => pane.id === validFocus) : ordered.slice(0, capacity - 1);
   const hidden = panes.filter(pane => !shown.some(item => item.id === pane.id));
 
-  const update = (next: Pane[]) => { if (key) setPanes(key, next); };
+  const update = (next: Pane[] | ((previous: Pane[]) => Pane[])) => { if (key) setPanes(key, next); };
   function open(href: string) {
     if (!available(href)) return;
-    const path = panePath(href)!;
-    const previous = panes.find(pane => pathOf(pane.href) === path);
+    const identity = windowLocation(href)?.identity;
+    const previous = panes.find(pane => windowLocation(pane.href)?.identity === identity);
     if (previous) {
-      update(stored.map(pane => pane.id === previous.id ? { ...pane, href } : pane));
+      update(panes => panes.map(pane => pane.id === previous.id ? { ...pane, href } : pane));
       showPane(previous.id);
       return;
     }
     const pane = { id: crypto.randomUUID(), href, bounds: panes.length % 2 ? snapBounds.left : snapBounds.right };
     const replace = shown.at(-1) ?? ordered[capacity - 2];
     if (replace && capacity > 1 && panes.length >= capacity - 1) {
-      if (!window.confirm(`Replace ${pages[panePath(replace.href)!].title} with ${pages[path].title}?`)) return;
-      update(stored.map(item => item.id === replace.id ? pane : item));
+      if (!window.confirm(`Replace ${title(replace.href)} with ${title(href)}?`)) return;
+      update(panes => panes.map(item => item.id === replace.id ? pane : item));
     } else {
-      update([...stored.filter(item => pathOf(item.href) !== path), pane]);
+      update(panes => [...panes.filter(item => windowLocation(item.href)?.identity !== identity), pane]);
     }
     showPane(pane.id);
   }
@@ -114,16 +118,18 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     panes: shown,
     hidden,
     canOpen: available,
+    title,
     open,
     focus: showPane,
-    close: (id: string) => { update(stored.filter(pane => pane.id !== id)); if (focus === id) setFocus(null); },
+    close: (id: string) => { update(panes => panes.filter(pane => pane.id !== id)); if (focus === id) setFocus(null); },
     activeFocus: !!validFocus && validFocus !== 'main',
     focused: !!validFocus,
     selected,
     setSelected,
     layout,
     setLayout: (next: PaneLayout) => { if (key) saveLayout(key, next); },
-    setBounds: (id: string, bounds: PaneBounds) => update(stored.map(pane => pane.id === id ? { ...pane, bounds } : pane)),
+    setBounds: (id: string, bounds: PaneBounds) => update(panes => panes.map(pane => pane.id === id ? { ...pane, bounds } : pane)),
+    setHref: (id: string, href: string) => update(previous => previous.map(pane => pane.id === id ? { ...pane, href } : pane)),
     setFocus,
     capacity,
     setDimensions,
@@ -149,8 +155,7 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
   }, [setDimensions]);
   const showing = desktop.panes.length + Number(!desktop.activeFocus);
   const floating = desktop.capacity > 1 && desktop.layout === 'floating' && !desktop.focused;
-  const pathname = panePath(location.pathname);
-  const primaryTitle = pathname ? pages[pathname].title : location.pathname === '/' ? 'Desktop' : location.pathname === '/chat' ? 'Sessions' : 'Current page';
+  const primaryTitle = desktop.title(location.pathname + location.search + location.hash);
   return <div ref={containerRef} className="desktop-pane-grid" data-count={showing} data-floating={floating || undefined}>
     <div hidden={desktop.activeFocus} className="desktop-pane" data-desktop-pane="primary">
       {showing > 1 && <div className="desktop-pane-bar">
@@ -164,10 +169,11 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
       {desktop.hidden.length > 0 && <div className="desktop-pane-bar">
         <span>Off screen</span>
         {desktop.hidden.map(pane => <button key={pane.id} type="button" onClick={() => desktop.focus(pane.id)}>
-          {pages[panePath(pane.href)!].title}
+          {desktop.title(pane.href)}
         </button>)}
         {desktop.focused && desktop.capacity > 1 && <button type="button" aria-label="Restore split view" onClick={() => desktop.setFocus(null)}><Columns2 size={15} aria-hidden /></button>}
       </div>}
+      <DesktopPageContext />
       {children}
     </div>
     {[...desktop.panes, ...desktop.hidden].map(pane => <Tile key={pane.id} pane={pane} floating={floating} hidden={!desktop.panes.includes(pane)} />)}
@@ -201,27 +207,41 @@ function Tile({ pane, hidden, floating }: { pane: Pane; hidden: boolean; floatin
   const [trail, setTrail] = useState({ entries: [pane.href], at: 0, initial: pane.href });
   if (trail.initial !== pane.href) setTrail({ entries: [pane.href], at: 0, initial: pane.href });
   const current = trail.entries[trail.at];
-  const path = panePath(current)!;
-  const { title, View } = pages[path];
-  const url = new URL(current, window.location.origin);
-  const move = useCallback((href: string, replace: boolean) => {
-    // Side panes keep same-page edits and selections in place. Other
-    // destinations use the app's normal address bar and history.
-    if (panePath(href) !== path) { navigate(href, { replace }); return; }
-    setTrail(previous => {
-      if (previous.entries[previous.at] === href) return previous;
-      const at = replace ? previous.at : previous.at + 1;
-      return { ...previous, entries: [...previous.entries.slice(0, at), href], at };
-    });
-  }, [navigate, path]);
-  const router = useMemo(() => ({
+  const { url, View, matches, identity } = windowLocation(current)!;
+  const title = desktop.title(current);
+
+  function show(next: typeof trail) {
+    const href = next.entries[next.at];
+    if (!desktop.canOpen(href)) return;
+    const open = [...desktop.panes, ...desktop.hidden].find(item =>
+      item.id !== pane.id && windowLocation(item.href)?.identity === windowLocation(href)?.identity);
+    if (open) {
+      if (open.href !== href) desktop.setHref(open.id, href);
+      desktop.focus(open.id);
+      return;
+    }
+    setTrail({ ...next, initial: href });
+    desktop.setHref(pane.id, href);
+  }
+
+  function move(href: string, replace: boolean) {
+    const next = new URL(href, url);
+    if (next.origin !== url.origin) { window.location.assign(href); return; }
+    const destination = next.pathname + next.search + next.hash;
+    if (destination === current) return;
+    if (!desktop.canOpen(destination)) { desktop.setFocus(null); navigate(destination, { replace }); return; }
+    const at = replace ? trail.at : trail.at + 1;
+    show({ ...trail, at, entries: [...trail.entries.slice(0, at), destination] });
+  }
+
+  const router = {
     push: (href: string) => move(href, false),
     replace: (href: string) => move(href, true),
-    back: () => setTrail(value => ({ ...value, at: Math.max(0, value.at - 1) })),
-    forward: () => setTrail(value => ({ ...value, at: Math.min(value.entries.length - 1, value.at + 1) })),
+    back: () => show({ ...trail, at: Math.max(0, trail.at - 1) }),
+    forward: () => show({ ...trail, at: Math.min(trail.entries.length - 1, trail.at + 1) }),
     refresh: () => {},
     prefetch: () => {},
-  }), [move]);
+  };
 
   function movedBounds(dx: number, dy: number, from: PaneBounds) {
     return { ...from, x: Math.max(0, Math.min(1 - from.width, from.x + dx)),
@@ -243,6 +263,10 @@ function Tile({ pane, hidden, floating }: { pane: Pane; hidden: boolean; floatin
     style={floating ? { left: `${bounds.x * 100}%`, top: `${bounds.y * 100}%`, width: `${bounds.width * 100}%`, height: `${bounds.height * 100}%` } : undefined}>
     <div className="desktop-pane-bar">
       <span>{title}</span>
+      {trail.entries.length > 1 && <>
+        <button type="button" aria-label={`Go back in ${title} pane`} disabled={trail.at === 0} onClick={router.back}><ArrowLeft size={15} aria-hidden /></button>
+        <button type="button" aria-label={`Go forward in ${title} pane`} disabled={trail.at === trail.entries.length - 1} onClick={router.forward}><ArrowRight size={15} aria-hidden /></button>
+      </>}
       {floating && <>
         <button type="button" className="desktop-pane-move" aria-label={`Move ${title}`}
           onPointerDown={pointerDown}
@@ -277,16 +301,21 @@ function Tile({ pane, hidden, floating }: { pane: Pane; hidden: boolean; floatin
       </button>
       <button type="button" aria-label={`Close ${title} pane`} onClick={() => desktop.close(pane.id)}><X size={15} aria-hidden /></button>
     </div>
-    <div className="desktop-pane-content">
-      <UNSAFE_LocationContext.Provider value={{ location: {
+    <UNSAFE_LocationContext.Provider value={{ location: {
         pathname: url.pathname, search: url.search, hash: url.hash, state: null, key: pane.id,
       }, navigationType: NavigationType.Pop }}>
+      <UNSAFE_RouteContext.Provider value={{ outlet: null, matches, isDataRoute: false }}>
         <PaneNavigation.Provider value={router}>
-          <PaneErrorBoundary>
-            <Suspense fallback={<div className="p-3 text-sm">Loading {title}…</div>}><View /></Suspense>
-          </PaneErrorBoundary>
+          <DesktopPageContext />
+          <div className={cn('desktop-pane-content', !isFullBleedPage(url.pathname) && 'p-3 sm:p-4')}>
+            <PaneErrorBoundary key={identity}>
+              <ModuleGate pathname={url.pathname}>
+                <Suspense fallback={<div className="p-3 text-sm">Loading {title}…</div>}><View /></Suspense>
+              </ModuleGate>
+            </PaneErrorBoundary>
+          </div>
         </PaneNavigation.Provider>
-      </UNSAFE_LocationContext.Provider>
-    </div>
+      </UNSAFE_RouteContext.Provider>
+    </UNSAFE_LocationContext.Provider>
   </section>;
 }

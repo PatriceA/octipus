@@ -54,3 +54,60 @@ export const settingsGroups: Array<{ name: string; description: string; icon: st
     { title: 'Administration', href: '/admin', keywords: 'users accounts roles organizations quotas budgets plugins audit federation admin', admin: true },
   ] },
 ];
+
+export type PreferenceScope = 'Device' | 'Account' | 'Space' | 'Installation';
+type DesktopSettingsEntry = SettingsEntry & { scope: PreferenceScope | readonly PreferenceScope[] };
+
+const classicEntries = settingsGroups.flatMap(group => group.entries);
+
+function setting(key: string, scope: DesktopSettingsEntry['scope'], title?: string): DesktopSettingsEntry {
+  const entry = classicEntries.find(item => (item.tab ?? item.href) === key);
+  if (!entry) throw new Error(`Unknown setting: ${key}`);
+  return { ...entry, scope, title: title ?? entry.title, keywords: `${entry.title} ${entry.keywords}` };
+}
+
+export const desktopSettingsGroups: Array<{
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  entries: DesktopSettingsEntry[];
+}> = [
+  { id: 'personal', name: 'Personal', description: 'Profile, appearance, alerts and devices', icon: 'user', entries: [
+    setting('general', 'Account'),
+    setting('appearance', 'Device'),
+    setting('notifications', ['Account', 'Device']),
+    setting('voice', ['Account', 'Device'], 'Voice & calls'),
+    setting('mobile', 'Device', 'Mobile app'),
+  ] },
+  { id: 'companion', name: 'Companion', description: 'Identity, presence and what the companion remembers', icon: 'spark', entries: [
+    setting('/persona', ['Account', 'Device'], 'Identity & presence'),
+    setting('/memory', 'Account'),
+    setting('/profiles', 'Account', 'People profiles'),
+    { title: 'Recall rules', href: '/recall', scope: ['Account', 'Installation'], keywords: 'knowledge context retrieval hooks tests usage' },
+  ] },
+  { id: 'models', name: 'Models', description: 'Available providers and personal model choices', icon: 'cpu', entries: [
+    setting('/models', ['Installation', 'Account'], 'Available models & providers'),
+    setting('my-models', 'Account'),
+  ] },
+  { id: 'connections', name: 'Connections', description: 'Connected accounts, mailboxes, channels and tools', icon: 'connect', entries: [
+    setting('integrations', 'Account'),
+    setting('mailboxes', ['Account', 'Space']),
+    setting('channels', ['Account', 'Installation']),
+    { ...setting('/mcp', 'Installation'), admin: true },
+  ] },
+  { id: 'access', name: 'Access', description: 'Folders, environments, credentials and recovery', icon: 'shield', entries: [
+    setting('folders', 'Installation'),
+    setting('environments', ['Account', 'Space'], 'Environments'),
+    { title: 'CLI tools', tab: 'cli-tools', scope: ['Installation', 'Account'], keywords: 'environments access command line executable gh oc tea', admin: true },
+    setting('/permissions', ['Account', 'Space'], 'Permissions'),
+    setting('/secrets', 'Account'),
+    setting('api-tokens', 'Account', 'API tokens'),
+    setting('security', ['Account', 'Device'], 'Security & recovery'),
+  ] },
+  { id: 'usage', name: 'Usage & features', description: 'Available features, personal usage and spending', icon: 'settings', entries: [
+    setting('modules', 'Installation', 'Modules'),
+    setting('usage', ['Account', 'Space']),
+    setting('plugin-usage', 'Account'),
+  ] },
+];

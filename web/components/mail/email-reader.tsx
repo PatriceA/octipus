@@ -93,7 +93,7 @@ export function EmailReader({ conversation, mailbox, ai, categories, folder, onB
   return (
     <article aria-label={`Conversation: ${conversation.latest.subject}`} className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-1 border-b border-outline-variant/40 px-3 py-2">
-        <button onClick={onBack} aria-label="Back to the list" className={`${btnGhost} lg:hidden`}><ArrowLeft className="h-4 w-4" /></button>
+        <button onClick={onBack} aria-label="Back to the list" className={`${btnGhost} mail-reader-back lg:hidden`}><ArrowLeft className="h-4 w-4" /></button>
         {editable && mailbox.canSend && <button className={btn} disabled={!last} onClick={() => last && onCompose('draft', last)}><PenSquare className="h-4 w-4" /> Edit draft</button>}
         {editable && mailbox.canWrite && <button className={btnGhost} disabled={!last || busy === 'delete'} onClick={deleteDraft}><Trash2 className="h-4 w-4" /> Delete draft</button>}
         {canReply && <button className={btn} disabled={!last} onClick={() => last && onCompose('reply', last)}><Reply className="h-4 w-4" /> Reply</button>}

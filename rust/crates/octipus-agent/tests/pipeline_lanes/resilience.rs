@@ -789,7 +789,14 @@ async fn budget_reports_classes_cost_and_coordinator_spend_issue19() {
             let items = vec![item("A", lane(&["a"])), item("B", lane(&["b"]))];
             let meta = match case {
                 "money" => {
-                    json!({ "maxParallelItems": parallel, "budgetMode": "money", "costBudget": 0.5 })
+                    // Serial work checks the cap after an item. A lane checks
+                    // after each stage, so charge one full cap per stage there.
+                    let cap = if parallel == 1 {
+                        2.0 * used.cost
+                    } else {
+                        used.cost
+                    };
+                    json!({ "maxParallelItems": parallel, "budgetMode": "money", "costBudget": cap })
                 }
                 "none" => {
                     json!({ "maxParallelItems": parallel, "budgetMode": "none", "tokenBudget": 0 })
@@ -824,11 +831,28 @@ async fn budget_reports_classes_cost_and_coordinator_spend_issue19() {
             )
             .await;
             let o = outcome(&pool, &id).await;
-            let stages = m.effects().calls.lock().unwrap().len();
             if case == "money" {
                 assert_eq!(o.status, "paused", "{label}: {}", o.summary);
                 assert!(o.summary.contains("cost cap"), "{label}: {}", o.summary);
-                assert!(stages < 4, "{label}: {stages} stages ran past the cap");
+                let calls = m.effects().calls.lock().unwrap();
+                let item_stages: Vec<_> = calls
+                    .iter()
+                    .filter(|run| run.item.is_some())
+                    .map(|run| run.name.as_str())
+                    .collect();
+                if parallel == 1 {
+                    assert_eq!(item_stages, ["Implement", "QA"], "{label}");
+                } else {
+                    // A sibling Implement may start before the first charge,
+                    // but neither lane may start QA after its own charge.
+                    assert!(
+                        matches!(
+                            item_stages.as_slice(),
+                            ["Implement"] | ["Implement", "Implement"]
+                        ),
+                        "{label}: {item_stages:?} ran after the cap"
+                    );
+                }
                 continue;
             }
             assert_eq!(o.status, "completed", "{label}: {}", o.summary);

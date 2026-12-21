@@ -172,6 +172,7 @@
 }
 
 .desktop-pane {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -183,6 +184,17 @@
 .desktop-pane[hidden] { display: none; }
 
 .desktop-pane-content { flex: 1; min-height: 0; overflow: auto; }
+
+.desktop-pane .business-detail-grid { grid-template-columns: minmax(0, 1fr); }
+
+@container (max-width: 62rem) {
+  .desktop-pane .prototype-detail, .desktop-pane .plugin-dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  .desktop-pane .plugin-dashboard-grid > * { grid-column: auto; }
+}
+
+@container (min-width: 40rem) {
+  .desktop-pane .business-detail-grid { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+}
 
 .desktop-pane-bar {
   display: flex;

@@ -444,3 +444,49 @@ test.describe('to-dos', () => {
     await expect(setting.getByRole('checkbox')).not.toBeChecked();
   });
 });
+
+test('desktop Assigned to me opens the exact to-do from a separate view', async ({ authenticatedPage: page }) => {
+  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
+  await serve(page, [T('assigned-task', 'Ship the release notes'), T('other-task', 'File expenses')]);
+  await page.route('**/api/me/work', route => json(route, 200, { groups: [
+    { workspaceId: null, name: 'Personal', kind: 'personal', tasks: [{ id: 'assigned-task', title: 'Ship the release notes', status: 'open', priority: 0, dueAt: null, workspaceId: null }] },
+  ] }));
+
+  await page.goto('/tasks');
+  const views = page.getByRole('navigation', { name: 'To-do views' });
+  await views.getByRole('link', { name: 'Assigned to me' }).click();
+  await expect(page.getByRole('heading', { name: 'Assigned to me' })).toBeVisible();
+  await expect(page.getByText('All spaces', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Ship the release notes in Personal' }).click();
+  await expect(page).toHaveURL(/\/tasks\?list=all&task=assigned-task$/);
+  await expect(page.getByTestId('todo-detail').getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Ship the release notes');
+});
+
+test('desktop Assigned to me opens another space’s task in the new workspace main window', async ({ authenticatedPage: page }) => {
+  const spaceId = '0b9d3c55-5f2c-4c37-9a3e-6d1f00000001';
+  const space = { id: spaceId, name: 'Launch', slug: 'launch', role: 'editor', archivedAt: null, memberCount: 2, createdBy: 'owner', createdAt: new Date().toISOString(), funding: 'own' };
+  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
+  await page.route('**/api/spaces', route => json(route, 200, { spaces: [space] }));
+  await page.route(`**/api/spaces/${spaceId}`, route => json(route, 200, space));
+  await page.route('**/api/me/work', route => json(route, 200, { groups: [
+    { workspaceId: spaceId, name: 'Launch', kind: 'shared', tasks: [{ id: 'release-task', title: 'Release notes', status: 'open', priority: 0, dueAt: null, workspaceId: spaceId }] },
+  ] }));
+  const task = T('release-task', 'Release notes', { workspaceId: spaceId });
+  await page.route(/\/api\/tasks(?:\?|$)/, route => json(route, 200, {
+    tasks: route.request().headers()['x-octipus-workspace'] === spaceId ? [task] : [],
+  }));
+  await page.route('**/api/tasks/lists', route => json(route, 200, { lists: [] }));
+  await page.route('**/api/tasks/release-task/comments', route => json(route, 200, { comments: [] }));
+
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('assigned to me');
+  await launcher.getByRole('button', { name: 'Open To-dos · Assigned to me beside', exact: true }).click();
+
+  const assigned = page.getByRole('region', { name: 'Assigned to me pane' });
+  await assigned.getByRole('button', { name: 'Open Release notes in Launch' }).click();
+  await expect(page).toHaveURL(/\/tasks\?list=all&task=release-task$/);
+  await expect(assigned).toBeHidden();
+  await expect(page.getByTestId('todo-detail').getByRole('textbox', { name: 'Title', exact: true })).toHaveValue('Release notes');
+});

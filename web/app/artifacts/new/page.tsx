@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { api, ApiError } from '@/lib/api';
 import type { SlugConflict } from '../../../../src/shared/artifacts';
 
@@ -9,6 +10,7 @@ const TYPES = ['dashboard', 'news', 'rss', 'table', 'html'] as const;
 
 export default function NewArtifactPage() {
   const router = useRouter();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const [slug, setSlug] = useState('');
   const [title, setTitle] = useState('');
   const [type, setType] = useState<(typeof TYPES)[number]>('dashboard');
@@ -40,7 +42,8 @@ export default function NewArtifactPage() {
 
   return (
     <div className="mx-auto max-w-2xl p-6">
-      <h1 className="mb-6 text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/artifacts/new</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>
+      {desktop ? <h1 className="mb-6 text-2xl font-semibold tracking-tight">Create a prototype</h1>
+        : <h1 className="mb-6 text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/artifacts/new</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
       <div className="space-y-4">
         <Field label="Slug">
           <input

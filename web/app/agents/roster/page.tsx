@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -42,7 +44,21 @@ function lastCheckText(c: NonNullable<RosterRole['heartbeat']['lastCheck']>): st
 
 export default function RosterPage() {
   const workspaceId = useWorkspaceId();
-  const [selected, setSelected] = useState<string | null>(null);
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const router = useRouter();
+  const search = useSearchParams();
+  const [classicSelection, setClassicSelection] = useState<string | null>(null);
+  const selected = desktop ? search.get('role') : classicSelection;
+
+  function selectRole(role: string) {
+    if (!desktop) {
+      setClassicSelection(role);
+      return;
+    }
+    const params = new URLSearchParams(search);
+    params.set('role', role);
+    router.push(`/agents/roster?${params}`);
+  }
   const { data, isError, isFetching, errorUpdatedAt, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['agent-roster', workspaceId],
     queryFn: async () => {
@@ -74,11 +90,11 @@ export default function RosterPage() {
       </div>}
 
       {data && roles.length > 0 && current && <div className="flex flex-wrap items-start gap-6">
-        <ul className="grid min-w-0 flex-[3_1_520px] gap-3 [grid-template-columns:repeat(auto-fill,minmax(250px,1fr))]">
+        <ul className="grid min-w-0 flex-[3_1_520px] gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))]">
           {roles.map((r) => {
             const s = state(r, data.heartbeatEnabled);
             const on = r.role === current.role;
-            return <li key={r.role}><button type="button" aria-pressed={on} onClick={() => setSelected(r.role)}
+            return <li key={r.role}><button type="button" aria-pressed={on} onClick={() => selectRole(r.role)}
               className={cn('flex h-full w-full flex-col gap-2.5 rounded-lg border p-4 text-left', on ? 'border-primary bg-primary-container/50' : 'border-outline-variant/60 bg-surface-container hover:border-outline')}>
               <span className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-container text-sm font-bold text-primary">{r.root ? 'O' : r.role.slice(0, 2)}</span>

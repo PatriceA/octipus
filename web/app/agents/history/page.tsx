@@ -2,13 +2,16 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Bot, ChevronLeft, ChevronRight, Loader2, Square, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
 import { StatusBadge, type StatusVariant } from '@/components/ui/status-badge';
 import { api } from '@/lib/api';
 import { useWorkspaceId } from '@/lib/workspace-context';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 interface Agent {
   id: string;
@@ -173,6 +176,7 @@ interface AgentsResponse {
 
 export default function AgentsPage() {
   const workspaceId = useWorkspaceId();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const router = useRouter();
   const [showNewAgent, setShowNewAgent] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -231,7 +235,35 @@ export default function AgentsPage() {
         }
       />
 
-      <div className="bg-surface-container rounded-xs border border-outline-variant/10">
+      <DesktopPageNav label="Mission control views" links={[
+        { label: 'Current runs', href: '/agents' },
+        { label: 'History', href: '/agents/history', active: true },
+      ]} />
+      {desktop ? <div className="rounded-lg border border-outline-variant/60 bg-surface-container">
+        {isLoading ? <p role="status" className="p-4 text-sm">Loading run history…</p>
+          : agents.length === 0 ? <p className="p-4 text-sm">No agent runs yet.</p>
+          : <ul className="divide-y divide-outline-variant/50">
+              {agents.map(agent => <li key={agent.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <div className="min-w-0 break-words">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link href={`/agents/view?id=${encodeURIComponent(agent.id)}`} className="font-semibold hover:text-primary">
+                      {agent.topic || agent.role || agent.id.slice(0, 8)}
+                    </Link>
+                    <AgentStatusBadge status={agent.status} />
+                  </div>
+                  <p className="text-xs text-on-surface-variant">
+                    {agent.role} · {agent.model} · {agent.iteration} model turns · {new Date(agent.createdAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs">
+                  <Link href={`/runs/view?id=${encodeURIComponent(agent.sessionId)}`} className="text-primary underline">Run trace</Link>
+                  {agent.status === 'running'
+                    ? <button type="button" className="text-error underline" onClick={event => void handleStop(agent.id, event)}>Stop</button>
+                    : <button type="button" className="text-error underline" onClick={event => void handleRemove(agent.id, event)}>Remove</button>}
+                </div>
+              </li>)}
+            </ul>}
+      </div> : <div className="bg-surface-container rounded-xs border border-outline-variant/10">
         <div className="overflow-x-auto">
           <table className="w-full">
             <thead>
@@ -310,7 +342,7 @@ export default function AgentsPage() {
             </tbody>
           </table>
         </div>
-      </div>
+      </div>}
 
       {total > PAGE_SIZE && (
         <div className="flex items-center justify-between text-sm text-on-surface-variant">

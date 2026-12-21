@@ -27,7 +27,7 @@ import { type InlineUiBlockData, type InlineUiHost, InlineUiProvider, type Inlin
 import { inlineUiMarkerIds } from '../../../src/shared/inline-ui/fence';
 import type { InlineUiReport } from '../../../src/shared/inline-ui/bridge';
 import type { InlineUiViewAction } from '../../../src/shared/inline-ui/view';
-import { type SessionInfo, SessionList } from '@/components/chat/session-list';
+import { type SessionInfo, type SessionListStatus, SessionList } from '@/components/chat/session-list';
 import SidePanel from '@/components/chat/side-panel';
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
@@ -54,6 +54,7 @@ import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
+import { workspaceDeskSchema, workspaceRunsSchema } from '../../../src/shared/workspace-desk';
 
 /**
  * `error` frame codes that refuse a `chat.send` before any turn starts: too
@@ -244,6 +245,51 @@ export default function ChatPage() {
     ].filter(({ sessionId }) => sessionId && (listed?.has(sessionId)
       || (sessionId === activeSessionId && confirmedHistory?.has(sessionId))));
   }, [permissions, approvals, knownSessionScope, knownHistoryScope, activeSessionId, activeWorkspace?.id]);
+  // Observe the dock's workspace-scoped live snapshot so the sidebar does not
+  // create a separate poll or infer runtime state from the active session flag.
+  const workspaceId = activeWorkspace?.id;
+  const liveWork = useQuery({
+    queryKey: ['workspace-live-work', workspaceId],
+    enabled: desktop && !!workspaceId && activeWorkspace?.kind !== 'remote',
+    queryFn: async () => {
+      if (api.getWorkspaceId() !== workspaceId) throw new Error('The active workspace changed.');
+      return workspaceRunsSchema.parse(await api.get('/sessions/desk?view=live', { retryRateLimit: false }));
+    },
+    staleTime: 5_000,
+    retry: false,
+  });
+  const savedWork = useQuery({
+    queryKey: ['workspace-desk', workspaceId],
+    enabled: desktop && !!workspaceId && activeWorkspace?.kind === 'personal',
+    queryFn: async () => {
+      if (api.getWorkspaceId() !== workspaceId) throw new Error('The active workspace changed.');
+      return workspaceDeskSchema.parse(await api.get('/sessions/desk', { retryRateLimit: false }));
+    },
+    staleTime: 90_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const sessionStatuses = useMemo(() => {
+    const status = new Map<string, SessionListStatus>();
+    if (!desktop || !workspaceId || knownSessionScope?.workspaceId !== workspaceId) return status;
+    const runs = new Map((liveWork.data?.sessions ?? []).map(run => [run.id, run]));
+    const saved = new Map((savedWork.data?.sessions ?? []).map(session => [session.id, session.state]));
+    const requests = new Set(activityRequests.map(request => request.sessionId));
+    for (const { id, status: stored } of sessions) {
+      if (!knownSessionScope.ids.has(id)) continue;
+      const run = runs.get(id);
+      const activity = connectionStatus === 'connected' ? activityBySession[id] : undefined;
+      const state = saved.get(id);
+      if (requests.has(id) || run?.needsInput) status.set(id, 'needsYou');
+      else if (activity?.waits && Object.keys(activity.waits).length) status.set(id, 'blocked');
+      else if (activity?.status === 'queued' || run?.queued) status.set(id, 'queued');
+      else if (run?.running || run?.pipeline?.status === 'running' || activity?.status === 'working') status.set(id, 'working');
+      else if (run?.pipeline?.status === 'paused' || stored === 'paused' || state === 'paused') status.set(id, 'paused');
+      else if (activity?.status === 'failed' || stored === 'failed') status.set(id, 'failed');
+      else if (state === 'blocked') status.set(id, 'blocked');
+    }
+    return status;
+  }, [desktop, workspaceId, knownSessionScope, liveWork.data, savedWork.data, activityRequests, sessions, connectionStatus, activityBySession]);
   const selectionVersion = useRef(0);
   const clearActiveSelection = useCallback(() => {
     selectionVersion.current++;
@@ -399,7 +445,7 @@ export default function ChatPage() {
       if (data?.retentionDays != null) setRetentionDays(data.retentionDays);
       if (data?.sessions?.length) {
         const items: SessionInfo[] = data.sessions
-          .filter(s => s.status === 'active')
+          .filter(s => s.status === 'active' || (desktop && (s.status === 'paused' || s.status === 'failed')))
           .filter(s => !deletedSessionsRef.current.has(s.id))
           .slice(0, 50)
           .map(s => ({
@@ -427,7 +473,7 @@ export default function ChatPage() {
           }
         }
 
-        return items;
+        return items.filter(item => item.status === 'active');
       }
     } catch (error) {
       // History shows the shared rate-limit pause; avoid a second overlay.
@@ -436,7 +482,7 @@ export default function ChatPage() {
       }
     }
     return [];
-  }, [updateSessionState, setPendingDraft]);
+  }, [desktop, updateSessionState, setPendingDraft]);
 
   // Load messages for a session
   const loadSessionMessages = useCallback(async (sessionId: string) => {
@@ -2239,6 +2285,7 @@ export default function ChatPage() {
       <div className="workspace-sessions w-56 border-r border-outline-variant/10 shrink-0 bg-surface-container-low">
         <SessionList
           sessions={sessions}
+          statuses={sessionStatuses}
           companion={activeWorkspace?.kind === 'personal' && companionChat.data ? { sessionId: companionSessionId ?? null } : undefined}
           activeSessionId={activeSessionId}
           onSelect={selectSession}
@@ -2268,6 +2315,7 @@ export default function ChatPage() {
           >
             <SessionList
               sessions={sessions}
+              statuses={sessionStatuses}
               companion={activeWorkspace?.kind === 'personal' && companionChat.data ? { sessionId: companionSessionId ?? null } : undefined}
               activeSessionId={activeSessionId}
               onSelect={(id) => {

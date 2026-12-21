@@ -3,6 +3,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Eye, Globe, History, Lightbulb, Loader2, Pencil, Plus, Save, ToggleLeft, ToggleRight, Trash2, Webhook, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { describeCron, SchedulePicker } from '@/components/schedule-picker';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
@@ -218,7 +221,7 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
     queryFn: async () => {
       try {
         const url = hookId
-          ? `/hooks/${hookId}/executions?limit=20`
+          ? `/hooks/${encodeURIComponent(hookId)}/executions?limit=20`
           : '/hooks/executions/all?limit=30';
         const res = await api.get<{ executions: HookExecution[]; total: number }>(url);
         return res;
@@ -1287,8 +1290,26 @@ export default function HooksPage() {
   const workspaceId = useWorkspaceId();
   const [showCreate, setShowCreate] = useState(false);
   const [editingHook, setEditingHook] = useState<Hook | null>(null);
-  const [activeTab, setActiveTab] = useState<'hooks' | 'tasks' | 'calendar' | 'executions'>('hooks');
-  const [viewingExecutions, setViewingExecutions] = useState<string | null>(null);
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const params = useSearchParams();
+  const router = useRouter();
+  const [classicTab, setClassicTab] = useState<'hooks' | 'tasks' | 'calendar' | 'executions'>('hooks');
+  const [classicExecutionHook, setClassicExecutionHook] = useState<string | null>(null);
+  const tabParam = params.get('view');
+  const activeTab = desktop ? (tabParam === 'tasks' || tabParam === 'calendar' || tabParam === 'executions' ? tabParam : 'hooks') : classicTab;
+  const viewingExecutions = desktop ? params.get('hook') : classicExecutionHook;
+
+  function setActiveTab(tab: typeof activeTab, hook: string | null = null) {
+    if (!desktop) {
+      setClassicTab(tab);
+      setClassicExecutionHook(hook);
+      return;
+    }
+    const next = new URLSearchParams(params.toString());
+    if (tab === 'hooks') next.delete('view'); else next.set('view', tab);
+    if (hook) next.set('hook', hook); else next.delete('hook');
+    router.push(next.size ? `/hooks?${next}` : '/hooks');
+  }
   const [calendarWeekOffset, setCalendarWeekOffset] = useState(0);
   const queryClient = useQueryClient();
 
@@ -1359,7 +1380,7 @@ export default function HooksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="hooks"
+        title={desktop ? 'Schedules & hooks' : 'hooks'}
         description="Event-driven automation. Create hooks that trigger on messages, agent events, schedules, or incoming webhooks."
         actions={
           <button
@@ -1372,14 +1393,19 @@ export default function HooksPage() {
         }
       />
 
-      {/* Tabs */}
-      <div className="flex gap-1 border-b border-outline-variant/10">
+      <DesktopPageNav label="Trigger views" links={[
+        { label: 'Trigger overview', href: '/agents/triggers' },
+        { label: 'Schedules & hooks', href: '/hooks', active: true },
+        { label: 'Periodic checks', href: '/settings?tab=heartbeat' },
+      ]} />
+      <div aria-label="Schedule and hook views" role="group" className="flex gap-1 overflow-x-auto border-b border-outline-variant/10">
         {(['hooks', 'tasks', 'calendar', 'executions'] as const).map((tab) => (
           <button
             key={tab}
-            onClick={() => { setActiveTab(tab); setViewingExecutions(null); }}
+            aria-pressed={activeTab === tab}
+            onClick={() => setActiveTab(tab)}
             className={cn(
-              'px-4 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer',
+              'shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer',
               activeTab === tab
                 ? 'border-primary text-primary'
                 : 'border-transparent text-on-surface-variant hover:text-on-surface'
@@ -1400,7 +1426,7 @@ export default function HooksPage() {
             {viewingExecutions ? 'hook executions' : 'all recent executions'}
             {viewingExecutions && (
               <button
-                onClick={() => setViewingExecutions(null)}
+                onClick={() => setActiveTab('executions')}
                 className="ml-2 text-xs text-primary hover:underline cursor-pointer normal-case tracking-normal"
               >
                 show all
@@ -1708,7 +1734,7 @@ export default function HooksPage() {
                       <td className="px-4 py-3 text-right">
                         <div className="flex gap-1 justify-end">
                           <button
-                            onClick={() => { setViewingExecutions(hook.id); setActiveTab('executions'); }}
+                            onClick={() => setActiveTab('executions', hook.id)}
                             className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
                             title="Execution log"
                           >
@@ -1817,7 +1843,7 @@ export default function HooksPage() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => { setViewingExecutions(hook.id); setActiveTab('executions'); }}
+                          onClick={() => setActiveTab('executions', hook.id)}
                           className="p-1 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
                           title="View execution log"
                         >

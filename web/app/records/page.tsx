@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Database, Link as LinkIcon, Pencil, Plus, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import {
   BUTTON,
@@ -18,12 +19,13 @@ import {
   showValue,
   toFieldValues,
 } from '@/components/business/common';
+import { businessDetailHref, useBusinessSelection } from '@/components/business/use-selection';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
 import { FIELD_TYPES, type FieldDef, type FieldType } from '../../../src/shared/record-fields';
-import type { FormLinkView, MintedFormLinkView, RecordTypeView, RecordView } from '../../../src/shared/business';
+import type { FormLinkView, MintedFormLinkView, RecordDetailView, RecordTypeView, RecordView } from '../../../src/shared/business';
 
 /** Columns the records table shows; the rest are in the record's form. */
 const TABLE_FIELDS = 5;
@@ -36,19 +38,26 @@ const TABLE_FIELDS = 5;
 export default function RecordsPage() {
   const workspaceId = useWorkspaceId();
   const { canWrite } = useWorkspaceAccess();
+  const [recordId, selectRecord] = useBusinessSelection('record');
   const [typeId, setTypeId] = useState<string | null>(null);
   const [editingType, setEditingType] = useState<RecordTypeView | 'new' | null>(null);
   const types = useQuery({ queryKey: ['record-types', workspaceId], queryFn: () => api.get<RecordTypeView[]>('/record-types') });
-  const type = types.data?.find((t) => t.id === typeId) ?? types.data?.[0] ?? null;
+  const record = useQuery({
+    queryKey: ['record', workspaceId, recordId],
+    queryFn: () => api.get<RecordDetailView>(`/records/${recordId}`),
+    enabled: !!recordId,
+  });
+  const type = types.data?.find((t) => t.id === (record.data?.typeId ?? typeId)) ?? types.data?.[0] ?? null;
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
       <PageHeader
-        title="records"
+        title="Records & forms"
         description="Structured data with fields you define. Link records to cases; publish a form so people outside can submit one."
         actions={canWrite ? <button type="button" className={PRIMARY} onClick={() => setEditingType('new')}><Plus className="w-4 h-4" />New record type</button> : undefined}
       />
       {types.error && <ErrorText error={problemsOf(types.error)} />}
+      {recordId && record.error && <div className="mb-3"><ErrorText error={problemsOf(record.error)} /><button type="button" className={BUTTON} onClick={() => selectRecord(null)}>Close record</button></div>}
       {editingType && (
         <TypeEditor
           key={editingType === 'new' ? 'new' : editingType.id}
@@ -64,12 +73,13 @@ export default function RecordsPage() {
         <>
           <div className="flex flex-wrap gap-2 mb-4" role="tablist" aria-label="Record types">
             {types.data?.map((t) => (
-              <button type="button" role="tab" aria-selected={t.id === type.id} key={t.id} onClick={() => setTypeId(t.id)} className={cn(BUTTON, t.id === type.id && 'bg-primary-container/60 text-primary')}>
+              <button type="button" role="tab" aria-selected={t.id === type.id} key={t.id} onClick={() => { selectRecord(null); setTypeId(t.id); }} className={cn(BUTTON, t.id === type.id && 'bg-primary-container/60 text-primary')}>
                 <Database className="w-4 h-4" />{t.name}
               </button>
             ))}
           </div>
-          <TypeView key={type.id} type={type} canWrite={canWrite} onEdit={() => setEditingType(type)} onDeleted={() => setTypeId(null)} />
+          <TypeView key={`${workspaceId}/${type.id}`} type={type} record={record.data ?? null} canWrite={canWrite}
+            onSelectRecord={selectRecord} onEdit={() => setEditingType(type)} onDeleted={() => setTypeId(null)} />
         </>
       )}
     </div>
@@ -168,10 +178,13 @@ function TypeEditor({ initial, onClose, onSaved }: { initial: RecordTypeView | n
   );
 }
 
-function TypeView({ type, canWrite, onEdit, onDeleted }: { type: RecordTypeView; canWrite: boolean; onEdit: () => void; onDeleted: () => void }) {
+function TypeView({ type, record, canWrite, onSelectRecord, onEdit, onDeleted }: {
+  type: RecordTypeView; record: RecordDetailView | null; canWrite: boolean;
+  onSelectRecord: (id: string | null) => void; onEdit: () => void; onDeleted: () => void;
+}) {
   const qc = useQueryClient();
   const workspaceId = useWorkspaceId();
-  const [editing, setEditing] = useState<RecordView | 'new' | null>(null);
+  const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const records = useQuery({ queryKey: ['records', type.id, workspaceId], queryFn: () => api.get<RecordView[]>(`/records?type=${type.id}`) });
   const columns = type.fields.slice(0, TABLE_FIELDS);
@@ -192,16 +205,20 @@ function TypeView({ type, canWrite, onEdit, onDeleted }: { type: RecordTypeView;
         {type.description && <p className="text-sm text-on-surface-variant flex-1">{type.description}</p>}
         {canWrite && (
           <>
-            <button type="button" className={PRIMARY} onClick={() => setEditing('new')}><Plus className="w-4 h-4" />New {type.name}</button>
+            <button type="button" className={PRIMARY} onClick={() => { onSelectRecord(null); setCreating(true); }}><Plus className="w-4 h-4" />New {type.name}</button>
             <button type="button" className={BUTTON} onClick={onEdit}><Pencil className="w-4 h-4" />Edit fields</button>
             <button type="button" className={cn(BUTTON, 'text-error')} onClick={removeType}><Trash2 className="w-4 h-4" />Delete type</button>
           </>
         )}
       </div>
       <ErrorText error={error} />
-      {editing && (
-        <RecordForm key={editing === 'new' ? 'new' : editing.id} type={type} record={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => setEditing(null)} canWrite={canWrite} />
-      )}
+      {creating || record ? <RecordForm key={creating ? 'new' : record?.id} type={type} record={creating ? null : record}
+        onClose={() => { setCreating(false); onSelectRecord(null); }} onSaved={() => { setCreating(false); onSelectRecord(null); }} canWrite={canWrite} /> : null}
+      {!creating && !!record?.cases.length && <section className="space-y-1">
+        <h3 className="text-sm font-semibold">Related cases</h3>
+        {record.cases.map(item => <Link key={item.id} className="block text-sm text-primary hover:underline"
+          href={businessDetailHref('/cases', 'case', item.id, workspaceId)}>{item.title}</Link>)}
+      </section>}
       <div className={cn(CARD, 'overflow-x-auto')}>
         <table className="w-full text-sm">
           <thead>
@@ -212,9 +229,14 @@ function TypeView({ type, canWrite, onEdit, onDeleted }: { type: RecordTypeView;
           </thead>
           <tbody>
             {records.data?.map((r) => (
-              <tr key={r.id} className="border-t border-outline-variant/10 hover:bg-surface-container-high cursor-pointer" onClick={() => setEditing(r)}>
-                {columns.map((f) => <td key={f.key} className="px-3 py-2 text-on-surface">{showValue(f, r.data[f.key])}</td>)}
-                <td className="px-3 py-2 text-on-surface-variant">{formatWhen(r.updatedAt)}</td>
+              <tr key={r.id} className="cursor-pointer border-t border-outline-variant/10 hover:bg-surface-container-high"
+                onClick={() => { setCreating(false); onSelectRecord(r.id); }}>
+                {columns.map((f, index) => <td key={f.key} className="px-3 py-2 text-on-surface">{index === 0
+                  ? <button type="button" className="text-left text-primary hover:underline">
+                    {showValue(f, r.data[f.key]) || r.title || 'Open record'}
+                  </button> : showValue(f, r.data[f.key])}</td>)}
+                <td className="px-3 py-2 text-on-surface-variant">{columns.length ? formatWhen(r.updatedAt)
+                  : <button type="button" className="text-primary hover:underline">{r.title ?? formatWhen(r.updatedAt)}</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -229,10 +251,14 @@ function TypeView({ type, canWrite, onEdit, onDeleted }: { type: RecordTypeView;
 
 function RecordForm({ type, record, onClose, onSaved, canWrite }: { type: RecordTypeView; record: RecordView | null; onClose: () => void; onSaved: () => void; canWrite: boolean }) {
   const qc = useQueryClient();
+  const workspaceId = useWorkspaceId();
   const [values, setValues] = useState<FieldValues>(toFieldValues(type.fields, record?.data));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const refresh = () => qc.invalidateQueries({ queryKey: ['records', type.id] });
+  const refresh = () => Promise.all([
+    qc.invalidateQueries({ queryKey: ['records', type.id, workspaceId] }),
+    ...(record ? [qc.invalidateQueries({ queryKey: ['record', workspaceId, record.id] })] : []),
+  ]);
   const save = async () => {
     setBusy(true);
     setError(null);

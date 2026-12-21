@@ -7,8 +7,11 @@ import { useEffect, useState } from 'react';
 import { AwayDigestCard } from '@/components/dashboard/away-digest';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
+import { usePageOn } from '@/lib/modules';
+import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
 import type { Notification } from '@/lib/types/notifications';
 import { fmtUsd, periodWord, scopeTitle, type SpendPeriod, type SpendScopeKind } from '@/lib/spend-budgets';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { cn } from '@/lib/utils';
 
 type Filter = 'unread' | 'all' | 'agents' | 'pipelines' | 'approvals' | 'budgets';
@@ -45,13 +48,21 @@ function queryFor(filter: Filter, offset: number): string {
  * approval-manager) put the id of the thing that happened in `metadata`;
  * the inbox turns that into the page that shows it.
  */
-function linkFor(n: Notification): { href: string; label: string } | null {
+function linkFor(n: Notification, desktop: boolean): { href: string; label: string } | null {
   const m = n.metadata ?? {};
   if (n.type === 'companion' && typeof m.goalId === 'string') return { href: `/companion?goal=${encodeURIComponent(m.goalId)}`, label: 'open supervised goal' };
   // Spend budgets (src/security/spend-budgets.ts notify): the budgets card.
-  if (typeof m.budgetId === 'string') return { href: '/#budgets', label: 'open budgets' };
+  if (typeof m.budgetId === 'string') return { href: desktop ? '/settings?tab=usage#budgets' : '/#budgets', label: 'open budgets' };
   if (typeof m.workerId === 'string') return { href: `/agents/view?id=${encodeURIComponent(m.workerId)}`, label: 'open agent' };
-  if (typeof m.pipelineId === 'string') return { href: '/pipelines', label: 'open pipelines' };
+  if (typeof m.pipelineId === 'string') {
+    return desktop
+      ? { href: `/pipelines?pipeline=${encodeURIComponent(m.pipelineId)}`, label: 'open pipeline run' }
+      : { href: '/pipelines', label: 'open pipelines' };
+  }
+  if (desktop && typeof m.sessionId === 'string') {
+    return { href: `/chat?session=${encodeURIComponent(m.sessionId)}`, label: typeof m.requestId === 'string' ? 'review in session' : 'open session' };
+  }
+  if (desktop && typeof m.taskId === 'string') return { href: `/tasks?list=all&task=${encodeURIComponent(m.taskId)}`, label: 'open to-do' };
   if (typeof m.requestId === 'string') return { href: '/chat', label: 'open chat' };
   if (typeof m.taskId === 'string') return { href: '/tasks', label: 'open to-dos' };
   return null;
@@ -99,6 +110,14 @@ function assertOk(res: MutationResponse): void {
 }
 
 export default function NotificationsPage() {
+  const workspace = useWorkspaceId();
+  return <Activity key={workspace} />;
+}
+
+function Activity() {
+  const pageOn = usePageOn();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const { activeWorkspace } = useWorkspace();
   const [showSummary, setShowSummary] = useState(false);
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>('unread');
@@ -201,8 +220,8 @@ export default function NotificationsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="inbox"
-        description="everything that needed you while you were not looking — finished runs, failures, approvals"
+        title={desktop ? "Activity" : "inbox"}
+        description={desktop ? "Approvals, failures and completed work" : "everything that needed you while you were not looking — finished runs, failures, approvals"}
         actions={
           <div className="flex items-center gap-2">
             <button
@@ -232,12 +251,13 @@ export default function NotificationsPage() {
       )}
 
       <div><button type="button" className="desk-link" aria-expanded={showSummary} onClick={() => setShowSummary(value => !value)}>{showSummary ? 'Hide visit summary' : 'Show visit summary'}</button>{showSummary && <div className="mt-3"><AwayDigestCard /></div>}</div>
-      <div className="flex items-center gap-2 text-sm text-on-surface-variant">
+      <div className="flex flex-wrap items-center gap-2 text-sm text-on-surface-variant">
         <span>Show</span>
         {FILTERS.map((f) => (
           <button
             key={f.key}
             onClick={() => setFilter(f.key)}
+            aria-pressed={filter === f.key}
             className={`px-2.5 py-1 rounded-full text-xs ${filter === f.key ? 'bg-primary/10 text-primary' : 'hover:bg-surface-container-high'}`}
           >
             {f.label}
@@ -260,7 +280,11 @@ export default function NotificationsPage() {
       ) : (
         <ul className="divide-y divide-outline-variant/10 rounded-xs border border-outline-variant/10 bg-surface">
           {visible.map((n) => {
-            const link = linkFor(n);
+            // A remote selection still shows this installation's personal inbox.
+            // Its task, run and session IDs do not address the remote workspace.
+            const localDestination = !desktop || (activeWorkspace && activeWorkspace.kind !== 'remote'
+              && (n.type !== 'companion' || activeWorkspace.kind === 'personal'));
+            const link = localDestination ? linkFor(n, desktop) : null;
             return (
               <li
                 key={n.id}
@@ -284,7 +308,7 @@ export default function NotificationsPage() {
                   {n.body && <p className="text-xs text-on-surface-variant mt-1 whitespace-pre-wrap line-clamp-3">{n.body}</p>}
                   {budgetLine(n) && <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums">{budgetLine(n)}</p>}
                   <div className="flex items-center gap-3 mt-1.5">
-                    {link && (
+                    {link && (!desktop || pageOn(link.href)) && (
                       // Client-side navigation keeps the mark-read request alive;
                       // a full-page <a> would tear it down mid-flight.
                       <Link href={link.href} onClick={() => { void markRead(n.id); }} className="text-[11px] text-primary hover:underline">

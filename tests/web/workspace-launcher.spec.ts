@@ -117,6 +117,7 @@ test('side panes use live routes, survive reload and remain available on a phone
 
   await page.reload();
   await expect(notes).toBeVisible();
+  await expect(notes.getByRole('navigation', { name: 'Page location' })).toContainText('Graph');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(notes).toBeHidden();
   await page.getByRole('button', { name: 'Notes', exact: true }).click();

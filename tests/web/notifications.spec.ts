@@ -84,6 +84,18 @@ test.describe('notifications inbox', () => {
     await expect(page.getByText(/caught up/)).toBeVisible();
   });
 
+  test('desktop Activity links to the pipeline run and marks the row read', async ({ authenticatedPage: page }) => {
+    await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
+    await page.goto('/notifications');
+    await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
+    const pipeline = page.getByRole('link', { name: /open pipeline run/ });
+    await expect(pipeline).toHaveAttribute('href', '/pipelines?pipeline=p-1');
+    const read = page.waitForRequest(request => request.url().endsWith('/api/notifications/n2/read') && request.method() === 'POST');
+    await pipeline.click();
+    await read;
+    await expect(page).toHaveURL(/\/pipelines\?pipeline=p-1$/);
+  });
+
   test('sidebar links to the inbox', async ({ authenticatedPage: page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');

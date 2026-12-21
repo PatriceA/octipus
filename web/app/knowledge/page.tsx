@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { CocoIndexCard } from '@/components/knowledge/cocoindex-card';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
@@ -555,10 +556,14 @@ export default function KnowledgePage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      <DesktopPageNav label="Knowledge navigation" links={[
+        { href: '/knowledge', label: 'Knowledge', active: true },
+        { href: '/documents', label: 'Documents' },
+        { href: '/recall', label: 'Recall rules' },
+      ]} />
       <PageHeader
         title="knowledge"
-        description="RAG knowledge base powered by pgvector. Search indexed documents, code, and conversation messages using hybrid semantic + keyword search."
+        description="Search indexed documents, code and conversations."
         badge={
           <StatusBadge variant="primary" dot>
             {stats?.total ?? 0} entries / {Object.keys(stats?.byPurpose || {}).length} types

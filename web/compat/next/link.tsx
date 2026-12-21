@@ -32,6 +32,6 @@ export default function Link({ href, children, prefetch: _p, scroll: _s, replace
     event.preventDefault();
     if (replace) pane.replace(href);
     else pane.push(href);
-  }} />;
+  }}>{children}</a>;
   return <RouterLink to={href} replace={replace} {...rest}>{children}</RouterLink>;
 }
