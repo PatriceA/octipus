@@ -21,7 +21,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
-use octipus_models::{ClassifiedError, Completion, Message, Provider, Request, Role, ToolCall};
+use octipus_models::{ClassifiedError, Completion, Message, Request, Role, ToolCall};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
@@ -211,7 +211,27 @@ pub fn decide_compaction(
 /// default row, or a local one while the session holds level 3-4 content.
 pub struct SummaryModel {
     pub row: ModelConfigRow,
-    pub provider: Provider,
+    /// The row's chat model (an API provider, or a CLI behind the API crate's
+    /// keyed provider).
+    pub complete: CompleteFn,
+}
+
+/// One completion of a [`SummaryModel`].
+pub type CompleteFn =
+    Arc<dyn Fn(Request) -> BoxFuture<'static, Result<Completion, ClassifiedError>> + Send + Sync>;
+
+impl SummaryModel {
+    /// The summary model `row` served by `model`.
+    pub fn of<M: ChatModel + 'static>(row: ModelConfigRow, model: M) -> Self {
+        let model = Arc::new(model);
+        Self {
+            row,
+            complete: Arc::new(move |req| {
+                let model = Arc::clone(&model);
+                Box::pin(async move { model.complete(&req).await })
+            }),
+        }
+    }
 }
 
 /// Where the summary model comes from (the registry, the vault and the
@@ -461,7 +481,7 @@ struct Billed<'a> {
 
 impl ChatModel for Billed<'_> {
     async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
-        let result = self.model.provider.complete(req).await;
+        let result = (self.model.complete)(req.clone()).await;
         if let Ok(c) = &result {
             let logged = ModelRegistry::new(self.db.clone())
                 .log_usage_with_cost(

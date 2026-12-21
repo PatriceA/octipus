@@ -18,6 +18,7 @@
 mod agent_host;
 mod approvals;
 pub mod boot_workers;
+mod cli_host;
 pub mod collab_host;
 pub mod companion_dispatch;
 mod context_turns;

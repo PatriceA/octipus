@@ -13,7 +13,6 @@ use serde_json::Value;
 
 use crate::AppState;
 use crate::routes::voice::engines::LEVEL_LABELS;
-use crate::routes::voice::reply::provider_for;
 use crate::routes::voice::speech::{Speech, runs_locally};
 
 /// [`SummaryModels`] over the front's registry, vault and settings.
@@ -172,8 +171,10 @@ impl SummaryModels for Models {
                 .map_err(|e| e.to_string())?
                 .ok_or("No model configured for session compaction")?;
             let row = local_row_instead(&state, &sp, default, session_id, false, None).await?;
-            let provider = provider_for(&sp, &row).await?;
-            Ok(SummaryModel { row, provider })
+            // Through the keyed provider: a CLI row summarises too.
+            let model = crate::agent_host::KeyedProvider::new(&state, row.clone())
+                .in_session(session_id.to_owned());
+            Ok(SummaryModel::of(row, model))
         })
     }
 }

@@ -1,0 +1,866 @@
+//! CLI-backed model rows (`provider = 'cli'`) behind [`crate::agent_host::KeyedProvider`]:
+//! Node's `agentManager.spawn` picked `CLIAgentWorker` for them
+//! (agent-manager.ts:382). Every model call site routes through
+//! `KeyedProvider`, so a CLI row runs here instead of failing in
+//! `provider_for`.
+//!
+//! - A call with tools (or a turn executor) runs [`CliAgentRun`]: the vendor
+//!   CLI does its own loop, reaching the turn's Octipus tools through the
+//!   run-scoped MCP bridge, and the agent loop gets back one final answer.
+//! - A tool-less call on Claude Code is a one-shot completion
+//!   ([`octipus_tools::cli_agent::complete`]); other vendors have no
+//!   tool-less mode and run as a tool-less agent run.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::{Duration, Instant};
+
+use futures_util::future::BoxFuture;
+use octipus_agent::ToolExecutor;
+use octipus_agent::root_turn::{TurnEvent, TurnEventKind, turn_event_to_gateway};
+use octipus_agent::swarm::ChildResult;
+use octipus_models::registry::ModelConfigRow;
+use octipus_models::{
+    ClassifiedError, Completion, FailoverReason, RecoveryAction, Request, Role, Usage,
+};
+use octipus_tools::cli_agent::agent_run::{
+    HistoryLoad, PendingDetached, PermissionRun, ToolFault, ToolOutcome,
+};
+use octipus_tools::cli_agent::args::{CliSettings, McpLaunch};
+use octipus_tools::cli_agent::session_store::session_generation;
+use octipus_tools::cli_agent::worker::{
+    ContextRow, Cursor, INTERRUPT_ACK, Message as CliMessage, QuotaStatus, ResolvedSettings,
+    ToolDef, WorkerHost, WorkerSetup, cli_tool_for,
+};
+use octipus_tools::cli_agent::{CliAgentRun, PermissionFn, RunHost, RunSetup};
+use octipus_tools::middleware::{ApprovalCall, Caller, Route, route_approval};
+use octipus_tools::permissions::{self, Rules, Scope};
+use serde_json::{Map, Value, json};
+use sqlx::PgPool;
+use tokio_util::sync::CancellationToken;
+
+use crate::AppState;
+
+type Env = Vec<(String, String)>;
+
+/// The turn a CLI row serves: its executor, and whether it is the session's
+/// root (resumes the session's vendor conversation and stores its record).
+#[derive(Clone)]
+pub(crate) struct CliTurn {
+    pub(crate) executor: Option<ToolExecutor>,
+    pub(crate) root: bool,
+}
+
+fn fatal(m: impl Into<String>) -> ClassifiedError {
+    ClassifiedError::new(FailoverReason::AbortFatal, RecoveryAction::Abort, m.into())
+}
+
+fn is_uuid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// The session a call belongs to: owner, workspace and context.
+#[derive(Default, Clone)]
+struct SessionRow {
+    user_id: Option<String>,
+    workspace_id: Option<String>,
+    context: Value,
+}
+
+async fn session_row(db: &PgPool, id: &str) -> Result<Option<SessionRow>, String> {
+    if !is_uuid(id) {
+        return Ok(None);
+    }
+    let row: Option<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT user_id::text, workspace_id::text, context::text FROM sessions WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(row.map(|(user_id, workspace_id, context)| SessionRow {
+        user_id,
+        workspace_id,
+        context: context
+            .and_then(|c| serde_json::from_str(&c).ok())
+            .unwrap_or_else(|| json!({})),
+    }))
+}
+
+/// `[role] content` lines of the non-system messages, and the system text.
+fn split(req: &Request) -> (String, Vec<CliMessage>) {
+    let mut system = Vec::new();
+    let mut rest = Vec::new();
+    for m in &req.messages {
+        match m.role {
+            Role::System => system.push(m.content.clone()),
+            Role::Tool => rest.push(CliMessage {
+                role: "user".into(),
+                content: format!("[tool result] {}", m.content),
+            }),
+            ref r => rest.push(CliMessage {
+                role: r.as_str().into(),
+                content: m.content.clone(),
+            }),
+        }
+    }
+    (system.join("\n\n"), rest)
+}
+
+fn answer(content: String, usage: Usage, model: &str, started: Instant) -> Completion {
+    Completion {
+        content,
+        tool_calls: vec![],
+        finish_reason: "stop".into(),
+        usage,
+        model: model.into(),
+        request_id: None,
+        latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        reasoning_content: None,
+        provider_raw: None,
+    }
+}
+
+/// One completion of a CLI row.
+///
+/// # Errors
+/// The CLI is missing or failed, or the row cannot serve this call.
+pub(crate) async fn complete(
+    state: &Arc<AppState>,
+    row: &ModelConfigRow,
+    session: Option<&str>,
+    turn: Option<&CliTurn>,
+    req: &Request,
+) -> Result<Completion, ClassifiedError> {
+    let tool = cli_tool_for(&row.model_id)
+        .ok_or_else(|| fatal(format!("No CLI tool found for model \"{}\"", row.model_id)))?;
+    // ponytail: a personal CLI row's owner login (`cliCredentialOwnerFor`) is
+    // not resolved yet; refused, never run on the install's login.
+    if row.owner_user_id.is_some() {
+        return Err(fatal(format!(
+            "{} is a personal CLI model; this backend runs install CLI models only for now.",
+            row.name
+        )));
+    }
+    let ctx = crate::routes::settings::ctx(state)
+        .await
+        .map_err(|e| fatal(e.to_string()))?;
+    let binary = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name)
+        .await
+        .ok_or_else(|| {
+            fatal(format!(
+                "CLI tool \"{}\" is not installed on this system",
+                tool.name
+            ))
+        })?;
+    let started = Instant::now();
+    let tool_less = req.tools.is_empty() && turn.is_none_or(|t| t.executor.is_none());
+    if tool_less && tool.name == "Claude Code" {
+        use octipus_tools::cli_agent::complete as one_shot;
+        let (system, rest) = split(req);
+        let prompt = rest
+            .iter()
+            .map(|m| format!("[{}] {}", m.role, m.content))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let process: Env = std::env::vars().collect();
+        let tmp = std::env::temp_dir();
+        let a = one_shot::complete(one_shot::OneShot {
+            tool,
+            binary: &binary,
+            prompt: one_shot::build_prompt(
+                Some(&system).filter(|s| !s.is_empty()).map(String::as_str),
+                &prompt,
+            ),
+            allow_cli_tools: false,
+            inherit_api_keys: row.metadata.pointer("/cliAgent/inheritApiKeys")
+                == Some(&Value::Bool(true)),
+            owner: None,
+            process_env: &process,
+            tmp_dir: &tmp,
+            workspace_root: &tmp,
+            timeout: one_shot::COMPLETION_TIMEOUT,
+        })
+        .await
+        .map_err(fatal)?;
+        let usage = Usage {
+            input_tokens: a.input_tokens,
+            output_tokens: a.output_tokens,
+            total_tokens: a.input_tokens + a.output_tokens,
+            available: a.usage_available,
+            ..Usage::default()
+        };
+        return Ok(answer(a.content, usage, a.model, started));
+    }
+    agent_run(state, row, session, turn, req, binary, started).await
+}
+
+#[allow(clippy::too_many_lines)] // the run's setup, in Node's order
+async fn agent_run(
+    state: &Arc<AppState>,
+    row: &ModelConfigRow,
+    session: Option<&str>,
+    turn: Option<&CliTurn>,
+    req: &Request,
+    binary: PathBuf,
+    started: Instant,
+) -> Result<Completion, ClassifiedError> {
+    let db = state.db().map_err(|e| fatal(e.to_string()))?.clone();
+    let session_id = session.unwrap_or_default().to_owned();
+    let sess = session_row(&db, &session_id).await.map_err(fatal)?;
+    let user = sess
+        .as_ref()
+        .and_then(|s| s.user_id.clone())
+        .unwrap_or_else(|| "system".into());
+    let workspace = sess.as_ref().and_then(|s| s.workspace_id.clone());
+    let s = crate::agent_host::AgentSettings::read(state).await;
+    let snap = match state.native.as_ref() {
+        Some(n) => n.settings().current().await,
+        None => None,
+    };
+    let service = snap.as_ref().map(|s| s.service.clone()).unwrap_or_default();
+    let rules = Rules::from_setting(snap.as_ref().map(|s| &s.permission_rules));
+    let flag = |k: &str| service.get(k).and_then(Value::as_bool);
+    let cwd = crate::agent_host::workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
+    std::fs::create_dir_all(&cwd)
+        .map_err(|e| fatal(format!("Cannot create the CLI workspace: {e}")))?;
+    let exe = std::env::current_exe().ok();
+    let mcp = exe
+        .as_ref()
+        .map(|e| e.with_file_name("octipus-mcp"))
+        .filter(|p| p.is_file())
+        .map_or_else(
+            || "octipus-mcp".to_owned(),
+            |p| p.to_string_lossy().into_owned(),
+        );
+    let root = turn.is_some_and(|t| t.root) && !session_id.is_empty();
+    let agent_id = uuid::Uuid::new_v4().to_string();
+    let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
+    let worker_setup = WorkerSetup {
+        agent_id: agent_id.clone(),
+        session_id: session_id.clone(),
+        model: row.model_id.clone(),
+        role: "general".into(),
+        root,
+        resume_key: None,
+        room: false,
+        space: None,
+        interrupt_ack: INTERRUPT_ACK,
+        max_iterations: u32::try_from(s.max_iterations).unwrap_or(u32::MAX),
+        max_token_budget: s.token_budget,
+        timeout_ms: service
+            .get("agent.defaultTimeout")
+            .and_then(Value::as_u64)
+            .unwrap_or(3_600_000),
+        context_window_size: u64::try_from(row.context_window.max(0)).unwrap_or(0),
+        workspace_cwd: cwd.clone(),
+        borrowed_project: false,
+        worktree_cwd: None,
+        images: Vec::new(),
+        connection: None,
+        prompt_dumps: false,
+        shell_guard: flag("agent.cliShellGuard") != Some(false) && exe.is_some(),
+        mcp: McpLaunch {
+            command: mcp.clone(),
+            args: Vec::new(),
+        },
+        shell_guard_hook: exe
+            .as_deref()
+            .map(octipus_tools::cli_agent::shell_guard::hook_command),
+        bridge_tool_names: Vec::new(),
+        tmp_dir: std::env::temp_dir(),
+        home,
+        workspace_root: crate::agent_host::install_root(&s.root),
+        process_env: std::env::vars().collect(),
+    };
+    let run_setup = RunSetup {
+        user_id: user.clone(),
+        workspace_id: workspace.clone(),
+        topic: "general".into(),
+        attended: root,
+        host_services: false,
+        inline_ui_offered: false,
+        pipeline: false,
+        bridge_helper: vec![mcp, "agent-bridge-client".into()],
+        approval_timeout: Duration::from_mins(5),
+        created_at: Instant::now(),
+    };
+    let (system, history) = split(req);
+    let host = Arc::new_cyclic(|me| Host {
+        me: me.clone(),
+        state: Arc::downgrade(state),
+        db,
+        rules,
+        row: row.clone(),
+        binary,
+        session_id,
+        user,
+        workspace,
+        agent_id: agent_id.clone(),
+        root,
+        history: Mutex::new(history),
+        executor: turn.and_then(|t| t.executor.clone()),
+        run: OnceLock::new(),
+        usage: Mutex::new(Usage::default()),
+    });
+    let tools = req
+        .tools
+        .iter()
+        .map(|t| ToolDef {
+            name: t.name.clone(),
+            description: t.description.clone(),
+            parameters: t.parameters.clone(),
+            tool_id: None,
+        })
+        .collect();
+    let run = CliAgentRun::new(worker_setup, run_setup, host.clone(), tools);
+    let _ = host.run.set(Arc::downgrade(&run));
+    if !system.is_empty() {
+        run.worker().update_turn(|t| {
+            t.system_messages.push(system.clone());
+            t.messages.push(CliMessage {
+                role: "system".into(),
+                content: system,
+            });
+        });
+    }
+    // The last user message is this call's input; the rest is history.
+    let last = host
+        .history
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .pop_if(|m| m.role == "user")
+        .map(|m| m.content);
+    let text = run.run(last).await.map_err(|e| fatal(e.message))?;
+    let usage = host
+        .usage
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    Ok(answer(text, usage, &row.model_id, started))
+}
+
+/// The services one CLI run reaches.
+struct Host {
+    me: Weak<Host>,
+    state: Weak<AppState>,
+    db: PgPool,
+    rules: Rules,
+    row: ModelConfigRow,
+    binary: PathBuf,
+    session_id: String,
+    user: String,
+    workspace: Option<String>,
+    agent_id: String,
+    root: bool,
+    history: Mutex<Vec<CliMessage>>,
+    executor: Option<ToolExecutor>,
+    run: OnceLock<Weak<CliAgentRun>>,
+    usage: Mutex<Usage>,
+}
+
+fn ok<T: Send + 'static>(v: T) -> BoxFuture<'static, T> {
+    Box::pin(async move { v })
+}
+
+impl Host {
+    fn publish(&self, kind: TurnEventKind, data: Value) {
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        if self.session_id.is_empty() {
+            return;
+        }
+        if let Some(agents) = state.agents.get() {
+            agents
+                .service
+                .runner
+                .hub
+                .publish_event(turn_event_to_gateway(&TurnEvent {
+                    kind,
+                    session_id: self.session_id.clone(),
+                    user_id: self.user.clone(),
+                    data,
+                }));
+        }
+    }
+
+    fn caller(&self) -> Caller {
+        Caller {
+            agent_id: self.agent_id.clone(),
+            user_id: self.user.clone(),
+            session_id: self.session_id.clone(),
+            workspace_id: self.workspace.clone(),
+            role: "general".into(),
+            root: self.root,
+            attended: Some(self.root),
+            trigger: "user".into(),
+            ..Caller::default()
+        }
+    }
+
+    /// `answerCliPermissionRequest`: Claude's stdio permission tool. Bridged
+    /// Octipus tools pass (the executor checks them); a native vendor tool
+    /// goes through the `cli-native:<tool>` permission and approval route.
+    async fn permit(self: Arc<Self>, raw: Value) -> Result<Value, String> {
+        let request_id = raw["request_id"].clone();
+        let name = raw["request"]["tool_name"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let input = raw["request"]["input"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let reply = |allow: bool, message: &str| {
+            let response = if allow {
+                json!({ "behavior": "allow", "updatedInput": input, "toolUseID": raw["request"]["tool_use_id"] })
+            } else {
+                json!({ "behavior": "deny", "message": message })
+            };
+            json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request_id, "response": response } })
+        };
+        if name.starts_with("mcp__octipus__") {
+            return Ok(reply(
+                self.executor.is_some(),
+                "Octipus tool is not available to this active agent. Do not bypass this decision.",
+            ));
+        }
+        // ponytail: AskUserQuestion's answers are not relayed yet.
+        if name == "AskUserQuestion" {
+            return Ok(reply(
+                false,
+                "Octipus cannot show this question here. State the question in your final answer.",
+            ));
+        }
+        let denied = "Octipus permission was denied or not granted. Do not bypass this decision.";
+        let tool_id = format!("cli-native:{name}");
+        let scope = Scope {
+            user_id: self.user.clone(),
+            session_id: self.session_id.clone(),
+            workspace_id: self.workspace.clone(),
+            email: false,
+            account_authority: false,
+        };
+        let check = permissions::check(
+            &self.db,
+            &self.rules,
+            &scope,
+            &tool_id,
+            &name,
+            &input,
+            None,
+            false,
+        )
+        .await?;
+        let caller = self.caller();
+        let call = ApprovalCall {
+            tool_id: tool_id.clone(),
+            action: name.clone(),
+            tool_name: Some(name.clone()),
+            args: Some(input.clone()),
+            scoped_args: input.clone(),
+        };
+        let routed = route_approval(
+            &self.db,
+            &caller,
+            &call,
+            check.level,
+            check.reason,
+            check.source,
+        )
+        .await
+        .map_err(|e| e.message().to_owned())?;
+        let allowed = match routed.route {
+            Route::Execute => true,
+            Route::AskHuman => {
+                let id = octipus_tools::approval::request(
+                    &self.db,
+                    &caller,
+                    &tool_id,
+                    &name,
+                    &Value::Object(input.clone()),
+                    &format!("CLI: {name}"),
+                )
+                .await
+                .map_err(|e| e.message().to_owned())?;
+                self.publish(TurnEventKind::ApprovalRequired, json!({ "requestId": id, "toolName": format!("CLI: {name}"), "args": input, "toolId": tool_id }));
+                octipus_tools::approval::wait(&self.db, &id).await
+            }
+            Route::Deny | Route::Blocked => false,
+        };
+        let why = routed
+            .reason
+            .map(|r| format!("Octipus {r}. Do not bypass this decision."));
+        Ok(reply(
+            allowed,
+            why.as_deref().filter(|_| !allowed).unwrap_or(denied),
+        ))
+    }
+}
+
+impl WorkerHost for Host {
+    fn cli_settings(&self) -> BoxFuture<'_, Result<ResolvedSettings, String>> {
+        let settings: CliSettings = self
+            .row
+            .metadata
+            .get("cliAgent")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        // ponytail: session `cliOverrides` and the z.ai/Kimi `buildEnv`
+        // account are not applied; add with the Models page's CLI overrides.
+        ok(Ok(ResolvedSettings {
+            settings,
+            model_name: Some(self.row.name.clone()),
+            owner: None,
+            provider_env: None,
+        }))
+    }
+    fn quota_status(&self, _key: &str) -> BoxFuture<'_, Result<QuotaStatus, String>> {
+        ok(Ok(QuotaStatus::default()))
+    }
+    fn mark_exhausted(
+        &self,
+        key: &str,
+        resets_at: Option<String>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        tracing::warn!(key, ?resets_at, "CLI quota exhausted");
+        ok(Ok(()))
+    }
+    fn session_context(&self, session_id: &str) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        let id = session_id.to_owned();
+        Box::pin(async move { Ok(session_row(&self.db, &id).await?.map(|s| s.context)) })
+    }
+    fn set_cli_session(
+        &self,
+        session_id: &str,
+        key: &str,
+        record: Option<Value>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        let (id, key) = (session_id.to_owned(), key.to_owned());
+        Box::pin(async move {
+            if !is_uuid(&id) {
+                return Ok(());
+            }
+            let q = match record {
+                // `saveCliSession`: only into the generation it was made in.
+                Some(rec) => {
+                    let Some(s) = session_row(&self.db, &id).await? else { return Ok(()) };
+                    if rec["generation"].as_str() != Some(session_generation(&s.context).as_str()) {
+                        return Ok(());
+                    }
+                    sqlx::query(
+                        "UPDATE sessions SET context = jsonb_set(coalesce(context, '{}'::jsonb), '{cliSessions}',
+                           coalesce(context->'cliSessions', '{}'::jsonb) || jsonb_build_object($2::text, $3::text::jsonb))
+                         WHERE id = $1::uuid",
+                    )
+                    .bind(&id)
+                    .bind(&key)
+                    .bind(rec.to_string())
+                }
+                None => sqlx::query(
+                    "UPDATE sessions SET context = jsonb_set(context, '{cliSessions}', (context->'cliSessions') - $2::text)
+                     WHERE id = $1::uuid AND context ? 'cliSessions'",
+                )
+                .bind(&id)
+                .bind(&key),
+            };
+            q.execute(&self.db)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    }
+    fn context_messages(
+        &self,
+        session_id: &str,
+        cleared_at: Option<&str>,
+        after: &Cursor,
+        generation: &str,
+    ) -> BoxFuture<'_, Result<Vec<ContextRow>, String>> {
+        let (id, cleared, after, generation) = (
+            session_id.to_owned(),
+            cleared_at.map(str::to_owned),
+            after.clone(),
+            generation.to_owned(),
+        );
+        Box::pin(async move {
+            let rows: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT id::text, role::text, content FROM messages
+                  WHERE session_id = $1::uuid
+                    AND coalesce(metadata->>'visibility', 'visible') <> 'internal'
+                    AND role IN ('user', 'assistant')
+                    AND (metadata->>'sessionGeneration' = $2
+                         OR (metadata->>'sessionGeneration' IS NULL
+                             AND ($3::text IS NULL OR created_at > $3::timestamptz)))
+                    AND (created_at, id) > ($4::timestamptz, $5::uuid)
+                  ORDER BY created_at, id",
+            )
+            .bind(&id)
+            .bind(&generation)
+            .bind(cleared)
+            .bind(&after.created_at)
+            .bind(&after.id)
+            .fetch_all(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(rows
+                .into_iter()
+                .map(|(id, role, content)| ContextRow { id, role, content })
+                .collect())
+        })
+    }
+    fn merge_agent_metadata(
+        &self,
+        _agent_id: &str,
+        _patch: Value,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        // The calling agent (root, child, worker) keeps its own row.
+        ok(Ok(()))
+    }
+    fn record_usage(&self, record: Value, _incomplete: bool) -> BoxFuture<'_, ()> {
+        // Returned with the completion: the caller's usage sink logs it.
+        let n = |k: &str, alt: &str| {
+            record["usage"]
+                .get(k)
+                .or_else(|| record["usage"].get(alt))
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+        };
+        let mut u = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
+        u.input_tokens += n("inputTokens", "input_tokens");
+        u.output_tokens += n("outputTokens", "output_tokens");
+        u.total_tokens = u.input_tokens + u.output_tokens;
+        u.available = true;
+        ok(())
+    }
+    fn redact(
+        &self,
+        stderr: String,
+        run_error: Option<String>,
+    ) -> BoxFuture<'_, Result<(String, Option<String>), String>> {
+        ok(Ok((stderr, run_error)))
+    }
+    fn runtime_env(
+        &self,
+        env: Env,
+        _skip_native: bool,
+    ) -> BoxFuture<'_, Result<(Env, Vec<String>), String>> {
+        ok(Ok((env, Vec::new())))
+    }
+    fn cli_binary(&self, _binary: &str) -> String {
+        self.binary.to_string_lossy().into_owned()
+    }
+    fn permission(&self) -> Option<PermissionFn> {
+        let me = self.me.clone();
+        Some(Arc::new(move |raw: Value| {
+            let me = me.clone();
+            Box::pin(async move {
+                match me.upgrade() {
+                    Some(host) => host.permit(raw).await,
+                    None => Err("The CLI run has ended".into()),
+                }
+            })
+        }))
+    }
+    fn commentary(&self, text: String, _generation: String) -> BoxFuture<'_, ()> {
+        self.publish(TurnEventKind::StatusUpdate, json!({ "message": text }));
+        ok(())
+    }
+    fn emit(&self, kind: &str, data: Value) {
+        // ponytail: the vendor's stream (text deltas, tool events) is not
+        // relayed to the client; the final answer is. Relay through the
+        // agent handle when live streaming of CLI turns is wanted.
+        tracing::debug!(agent = %self.agent_id, kind, %data, "CLI agent event");
+    }
+}
+
+impl RunHost for Host {
+    fn session_access(&self) -> BoxFuture<'_, Result<Option<Value>, String>> {
+        Box::pin(async move {
+            Ok(Some(
+                match session_row(&self.db, &self.session_id).await? {
+                    Some(s) if s.user_id.as_deref().is_some_and(|u| u != self.user) => {
+                        return Ok(None);
+                    }
+                    Some(s) => s.context,
+                    None => json!({}),
+                },
+            ))
+        })
+    }
+    fn history(&self) -> BoxFuture<'_, Result<HistoryLoad, String>> {
+        Box::pin(async move {
+            let ctx = session_row(&self.db, &self.session_id)
+                .await?
+                .map(|s| s.context)
+                .unwrap_or_default();
+            Ok(HistoryLoad {
+                messages: self
+                    .history
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone(),
+                generation: session_generation(&ctx),
+                cleared_at: ctx
+                    .get("clearedAt")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            })
+        })
+    }
+    fn persist_user_message(
+        &self,
+        _content: String,
+    ) -> BoxFuture<'_, Result<Option<Cursor>, String>> {
+        // The turn already stored its user row: its cursor is the latest one.
+        Box::pin(async move {
+            if !is_uuid(&self.session_id) {
+                return Ok(None);
+            }
+            let row: Option<(String, String)> = sqlx::query_as(
+                "SELECT id::text, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')
+                   FROM messages WHERE session_id = $1::uuid AND role = 'user'
+                  ORDER BY created_at DESC, id DESC LIMIT 1",
+            )
+            .bind(&self.session_id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(row.map(|(id, created_at)| Cursor { id, created_at }))
+        })
+    }
+    fn execute_tool(
+        &self,
+        _call_id: String,
+        name: String,
+        args: Map<String, Value>,
+        abort: CancellationToken,
+    ) -> BoxFuture<'_, Result<ToolOutcome, ToolFault>> {
+        Box::pin(async move {
+            let result = if name == "get_cli_run_context" {
+                match self.run.get().and_then(Weak::upgrade) {
+                    Some(run) => run.run_context_tool(&args).await,
+                    None => Err("The run has ended".into()),
+                }
+            } else {
+                match self
+                    .executor
+                    .as_ref()
+                    .and_then(|e| e(&name, Value::Object(args)))
+                {
+                    Some(fut) => tokio::select! {
+                        () = abort.cancelled() => Err("Tool execution cancelled".into()),
+                        r = fut => r,
+                    },
+                    None => Err(format!(
+                        "Tool \"{name}\" is not available on this backend yet."
+                    )),
+                }
+            };
+            Ok(match result {
+                Ok(text) => ToolOutcome {
+                    messages: vec![text],
+                    is_error: false,
+                },
+                Err(e) => ToolOutcome {
+                    messages: vec![format!("Error: {e}")],
+                    is_error: true,
+                },
+            })
+        })
+    }
+    fn skill_index(
+        &self,
+        _role: &str,
+        _native_prefix: Option<&str>,
+    ) -> BoxFuture<'_, Result<String, String>> {
+        ok(Ok(String::new()))
+    }
+    fn work_plan(&self) -> BoxFuture<'_, Result<Value, String>> {
+        ok(Ok(json!({ "revision": 0, "current": null })))
+    }
+    fn permission_run(&self) -> BoxFuture<'_, Result<Option<PermissionRun>, String>> {
+        ok(Ok(None))
+    }
+    // ponytail: detached children are awaited by spawn_child itself (zero
+    // detach cap), so the run has none to collect.
+    fn detached_count(&self) -> usize {
+        0
+    }
+    fn detached_list(&self) -> Vec<PendingDetached> {
+        Vec::new()
+    }
+    fn take_notices(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn auto_collect_timeout(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn collect_all(&self, _timeout: Duration) -> BoxFuture<'_, Vec<ChildResult>> {
+        ok(Vec::new())
+    }
+    fn cancel_all(&self, _reason: &str) {}
+    fn redeliver_last(&self) -> usize {
+        0
+    }
+    fn interrupt_waits(&self) {}
+    fn mark_collected(&self, _node_id: String) -> BoxFuture<'_, Result<(), String>> {
+        ok(Ok(()))
+    }
+    fn inline_ui_repair(&self, _text: String) -> BoxFuture<'_, Result<Option<String>, String>> {
+        ok(Ok(None))
+    }
+    fn store_inline_ui(&self, text: String) -> BoxFuture<'_, Result<String, String>> {
+        ok(Ok(text))
+    }
+    fn audit(&self, _completed: bool, _details: Value) -> BoxFuture<'_, Result<(), String>> {
+        ok(Ok(()))
+    }
+    fn update_status(&self, _patch: Value) -> BoxFuture<'_, Result<(), String>> {
+        ok(Ok(()))
+    }
+    fn record_completion(&self, _record: Value) -> BoxFuture<'_, Result<(), String>> {
+        ok(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use octipus_models::Message;
+
+    #[test]
+    fn split_keeps_system_apart_and_turns_tool_results_into_user_text() {
+        let req = Request {
+            messages: vec![
+                Message::system("be brief"),
+                Message::user("hi"),
+                Message::assistant("hello", vec![]),
+                Message {
+                    role: Role::Tool,
+                    content: "42".into(),
+                    ..Message::user("")
+                },
+                Message::user("again"),
+            ],
+            ..Request::default()
+        };
+        let (system, rest) = split(&req);
+        assert_eq!(system, "be brief");
+        let rows: Vec<_> = rest
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("user", "hi"),
+                ("assistant", "hello"),
+                ("user", "[tool result] 42"),
+                ("user", "again")
+            ]
+        );
+    }
+}

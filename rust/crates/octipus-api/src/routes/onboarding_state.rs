@@ -144,10 +144,7 @@ async fn models(db: &PgPool, probes: Option<&health_checker::Probes<'_>>, admin:
     view
 }
 
-pub(in crate::routes) async fn cli_binary(
-    ctx: &settings::Ctx<'_>,
-    name: &str,
-) -> Option<std::path::PathBuf> {
+pub(crate) async fn cli_binary(ctx: &settings::Ctx<'_>, name: &str) -> Option<std::path::PathBuf> {
     let (_, _, setting_key, fallback) = CLI.iter().find(|(row, _, _, _)| *row == name)?;
     let configured = setting(ctx, "cliModels.path").await;
     let path = configured

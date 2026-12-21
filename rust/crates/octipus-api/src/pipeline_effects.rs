@@ -601,7 +601,9 @@ impl NativeEffects {
         let counted = Arc::clone(&calls);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
         let mut agent = Agent::new(
-            KeyedProvider::new(&state, row.clone()).in_session(o.session.clone()),
+            KeyedProvider::new(&state, row.clone())
+                .in_session(o.session.clone())
+                .with_cli_turn(Some(executor.clone()), false),
             config,
             role.system.clone(),
             tools,

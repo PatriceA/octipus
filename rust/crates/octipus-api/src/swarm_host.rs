@@ -1023,6 +1023,7 @@ impl ChildRun<'_> {
         let counted = counters.wrap(executor);
         let tools = octipus_agent::service::executed_tools(self.specs, Some(&counted));
         let registered = self.registered.clone();
+        let cli_executor = counted.clone();
         let fallback: ToolExecutor = Arc::new(move |name, args| {
             if registered.iter().any(|n| n == name) {
                 counted(name, args)
@@ -1067,7 +1068,8 @@ impl ChildRun<'_> {
         .await;
         let mut agent = Agent::new(
             KeyedProvider::new(self.state, self.row.clone())
-                .in_session(self.caller.session_id.clone()),
+                .in_session(self.caller.session_id.clone())
+                .with_cli_turn(Some(cli_executor), false),
             config,
             self.system.to_owned(),
             tools,

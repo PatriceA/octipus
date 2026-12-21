@@ -12,7 +12,7 @@ mod hwfit;
 #[path = "models_me.rs"]
 mod me;
 #[path = "models_probe.rs"]
-mod probe;
+pub(crate) mod probe;
 #[path = "models_discovery.rs"]
 mod provider_discovery;
 #[path = "models_providers.rs"]

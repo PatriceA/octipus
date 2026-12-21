@@ -262,6 +262,22 @@ async fn client(
     Provider::new(provider, dialect, base, credential).map_err(|e| e.to_string())
 }
 
+/// The chat provider of a row `provider_for`'s presets miss: vertex,
+/// litellm, custom-gemini, and an Ollama row without an endpoint (the
+/// install's `ollama.url`), as the probe builds it.
+pub(crate) async fn chat_client(
+    state: &AppState,
+    row: &ModelConfigRow,
+) -> Result<Provider, String> {
+    let owner = row.owner_user_id.as_deref().unwrap_or("system");
+    client(&Install { state }, &row.provider, Some(row), owner).await
+}
+
+/// The model id a request names (vertex strips its publisher prefix).
+pub(crate) fn chat_model_id(row: &ModelConfigRow) -> String {
+    request_model(&row.provider, &row.model_id)
+}
+
 fn request_model(provider: &str, model: &str) -> String {
     if provider != "vertex" {
         return model.to_owned();

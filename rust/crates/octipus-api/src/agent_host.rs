@@ -255,7 +255,7 @@ pub(crate) async fn capabilities(state: &AppState, db: &PgPool) -> Vec<String> {
 }
 
 /// `resolve(workspace.rootPath)`: the install's absolute workspace root.
-fn install_root(root: &str) -> PathBuf {
+pub(crate) fn install_root(root: &str) -> PathBuf {
     let base = if root.is_empty() { "./workspace" } else { root };
     std::path::absolute(base).unwrap_or_else(|_| PathBuf::from(base))
 }
@@ -310,6 +310,8 @@ pub(crate) struct KeyedProvider {
     /// The turn's session (Node's ambient `usageContext.sessionId`), for
     /// requests that carry none: its level decides the egress.
     session: Option<String>,
+    /// A CLI row's turn: its executor and whether it is the root.
+    cli: Option<crate::cli_host::CliTurn>,
 }
 
 impl KeyedProvider {
@@ -318,7 +320,15 @@ impl KeyedProvider {
             state: Arc::downgrade(state),
             row,
             session: None,
+            cli: None,
         }
+    }
+
+    /// The turn's tools, for a CLI row: its vendor CLI reaches them through
+    /// the run's MCP bridge. Ignored by API rows (the loop runs them).
+    pub(crate) fn with_cli_turn(mut self, executor: Option<ToolExecutor>, root: bool) -> Self {
+        self.cli = Some(crate::cli_host::CliTurn { executor, root });
+        self
     }
 
     /// The provider for the calls of `session`.
@@ -339,7 +349,22 @@ impl ChatModel for KeyedProvider {
         let session = req.session_id.as_deref().or(self.session.as_deref());
         // Refused before any provider is built (instrumented.ts `prepare`).
         let pseudonyms = egress(&state, &self.row, session).await.map_err(fatal)?;
+        // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
+        if self.row.provider == "cli" {
+            return crate::cli_host::complete(&state, &self.row, session, self.cli.as_ref(), req)
+                .await;
+        }
         let client = provider(&state, &self.row).await.map_err(fatal)?;
+        let vertex;
+        let req = if self.row.provider == "vertex" {
+            vertex = Request {
+                model: crate::routes::models::probe::chat_model_id(&self.row),
+                ..req.clone()
+            };
+            &vertex
+        } else {
+            req
+        };
         let Some(p) = pseudonyms else {
             return client.complete(req).await;
         };
@@ -733,6 +758,7 @@ async fn root_setup(
             crate::swarm_host::executor(executor, caller)
         })
     };
+    let client = client.with_cli_turn(executor.clone(), true);
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -1329,6 +1355,7 @@ impl AgentHost {
         };
         let store = Arc::clone(&self.store);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
+        let client = client.with_cli_turn(executor.clone(), false);
         let mut agent = Agent::new(
             client,
             config,
