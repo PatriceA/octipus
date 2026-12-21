@@ -1246,7 +1246,7 @@ impl octipus_agent::agent_manager::SpawnAdmission for Admission {
             else {
                 return Ok(());
             };
-            let max = own.map_or(default as i64, i64::from);
+            let max = own.map_or(i64::try_from(default).unwrap_or(i64::MAX), i64::from);
             if current + 1 > max {
                 return Err(format!(
                     "Quota exceeded for concurrentAgents: {current}/{max}. Raise the cap at /admin/quotas or via agent.maxConcurrentAgents."
@@ -1344,7 +1344,11 @@ impl AgentHost {
             } else {
                 Vec::new()
             };
-            crate::root_tools::register_status_slot(&session_id, &plan.last_status);
+            crate::root_tools::register_status_slot(
+                &session_id,
+                &plan.last_status,
+                plan.guard_flags,
+            );
             let workspace = plan.session.workspace_id.clone();
             let lane = select_lane(plan.message, plan.classification);
             let message = plan.message.to_owned();

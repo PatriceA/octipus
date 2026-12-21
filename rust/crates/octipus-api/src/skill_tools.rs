@@ -298,6 +298,13 @@ async fn create(
     .to_string())
 }
 
+/// `listAvailableTemplates`: the pipeline templates `c` may run.
+pub(crate) async fn templates(c: &Caller) -> Result<Vec<Value>, String> {
+    let state = c.state.upgrade().ok_or("front shut down")?;
+    let body = reply(pipelines::templates(State(state), axum::Extension(principal(c))).await)?;
+    Ok(body["templates"].as_array().cloned().unwrap_or_default())
+}
+
 /// The tool named `name`, for `c`.
 #[allow(clippy::too_many_lines)] // one arm per tool
 pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, String> {

@@ -1063,6 +1063,15 @@ impl ChildRun<'_> {
                 ..self.caller.clone()
             },
         );
+        // `list_tools` shows this child what its role may use.
+        let _tool_set = crate::root_tools::ToolSet::new(
+            &id,
+            self.specs
+                .iter()
+                .map(|t| t.name.clone())
+                .chain(self.registered.iter().cloned())
+                .collect(),
+        );
         let counters = Arc::new(Counters::default());
         let counted = counters.wrap(executor);
         let tools = octipus_agent::service::executed_tools(self.specs, Some(&counted));

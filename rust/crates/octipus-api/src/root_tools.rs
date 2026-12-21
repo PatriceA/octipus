@@ -18,7 +18,9 @@ use octipus_agent::service::compose::{
 use octipus_agent::service::{ChatStore, NewMessage, PgChatStore, ToolExecutor};
 use octipus_models::ToolCall;
 use octipus_tools::ToolError;
-use octipus_tools::codemode::{Codemode, CodemodeHost, HostTool, NestedResult};
+use octipus_tools::codemode::{
+    Codemode, CodemodeHost, HostTool, NestedResult, ToolSummary, keyword_rank,
+};
 use serde_json::{Value, json};
 
 use crate::swarm_host::Caller;
@@ -42,7 +44,7 @@ pub(crate) const SERVED: &[&str] = &[
 
 type Outer =
     Weak<dyn Fn(&str, Value) -> Option<BoxFuture<'static, Result<String, String>>> + Send + Sync>;
-type Slots = Mutex<HashMap<String, Weak<Mutex<Option<String>>>>>;
+type Slots = Mutex<HashMap<String, (Weak<Mutex<Option<String>>>, Vec<&'static str>)>>;
 
 /// What one executor shares across its calls: the codemode run (its `store`
 /// lasts as long as the executor) and the executor itself, which a script's
@@ -69,6 +71,15 @@ impl CodemodeHost for Host {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn rank_tools(
+        &self,
+        tools: Vec<ToolSummary>,
+        query: String,
+        limit: usize,
+    ) -> BoxFuture<'static, Option<Vec<ToolSummary>>> {
+        Box::pin(async move { embed_rank(&tools, &query, limit).await })
     }
 
     fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
@@ -114,8 +125,31 @@ fn host_tool(t: &CatalogTool) -> HostTool {
 /// The turn's authorized tool set: the role's registered tools, the meta-tools,
 /// the worker globals and `codemode`, without a module switched off or a
 /// capability not configured (`offered`).
-// ponytail: the root's full catalog for every agent; a child's narrower role
-// set is still refused at call time. Narrow by role when roles carry tool lists.
+/// A child's discovery set: its advertised and registered tool names.
+static TOOL_SETS: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Mutex::default);
+
+/// Holds a child's tool set for discovery; dropping it forgets the set.
+pub(crate) struct ToolSet(String);
+
+impl ToolSet {
+    pub(crate) fn new(agent_id: &str, names: Vec<String>) -> Self {
+        TOOL_SETS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(agent_id.to_owned(), names);
+        Self(agent_id.to_owned())
+    }
+}
+
+impl Drop for ToolSet {
+    fn drop(&mut self) {
+        TOOL_SETS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
 async fn offered(caller: &Caller) -> Vec<CatalogTool> {
     let Some(state) = caller.state.upgrade() else {
         return Vec::new();
@@ -124,15 +158,78 @@ async fn offered(caller: &Caller) -> Vec<CatalogTool> {
     let caps = crate::agent_host::capabilities(&state, &caller.db).await;
     let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
     let modules: Vec<&str> = settings.modules_on.iter().map(String::as_str).collect();
+    // A child sees its role's tools; a root, the whole catalog.
+    let own: Option<Vec<String>> = match &caller.parent {
+        crate::turn_tools::AgentRef::Fixed(id) => TOOL_SETS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned(),
+        crate::turn_tools::AgentRef::RootOf(_) => None,
+    };
     let mut seen = HashSet::new();
     registered_root_tools(false, &modules)
         .into_iter()
         .filter(|t| t.requires.iter().all(|r| caps.contains(&r.as_str())))
         .chain(worker_global_tools(&caps))
         .chain(catalog_tool("codemode"))
+        .filter(|t| own.as_ref().is_none_or(|n| n.contains(&t.name)))
         .filter(|t| seen.insert(t.name.clone()))
         .collect()
 }
+
+/// `rankToolsByQuery`: the tools by embedding similarity to `query` (the bound
+/// embedding row), the top `limit`; `None` without a query, a model or on any
+/// failure.
+async fn embed_rank(tools: &[ToolSummary], query: &str, limit: usize) -> Option<Vec<ToolSummary>> {
+    static CACHE: LazyLock<Mutex<HashMap<String, Vec<f64>>>> = LazyLock::new(Mutex::default);
+    let q = octipus_models::js::trim(query);
+    if q.is_empty() || tools.is_empty() {
+        return None;
+    }
+    let query_vec = crate::note_embed::embed_query(q).await.ok()?;
+    let mut scored = Vec::with_capacity(tools.len());
+    for t in tools {
+        let text = format!("{}\n{}", t.name, t.description);
+        let cached = CACHE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&text)
+            .cloned();
+        let vec = if let Some(v) = cached {
+            v
+        } else {
+            let v = crate::note_embed::embed_document(&text).await.ok()?;
+            CACHE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(text, v.clone());
+            v
+        };
+        scored.push((cosine(&query_vec, &vec), t.clone()));
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    Some(scored.into_iter().take(limit.max(1)).map(|s| s.1).collect())
+}
+
+fn cosine(a: &[f64], b: &[f64]) -> f64 {
+    if a.is_empty() || a.len() != b.len() {
+        return 0.0;
+    }
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let (na, nb) = (
+        a.iter().map(|x| x * x).sum::<f64>(),
+        b.iter().map(|x| x * x).sum::<f64>(),
+    );
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na.sqrt() * nb.sqrt())
+    }
+}
+
+/// `SEARCH_LIMIT` of `list_tools`.
+const SEARCH_LIMIT: usize = 15;
 
 fn js_typeof(v: Option<&Value>) -> &'static str {
     match v {
@@ -148,6 +245,39 @@ fn pretty(v: &Value) -> String {
     v.to_string()
 }
 
+/// `safely`: a section that fails reports `{unavailable}` in place.
+async fn safely<T>(
+    load: impl Future<Output = Result<T, String>>,
+    shape: impl FnOnce(T) -> Value,
+) -> Value {
+    match load.await {
+        Ok(v) => shape(v),
+        Err(e) => json!({ "unavailable": e.chars().take(120).collect::<String>() }),
+    }
+}
+
+/// `mcpSection`: each configured server, whether it is connected, its tool count.
+fn mcp_section() -> Value {
+    use octipus_tools::mcp_client::{Status, bridge};
+    let bridge = bridge();
+    let tools = bridge.all_tools();
+    let connections = bridge.connections();
+    Value::Array(
+        bridge
+            .server_configs()
+            .iter()
+            .map(|cfg| {
+                let id = cfg["id"].as_str().unwrap_or_default();
+                json!({
+                    "name": cfg["name"],
+                    "connected": connections.iter().any(|c| c.id == id && c.catalog().status == Status::Connected),
+                    "tools": tools.iter().filter(|t| t["serverId"] == id).count(),
+                })
+            })
+            .collect(),
+    )
+}
+
 /// One of [`SERVED`], for `caller`.
 pub(crate) async fn call(
     name: &str,
@@ -157,14 +287,23 @@ pub(crate) async fn call(
 ) -> Result<String, String> {
     match name {
         "list_tools" => {
-            // ponytail: no embedding ranking of `query` (`rankToolsByQuery`);
-            // Node's fallback, the whole list, is all there is.
-            let all: Vec<Value> = offered(caller)
+            let all: Vec<ToolSummary> = offered(caller)
                 .await
                 .iter()
-                .map(|t| json!({ "name": t.name, "description": t.description }))
+                .map(|t| ToolSummary {
+                    name: t.name.clone(),
+                    description: t.description.clone(),
+                })
                 .collect();
-            Ok(pretty(&Value::Array(all)))
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            // Embedding ranking, else keyword ranking; no match lists everything.
+            let ranked = match embed_rank(&all, query, SEARCH_LIMIT).await {
+                Some(r) => r,
+                None if !query.trim().is_empty() => keyword_rank(&all, query, SEARCH_LIMIT),
+                None => Vec::new(),
+            };
+            let shown = if ranked.is_empty() { all } else { ranked };
+            Ok(serde_json::to_string(&shown).map_err(|e| e.to_string())?)
         }
         "describe_tool" => {
             let n = args.get("name");
@@ -199,15 +338,28 @@ pub(crate) async fn call(
                 }
                 report["tools"] = json!({ "callable": tools.len(), "byToolbox": by_box });
             }
-            // ponytail: the MCP, skills and pipeline sections are not read yet.
-            for (s, key) in [
-                ("mcp", "mcpServers"),
-                ("skills", "skills"),
-                ("pipelines", "pipelines"),
-            ] {
-                if matches!(section, "all") || section == s {
-                    report[key] = json!({ "unavailable": "not reported on this backend yet" });
-                }
+            if matches!(section, "all" | "mcp") {
+                report["mcpServers"] = mcp_section();
+            }
+            if matches!(section, "all" | "skills") {
+                report["skills"] = safely(
+                    crate::skill_tools::call(caller, "list_skills", json!({})),
+                    |v| {
+                        let skills: Vec<Value> = serde_json::from_str(&v).unwrap_or_default();
+                        Value::Array(skills.iter().map(|s| s["name"].clone()).collect())
+                    },
+                )
+                .await;
+            }
+            if matches!(section, "all" | "pipelines") {
+                report["pipelines"] = safely(crate::skill_tools::templates(caller), |t| {
+                    Value::Array(
+                        t.iter()
+                            .map(|t| json!({ "name": t["name"], "stages": t["steps"].as_array().map_or(0, Vec::len) }))
+                            .collect(),
+                    )
+                })
+                .await;
             }
             Ok(pretty(&report))
         }
@@ -264,49 +416,71 @@ async fn codemode(caller: &Caller, args: Value, shared: &Shared) -> Result<Strin
 // concurrent second turn on one session shares the latest slot.
 static STATUS_SLOTS: LazyLock<Slots> = LazyLock::new(Mutex::default);
 
-/// A turn registers the slot `send_status_update` writes.
-pub(crate) fn register_status_slot(session_id: &str, slot: &Arc<Mutex<Option<String>>>) {
+/// A turn registers the slot `send_status_update` writes and the input-guard
+/// flags its updates are checked against.
+pub(crate) fn register_status_slot(
+    session_id: &str,
+    slot: &Arc<Mutex<Option<String>>>,
+    flags: &[&'static str],
+) {
     STATUS_SLOTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(session_id.to_owned(), Arc::downgrade(slot));
+        .insert(
+            session_id.to_owned(),
+            (Arc::downgrade(slot), flags.to_vec()),
+        );
 }
 
 /// `delivered`: texts already sent as updates, per agent.
 // ponytail: process-wide, cleared when it holds 1000 agents.
 static DELIVERED: LazyLock<Mutex<HashMap<String, HashSet<String>>>> = LazyLock::new(Mutex::default);
 
+#[allow(clippy::too_many_lines)] // Node's one function
 async fn send_status_update(caller: &Caller, args: &Value) -> Result<String, String> {
     let message = args.get("message").and_then(Value::as_str).unwrap_or("");
-    if let Some(slot) = STATUS_SLOTS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&caller.session_id)
-        .and_then(Weak::upgrade)
-    {
-        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
-    }
+    let flags = {
+        let slots = STATUS_SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let entry = slots.get(&caller.session_id);
+        if let Some(slot) = entry.and_then(|e| e.0.upgrade()) {
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
+        }
+        entry.map(|e| e.1.clone()).unwrap_or_default()
+    };
     let not_sent = || Ok(json!({ "sent": false }).to_string());
     let Some(state) = caller.state.upgrade() else {
         return not_sent();
     };
     let store = PgChatStore(caller.db.clone());
-    // ponytail: owner chats only; a room turn's progress rows (requester,
-    // reply-to, companion) are not written.
     let Some(session) = store.session(&caller.session_id).await? else {
         return not_sent();
     };
-    if session.user_id != caller.user_id || session.kind == "room" {
-        return not_sent();
-    }
-    // ponytail: no `inputGuardFlags` and no inline-UI fence stub.
-    let text =
-        octipus_agent::strip_swarm_scaffolding(&octipus_agent::guard_output(message, &[]).response)
-            .trim()
-            .to_owned();
-    let Some(agent_id) = caller.parent_id(&state) else {
+    let room = session.kind == "room";
+    let may_act = if room {
+        crate::routes::rooms::room_workspace_for(&state, &caller.user_id, &caller.session_id)
+            .await
+            .is_ok_and(|w| w.is_some())
+    } else {
+        session.user_id == caller.user_id
+    };
+    let Some(agent_id) = caller.parent_id(&state).filter(|_| may_act) else {
         return not_sent();
     };
+    // Briefings and background check-ins are private; a check-in tells the
+    // owner only through companion__report.
+    if crate::agent_host::live_manager(&state)
+        .and_then(|m| m.get(&agent_id))
+        .is_some_and(|h| h.context().companion_briefing)
+    {
+        return not_sent();
+    }
+    // ponytail: no inline-UI fence stub; a room row carries the requester but
+    // not Node's reply-to or companion identity (the Rust room queue is empty).
+    let text = octipus_agent::strip_swarm_scaffolding(
+        &octipus_agent::guard_output(message, &flags).response,
+    )
+    .trim()
+    .to_owned();
     let fresh = {
         let mut delivered = DELIVERED.lock().unwrap_or_else(PoisonError::into_inner);
         if delivered.len() > 1000 {
@@ -328,7 +502,11 @@ async fn send_status_update(caller: &Caller, args: &Value) -> Result<String, Str
                 role: "assistant",
                 content: text.clone(),
                 agent_id: Some(agent_id.clone()),
-                metadata: json!({ "kind": "progress" }),
+                metadata: if room {
+                    json!({ "kind": "progress", "requesterId": caller.user_id })
+                } else {
+                    json!({ "kind": "progress" })
+                },
             },
             Some(&session.generation()),
         )
@@ -537,23 +715,26 @@ async fn add_persona_fact(caller: &Caller, fact: &str) -> Result<String, String>
 fn filter_pii(args: &Value) -> String {
     use octipus_memory::pii::PiiType;
     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
-    let (filtered, types) = octipus_memory::pii::filter_pii(text);
-    // ponytail: the redaction log has the type only; Node's also carries the
-    // masked original and its position (the memory code never reads them).
-    let redactions: Vec<Value> = types
+    let (filtered, found) = octipus_memory::pii::filter_pii_detailed(text);
+    let redactions: Vec<Value> = found
         .iter()
-        .map(|t| {
-            json!({ "type": match t {
-                PiiType::Email => "email",
-                PiiType::Phone => "phone",
-                PiiType::Ssn => "ssn",
-                PiiType::CreditCard => "credit_card",
-                PiiType::ApiKey => "api_key",
-                PiiType::IpAddress => "ip_address",
-            } })
+        .map(|r| {
+            json!({
+                "type": match r.kind {
+                    PiiType::Email => "email",
+                    PiiType::Phone => "phone",
+                    PiiType::Ssn => "ssn",
+                    PiiType::CreditCard => "credit_card",
+                    PiiType::ApiKey => "api_key",
+                    PiiType::IpAddress => "ip_address",
+                },
+                "original": r.original,
+                "replacement": r.replacement,
+                "position": [r.position.0, r.position.1],
+            })
         })
         .collect();
-    json!({ "filtered": filtered, "hasRedactions": !redactions.is_empty(), "redactions": redactions })
+    json!({ "filtered": filtered, "redactions": redactions, "hasRedactions": !redactions.is_empty() })
         .to_string()
 }
 
@@ -581,17 +762,21 @@ async fn get_agent_activity(caller: &Caller, args: &Value) -> Result<String, Str
             }
         }
     }
-    // ponytail: always one session (the given one, else this); Node searches
-    // the user's agents across sessions for a bare `agentId` or `dispatchId`.
-    let session = q
-        .get("sessionId")
-        .cloned()
-        .unwrap_or_else(|| caller.session_id.clone());
+    // The given session; else this one unless an agent or dispatch id is
+    // asked for, which then spans the user's sessions.
+    let session = match q.get("sessionId") {
+        Some(id) => Some(id.clone()),
+        None if !q.contains_key("agentId") && !q.contains_key("dispatchId") => {
+            Some(caller.session_id.clone())
+        }
+        None => None,
+    };
     let out = crate::routes::agents_views::tool_activity(
         &state,
         &caller.user_id,
         caller.workspace_id.as_deref(),
-        &session,
+        &caller.session_id,
+        session.as_deref(),
         &q,
     )
     .await
@@ -781,6 +966,7 @@ struct Client {
     stdout: String,
     stderr: String,
     interrupted: bool,
+    aborted: bool,
 }
 
 /// The tail of `bytes`, 64 KiB at most (Node keeps the last 65536 chars).
@@ -795,6 +981,7 @@ async fn docker_client(
     args: &[String],
     config: &std::path::Path,
     timeout: std::time::Duration,
+    cancel: Option<&tokio_util::sync::CancellationToken>,
 ) -> Result<Client, String> {
     use std::os::unix::process::ExitStatusExt as _;
     let child = tokio::process::Command::new(binary)
@@ -811,7 +998,25 @@ async fn docker_client(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| e.to_string())?;
-    match tokio::time::timeout(timeout, child.wait_with_output()).await {
+    let cancelled = async {
+        match cancel {
+            Some(t) => t.cancelled().await,
+            None => std::future::pending().await,
+        }
+    };
+    let run = tokio::time::timeout(timeout, child.wait_with_output());
+    let result = tokio::select! {
+        () = cancelled => {
+            // The dropped child is killed (`kill_on_drop`); the container is
+            // removed by name by the caller.
+            return Ok(Client {
+                exit: None, signal: None, stdout: String::new(), stderr: String::new(),
+                interrupted: true, aborted: true,
+            });
+        }
+        r = run => r,
+    };
+    match result {
         Ok(out) => {
             let out = out.map_err(|e| e.to_string())?;
             Ok(Client {
@@ -820,6 +1025,7 @@ async fn docker_client(
                 stdout: tail(&out.stdout),
                 stderr: tail(&out.stderr),
                 interrupted: false,
+                aborted: false,
             })
         }
         // The dropped child is killed (`kill_on_drop`); the container is
@@ -830,12 +1036,11 @@ async fn docker_client(
             stdout: String::new(),
             stderr: String::new(),
             interrupted: true,
+            aborted: false,
         }),
     }
 }
 
-// ponytail: not cancelled by the turn's abort signal; the daemon-side
-// `timeout` entrypoint bounds a run Octipus no longer watches.
 #[allow(clippy::too_many_lines, clippy::single_match_else)] // Node's one function
 async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, String> {
     use std::os::unix::fs::MetadataExt as _;
@@ -868,6 +1073,15 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
         return Err("Test containers are unavailable in plan mode.".into());
     }
     let agent_id = caller.parent_id(&state).unwrap_or_default();
+    let cancel = crate::agent_host::live_manager(&state)
+        .and_then(|m| m.get(&agent_id))
+        .map(|h| h.cancelled());
+    if cancel
+        .as_ref()
+        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+    {
+        return Err("Test container cancelled before launch.".into());
+    }
     let worktree = crate::turn_tools::stage_metadata(&agent_id)
         .get("worktreePath")
         .and_then(Value::as_str)
@@ -942,7 +1156,7 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
             "--format={{.ID}}",
         ]
         .map(String::from);
-        let running = docker_client(&binary, &ps, &config, ten).await?;
+        let running = docker_client(&binary, &ps, &config, ten, cancel.as_ref()).await?;
         if running.exit != Some(0) {
             return Err(format!(
                 "Cannot check active test containers: {}",
@@ -968,11 +1182,12 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
             &docker_argv,
             &config,
             std::time::Duration::from_secs(seconds + 30),
+            cancel.as_ref(),
         )
         .await;
         // Never act on a caller-supplied name or an existing service container.
         let rm = ["rm", "--force", &name].map(String::from);
-        match docker_client(&binary, &rm, &config, ten).await {
+        match docker_client(&binary, &rm, &config, ten, None).await {
             Ok(c) if c.exit != Some(0) && !c.stderr.contains("No such container") => {
                 cleanup_error = Some(if c.stderr.is_empty() {
                     "Container cleanup timed out.".to_owned()
@@ -1001,7 +1216,7 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
     let mut out = json!({
         "exitCode": r.exit, "signal": r.signal.map(|s| format!("SIG{s}")), "stdout": r.stdout,
         "stderr": r.stderr, "interrupted": r.interrupted, "container": name,
-        "timedOut": r.exit == Some(124) || r.interrupted, "aborted": false,
+        "timedOut": r.exit == Some(124) || (r.interrupted && !r.aborted), "aborted": r.aborted,
         "limits": { "memoryMiB": 4096, "cpus": 2, "processes": 256, "temporaryMiB": 1024, "timeoutSeconds": seconds },
     });
     if let Some(e) = cleanup_error {
@@ -1046,5 +1261,7 @@ mod tests {
             serde_json::from_str(&filter_pii(&json!({ "text": "mail a@b.io" }))).unwrap();
         assert_eq!(out["filtered"], "mail [EMAIL]");
         assert_eq!(out["redactions"][0]["type"], "email");
+        assert_eq!(out["redactions"][0]["position"], json!([5, 11]));
+        assert_eq!(out["redactions"][0]["original"], "a@***io");
     }
 }

@@ -1669,7 +1669,7 @@ pub(crate) async fn activity(
             json!({ "error": "Session not found" }),
         ));
     }
-    match read_activity(&state, db, &c.user.id, c.ws, session_id, &q).await {
+    match read_activity(&state, db, &c.user.id, c.ws, Some(session_id), &q).await {
         Ok(v) => Ok(Reply::ok(v)),
         Err(err) => {
             tracing::warn!(
@@ -1691,20 +1691,25 @@ pub(crate) async fn tool_activity(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
-    session_id: &str,
+    current: &str,
+    session_id: Option<&str>,
     q: &HashMap<String, String>,
 ) -> Result<Value, Failure> {
     let db = state.db()?;
-    let reachable = match find_any(db, session_id).await? {
-        Some(s) => s.workspace_id() == ws && may_control(state, &s, user).await?,
-        None => false,
-    };
-    if !reachable {
-        return Ok(json!({ "error": "Session not found" }));
+    // The caller's own session, and the one asked for, must be reachable;
+    // without one a lookup by agent or dispatch id spans the user's sessions
+    // (each row is checked below).
+    for id in std::iter::once(current).chain(session_id) {
+        let reachable = match find_any(db, id).await? {
+            Some(s) => s.workspace_id() == ws && may_control(state, &s, user).await?,
+            None => false,
+        };
+        if !reachable {
+            return Ok(json!({ "error": "Session not found" }));
+        }
     }
     read_activity(state, db, user, ws, session_id, q).await
 }
-
 /// `readAgentActivity` past the route's session check. Its own session
 /// re-reads find the session the route just authorized, so they are skipped.
 #[allow(clippy::too_many_lines)] // Node's one function
@@ -1713,7 +1718,7 @@ async fn read_activity(
     db: &PgPool,
     user_id: &str,
     workspace: Option<&str>,
-    session_id: &str,
+    session_id: Option<&str>,
     q: &HashMap<String, String>,
 ) -> Result<Value, Failure> {
     let limit = activity_limit(q.get("limit").map(String::as_str));
@@ -1733,7 +1738,7 @@ async fn read_activity(
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {}::text FROM agents a
              WHERE a.user_id = $1 AND (CASE WHEN $2::uuid IS NULL THEN a.workspace_id IS NULL ELSE a.workspace_id = $2::uuid END)
-               AND a.session_id::text = $3
+               AND ($3::text IS NULL OR a.session_id::text = $3)
                AND ($4::text IS NULL OR a.metadata->>'delegationDispatchId' = $4)
                AND ($5::text IS NULL OR a.id LIKE $5)
                AND ($6::text IS NULL OR a.id > $6)

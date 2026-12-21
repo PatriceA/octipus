@@ -1493,6 +1493,15 @@ fn lazy_tools<M: crate::ChatModel + 'static>(
     }))
 }
 
+/// The advertised tools that are `final` (`tool.final`).
+fn final_tools(tools: &[ToolSpec]) -> Vec<String> {
+    tools
+        .iter()
+        .filter(|t| catalog_tool(&t.name).is_some_and(|c| c.is_final))
+        .map(|t| t.name.clone())
+        .collect()
+}
+
 type AdditionalTools = dyn Fn(&super::TurnPlan<'_>) -> futures_util::future::BoxFuture<'static, Vec<ToolSpec>>
     + Send
     + Sync;
@@ -1628,7 +1637,8 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
         let tools = executed_tools(&composed.tools, executor.as_ref());
         let mut agent =
             crate::Agent::new(m.client, m.config, composed.system_prompt.clone(), tools)
-                .with_prompt_context(composed.turn_context.clone());
+                .with_prompt_context(composed.turn_context.clone())
+                .with_final_tools(final_tools(&composed.tools));
         // The role's registered tools the lazy path does not show stay
         // callable by name (after `describe_tool`), as in Node; nothing the
         // role does not register.
