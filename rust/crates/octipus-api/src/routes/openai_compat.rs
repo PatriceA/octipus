@@ -852,6 +852,7 @@ async fn stream_settings(state: &AppState) -> (bool, Duration) {
     (streaming, Duration::from_millis(stall))
 }
 
+#[allow(clippy::too_many_lines)] // one flow: resolve, build, stream or complete
 async fn passthrough(
     state: &Arc<AppState>,
     user: &str,
@@ -900,21 +901,39 @@ async fn passthrough(
         user_id: Some(user.to_owned()),
         ..Request::default()
     };
-    let client = provider(state, row.as_ref(), user, model).await?;
+    // A vendor CLI or a raw Vertex id has no `Provider`: the agent path's
+    // `KeyedProvider` serves it (CLI run, protection egress, row settings).
+    let keyed = match row.as_ref() {
+        Some(r) if r.provider == "cli" => Some(r.clone()),
+        None => match provider_for_id(model, false, false) {
+            Some(p @ ("cli" | "vertex")) => Some(crate::agent_host::raw_row(p, model)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let client = match keyed {
+        Some(_) => None,
+        None => Some(provider(state, row.as_ref(), user, model).await?),
+    };
     let usage = UsageLog {
         db,
         user: user.to_owned(),
         model: row
             .as_ref()
             .map_or_else(|| model.to_owned(), |r| r.name.clone()),
-        provider: client.name().to_owned(),
+        provider: keyed.as_ref().map_or_else(
+            || client.iter().map(Provider::name).collect(),
+            |r| r.provider.clone(),
+        ),
         by_model_id: row.is_none(),
         funding: None,
     };
-    if b.stream {
+    if b.stream
+        && let Some(client) = &client
+    {
         let (streaming, stall) = stream_settings(state).await;
         if streaming && STREAM_IS_COMPLETE.contains(&client.name()) {
-            let mut chunks = stream_call(&client, &req).await.map_err(|e| e.message)?;
+            let mut chunks = stream_call(client, &req).await.map_err(|e| e.message)?;
             // Read to the first chunk before any byte goes out: a refusal gets
             // its status and envelope from this one attempt.
             let first = match chunks.next().await {
@@ -931,9 +950,17 @@ async fn passthrough(
             }));
         }
     }
-    let done: Completion = complete_call(&client, &req)
-        .await
-        .map_err(|e: ClassifiedError| e.message)?;
+    let done: Completion = match (keyed, &client) {
+        (Some(r), _) => {
+            use octipus_agent::ChatModel;
+            crate::agent_host::KeyedProvider::new(state, r)
+                .complete(&req)
+                .await
+        }
+        (None, Some(c)) => complete_call(c, &req).await,
+        (None, None) => unreachable!("a call has a keyed row or a client"),
+    }
+    .map_err(|e: ClassifiedError| e.message)?;
     usage.log(&done.usage, &done.model).await;
     let shown = if done.model.is_empty() {
         model
