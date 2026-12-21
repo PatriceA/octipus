@@ -1304,6 +1304,19 @@ pub(crate) struct WorkerSpec {
     pub system_prompt: Option<String>,
 }
 
+/// agent-worker.ts closes the tabs an agent opened when it ends.
+fn close_tabs_when_agents_end(manager: &AgentManager) {
+    use octipus_agent::agent_manager::{
+        AgentEvent,
+        AgentEventKind::{Complete, Error},
+    };
+    manager.on_event(Arc::new(|e: &AgentEvent| {
+        if matches!(e.kind, Complete | Error) {
+            crate::turn_tools::close_agent_tabs(&e.agent_id);
+        }
+    }));
+}
+
 impl AgentHost {
     /// The runtime over `db`, on `shared` (the dark gateway's hub and agent
     /// manager) when there is one.
@@ -1320,6 +1333,7 @@ impl AgentHost {
             )
         });
         bridge_agent_events(&manager, &hub);
+        close_tabs_when_agents_end(&manager);
         let persistence = AgentPersistence::attach(db.clone(), &manager);
         let runner = RootTurnRunner::new(hub, manager)
             .with_pool(db.clone())
