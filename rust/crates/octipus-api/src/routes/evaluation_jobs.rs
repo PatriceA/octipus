@@ -218,8 +218,8 @@ async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, St
 /// A row's model for the eval runner: an HTTP provider, or a vendor CLI
 /// (no `Provider`; the agent path's `KeyedProvider` runs it).
 pub(super) enum Client {
-    Api(Provider),
-    Cli(crate::agent_host::KeyedProvider),
+    Api(Box<Provider>),
+    Cli(Box<crate::agent_host::KeyedProvider>),
 }
 
 /// What [`complete`] runs a request on.
@@ -247,12 +247,11 @@ impl Complete for Client {
 /// [`provider`], or the CLI model of a `cli` row.
 pub(super) async fn client(state: &Arc<AppState>, row: &ModelConfigRow) -> Result<Client, String> {
     if row.provider == "cli" {
-        return Ok(Client::Cli(crate::agent_host::KeyedProvider::new(
-            state,
-            row.clone(),
+        return Ok(Client::Cli(Box::new(
+            crate::agent_host::KeyedProvider::new(state, row.clone()),
         )));
     }
-    provider(state, row).await.map(Client::Api)
+    provider(state, row).await.map(|p| Client::Api(Box::new(p)))
 }
 
 /// One completion, its usage recorded.
