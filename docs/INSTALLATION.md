@@ -10,7 +10,7 @@
 ## One-command installer
 
 On Linux, macOS, or WSL, set the model provider first. This example uses a
-running Ollama instance and a downloaded model:
+running Ollama instance and a downloaded model.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh |
@@ -48,7 +48,7 @@ cd octipus
 
 For the browser UI, build the static bundle from the checkout. Use a supported
 Node.js release (24.22.1+ on the 24.x line or 26.12.1+ on the 26.x line).
-Run the following from the repository root:
+Run the following from the repository root.
 
 ```bash
 npm ci --include=dev --ignore-scripts
@@ -61,7 +61,7 @@ port. To install this bundle into a different checkout, pass the absolute path
 to `web/dist` in `OCTIPUS_WEB_DIST` when running the installer.
 
 Set up a [model provider](#headless-setup), then run these commands from the
-repository root to create the administrator and start the backend:
+repository root to create the administrator and start the backend.
 
 ```bash
 (

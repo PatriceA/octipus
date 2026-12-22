@@ -11,7 +11,7 @@ Octipus runs as a multi-container Docker application with two services:
 
 ## Quick Start
 
-From a fresh checkout, with Docker Compose v2 and OpenSSL installed:
+Install Docker Compose v2 and OpenSSL, then run the installer from a checkout.
 
 ```bash
 bash scripts/install-docker.sh

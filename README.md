@@ -26,7 +26,7 @@ follow `main`.
 
 ### Docker with the web app
 
-Install Git, Docker with Compose v2, and OpenSSL. Run from a terminal:
+Install Git, Docker with Compose v2, and OpenSSL, then run the installer in a terminal.
 
 ```bash
 git clone https://github.com/PatriceA/octipus.git
@@ -45,7 +45,7 @@ Install Git, Bash, curl, a C/C++ toolchain, and [Rust](https://rustup.rs). The
 installer builds `octipus` and `octipus-mcp` and puts the binaries and the
 `octi` launcher in `~/.local/bin`.
 
-For example, use a running Ollama with a model you have already downloaded:
+This example uses a running Ollama with a model you have already downloaded.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh |
