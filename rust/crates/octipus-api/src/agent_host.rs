@@ -796,16 +796,8 @@ async fn root_row(
         space_role: None,
         sponsor: None,
     };
-    let named = |name: String| {
-        let registry = &registry;
-        async move {
-            resolve_by_name(registry, &|_| false, who, user, &name)
-                .await
-                .map_err(|e| e.to_string())
-        }
-    };
     if let Some(name) = asked {
-        return named(name.to_owned())
+        return named_row(&registry, who, user, name)
             .await?
             .ok_or_else(|| format!("Model `{name}` is not available"));
     }
@@ -813,7 +805,7 @@ async fn root_row(
         .gateway_handler()
         .and_then(|d| d.session_model(session_id, user))
     {
-        if let Some(row) = named(name.clone()).await? {
+        if let Some(row) = named_row(&registry, who, user, &name).await? {
             return Ok(row);
         }
         tracing::warn!(
@@ -826,6 +818,17 @@ async fn root_row(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
+}
+
+async fn named_row(
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    user: &str,
+    name: &str,
+) -> Result<Option<ModelConfigRow>, String> {
+    resolve_by_name(registry, &|_| false, who, user, name)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The factory's setup of one root turn.

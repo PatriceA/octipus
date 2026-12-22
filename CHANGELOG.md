@@ -14,7 +14,8 @@ labels reflect blast radius, not contract guarantees.
   before a session is created. `toolsUsed` and `routedRoles` are answered again,
   and `usage: true` adds token, model call and tool call counts, child agents
   included. `octipus eval --integration --model X` therefore tests X; before, it
-  ran the default model whatever X was.
+  ran the default model whatever X was. The row of a failed tool call carries
+  `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
 
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
@@ -33,7 +34,8 @@ labels reflect blast radius, not contract guarantees.
 
 - **`/model` takes effect.** In the Rust backend the command confirmed the switch
   but every turn still ran on the configured model. The session's choice now
-  applies until `/model clear`, on the socket and over REST.
+  applies until `/model clear`, on the socket and over REST. An embedding or
+  media model is refused, because every turn on it would fail.
 
 - **Dependency audit** uses patched Vite in the root tooling and patched
   semver in the web tooling.

@@ -279,10 +279,13 @@ filesystem or shell isolation.
 
 `model` (a registry name or a model id) runs this turn's root agent on that
 model, before the session's `/model` choice and the topic binding; child agents
-keep the model of their role. Unknown, disabled or not yours to use:
-`400 { error, code: "model_unavailable" }`, and no session is created. The turn
-never moves to another model: if the conversation's protection level or the
-channel rules the named model out, the reply is that error.
+keep the model of their role. Unknown, disabled, not yours to use, or an
+embedding or media model: `400 { error, code: "model_unavailable" }`, and no
+session is created. The turn never moves to another model: if the conversation's
+protection level or the channel rules the named model out, the reply is that
+error. After the turn the session is compacted to fit the model that ran it, so
+one turn on a model with a small context window can summarize a long
+conversation for good. Compare models in fresh sessions (no `sessionId`).
 
 Three booleans add facts about the finished turn, its child agents included
 (`octipus eval` reads them). Without them a turn runs no extra query.
@@ -294,13 +297,14 @@ Three booleans add facts about the finished turn, its child agents included
 | `usage` | `usage`: `{ inputTokens, outputTokens, totalTokens, modelCalls, toolCalls, toolErrors, models }`, `models` by registry name |
 
 A field that could not be measured is left out, so read a missing one as "not
-reported", not as zero: the turn failed or was cleared, a provider reported no
-token counts (`usage`), or a CLI agent took part, whose own tool calls Octipus
-does not record (`usage`, `toolsUsed`). A child agent still running when the
-answer comes counts with what it has done by then; pipelines, compaction and
-failed model calls are not counted. `toolErrors` counts calls that
-failed, not answers that report a problem (a missing parameter, a command's
-exit code).
+reported", not as zero: the turn failed, was stopped or was cleared, a provider
+reported no token counts (`usage`), or a CLI agent took part, whose own tool
+calls Octipus does not record (`usage`, `toolsUsed`). A child agent still
+running when the answer comes counts with what it has done by then. Not
+counted: pipelines, compaction, failed model calls, the closing summary of a
+run that reached its iteration limit, and model calls a tool makes itself
+(vision, embeddings, image generation). `toolErrors` counts calls that failed,
+not answers that report a problem (a missing parameter, a command's exit code).
 
 ## Documents
 

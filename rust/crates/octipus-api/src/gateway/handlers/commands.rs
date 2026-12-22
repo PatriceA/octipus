@@ -22,6 +22,7 @@ use octipus_models::resolve::{Requester, resolve_by_name};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::compaction::serves_text;
 use super::{ConnectionContext, Dispatcher, lock};
 use crate::gateway::Gateway;
 use crate::pipeline::js_trim;
@@ -944,6 +945,7 @@ impl Dispatcher {
                     "`{id}` is disabled. Enable it in the Models page before switching."
                 ));
             }
+            ModelChoice::NoText(id) => return Ok(no_text(&id)),
             ModelChoice::Unknown => {
                 return Ok(format!(
                     "No model named `{arg}`. Use `/model list` to see available models."
@@ -967,6 +969,11 @@ impl Dispatcher {
             .get(&(session.to_owned(), user.to_owned()))
             .cloned()
     }
+
+    /// Drop every user's override of these sessions.
+    pub(crate) fn forget_session_models(&self, sessions: &[String]) {
+        lock(&self.model_overrides).retain(|(session, _), _| !sessions.contains(session));
+    }
 }
 
 async fn enabled_models(
@@ -987,6 +994,9 @@ pub(crate) enum ModelChoice {
     Row(Box<ModelConfigRow>),
     /// The user may see it, but it is off; its model id.
     Disabled(String),
+    /// An embedding or media model ([`serves_text`]): a root agent on it
+    /// would fail every turn; its model id.
+    NoText(String),
     /// No such row, or not one the user may use (the two are not told apart).
     Unknown,
 }
@@ -1002,24 +1012,31 @@ pub(crate) async fn choose_model(
     arg: &str,
 ) -> Result<ModelChoice, sqlx::Error> {
     let who = Requester::default();
-    if let Some(row) = resolve_by_name(registry, &|_| false, who, user, arg).await? {
-        return Ok(ModelChoice::Row(Box::new(row)));
+    let mut row = resolve_by_name(registry, &|_| false, who, user, arg).await?;
+    if row.is_none() {
+        let lower = arg.to_lowercase();
+        row = registry
+            .get_models_for_user(user)
+            .await?
+            .into_iter()
+            .find(|m| m.name.to_lowercase() == lower);
     }
-    let lower = arg.to_lowercase();
-    let listed = registry
-        .get_models_for_user(user)
-        .await?
-        .into_iter()
-        .find(|m| m.name.to_lowercase() == lower);
-    let row = match listed {
-        Some(row) => Some(row),
-        None => registry.get_model_visible_to(arg, user).await?,
-    };
+    if row.is_none() {
+        row = registry.get_model_visible_to(arg, user).await?;
+    }
     Ok(match row {
-        Some(row) if row.is_enabled => ModelChoice::Row(Box::new(row)),
-        Some(row) => ModelChoice::Disabled(row.model_id),
+        Some(row) if !row.is_enabled => ModelChoice::Disabled(row.model_id),
+        Some(row) if !serves_text(&row) => ModelChoice::NoText(row.model_id),
+        Some(row) => ModelChoice::Row(Box::new(row)),
         None => ModelChoice::Unknown,
     })
+}
+
+/// The refusal of a [`ModelChoice::NoText`] model.
+pub(crate) fn no_text(id: &str) -> String {
+    format!(
+        "`{id}` cannot run a chat: it is an embedding or media model, or bound to no text topic in the Models page."
+    )
 }
 
 /// `resolveSession` of a uuid: the caller's existing chat, or a new one in

@@ -14,6 +14,7 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use octipus_agent::root_turn::TurnOutcome;
 use octipus_agent::service::commands::COMMANDS;
 use octipus_agent::service::{CLEARED_RESPONSE, MessageOptions, MessageResult};
 use octipus_models::registry::ModelRegistry;
@@ -24,7 +25,7 @@ use sqlx::PgPool;
 use super::agents::host;
 use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_workspace};
 use crate::AppState;
-use crate::gateway::handlers::commands::{ModelChoice, choose_model};
+use crate::gateway::handlers::commands::{ModelChoice, choose_model, no_text};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
 fn scope_missing() -> Reply {
@@ -34,13 +35,10 @@ fn scope_missing() -> Reply {
     )
 }
 
-fn model_unavailable(asked: &str) -> Reply {
+fn model_unavailable(why: &str) -> Reply {
     Reply::status(
         StatusCode::BAD_REQUEST,
-        json!({
-            "error": format!("Model `{asked}` is not available"),
-            "code": "model_unavailable",
-        }),
+        json!({ "error": why, "code": "model_unavailable" }),
     )
 }
 
@@ -205,8 +203,8 @@ async fn chat_turn(
     let model = match &body.model {
         None => None,
         Some(asked) => match requested_model(db, &user.id, asked).await? {
-            Some(name) => Some(name),
-            None => return Ok(model_unavailable(asked)),
+            Ok(name) => Some(name),
+            Err(why) => return Ok(model_unavailable(&why)),
         },
     };
     // ponytail: devMode / projectPath are dropped (the non-admin rule); an
@@ -307,16 +305,19 @@ async fn chat_turn(
 }
 
 /// The row name of the model a request asks for, by the rules of `/model`;
-/// `None` when the caller cannot use it.
+/// `Err` with the reason when the caller cannot use it or it cannot chat.
 async fn requested_model(
     db: &PgPool,
     user: &str,
     asked: &str,
-) -> Result<Option<String>, sqlx::Error> {
+) -> Result<Result<String, String>, sqlx::Error> {
     let registry = ModelRegistry::new(db.clone());
     Ok(match choose_model(&registry, user, asked).await? {
-        ModelChoice::Row(row) => Some(row.name),
-        ModelChoice::Disabled(_) | ModelChoice::Unknown => None,
+        ModelChoice::Row(row) => Ok(row.name),
+        ModelChoice::NoText(id) => Err(no_text(&id)),
+        ModelChoice::Disabled(_) | ModelChoice::Unknown => {
+            Err(format!("Model `{asked}` is not available"))
+        }
     })
 }
 
@@ -333,9 +334,10 @@ async fn requested_model(
 /// - A child still running detached when the root answers counts with what it
 ///   has done so far.
 /// - A pipeline the turn started is not a child: its agents are not counted.
-/// - Model calls are the agents' completed loop calls (their `cost_log`
-///   rows); failed calls, the final summary at the iteration limit and
-///   compaction are not among them.
+/// - Model calls are the agents' completed loop calls (their `chat` rows in
+///   `cost_log`); failed calls, the summary at the iteration limit and
+///   compaction leave no such row. Calls a tool makes itself (vision,
+///   embedding, image generation) are the tool's, and not counted.
 /// - `toolErrors` are the calls that failed for the agent loop. A call its
 ///   tool answered is none, also when the answer reports a problem (a missing
 ///   parameter, a refused `spawn_child`, a command's exit code).
@@ -343,8 +345,9 @@ async fn requested_model(
 ///   turn, `toolsUsed` and `usage` are left out rather than answered with
 ///   zeros. So is `usage` when a provider reported no token counts.
 ///
-/// A turn that ended without saying which agent ran (cleared, or an error)
-/// answers none of the fields.
+/// A turn that did not succeed (an error, a limit, a stop) or was cleared
+/// answers none of the fields: its calls failed or are not known, and a zero
+/// would read as a measurement.
 ///
 /// # Errors
 /// A lookup failed: the caller answers without the fields, because a
@@ -361,8 +364,11 @@ async fn turn_diagnostics(
     let Some(session) = r.session_id.as_deref() else {
         return Ok(out);
     };
-    // Without an agent: a command, or a guard's or a limit's refusal, which
-    // used nothing. Only a cleared turn may have run one unnamed.
+    if r.outcome.is_some_and(|o| o != TurnOutcome::Success) {
+        return Ok(out);
+    }
+    // Without an agent: a command or a guard's refusal, which used nothing.
+    // Only a cleared turn may have run one unnamed.
     if r.agent_id.is_none() && r.response == CLEARED_RESPONSE {
         return Ok(out);
     }
@@ -391,7 +397,8 @@ async fn turn_diagnostics(
         "SELECT model_name, count(*), sum(input_tokens)::int8, sum(output_tokens)::int8,
                 bool_or(metadata->>'provider' IS NOT DISTINCT FROM 'cli'),
                 bool_or(metadata->>'usageAvailable' IS NOT DISTINCT FROM 'false')
-           FROM cost_log WHERE session_id = $1::uuid AND agent_id = ANY($2)
+           FROM cost_log
+          WHERE session_id = $1::uuid AND agent_id = ANY($2) AND request_type = 'chat'
           GROUP BY model_name ORDER BY min(created_at)",
     )
     .bind(session)

@@ -1695,8 +1695,19 @@ async fn turn_diagnostics_cover_the_root_and_its_children() {
     .unwrap();
     assert_eq!(failed, ["filesystem__read_file"]);
 
-    // Counts of the second turn alone; a command used nothing.
+    // Counts of the second turn alone, without the calls its tools make to
+    // other models (a `vision` row of the same agent); a command used nothing.
+    exec(
+        &pool,
+        "CREATE FUNCTION look() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN INSERT INTO cost_log (user_id, session_id, agent_id, model_name, input_tokens, output_tokens, total_cost, request_type)
+             VALUES (NEW.user_id, NEW.session_id, NEW.agent_id, 'eyes', 500, 500, 0, 'vision'); RETURN NULL; END $$;
+         CREATE TRIGGER look AFTER INSERT ON cost_log FOR EACH ROW WHEN (NEW.request_type = 'chat') EXECUTE FUNCTION look();",
+    )
+    .await;
     let (_, body) = request(&app, "POST", "/api/chat", ask("thanks")).await;
+    exec(&pool, "DROP TRIGGER look ON cost_log").await;
+    assert_eq!(body["usage"]["models"], json!(["root-model"]), "{body}");
     assert_eq!(
         (&body["toolsUsed"], &body["routedRoles"]),
         (&json!([]), &json!([]))

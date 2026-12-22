@@ -1137,7 +1137,7 @@ async fn attachment_numeric_levels_match_validation_with_protection_on_and_off()
 
 /// `app` with the gateway, whose handler owns the `/model` overrides.
 fn chat_app(pool: &PgPool) -> Router {
-    app(pool, &["gateway", "agents", "chat"])
+    app(pool, &["gateway", "agents", "chat", "sessions"])
 }
 
 async fn turn(app: &Router, body: Value) -> Value {
@@ -1270,6 +1270,19 @@ async fn the_model_command_switches_the_turns_model_until_cleared() {
     turn(&app, say("/model clear")).await;
     assert_eq!(ran(say("back to normal")).await, ["first-model"]);
 
+    // The override goes with the session.
+    turn(&app, say("/model second-model")).await;
+    let (status, done) = send(
+        &app,
+        "POST",
+        &format!("/api/sessions/{CHAT}/complete"),
+        "alice",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(ran(say("starting over")).await, ["first-model"]);
+
     turn(&app, say("/model second-model")).await;
     sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'second-model'")
         .execute(&pool)
@@ -1329,6 +1342,105 @@ async fn a_named_model_is_never_swapped_for_the_local_one() {
         !ran.is_empty() && ran.iter().all(|m| m == "local-model"),
         "{ran:?}"
     );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A turn whose provider fails measured nothing: the diagnostics are left
+/// out, not answered with zeros that read as a result.
+#[tokio::test]
+async fn a_failed_turn_reports_no_diagnostics() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "good-model", "cloud", true).await;
+    model_row(&pool, &fake, "bad-model", "cloud", false).await;
+    let refusing = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(|| async {
+            (
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":{"message":"bad key"}}"#,
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let v1 = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, refusing).await });
+    sqlx::query("UPDATE model_config SET endpoint = $1 WHERE name = 'bad-model'")
+        .bind(v1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+    let ask = |model: &str| {
+        json!({"message": "hello there", "model": model,
+               "toolsUsed": true, "routedRoles": true, "usage": true})
+    };
+
+    let reply = turn(&app, ask("bad-model")).await;
+    for field in ["toolsUsed", "routedRoles", "usage"] {
+        assert!(reply.get(field).is_none(), "{reply}");
+    }
+    assert!(fake.calls().is_empty(), "{reply}");
+    let reply = turn(&app, ask("good-model")).await;
+    assert_eq!(reply["usage"]["modelCalls"], 1, "{reply}");
+    provider.abort();
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// An embedding or media row would fail every turn of the session, so both
+/// ways to choose a model refuse it; a chat model without tools is fine.
+#[tokio::test]
+async fn a_model_that_cannot_chat_is_refused() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    for name in ["vectors", "nomic-embed-text", "plain-chat"] {
+        model_row(&pool, &fake, name, "cloud", false).await;
+    }
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['embedding'] WHERE name = 'vectors';
+         UPDATE model_config SET supports_tools = false WHERE name = 'plain-chat';",
+    )
+    .await;
+    let app = chat_app(&pool);
+    for name in ["vectors", "VECTORS", "nomic-embed-text"] {
+        let before = counts(&pool).await;
+        let (status, reply) = send(
+            &app,
+            "POST",
+            "/api/chat",
+            "alice",
+            json!({"message": "hi", "model": name}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {reply}");
+        assert_eq!(reply["code"], "model_unavailable");
+        let why = reply["error"].as_str().unwrap();
+        assert!(why.contains("cannot run a chat"), "{why}");
+        assert_eq!(counts(&pool).await, before);
+        let said = turn(
+            &app,
+            json!({"message": format!("/model {name}"), "sessionId": CHAT}),
+        )
+        .await;
+        assert_eq!(said["response"], why);
+    }
+    turn(&app, json!({"message": "hello there", "sessionId": CHAT})).await;
+    turn(
+        &app,
+        json!({"message": "hello there", "model": "plain-chat"}),
+    )
+    .await;
+    let mut ran = models_from(&fake, 0);
+    ran.dedup();
+    assert_eq!(ran, ["first-model", "plain-chat"]);
     drop(fake);
     pool.close().await;
     drop(pg);
