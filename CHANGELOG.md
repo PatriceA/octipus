@@ -9,6 +9,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`octipus trajectories export` replaces `scripts/trajectories/export.ts`.** It
+  writes recorded runs as training JSONL: `chat` as the script did, and from full
+  traces `tools` (conversations with tool calls and schemas, for TRL's SFT
+  trainer) and `rollout` (prompt, completion and the checks' result). New filters:
+  `--verified`, `--model` and `--dir`. A `--to` date now includes that whole day.
+  See [Observability](docs/OBSERVABILITY.md#trajectory-export).
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it
