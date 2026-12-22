@@ -41,8 +41,9 @@ labels reflect blast radius, not contract guarantees.
 
 - **`/model` takes effect.** In the Rust backend the command confirmed the switch
   but every turn still ran on the configured model. The session's choice now
-  applies until `/model clear`, on the socket and over REST. An embedding or
-  media model is refused, because every turn on it would fail.
+  applies on the socket and over REST, until `/model clear`, the end of the
+  session (completed, archived or deleted) or a server restart. An embedding or
+  media model, or one bound to no text topic, is refused.
 
 - **The PII filter no longer stalls on long unbroken text.** Its e-mail pattern
   took time quadratic in the length of a run of letters or digits: 80 KB of hex

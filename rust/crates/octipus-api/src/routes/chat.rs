@@ -367,7 +367,7 @@ async fn turn_diagnostics(
     if r.outcome.is_some_and(|o| o != TurnOutcome::Success) {
         return Ok(out);
     }
-    // Without an agent: a command or a guard's refusal, which used nothing.
+    // Without an agent: a command, which used nothing.
     // Only a cleared turn may have run one unnamed.
     if r.agent_id.is_none() && r.response == CLEARED_RESPONSE {
         return Ok(out);

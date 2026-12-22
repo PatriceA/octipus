@@ -279,8 +279,8 @@ filesystem or shell isolation.
 
 `model` (a registry name or a model id) runs this turn's root agent on that
 model, before the session's `/model` choice and the topic binding; child agents
-keep the model of their role. Unknown, disabled, not yours to use, or an
-embedding or media model: `400 { error, code: "model_unavailable" }`, and no
+keep the model of their role. Unknown, disabled, not yours to use, an embedding
+or media model, or bound to no text topic: `400 { error, code: "model_unavailable" }`, and no
 session is created. The turn never moves to another model: if the conversation's
 protection level or the channel rules the named model out, the reply is that
 error. After the turn the session is compacted to fit the model that ran it, so
@@ -297,7 +297,7 @@ Three booleans add facts about the finished turn, its child agents included
 | `usage` | `usage`: `{ inputTokens, outputTokens, totalTokens, modelCalls, toolCalls, toolErrors, models }`, `models` by registry name |
 
 A field that could not be measured is left out, so read a missing one as "not
-reported", not as zero: the turn failed, was stopped or was cleared, a provider
+reported", not as zero: the turn failed, was stopped, blocked or cleared, a provider
 reported no token counts (`usage`), or a CLI agent took part, whose own tool
 calls Octipus does not record (`usage`, `toolsUsed`). A child agent still
 running when the answer comes counts with what it has done by then. Not
