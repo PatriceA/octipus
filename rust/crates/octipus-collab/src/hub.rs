@@ -106,6 +106,8 @@ pub struct Limits {
 
 /// Database and gateway boundary. Errors must reach the gateway's logger; no
 /// storage failure is converted to a successful save.
+// Boxed futures by hand, not `async_trait`: its outlives bounds make rustc
+// prove `AppState: Send + Sync` again for every method (over a second each).
 pub trait Host: Send + Sync {
     fn now(&self) -> u64;
     fn membership_version(&self, workspace_id: &str, user_id: &str) -> u64;

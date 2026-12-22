@@ -38,6 +38,8 @@ impl Outbound {
 }
 
 /// One registered adapter (`BaseChannel`).
+// Boxed futures by hand, not `async_trait`: its outlives bounds make rustc
+// prove `AppState: Send + Sync` again for every method (over a second each).
 pub(crate) trait Channel: Send + Sync {
     /// `type`.
     fn kind(&self) -> &'static str;

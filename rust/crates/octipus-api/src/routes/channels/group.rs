@@ -115,6 +115,8 @@ pub(crate) struct ContextQuery {
 type R<T> = Result<T, String>;
 
 /// `GroupDeps`: the platform calls, plus store calls that default to the database.
+// Boxed futures by hand, not `async_trait`: its outlives bounds make rustc
+// prove `AppState: Send + Sync` again for every method (over a second each).
 pub(crate) trait GroupDeps: Send + Sync {
     fn kind(&self) -> &'static str;
     fn db(&self) -> Option<&PgPool>;
