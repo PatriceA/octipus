@@ -1003,12 +1003,31 @@ pub async fn dispatch(
         );
     }
     let (id, action) = (group.id(), group.permission_action(handler, args));
+    // A read-only turn refuses everything but reads and the notify step
+    // before the permission check (security/read-only-turn.ts).
+    let flow_args = flow_args(id, name, args);
+    if let Some(refused) =
+        crate::read_only_turn::refusal(&caller.session_id, &caller.user_id, id, action, flow_args)
+    {
+        return Err(DispatchError::NotExecuted(refused));
+    }
     let mut check = checked(db, rules, caller, group.as_ref(), action, args, false).await?;
+    if check.level == Level::Ask
+        && crate::read_only_turn::notify_allowed(
+            &caller.session_id,
+            &caller.user_id,
+            id,
+            action,
+            flow_args,
+        )
+    {
+        check.level = Level::Allow;
+        check.source = Some("read-only-notify".into());
+    }
     // `ToolExecutor`'s information-flow check: an egress call in a session
     // that read secrets, or mixed private data with outsider text, needs a
     // human even when the stored level says ALLOW. A message to the
     // caller's own chats reaches no one else.
-    let flow_args = flow_args(id, name, args);
     if let Some(mode) = caller.flow {
         let session = flow_guard::session(db, &caller.session_id).await;
         if let Some(reason) = flow_guard::decide(

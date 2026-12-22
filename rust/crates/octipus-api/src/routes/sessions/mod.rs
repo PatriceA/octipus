@@ -1468,7 +1468,7 @@ pub(crate) async fn monitor_control(
 // ── model controls ───────────────────────────────────────────────────────
 
 /// `cliEfforts(adapter)`.
-fn cli_efforts(adapter: &str) -> &'static [&'static str] {
+pub(crate) fn cli_efforts(adapter: &str) -> &'static [&'static str] {
     match adapter {
         "Codex CLI" => &["minimal", "low", "medium", "high", "xhigh"],
         "Claude Code" | "Antigravity" => &["low", "medium", "high", "xhigh", "max"],
@@ -1480,7 +1480,7 @@ fn cli_efforts(adapter: &str) -> &'static [&'static str] {
 }
 
 /// `validCliModel`: `/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,199}$/`.
-fn valid_cli_model(v: &str) -> bool {
+pub(crate) fn valid_cli_model(v: &str) -> bool {
     let b = v.as_bytes();
     !b.is_empty()
         && b.len() <= 200
@@ -2180,7 +2180,7 @@ pub(crate) async fn turn_environment(
 }
 
 /// `executionEnvironmentDescription`.
-fn environment_description(profile: Option<&Value>) -> Value {
+pub(crate) fn environment_description(profile: Option<&Value>) -> Value {
     let Some(p) = profile else {
         return json!({ "backend": "legacy", "note": "No environment selected. Existing sandbox, CLI and credential settings apply. Configure Settings → Environments & Access for a consistent runtime." });
     };

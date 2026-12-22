@@ -34,7 +34,7 @@ use tokio::time::{Duration, Instant};
 
 pub use compose::{
     ComposeInput, ComposedRoot, ComposingFactory, EMAIL_TOOLS, RootModel, ToolExecutor, TurnSetup,
-    compose_root, default_persona_block, executed_tools,
+    compose_root, default_persona_block, default_persona_fields, executed_tools,
 };
 pub use store::{
     ChatStore, MessageCursor, NewMessage, PgChatStore, SessionRow, SessionStats, StoreError,
@@ -183,6 +183,9 @@ pub struct TurnPlan<'a> {
     pub channel: Option<&'a str>,
     /// A shared channel's transcript, already bounded and fenced by its adapter.
     pub group_context: Option<&'a str>,
+    /// A read-only hook turn (`security/read-only-turn.ts`): the factory
+    /// marks the session for the turn's length.
+    pub read_only: bool,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -367,6 +370,8 @@ pub struct MessageOptions {
     pub attached_files: Vec<Value>,
     /// A public group turn reads only the supplied shared context.
     pub group_context: Option<String>,
+    /// The turn may only read (a `readOnly` hook): see [`TurnPlan::read_only`].
+    pub read_only: bool,
 }
 
 /// `SteerAttempt`.
@@ -445,6 +450,8 @@ pub struct AgentService<F> {
     store: Arc<dyn ChatStore>,
     factory: F,
     side: Option<Arc<dyn SideQuestion>>,
+    /// Runs the slash commands `commands::answer` does not own.
+    commands: Option<Arc<dyn commands::CommandPort>>,
     /// The between-turn checkpoint pass (`maybeCompactSession`).
     compactor: Option<Arc<crate::session_compaction::SessionCompactor>>,
     config: ServiceConfig,
@@ -500,6 +507,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             store,
             factory,
             side: None,
+            commands: None,
             compactor: None,
             config: ServiceConfig::default(),
             interjects: Mutex::default(),
@@ -600,6 +608,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     }
 
     /// Compact the session after each answered turn, as Node's
+    /// Slash commands a [`commands::CommandPort`] serves (`handleCommand`).
+    #[must_use]
+    pub fn with_commands(mut self, port: Arc<dyn commands::CommandPort>) -> Self {
+        self.commands = Some(port);
+        self
+    }
+
     /// `maybeCompactSession` after the answer is stored.
     #[must_use]
     pub fn with_compactor(
@@ -647,6 +662,17 @@ impl<F: RootAgentFactory> AgentService<F> {
     ) -> Result<MessageResult, TurnCancelled> {
         let reservation = opts.reservation.take();
         let spoken = opts.spoken || opts.channel.as_deref() == Some("mobile-voice");
+        // Control commands reach the session at once, never behind the running turn.
+        if reservation.is_none()
+            && is_session_control_message(message)
+            && let Some(mut done) = self.port_command(session_id, user_id, message, &opts).await
+        {
+            done.spoken = spoken;
+            if let Some(finished) = &self.finished {
+                finished(session_id, &done);
+            }
+            return Ok(done);
+        }
         let mut result = self
             .turns
             .run(
@@ -676,11 +702,55 @@ impl<F: RootAgentFactory> AgentService<F> {
         message: &str,
         opts: &MessageOptions,
     ) -> MessageResult {
+        // A command outside the conversation lock: `/compact` takes it itself.
+        if let Some(done) = self.port_command(session_id, user_id, message, opts).await {
+            return done;
+        }
         crate::session_compaction::with_session_conversation(
             session_id,
             Box::pin(self.handle_locked(session_id, user_id, message, opts)),
         )
         .await
+    }
+
+    /// `handleCommand` through the [`commands::CommandPort`]: the caller's own
+    /// session only, never by mail or in a group.
+    async fn port_command(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        message: &str,
+        opts: &MessageOptions,
+    ) -> Option<MessageResult> {
+        let port = self.commands.as_ref()?;
+        if !message.starts_with('/')
+            || opts.channel.as_deref() == Some("email")
+            || opts.group_context.is_some()
+        {
+            return None;
+        }
+        let owned = matches!(
+            self.store.session(session_id).await,
+            Ok(Some(s)) if s.user_id == user_id && s.kind != "room"
+        );
+        if !owned {
+            return None;
+        }
+        let reply = port.run(session_id, user_id, message).await?;
+        for (role, content) in [("user", message), ("assistant", reply.as_str())] {
+            if let Err(err) = self
+                .store
+                .create_message(row(session_id, role, content, None, json!({})), None)
+                .await
+            {
+                tracing::warn!(?err, session_id, "Command reply not stored");
+            }
+        }
+        Some(MessageResult::plain(
+            reply,
+            Some(session_id),
+            Classification::fixed("casual", 1.0),
+        ))
     }
 
     async fn handle_locked(
@@ -869,6 +939,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 attached_files: &opts.attached_files,
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
+                read_only: opts.read_only,
             })
             .await
             .map_err(fail)?;
@@ -1461,6 +1532,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             reservation,
             attached_files: Vec::new(),
             group_context: None,
+            read_only: false,
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

@@ -57,7 +57,7 @@ fn mark_remembered(key: String) {
 
 /// The install's models for the memory judge: the bound embedder, the LLM
 /// judge on the background row it names.
-struct Models(Arc<AppState>);
+pub(crate) struct Models(pub(crate) Arc<AppState>);
 
 impl JudgeModels for Models {
     fn embed(&self, text: &str) -> impl Future<Output = Result<Vec<f64>, String>> + Send {
@@ -207,18 +207,55 @@ async fn remember(
     }))
 }
 
+/// `retrieveForContext` + `renderMemoriesBlock`: the long-term memory block
+/// for a turn or a worker's brief; empty when there is none or retrieval
+/// failed (never fails the turn).
+// The callers skip email, group and space/room sessions (`memoryOff`).
+pub(crate) async fn memory_block(
+    db: &PgPool,
+    user_id: &str,
+    workspace_id: Option<&str>,
+    agent_scope: Option<&str>,
+    query: &str,
+) -> String {
+    use octipus_memory::repository::MemoryAccessScope;
+    use octipus_memory::retrieval::{
+        DEFAULT_MEMORY_TOKEN_BUDGET, MemoryContextScope, render_memories_block,
+        retrieve_for_context,
+    };
+    let scope = MemoryContextScope {
+        access: MemoryAccessScope {
+            user_id: user_id.to_owned(),
+            agent_scope: agent_scope.map(str::to_owned),
+            workspace_id: workspace_id.map(str::to_owned),
+        },
+        limit: Some(20),
+        query: Some(query.to_owned()),
+        token_budget: None,
+    };
+    let embed = |q: String| async move { crate::note_embed::embed_document(&q).await };
+    match retrieve_for_context(db, &scope, Some(embed)).await {
+        Ok(rows) => render_memories_block(&rows, DEFAULT_MEMORY_TOKEN_BUDGET),
+        Err(err) => {
+            tracing::warn!(%err, "memory.retrieveForContext failed — proceeding without memories");
+            String::new()
+        }
+    }
+}
+
 /// `fireMemoryUpdate`: after a root turn, learn from the owner's own words.
 /// Runs only when the turn's row (the session's newest user row) is typed
 /// by the owner, an embedding model is bound and the cadence is `per_turn`;
 /// up to three earlier turns ride along as context, never as evidence.
-// ponytail: no per-session memory-off switch (`memoryOff`) and no agent
-// scope; add them when a native turn carries them.
+// ponytail: no agent scope (a native turn carries no classifier topic); an
+// email turn is not skipped (the finish hook does not know the channel).
 pub(crate) async fn learn_after_turn(state: Arc<AppState>, db: PgPool, session_id: String) {
     if let Err(err) = learn(&state, &db, &session_id).await {
         tracing::warn!(%err, "memory.updateAfterTurn failed (non-fatal)");
     }
 }
 
+#[allow(clippy::too_many_lines)] // one port of `updateMemoriesAfterTurn`
 async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(), String> {
     let cadence = match &state.native {
         Some(native) => native.settings().current().await.and_then(|s| {
@@ -233,6 +270,14 @@ async fn learn(state: &Arc<AppState>, db: &PgPool, session_id: &str) -> Result<(
         return Ok(());
     }
     let e = |e: sqlx::Error| e.to_string();
+    // Group threads, rooms and space sessions are never learned from.
+    if crate::learning::session_audience(db, session_id)
+        .await
+        .map_err(e)?
+        .personal_memory_off()
+    {
+        return Ok(());
+    }
     let Some((user_id, workspace_id, newest)) =
         sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
             "SELECT s.user_id::text, s.workspace_id::text,
@@ -346,6 +391,94 @@ pub(crate) async fn get_work_plan(caller: &Caller) -> Result<String, String> {
     serde_json::to_string(&plan).map_err(|e| e.to_string())
 }
 
+/// `saveWorkPlan`: compare-and-set on the revision the plan was made from.
+async fn save_plan(caller: &Caller, revision: u64, next: &WorkPlanState) -> Result<(), String> {
+    let value = serde_json::to_value(next).map_err(|e| e.to_string())?;
+    let saved = sqlx::query(
+        "UPDATE sessions SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{workPlan}', $3::jsonb),
+           updated_at = now()
+         WHERE id::text = $1 AND user_id::text = $2
+           AND COALESCE((metadata->'workPlan'->>'revision')::bigint, 0) = $4",
+    )
+    .bind(&caller.session_id)
+    .bind(&caller.user_id)
+    .bind(value.to_string())
+    .bind(i64::try_from(revision).unwrap_or(i64::MAX))
+    .execute(&caller.db)
+    .await
+    .map_err(|e| e.to_string())?;
+    if saved.rows_affected() == 0 {
+        return Err("Plan changed: reload the work plan and resend.".into());
+    }
+    if let Some(state) = caller.state.upgrade() {
+        crate::routes::sessions::publish(
+            &state,
+            "session.plan_updated",
+            "work-plan",
+            &caller.user_id,
+            &caller.session_id,
+            json!({ "revision": next.revision }),
+        );
+    }
+    Ok(())
+}
+
+/// `exit_plan_mode`: the finished proposal saved on the visible work plan
+/// (`submitWorkPlan`). Plan mode stays on.
+// `final`: the loop turns tools off once it ran (`Agent::with_final_tools`).
+pub(crate) async fn exit_plan_mode(caller: &Caller, args: &Value) -> Result<String, String> {
+    let details = args
+        .get("plan")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if details.is_empty() {
+        return Err(
+            "exit_plan_mode requires the plan itself — call it with the full markdown.".into(),
+        );
+    }
+    let (state, plan_mode) = read_plan(&caller.db, caller).await?;
+    if !plan_mode {
+        return Err("Plan mode is not on for this session.".into());
+    }
+    let current = state
+        .current
+        .as_ref()
+        .filter(|c| c.kind == PlanKind::Proposal)
+        .ok_or("Publish the proposed implementation steps with update_work_plan before submitting the detailed plan.")?;
+    if current
+        .steps
+        .iter()
+        .any(|s| s.status != StepStatus::Pending)
+    {
+        return Err("A proposed implementation plan must contain only pending steps.".into());
+    }
+    if current
+        .feedback
+        .iter()
+        .any(|f| f.status == octipus_agent::work_plan::FeedbackStatus::Pending)
+    {
+        return Err("Address pending plan feedback before submitting the revised plan.".into());
+    }
+    let input = octipus_agent::work_plan::PlanUpdate::parse(&json!({
+        "revision": state.revision, "kind": "proposal", "title": current.title,
+        "goal": current.goal, "details": details, "steps": current.steps,
+        "summary": "Submitted the detailed implementation plan for review.",
+        "feedbackResponses": [],
+    }))?;
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    let next = revise_work_plan(&state, input, &now, || uuid::Uuid::new_v4().to_string())?;
+    save_plan(caller, state.revision, &next).await?;
+    let plan_id = next.current.as_ref().map(|p| p.id.clone());
+    Ok(json!({
+        "submitted": true, "planId": plan_id, "revision": next.revision, "plan": details,
+        "note": "Plan saved and submitted for review. Present it to the user and STOP. Plan mode remains on. The user may request revisions or explicitly turn plan mode off later; `/plan off` only changes tool availability and does not approve this plan or start implementation.",
+    })
+    .to_string())
+}
+
 /// `update_work_plan`: a patch or a full revision, saved compare-and-set on
 /// the revision it was made from.
 pub(crate) async fn update_work_plan(caller: &Caller, args: &Value) -> Result<String, String> {
@@ -370,33 +503,7 @@ pub(crate) async fn update_work_plan(caller: &Caller, args: &Value) -> Result<St
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string();
     let next = revise_work_plan(&current, input, &now, || uuid::Uuid::new_v4().to_string())?;
-    let value = serde_json::to_value(&next).map_err(|e| e.to_string())?;
-    let saved = sqlx::query(
-        "UPDATE sessions SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{workPlan}', $3::jsonb),
-           updated_at = now()
-         WHERE id::text = $1 AND user_id::text = $2
-           AND COALESCE((metadata->'workPlan'->>'revision')::bigint, 0) = $4",
-    )
-    .bind(&caller.session_id)
-    .bind(&caller.user_id)
-    .bind(value.to_string())
-    .bind(i64::try_from(revision).unwrap_or(i64::MAX))
-    .execute(db)
-    .await
-    .map_err(|e| e.to_string())?;
-    if saved.rows_affected() == 0 {
-        return Err("Plan changed: reload the work plan and resend.".into());
-    }
-    if let Some(state) = caller.state.upgrade() {
-        crate::routes::sessions::publish(
-            &state,
-            "session.plan_updated",
-            "work-plan",
-            &caller.user_id,
-            &caller.session_id,
-            json!({ "revision": next.revision }),
-        );
-    }
+    save_plan(caller, revision, &next).await?;
     let plan = next.current.as_ref().ok_or("no plan after the revision")?;
     let before = current.current.as_ref();
     let changed: Vec<Value> = plan

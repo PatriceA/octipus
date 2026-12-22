@@ -2,8 +2,22 @@
 //! /api/chat/commands` shows and `handleCommand`'s dispatch of a message.
 //!
 //! `/help`, `/cancel` and unknown names answer as in Node. The other
-//! commands' handlers are not ported: they answer that the command is not
-//! available on this backend yet (owners in docs/handoffs/48067d3b.md).
+//! commands run through a [`CommandPort`] (the gateway's registry, which owns
+//! their runtime); without one, or for a command it does not serve, they
+//! answer that the command is not available on this backend yet.
+
+use futures_util::future::BoxFuture;
+
+/// Runs a slash command of the chat for `user_id` in `session_id`.
+pub trait CommandPort: Send + Sync {
+    /// The reply, or `None` for a command this port does not serve.
+    fn run<'a>(
+        &'a self,
+        session_id: &'a str,
+        user_id: &'a str,
+        input: &'a str,
+    ) -> BoxFuture<'a, Option<String>>;
+}
 
 /// `getAllCommands()`: name and description, in registration order.
 pub const COMMANDS: [(&str, &str); 15] = [
@@ -53,8 +67,10 @@ pub const COMMANDS: [(&str, &str); 15] = [
 
 /// `handleCommand` for a session without an active multi-step command:
 /// the reply to a slash message, `None` for any other message.
-// ponytail: no multi-step command state (`context.activeCommand`): none of
-// the ported commands sets one.
+// ponytail: no multi-step command state (`context.activeCommand`), so
+// `/intake` (the questionnaire, src/core/commands/plan.ts) stays unported and
+// answers "not available"; port it with a per-session state the service reads
+// before the lock, as `port_command` does.
 #[must_use]
 pub fn answer(content: &str) -> Option<String> {
     if !content.starts_with('/') {

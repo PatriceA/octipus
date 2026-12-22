@@ -24,7 +24,7 @@ use octipus_models::{
 };
 use serde_json::{Value, json};
 
-use crate::agent_manager::{AgentEventKind, AgentHandle};
+use crate::agent_manager::{AgentEventKind, AgentHandle, ForkSeed};
 use crate::compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CompactionOptions, calculate_total_tokens,
     compact_messages_with_summary, should_compact_tool_outputs, strip_signed_reasoning,
@@ -251,6 +251,8 @@ pub struct Agent<M> {
     system_slots: usize,
     /// Registered tools not advertised to the model.
     fallback: Option<ToolExecutor>,
+    /// Tools whose call ends the run's tool use (`final`).
+    final_tools: Vec<String>,
     /// Where this turn's messages after its user message start in `messages`.
     turn_from: usize,
     /// This turn's messages a compaction took out of `messages`.
@@ -291,6 +293,7 @@ impl<M: ChatModel> Agent<M> {
             system_split: None,
             system_slots: 1,
             fallback: None,
+            final_tools: Vec::new(),
             turn_from: 0,
             turn_compacted: Vec::new(),
         }
@@ -302,6 +305,14 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_tool_fallback(mut self, fallback: ToolExecutor) -> Self {
         self.fallback = Some(fallback);
+        self
+    }
+
+    /// Tools that are `final`: once one runs, tools are off for the rest of
+    /// the run and the next reply is the answer (`ToolExecutor`'s `tool.final`).
+    #[must_use]
+    pub fn with_final_tools(mut self, names: Vec<String>) -> Self {
+        self.final_tools = names;
         self
     }
 
@@ -498,11 +509,25 @@ impl<M: ChatModel> Agent<M> {
 
     /// Run every call of `completion`, appending the assistant turn and the
     /// results; returns the error texts of the calls that failed.
+    #[allow(clippy::too_many_lines)] // one tool round: dispatch, fork seed, final tools
     async fn run_tools(
         &mut self,
         completion: Completion,
     ) -> Result<(usize, Vec<String>), AgentError> {
         let calls = completion.tool_calls;
+        // A fork of this run starts from the request that produced these
+        // calls; only a run that can delegate keeps one.
+        // ponytail: copies the conversation once per tool round of such a
+        // run; keep it behind an Arc shared with `complete` if that shows.
+        if let Some(handle) = &self.handle
+            && self.tools.iter().any(|t| t.spec.name == "spawn_child")
+        {
+            handle.set_fork_seed(ForkSeed {
+                messages: self.messages.as_slice().into(),
+                specs: self.tool_specs().into(),
+                model: self.config.model.clone(),
+            });
+        }
         let mut assistant = Message::assistant(completion.content, calls.clone());
         assistant.reasoning_content = completion.reasoning_content;
         assistant.provider_raw = completion.provider_raw;
@@ -568,6 +593,14 @@ impl<M: ChatModel> Agent<M> {
                 .map(|(c, o)| tool_events::observed(c, o))
                 .collect();
             handle.emit(AgentEventKind::Observation, json!({"results": results}));
+        }
+        // A final tool that errored did not finish anything (tool-executor.ts).
+        if calls
+            .iter()
+            .zip(&outcomes)
+            .any(|(c, o)| o.is_ok() && self.final_tools.contains(&c.name))
+        {
+            self.tools_disabled = true;
         }
         let mut errors = Vec::new();
         for (call, result) in calls.iter().zip(outcomes) {

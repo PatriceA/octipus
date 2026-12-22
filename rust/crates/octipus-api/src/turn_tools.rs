@@ -16,6 +16,8 @@
 //! - `tasks` (space turns through the front), `data` with `csv_query` on the
 //!   embedded scratch database ([`AppState::with_scratch_dsn`]), and
 //!   `filesystem`;
+//! - `documents` (search through the knowledge scope, docx/xlsx export), `artifacts`,
+//!   `browser-ext` and `visual` (over the extension's socket), `voice`;
 //! - `notes`, `profiles`, `plan`, `scheduling`, `task_state`, `docker`,
 //!   `messaging`, `mail`, `google-workspace`, `microsoft365` and `monitor`
 //!   (probing the others).
@@ -24,12 +26,14 @@
 //! runs the enabled in-process plugins' `tool:before`/`tool:after` hooks
 //! around the middleware ([`with_hooks`], Node's `executeWithMiddleware`).
 //!
+//! `cases`, `records`, `mcp_admin`, `repo_registry`, `connections` and
+//! `artifacts_toolbox` front the native routes and services of this process
+//! ([`route_groups`]).
+//!
 //! A name no group here serves keeps answering that it is not available
 //! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `artifacts`, `artifacts_toolbox`, `audio`, `browser-ext`,
-//! `cases`, `companion`, `connections`, `documents`, `email-processor`,
-//! `inline-ui`, `mcp_admin`, `plugin-dev`, `protection`, `records`,
-//! `repo_registry`, `skill-distill`, `visual`, `voice`.
+//! port yet: `companion` beyond its four read tools
+//! (`list`, `read`, `read_part`, `inspect_session`).
 //!
 //! Public for the crate's integration tests only.
 
@@ -40,6 +44,8 @@ use octipus_models::embed::{EmbedContext, NO_EMBEDDING_MODEL, embed};
 use octipus_models::image_lane::bound_to;
 use octipus_plugins::in_process::Before;
 use octipus_rag::EmbeddingModel;
+use octipus_tools::documents::pg::Render;
+use octipus_tools::documents::{KnowledgeHit, PgDocuments};
 use octipus_tools::egress_policy::{self, EgressPolicy};
 use octipus_tools::format::model_text;
 use octipus_tools::knowledge::{
@@ -54,10 +60,10 @@ use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
 use octipus_tools::session_level::SessionLevels;
 use octipus_tools::{
-    Browser, BrowserConfig, Data, Docker, DockerConfig, EmailProcessor, Filesystem, Git, Github,
-    GoogleWorkspace, ImageGen, Knowledge, Messaging, Microsoft365, Monitor, Plan, Profiles,
-    Scheduling, TaskState, ToolContext, ToolError, ToolGroup, Vision, WebSearch, WebSearchConfig,
-    WorkspaceConfig,
+    Artifacts, Browser, BrowserConfig, BrowserExt, Data, Docker, DockerConfig, Documents,
+    EmailProcessor, Filesystem, Git, Github, GoogleWorkspace, ImageGen, Knowledge, Messaging,
+    Microsoft365, Monitor, Plan, Profiles, Scheduling, TaskState, ToolContext, ToolError,
+    ToolGroup, Vision, Visual, Voice, WebSearch, WebSearchConfig, WorkspaceConfig,
 };
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -132,9 +138,15 @@ pub fn stage_scope(
     pipeline_id: &str,
     item_id: Option<&str>,
     lane: Option<&str>,
+    node: Option<(&str, &str)>,
 ) -> StageScope {
     let mut meta = Map::new();
     meta.insert("pipelineId".into(), Value::from(pipeline_id));
+    // `metadata.nodeKey` / `attemptId`: what run profiles and approved calls bind to.
+    if let Some((node_key, attempt_id)) = node {
+        meta.insert("nodeKey".into(), Value::from(node_key));
+        meta.insert("attemptId".into(), Value::from(attempt_id));
+    }
     if let Some(item) = item_id {
         meta.insert("itemId".into(), Value::from(item));
     }
@@ -151,13 +163,77 @@ pub fn stage_scope(
     StageScope(agent_id.to_owned())
 }
 
-fn stage_metadata(agent_id: &str) -> Map<String, Value> {
+/// A swarm child's worktree (`inheritedTreeMetadata`): its tools start in
+/// `tree`, as the CLI worker's cwd does. Dropping the guard forgets it.
+pub fn tree_scope(agent_id: &str, tree: &std::path::Path) -> StageScope {
+    let root = std::fs::canonicalize(tree).map_or_else(
+        |_| tree.to_string_lossy().into_owned(),
+        |p| p.to_string_lossy().into_owned(),
+    );
+    let mut meta = Map::new();
+    meta.insert("worktreePath".into(), Value::from(root.clone()));
+    meta.insert("projectPath".into(), Value::from(root));
+    STAGE_SCOPE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(agent_id.to_owned(), meta);
+    StageScope(agent_id.to_owned())
+}
+
+pub(crate) fn stage_metadata(agent_id: &str) -> Map<String, Value> {
     STAGE_SCOPE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .get(agent_id)
         .cloned()
         .unwrap_or_default()
+}
+
+/// `runPermissionProfile` / `isApprovedCall` for the shell's `profileCommand`:
+/// the stage worker's scope is [`stage_metadata`], read on the blocking pool
+/// the handler runs on.
+struct ApiRunProfiles {
+    db: PgPool,
+    runtime: tokio::runtime::Handle,
+}
+
+impl ApiRunProfiles {
+    fn caller(ctx: &ToolContext) -> Caller {
+        Caller {
+            agent_id: ctx.agent_id.clone(),
+            user_id: ctx.user_id.clone(),
+            session_id: ctx.session_id.clone(),
+            workspace_id: ctx.workspace_id.clone(),
+            role: ctx.role.clone(),
+            root: ctx.root,
+            metadata: stage_metadata(&ctx.agent_id),
+            ..Caller::default()
+        }
+    }
+}
+
+impl octipus_tools::shell::tool::RunProfiles for ApiRunProfiles {
+    fn profile(&self, ctx: &ToolContext) -> Option<octipus_tools::run_profile::PermissionProfile> {
+        let caller = Self::caller(ctx);
+        self.runtime
+            .block_on(octipus_tools::run_grants::run_permission_profile(
+                &self.db, &caller,
+            ))
+            .map(|run| run.profile)
+    }
+
+    fn approved_with_flow_consent(
+        &self,
+        ctx: &ToolContext,
+        call: &octipus_tools::run_profile::Call,
+    ) -> bool {
+        let caller = Self::caller(ctx);
+        let scoped = call.args.clone().unwrap_or_default();
+        self.runtime
+            .block_on(octipus_tools::run_grants::is_approved_call(
+                &self.db, &caller, call, &scoped, true,
+            ))
+    }
 }
 
 /// The turn's groups and what a dispatch reads.
@@ -168,10 +244,89 @@ struct Tools {
     groups: Vec<Arc<dyn ToolGroup>>,
     turn: Turn,
     segment: Option<String>,
+    /// `workspace.*` settings, for the spill's save path.
+    workspace: WorkspaceConfig,
     email: bool,
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
     space: Option<octipus_tools::space_route::SpaceScope>,
+    /// `context.space` for the handlers (role, guest folders, git author).
+    space_run: Option<octipus_tools::environment::SpaceRun>,
+}
+
+/// The scorer gate's host for one swarm child (`buildScorerContext`): the
+/// child's caller and tool context (no turn tools are built), the shell
+/// settings and the tree it is judged in. Shared by all its attempts.
+///
+/// # Errors
+/// The settings or the child's execution environment cannot be read.
+pub(crate) async fn scorer_host(
+    state: &Arc<AppState>,
+    turn: Turn,
+    tree: Option<std::path::PathBuf>,
+    can_run_commands: bool,
+    abort: Arc<std::sync::atomic::AtomicBool>,
+) -> Result<octipus_tools::scorers::ToolScorerHost, String> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or("native route without a database")?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or("settings unavailable")?;
+    let root = crate::agent_host::workspace_root(
+        &native.db,
+        &crate::agent_host::AgentSettings::read(state).await.root,
+        &turn.user_id,
+        turn.workspace_id.as_deref(),
+    )
+    .await;
+    let tools = runtime_of(state, native, &settings, turn, false, Vec::new()).await?;
+    let agent_id = tools.agent_id();
+    let selected = tools.environment("shell", &agent_id).await?;
+    let t = &tools.turn;
+    let caller = Caller {
+        agent_id: agent_id.clone(),
+        user_id: t.user_id.clone(),
+        session_id: t.session_id.clone(),
+        workspace_id: t.workspace_id.clone(),
+        role: t.role.clone(),
+        root: t.root,
+        // A scorer runs after the child finished: nobody can be asked.
+        attended: Some(false),
+        trigger: t.trigger.clone(),
+        metadata: stage_metadata(&agent_id),
+        companion_maintenance: tools.companion_maintenance().await,
+        flow: Some(tools.flow_mode().await),
+        environment: selected.as_ref().map(|s| s.policy.clone()),
+        environment_now: tools.space.is_none().then(|| tools.environment_lookup()),
+        space: tools.space.clone(),
+    };
+    let flow_guard = !tools.flow_mode().await.off;
+    let ctx = tools.context(agent_id, selected);
+    let root = root.to_string_lossy().into_owned();
+    let scope = octipus_tools::scorers::ScorerScope {
+        caller,
+        host_services: ctx.host_services,
+        ctx,
+        workspace_root: Some(root.clone()),
+        can_run_commands,
+        cwd: None,
+        tree_root: Some(tree.map_or(root, |t| t.to_string_lossy().into_owned())),
+        email: false,
+    };
+    Ok(octipus_tools::scorers::ToolScorerHost::new(
+        native.db.clone(),
+        tools.rules,
+        octipus_tools::scorers::ScorerSettings {
+            shell: crate::routes::tools::shell_config(&settings.service),
+            flow_guard,
+        },
+        scope,
+        abort,
+    ))
 }
 
 /// One headless browser per process (Node's singleton), rebuilt when the
@@ -249,7 +404,7 @@ async fn knowledge(
     turn: &Turn,
     workspace: &WorkspaceConfig,
     protection_on: bool,
-) -> Knowledge {
+) -> (Knowledge, Arc<QueryEmbedding>) {
     let row = octipus_models::embed::EmbedHost::topic_row(host, "embedding").await;
     let bound = row.as_ref().is_some_and(|r| bound_to(r, "embedding"));
     let docs = crate::routes::voice::speech::octipus_root()
@@ -286,6 +441,7 @@ async fn knowledge(
                 .ok_or_else(|| "The embedding provider returned no vector".to_owned())
         })
     });
+    let search_query = Arc::clone(&query);
     let (h, c, doc, m) = (host.clone(), ctx, document_prefix.clone(), pinned);
     let batch: Arc<BatchEmbedding> = Arc::new(move |texts: Vec<String>| {
         let (h, c, m) = (h.clone(), c.clone(), m.clone());
@@ -329,7 +485,7 @@ async fn knowledge(
     );
     let summarize =
         crate::note_embed::summarizer(state, &turn.user_id, turn.workspace_id.as_deref()).await;
-    Knowledge::new(db.clone(), docs, bound)
+    let group = Knowledge::new(db.clone(), docs, bound)
         .with_query_embedding(query)
         .with_relevance(relevance)
         .with_indexer(FileIndexer {
@@ -343,7 +499,144 @@ async fn knowledge(
         })
         .with_repos(repos)
         .with_session_levels(Arc::new(SessionLevels::new(db, protection_on)))
-        .with_workspace(workspace.clone())
+        .with_workspace(workspace.clone());
+    (group, search_query)
+}
+
+/// The `documents` group: the uploaded documents of the caller's scope, the
+/// knowledge search over them and the export.
+async fn documents(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    workspace: &WorkspaceConfig,
+    query: Arc<QueryEmbedding>,
+    protection_on: bool,
+) -> Documents<PgDocuments> {
+    let (search_db, search_ws) = (db.clone(), workspace.clone());
+    let search: octipus_tools::documents::pg::Search = Box::new(move |ctx, text, limit| {
+        let (db, ws, query, text) = (
+            search_db.clone(),
+            search_ws.clone(),
+            query.clone(),
+            text.to_owned(),
+        );
+        let scope = octipus_tools::knowledge::agent_knowledge_scope(ctx, Some(&ws));
+        Box::pin(async move {
+            let scope = scope.map_err(|e| e.to_string())?;
+            // `hybridSearch`: a failed embedding falls back to keyword-only.
+            let vector = query(text.clone()).await.ok().filter(|v| !v.is_empty());
+            #[allow(clippy::cast_possible_truncation)]
+            let limit = limit as i64;
+            let found = octipus_rag::hybrid_search(
+                &db,
+                &scope,
+                &text,
+                vector.as_deref(),
+                limit,
+                &["document".to_owned()],
+                0.6,
+                0.0,
+                &octipus_rag::SearchScope::default(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(found
+                .into_iter()
+                .map(|r| KnowledgeHit {
+                    id: r.id,
+                    content: r.content,
+                    r#abstract: r.abstract_text,
+                    similarity: r.similarity,
+                    source_id: Some(r.source_id),
+                    metadata: r.metadata,
+                })
+                .collect())
+        })
+    });
+    let render: Render = Box::new(crate::document_export::render);
+    let root = crate::routes::documents::documents_root(state).await;
+    Documents::new(PgDocuments::new(
+        db.clone(),
+        root,
+        protection_on,
+        search,
+        render,
+    ))
+}
+
+type CachedBrowserExt = (
+    String,
+    Arc<BrowserExt<tool_hosts::browser_ext::ApiBrowserExt>>,
+);
+static BROWSER_EXT: Mutex<Option<CachedBrowserExt>> = Mutex::new(None);
+
+/// `closeAgentTabs` when an agent ends: the tabs it opened, except the ones a
+/// monitor keeps. Nothing to close until a turn has built the group.
+pub(crate) fn close_agent_tabs(agent_id: &str) {
+    let group = BROWSER_EXT
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|(_, g)| Arc::clone(g));
+    if let (Some(group), Ok(rt)) = (group, tokio::runtime::Handle::try_current()) {
+        let id = agent_id.to_owned();
+        rt.spawn(async move { group.close_agent_tabs(&id).await });
+    }
+}
+
+/// `browser-ext`: one per process (Node's singleton keeps the saved-Login
+/// protection and the tabs agents opened), rebuilt when the workspace root changes.
+fn browser_ext(
+    state: &Arc<AppState>,
+    workspace: &WorkspaceConfig,
+    host: &InstallHost,
+    db: &PgPool,
+) -> Arc<dyn ToolGroup> {
+    let mut cached = BROWSER_EXT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((k, group)) = cached.as_ref()
+        && *k == workspace.root_path
+    {
+        return Arc::clone(group) as Arc<dyn ToolGroup>;
+    }
+    let group = Arc::new(BrowserExt::new(
+        Arc::clone(state.tool_bridge()),
+        tool_hosts::browser_ext::ApiBrowserExt {
+            host: host.clone(),
+            state: Arc::downgrade(state),
+            db: db.clone(),
+        },
+        workspace.clone(),
+    ));
+    *cached = Some((workspace.root_path.clone(), Arc::clone(&group)));
+    group
+}
+
+/// The `artifacts` group over the artifact routes' services.
+async fn artifacts(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    host: &InstallHost,
+) -> Result<Artifacts<tool_hosts::artifacts::ApiArtifacts>, String> {
+    let sp = crate::routes::spaces::Sp::new(state)
+        .await
+        .map_err(|_| "no settings snapshot".to_owned())?;
+    let bundles = crate::routes::artifacts::bundles_root(&sp);
+    // ponytail: the `/__artifacts__` prefix mode only, as the routes' `urls()`.
+    let urls = octipus_tools::ArtifactUrls {
+        public_base: sp.public_link_base(),
+        subdomain: None,
+    };
+    Ok(Artifacts::new(
+        db.clone(),
+        bundles.clone(),
+        urls,
+        tool_hosts::artifacts::ApiArtifacts {
+            state: Arc::downgrade(state),
+            db: db.clone(),
+            host: host.clone(),
+            bundles,
+        },
+    ))
 }
 
 /// The judge of `tool` under the install's policy (`None`: no active policy).
@@ -354,6 +647,43 @@ fn judge(
     db: &PgPool,
 ) -> Option<Arc<dyn octipus_tools::git::EgressJudge>> {
     policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
+}
+
+/// `documents`, `artifacts`, `browser-ext`, `visual`, `audio` and `voice`.
+#[allow(clippy::too_many_arguments)] // the turn's shared services
+async fn extra_groups(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    workspace: &WorkspaceConfig,
+    host: &InstallHost,
+    policy: Option<&EgressPolicy>,
+    browser: Arc<Browser<InstallHost>>,
+    query: Arc<QueryEmbedding>,
+    protection_on: bool,
+) -> Vec<Arc<dyn ToolGroup>> {
+    let mut groups: Vec<Arc<dyn ToolGroup>> = vec![Arc::new(
+        documents(state, db, workspace, query, protection_on).await,
+    )];
+    match artifacts(state, db, host).await {
+        Ok(artifacts) => groups.push(Arc::new(artifacts)),
+        Err(err) => tracing::warn!(err, "artifact tools unavailable"),
+    }
+    groups.push(browser_ext(state, workspace, host, db));
+    let mut visual = Visual::new(browser, Arc::clone(state.tool_bridge()), host.clone());
+    if let Some(j) = judge(policy, "visual", "fetch", db) {
+        visual = visual.with_egress(j);
+    }
+    groups.push(Arc::new(visual));
+    groups.push(Arc::new(tool_hosts::audio::Audio::new(
+        Arc::downgrade(state),
+        workspace.clone(),
+        crate::routes::modules::capability_on(state, db, "hear").await,
+        crate::routes::modules::capability_on(state, db, "speak").await,
+    )));
+    groups.push(Arc::new(Voice::new(tool_hosts::voice::ApiVoice::new(
+        Arc::downgrade(state),
+    ))));
+    groups
 }
 
 async fn build_groups(
@@ -384,21 +714,29 @@ async fn build_groups(
         vision = vision.with_egress(j);
     }
     let browser = browser(&workspace, policy, &host, &db);
+    let browser_group = Arc::clone(&browser);
     let search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
     let search = match judge(policy, "websearch", "search", &db) {
         Some(judge) => search.with_egress(judge),
         None => search,
     };
+    let (knowledge_group, query) =
+        knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await;
     let mut groups: Vec<Arc<dyn ToolGroup>> = vec![
         Arc::new(Filesystem::new(workspace.clone())),
-        Arc::new(crate::routes::tools::shell(service, &db)),
+        Arc::new(
+            crate::routes::tools::shell(service, &db).with_run_profiles(Arc::new(ApiRunProfiles {
+                db: db.clone(),
+                runtime: tokio::runtime::Handle::current(),
+            })),
+        ),
         Arc::new(git),
         Arc::new(github),
         browser,
         Arc::new(search),
         Arc::new(imagegen),
         Arc::new(vision),
-        Arc::new(knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await),
+        Arc::new(knowledge_group),
         Arc::new(Tasks::new(db.clone()).with_state(Arc::clone(state))),
         Arc::new(crate::notes_tool::Notes::new(db.clone()).with_state(Arc::clone(state))),
         Arc::new(Profiles::new(db.clone())),
@@ -423,6 +761,19 @@ async fn build_groups(
             workspace.clone(),
         )),
     ];
+    groups.extend(
+        extra_groups(
+            state,
+            &db,
+            &workspace,
+            &host,
+            policy,
+            Arc::clone(&browser_group),
+            query,
+            protection_on,
+        )
+        .await,
+    );
     match crate::routes::mail::tool_mail(state, &db).await {
         Ok(mail) => groups.push(Arc::new(mail)),
         Err(err) => tracing::warn!(?err, "mail tools unavailable"),
@@ -431,6 +782,7 @@ async fn build_groups(
     groups.push(Arc::new(tool_hosts::protection::Protection::new(
         db.clone(),
     )));
+    groups.extend(route_groups(state, &db, settings, protection_on));
     groups.push(Arc::new(tool_hosts::inline_ui::InlineUi::new()));
     // `isToolOn`: an off module's groups are in no turn and no direct call.
     let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
@@ -439,6 +791,54 @@ async fn build_groups(
     groups.push(Arc::new(Monitor::new(db, groups.clone())));
     groups.retain(|g| crate::routes::tool_registry::is_tool_on(g.id(), &on));
     Ok(groups)
+}
+
+/// The groups that front a native route or service of this process: `cases`,
+/// `records`, `mcp_admin`, `repo_registry`, `connections`,
+/// `artifacts_toolbox` and `skill-distill`.
+fn route_groups(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    settings: &crate::pipeline::settings::Settings,
+    protection_on: bool,
+) -> Vec<Arc<dyn ToolGroup>> {
+    use tool_hosts::route::Front;
+    let front = Front::new(Arc::clone(state));
+    let levels = Arc::new(SessionLevels::new(db.clone(), protection_on));
+    let on = crate::routes::tool_registry::modules_on(&settings.modules_enabled);
+    let entity_types = crate::routes::cases::entity_types_on(&on);
+    vec![
+        Arc::new(tool_hosts::cases::Cases::new(
+            front.clone(),
+            Arc::clone(&levels),
+            &entity_types,
+        )),
+        Arc::new(tool_hosts::records::Records::new(
+            front.clone(),
+            Arc::clone(&levels),
+        )),
+        Arc::new(tool_hosts::companion::Companion::new(front.clone(), levels)),
+        Arc::new(tool_hosts::mcp_admin::McpAdmin::new(front.clone())),
+        Arc::new(tool_hosts::repo_registry::RepoRegistry::new(front.clone())),
+        Arc::new(tool_hosts::connections::Connections::new(front)),
+        Arc::new(tool_hosts::artifacts_toolbox::ArtifactsToolbox::new()),
+        Arc::new(tool_hosts::skill_distill::SkillDistill::new(Arc::clone(
+            state,
+        ))),
+        Arc::new(tool_hosts::plugin_dev::PluginDev::new(
+            Arc::clone(state),
+            crate::routes::tools::workspace_config(&settings.service),
+            format!(
+                "{}/admin/plugins",
+                settings
+                    .service
+                    .get("oauth.publicUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+            ),
+        )),
+    ]
 }
 
 /// `data`, the OAuth groups and `email-processor` (which reads through
@@ -813,18 +1213,46 @@ pub(crate) async fn executor_with_mode(
         if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
             return None;
         }
-        let (group, handler) = if name == "request_user_approval"
-            || META_TOOLS.contains(&name)
-            || name.starts_with("mcp__")
-        {
-            (None, name)
-        } else {
+        let route = |name: &str| {
+            if name == "request_user_approval"
+                || META_TOOLS.contains(&name)
+                || name.starts_with("mcp__")
+            {
+                return Some((None, name.to_owned()));
+            }
             let (id, handler) = name.split_once("__")?;
-            let group = tools.groups.iter().find(|g| g.id() == id)?;
-            (Some(Arc::clone(group)), handler)
+            // Only a handler the group registers: a partly ported group
+            // (companion) leaves its other names to the not-available stub.
+            let group = tools
+                .groups
+                .iter()
+                .find(|g| g.id() == id && g.handlers().iter().any(|h| h.name == handler))?;
+            Some((Some(Arc::clone(group)), handler.to_owned()))
+        };
+        // `normalizeToolCallNames`: a near-miss name goes to its canonical
+        // tool when that is unambiguous; a tie is only a hint.
+        let (group, handler) = if let Some(r) = route(name) {
+            r
+        } else {
+            let registered: Vec<String> = tools
+                .groups
+                .iter()
+                .flat_map(|g| {
+                    g.handlers()
+                        .iter()
+                        .map(|h| format!("{}__{}", g.id(), h.name))
+                })
+                .collect();
+            let names: Vec<&str> = registered.iter().map(String::as_str).collect();
+            match octipus_tools::format::resolve_tool_name(name, &names)? {
+                octipus_tools::format::NameResolution::Canonical(c) => route(&c)?,
+                octipus_tools::format::NameResolution::DidYouMean(hint) => {
+                    let error = format!("Unknown tool: {name}. Did you mean \"{hint}\"?");
+                    return Some(Box::pin(async move { Err(error) }));
+                }
+            }
         };
         let tools = Arc::clone(&tools);
-        let handler = handler.to_owned();
         Some(Box::pin(async move {
             tools.call(group.as_ref(), &handler, args).await
         }))
@@ -838,8 +1266,20 @@ async fn build_runtime(
     turn: Turn,
     email: bool,
 ) -> Result<Tools, String> {
-    let db = native.db.clone();
     let groups = build_groups(state, native, settings, &turn).await?;
+    runtime_of(state, native, settings, turn, email, groups).await
+}
+
+/// [`Tools`] over `groups`: the turn's workspace segment and space.
+async fn runtime_of(
+    state: &Arc<AppState>,
+    native: &crate::pipeline::Native,
+    settings: &crate::pipeline::settings::Settings,
+    turn: Turn,
+    email: bool,
+    groups: Vec<Arc<dyn ToolGroup>>,
+) -> Result<Tools, String> {
+    let db = native.db.clone();
     // `workspaceSegment`: the personal workspace's stored `files_dir`.
     let segment = match &turn.workspace_id {
         Some(ws) => sqlx::query_scalar::<_, String>(
@@ -880,6 +1320,10 @@ async fn build_runtime(
             ),
             audience_federated: false,
         });
+    let space_run = match &space {
+        Some(s) => space_run(state, &db, &turn.user_id, s).await,
+        None => None,
+    };
     Ok(Tools {
         state: Arc::downgrade(state),
         db,
@@ -887,9 +1331,94 @@ async fn build_runtime(
         groups,
         turn,
         segment,
+        workspace: crate::routes::tools::workspace_config(&settings.service),
         email,
         space,
+        space_run,
     })
+}
+
+/// `context.space` of a space turn: the requester's role and guest folders and
+/// the member as git author. `None` (the tools refuse the space turn) when the
+/// membership cannot be read.
+async fn space_run(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    user_id: &str,
+    space: &octipus_tools::space_route::SpaceScope,
+) -> Option<octipus_tools::environment::SpaceRun> {
+    use crate::routes::spaces::{Read, can, membership};
+    let mut c = db.acquire().await.ok()?;
+    let m = membership(
+        &mut c,
+        space.hosts,
+        user_id,
+        &space.workspace_id,
+        Read::default(),
+    )
+    .await
+    .ok()??;
+    let who: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT username, email FROM users WHERE id::text = $1")
+            .bind(user_id)
+            .fetch_optional(&mut *c)
+            .await
+            .ok()?;
+    let may_write = can(Some(&m.role), "run_agent_write");
+    // Only a member who may write is handed the token (`openSpaceToolHome`).
+    let github_token = if may_write {
+        space_github_token(state, &mut c, &space.workspace_id).await
+    } else {
+        None
+    };
+    Some(octipus_tools::environment::SpaceRun {
+        workspace_id: space.workspace_id.clone(),
+        github_token: github_token.map(octipus_tools::environment::Secret),
+        may_write,
+        author: who.map(|(name, email)| octipus_tools::environment::GitAuthor {
+            email: email
+                .filter(|e| !e.is_empty())
+                .unwrap_or_else(|| format!("{name}@users.octipus.invalid")),
+            name,
+        }),
+        guest_folders: m.scope.map(|s| s.folders),
+    })
+}
+
+/// `spaceGithubToken`: the space secret an owner stored, read straight from
+/// the vault (a space secret is never reachable through `{{secret:}}`).
+async fn space_github_token(
+    state: &Arc<AppState>,
+    c: &mut sqlx::PgConnection,
+    workspace_id: &str,
+) -> Option<String> {
+    use octipus_security::vault::{VaultCiphertext, VaultKeyRow};
+    let (user_id, value, iv, tag, version): (String, String, String, String, i32) = sqlx::query_as(
+        "SELECT user_id::text, encrypted_value, encryption_iv, encryption_auth_tag, key_version
+         FROM vault WHERE scope = 'space' AND workspace_id = $1::uuid AND is_active
+           AND name = 'connector_github_access_token' LIMIT 1",
+    )
+    .bind(workspace_id)
+    .fetch_optional(c)
+    .await
+    .ok()??;
+    let keys = state.native.as_ref()?.vault_keys().await.ok()?;
+    let ct = VaultCiphertext {
+        encrypted_value: value,
+        encryption_iv: iv,
+        encryption_auth_tag: tag,
+        key_version: version,
+    };
+    keys.decrypt_row(
+        VaultKeyRow {
+            scope: "space",
+            user_id: &user_id,
+            workspace_id: Some(workspace_id),
+        },
+        &ct,
+    )
+    .ok()
+    .map(|d| d.plaintext)
 }
 
 /// An unattended collector uses the same per-tool authority as a turn.
@@ -1053,6 +1582,15 @@ impl Tools {
             .find(|t| plugin_tool_name(t) == name)
             .ok_or_else(|| format!("Unknown direct MCP tool: {name}"))?;
         let t = &self.turn;
+        if let Some(refused) = octipus_tools::read_only_turn::refusal(
+            &t.session_id,
+            &t.user_id,
+            "mcp",
+            name,
+            Some(args),
+        ) {
+            return Err(refused);
+        }
         let kind = if t.trigger == "user" && !t.session_id.is_empty() {
             crate::routes::plugin_host::HostCallKind::Agent
         } else {
@@ -1274,8 +1812,56 @@ impl Tools {
                 Some(&self.agent_id()),
             );
         }
-        out.map(|value| model_text(&Ok(value)))
-            .map_err(|error| model_text(&Err(ToolError::Failed(error))))
+        match out {
+            Ok(value) => Ok(match self.spill(group, name, &value).await {
+                Some(spilled) => octipus_tools::format::strip_binary_blobs(&spilled),
+                None => model_text(&Ok(value)),
+            }),
+            Err(error) => Err(model_text(&Err(ToolError::Failed(error)))),
+        }
+    }
+
+    /// `spillToolOutput` / `spillMcpResult` (tool-executor.ts): an oversized
+    /// result is saved to the workspace and the model gets a head, a tail and
+    /// the path; `None` when it fits or could not be saved (the caller then
+    /// truncates, as Node does).
+    // ponytail: the id is synthesized (the executor hook carries no
+    // tool-call id), no untrusted envelope, and an MCP result's limit is the
+    // default, not the server's `maxResultChars`; thread the id and the
+    // bridge's limit through if those matter.
+    async fn spill(
+        &self,
+        group: Option<&Arc<dyn ToolGroup>>,
+        name: &str,
+        value: &Value,
+    ) -> Option<String> {
+        use octipus_tools::spill::{DEFAULT_MCP_MAX_RESULT_CHARS, THRESHOLD};
+        let mcp = group.is_none() && name.starts_with("mcp__");
+        let limit = if mcp {
+            DEFAULT_MCP_MAX_RESULT_CHARS
+        } else {
+            THRESHOLD
+        };
+        let raw = octipus_tools::format::sanitize_tool_output(
+            &octipus_tools::format::strip_work_stream_meta(value.clone()),
+        );
+        // UTF-8 bytes are never fewer than UTF-16 units.
+        if raw.len() <= limit {
+            return None;
+        }
+        let agent_id = self.agent_id();
+        let selected = self
+            .environment(group.map_or("mcp", |g| g.id()), &agent_id)
+            .await
+            .ok()?;
+        let ctx = self.context(agent_id, selected);
+        let fs = octipus_tools::WorkspaceFs::for_agent(&self.workspace, &ctx).ok();
+        let id = format!("{name}-{}", uuid::Uuid::new_v4().simple());
+        if mcp {
+            octipus_tools::spill::spill_mcp_result(&raw, &id, fs.as_ref(), limit, None)
+        } else {
+            octipus_tools::spill::spill_tool_output(&raw, &id, fs.as_ref()?, None)
+        }
     }
 
     /// The direct API call's `buildAgentContext` (`attended: false`,
@@ -1331,7 +1917,7 @@ impl Tools {
             .and_then(|s| crate::agent_host::live_manager(&s))
             .map(|m| m.ancestor_roles(&agent_id))
             .unwrap_or_default();
-        let agent_id_for_lane = agent_id.clone();
+        let stage = stage_metadata(&agent_id);
         ToolContext {
             agent_id,
             user_id: t.user_id.clone(),
@@ -1358,13 +1944,22 @@ impl Tools {
             }),
             // A lane stage's tools work in its worktree; the environment's
             // folders still bound it (`WorkspaceFs::for_environment`).
-            project_path: stage_metadata(&agent_id_for_lane)
+            project_path: stage
                 .get("projectPath")
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .or_else(|| selected.as_ref().and_then(|s| s.project_path.clone())),
             environment: selected.map(|s| s.environment),
             in_space: self.space.is_some(),
+            space: self.space_run.clone(),
+            pipeline_id: stage
+                .get("pipelineId")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            node_key: stage
+                .get("nodeKey")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             ..ToolContext::default()
         }
     }
@@ -1470,12 +2065,19 @@ mod tests {
     fn stage_workers_carry_their_item_issue5() {
         assert!(stage_metadata("agent-issue5").is_empty());
         {
-            let _scope = stage_scope("agent-issue5", "pipe-1", Some("item-1"), None);
+            let _scope = stage_scope("agent-issue5", "pipe-1", Some("item-1"), None, None);
             let meta = stage_metadata("agent-issue5");
             assert_eq!(meta["pipelineId"], "pipe-1");
             assert_eq!(meta["itemId"], "item-1");
             assert!(!meta.contains_key("projectPath"));
-            let _bare = stage_scope("agent-issue5-b", "pipe-1", None, None);
+            assert!(!meta.contains_key("nodeKey"));
+            let _node = stage_scope("agent-issue5-c", "pipe-1", None, None, Some(("n", "a1")));
+            let meta = stage_metadata("agent-issue5-c");
+            assert_eq!(
+                (meta["nodeKey"].as_str(), meta["attemptId"].as_str()),
+                (Some("n"), Some("a1"))
+            );
+            let _bare = stage_scope("agent-issue5-b", "pipe-1", None, None, None);
             assert!(!stage_metadata("agent-issue5-b").contains_key("itemId"));
         }
         assert!(stage_metadata("agent-issue5").is_empty());

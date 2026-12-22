@@ -1669,7 +1669,7 @@ pub(crate) async fn activity(
             json!({ "error": "Session not found" }),
         ));
     }
-    match read_activity(&state, db, &c, session_id, &q).await {
+    match read_activity(&state, db, &c.user.id, c.ws, Some(session_id), &q).await {
         Ok(v) => Ok(Reply::ok(v)),
         Err(err) => {
             tracing::warn!(
@@ -1685,17 +1685,42 @@ pub(crate) async fn activity(
     }
 }
 
+/// `get_agent_activity` of an agent turn: `readAgentActivity` for `user` in
+/// workspace `ws`, scoped to one session they may control.
+pub(crate) async fn tool_activity(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    current: &str,
+    session_id: Option<&str>,
+    q: &HashMap<String, String>,
+) -> Result<Value, Failure> {
+    let db = state.db()?;
+    // The caller's own session, and the one asked for, must be reachable;
+    // without one a lookup by agent or dispatch id spans the user's sessions
+    // (each row is checked below).
+    for id in std::iter::once(current).chain(session_id) {
+        let reachable = match find_any(db, id).await? {
+            Some(s) => s.workspace_id() == ws && may_control(state, &s, user).await?,
+            None => false,
+        };
+        if !reachable {
+            return Ok(json!({ "error": "Session not found" }));
+        }
+    }
+    read_activity(state, db, user, ws, session_id, q).await
+}
 /// `readAgentActivity` past the route's session check. Its own session
 /// re-reads find the session the route just authorized, so they are skipped.
 #[allow(clippy::too_many_lines)] // Node's one function
 async fn read_activity(
     state: &AppState,
     db: &PgPool,
-    c: &Caller<'_>,
-    session_id: &str,
+    user_id: &str,
+    workspace: Option<&str>,
+    session_id: Option<&str>,
     q: &HashMap<String, String>,
 ) -> Result<Value, Failure> {
-    let workspace = c.ws;
     let limit = activity_limit(q.get("limit").map(String::as_str));
     let agent_id = q.get("agentId").map(String::as_str);
     if agent_id.is_some_and(|a| !agent_id_shape(a)) {
@@ -1713,14 +1738,14 @@ async fn read_activity(
         let texts: Vec<String> = sqlx::query_scalar(AssertSqlSafe(format!(
             "SELECT {}::text FROM agents a
              WHERE a.user_id = $1 AND (CASE WHEN $2::uuid IS NULL THEN a.workspace_id IS NULL ELSE a.workspace_id = $2::uuid END)
-               AND a.session_id::text = $3
+               AND ($3::text IS NULL OR a.session_id::text = $3)
                AND ($4::text IS NULL OR a.metadata->>'delegationDispatchId' = $4)
                AND ($5::text IS NULL OR a.id LIKE $5)
                AND ($6::text IS NULL OR a.id > $6)
              ORDER BY a.id LIMIT $7",
             agent_json("a")
         )))
-        .bind(&c.user.id)
+        .bind(user_id)
         .bind(workspace)
         .bind(session_id)
         .bind(q.get("dispatchId"))
@@ -1737,7 +1762,7 @@ async fn read_activity(
             if !access.contains_key(&sid) {
                 let ok = match find_any(db, &sid).await? {
                     Some(t) if t.workspace_id() == workspace => {
-                        may_control(state, &t, &c.user.id).await?
+                        may_control(state, &t, user_id).await?
                     }
                     _ => false,
                 };
@@ -1843,7 +1868,7 @@ async fn read_activity(
         "nextEventCursor": shown.last().map_or(json!(after), |e| or_null(e, "id")),
         "taskStateBoundary": TASK_STATE_BOUNDARY,
     });
-    let secrets = vault_values(state, &c.user.id, workspace).await?;
+    let secrets = vault_values(state, user_id, workspace).await?;
     Ok(redact_credential_data(&result, &secrets))
 }
 

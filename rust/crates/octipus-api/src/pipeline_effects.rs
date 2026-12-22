@@ -497,27 +497,30 @@ impl NativeEffects {
             tracing::warn!(pipeline_id = run.pipeline_id, stage = run.name, skills = ?spec.skill_ids, "Stage skills are not loaded in full natively");
         }
         let topic = role.topic.clone();
-        let Ok(handle) = host.manager().spawn(SpawnOptions {
-            session_id: o.session.clone(),
-            user_id: o.user.clone(),
-            workspace_id: o.workspace.clone(),
-            funding: Some("own".into()),
-            topic: topic.clone(),
-            model: row.model_id.clone(),
-            role: run.role.clone(),
-            model_name: Some(row.name.clone()),
-            parent_agent_id: Some(o.root_agent.clone()),
-            keep_chat_slot: run.keep_free_slots > 0,
-            // Known issue #28: the pipeline, not the coordinator turn, owns it.
-            pipeline_owned: true,
-            origin: Some(octipus_agent::persistence::resolve_agent_origin(
-                Some(&o.root_agent),
-                "user",
-                Some("api"),
-                &octipus_agent::persistence::AmbientOrigin::default(),
-            )),
-            ..SpawnOptions::default()
-        }) else {
+        let Ok(handle) = host
+            .spawn(SpawnOptions {
+                session_id: o.session.clone(),
+                user_id: o.user.clone(),
+                workspace_id: o.workspace.clone(),
+                funding: Some("own".into()),
+                topic: topic.clone(),
+                model: row.model_id.clone(),
+                role: run.role.clone(),
+                model_name: Some(row.name.clone()),
+                parent_agent_id: Some(o.root_agent.clone()),
+                keep_chat_slot: run.keep_free_slots > 0,
+                // Known issue #28: the pipeline, not the coordinator turn, owns it.
+                pipeline_owned: true,
+                origin: Some(octipus_agent::persistence::resolve_agent_origin(
+                    Some(&o.root_agent),
+                    "user",
+                    Some("api"),
+                    &octipus_agent::persistence::AmbientOrigin::default(),
+                )),
+                ..SpawnOptions::default()
+            })
+            .await
+        else {
             return StageResult::AtCapacity;
         };
         let id = handle.id();
@@ -537,6 +540,7 @@ impl NativeEffects {
             &run.pipeline_id,
             run.item.as_ref().map(|(item, _)| item.as_str()),
             run.cwd.as_deref(),
+            Some((&run.node_key, &run.attempt_id)),
         );
         let inner = crate::agent_host::tools(
             &state,
@@ -547,7 +551,7 @@ impl NativeEffects {
                 workspace_id: o.workspace.clone(),
                 role: run.role.clone(),
                 root: false,
-                topic: Some(topic),
+                topic: Some(topic.clone()),
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
@@ -601,7 +605,10 @@ impl NativeEffects {
         let counted = Arc::clone(&calls);
         let tools_sink = octipus_agent::service::tool_sink(Arc::clone(&store), usage.clone());
         let mut agent = Agent::new(
-            KeyedProvider::new(&state, row.clone()).in_session(o.session.clone()),
+            KeyedProvider::new(&state, row.clone())
+                .in_session(o.session.clone())
+                .with_cli_turn(Some(executor.clone()), false)
+                .with_cli_scope(Some(id.clone()), topic, run.role.clone()),
             config,
             role.system.clone(),
             tools,
@@ -910,7 +917,7 @@ async fn snapshot(root: &str) -> Option<WorkspaceSnapshot> {
 
 /// The approval prompt for each question (Node's call sites of
 /// `requestPipelineApproval`): node, summary, question, buttons and kind.
-#[allow(clippy::needless_pass_by_value)] // the question is consumed into text
+#[allow(clippy::needless_pass_by_value, clippy::too_many_lines)] // the question is consumed into text; one arm per prompt
 pub(crate) fn render(
     title: &str,
     ask: Ask,
@@ -970,6 +977,11 @@ pub(crate) fn render(
             question,
             options,
         } => (node, title, question, options, "question"),
+        Ask::Profile {
+            node,
+            summary,
+            question,
+        } => (node, summary, question, opts(&["Approve", "Deny"]), "gate"),
         Ask::Budget {
             node,
             summary,

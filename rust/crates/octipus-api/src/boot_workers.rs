@@ -770,6 +770,20 @@ async fn learning_maintenance_loop(state: Arc<AppState>) {
     }
 }
 
+// ── learning queue ─────────────────────────────────────────────────────────
+
+/// `startLearningQueue` (src/core/learning/queue.ts): every 15 s, process
+/// each queued `learning` job ([`crate::learning::drain`]).
+async fn learning_queue_loop(state: Arc<AppState>, db: PgPool) {
+    let mut every = tokio::time::interval(Duration::from_secs(15));
+    loop {
+        every.tick().await;
+        if let Err(err) = crate::learning::drain(&state, &db).await {
+            tracing::error!(%err, "Learning queue failed; queued checks remain durable");
+        }
+    }
+}
+
 // ── deferred pipeline wake-ups ─────────────────────────────────────────────
 
 static WAKING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -1191,6 +1205,7 @@ pub fn start(state: &Arc<AppState>) -> Vec<JoinHandle<()>> {
         return Vec::new();
     };
     vec![
+        tokio::spawn(learning_queue_loop(Arc::clone(state), db.clone())),
         tokio::spawn(index_backlog_loop(db)),
         tokio::spawn(learning_maintenance_loop(Arc::clone(state))),
         tokio::spawn(deferred_wakeups_loop(Arc::clone(state))),

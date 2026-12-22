@@ -428,6 +428,13 @@ pub(crate) async fn provider_for(
     row: &ModelConfigRow,
 ) -> Result<Provider, String> {
     let endpoint = row.endpoint.as_deref().filter(|e| !e.is_empty());
+    if matches!(
+        row.provider.as_str(),
+        "vertex" | "litellm" | "custom-gemini"
+    ) || (row.provider == "ollama" && endpoint.is_none())
+    {
+        return crate::routes::models::probe::chat_client(sp.state, row).await;
+    }
     let custom = match row.provider.as_str() {
         "custom-openai" => Some(Dialect::OpenAi),
         "custom-anthropic" => Some(Dialect::Anthropic),
