@@ -33,10 +33,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::future::BoxFuture;
 use mail_parser::{Address, MessageParser};
 use octipus_models::js;
 use octipus_security::crypto::sha256_hex;
@@ -1213,7 +1213,6 @@ async fn linked_user(db: &PgPool, address: &str) -> Result<Option<String>, Strin
     Ok((active == Some(true)).then_some(id))
 }
 
-#[async_trait]
 impl Channel for EmailChannel {
     fn kind(&self) -> &'static str {
         "email"
@@ -1224,41 +1223,47 @@ impl Channel for EmailChannel {
     fn connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)
     }
-    async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
-        StatusCode::NOT_FOUND.into_response()
+    fn webhook<'a>(&'a self, _: &'a HeaderMap, _: Bytes) -> BoxFuture<'a, Response> {
+        Box::pin(async move { StatusCode::NOT_FOUND.into_response() })
     }
 
     /// `send`: one reply to the sender of the mail it answers (`reply_to`,
     /// the channel's record) or of the thread's newest mail, only while that
     /// address is still linked to the conversation's user.
-    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
-        let (cfg, mailbox) = self.current().ok_or("Email channel not connected")?;
-        let state = self.state()?;
-        let db = state.db().map_err(|e| format!("{e:?}"))?;
-        let target = Store(db)
-            .reply_target(&mailbox.account.id, channel_id, msg.reply_to.as_deref())
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Email channel: no mail of this conversation to answer")?;
-        let linked = linked_user(db, &target.address).await?;
-        if target.user_id.is_none() || linked != target.user_id {
-            return Err(
+    fn send<'a>(
+        &'a self,
+        channel_id: &'a str,
+        msg: &'a Outbound,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let (cfg, mailbox) = self.current().ok_or("Email channel not connected")?;
+            let state = self.state()?;
+            let db = state.db().map_err(|e| format!("{e:?}"))?;
+            let target = Store(db)
+                .reply_target(&mailbox.account.id, channel_id, msg.reply_to.as_deref())
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or("Email channel: no mail of this conversation to answer")?;
+            let linked = linked_user(db, &target.address).await?;
+            if target.user_id.is_none() || linked != target.user_id {
+                return Err(
                 "Email channel: the address of this conversation is no longer linked to its user"
                     .into(),
             );
-        }
-        let mut text = msg.content.clone();
-        let ignored = {
-            let mut all = lock(&self.ignored);
-            all.iter()
-                .position(|(id, _)| *id == target.id)
-                .and_then(|i| all.remove(i))
-        };
-        if let Some((_, names)) = ignored {
-            text.push_str("\n\n");
-            text.push_str(&attachments_not_read(&names, names.len()));
-        }
-        self.reply(&cfg, &mailbox, &target, &text, None).await
+            }
+            let mut text = msg.content.clone();
+            let ignored = {
+                let mut all = lock(&self.ignored);
+                all.iter()
+                    .position(|(id, _)| *id == target.id)
+                    .and_then(|i| all.remove(i))
+            };
+            if let Some((_, names)) = ignored {
+                text.push_str("\n\n");
+                text.push_str(&attachments_not_read(&names, names.len()));
+            }
+            self.reply(&cfg, &mailbox, &target, &text, None).await
+        })
     }
 
     fn stop(&self) {

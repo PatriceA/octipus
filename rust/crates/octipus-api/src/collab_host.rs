@@ -15,7 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use octipus_collab::hub::{DocumentHub, Host, Member, Revision, RevisionKind, Role, StoredNote};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -139,7 +139,6 @@ async fn audience(
         .collect())
 }
 
-#[async_trait]
 impl Host for PgHost {
     fn now(&self) -> u64 {
         u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default()
@@ -155,157 +154,166 @@ impl Host for PgHost {
     }
 
     /// `loadSpaceNote`.
-    async fn load(&self, note_id: &str) -> Result<Option<StoredNote>, String> {
-        if uuid::Uuid::try_parse(note_id).is_err() {
-            return Ok(None);
-        }
-        let row: Option<(String, String, String, String, bool, bool)> = sqlx::query_as(
-            "SELECT n.id::text, n.workspace_id::text, n.body, n.body_sha256,
+    fn load<'a>(&'a self, note_id: &'a str) -> BoxFuture<'a, Result<Option<StoredNote>, String>> {
+        Box::pin(async move {
+            if uuid::Uuid::try_parse(note_id).is_err() {
+                return Ok(None);
+            }
+            let row: Option<(String, String, String, String, bool, bool)> = sqlx::query_as(
+                "SELECT n.id::text, n.workspace_id::text, n.body, n.body_sha256,
                     w.archived_at IS NOT NULL, n.archived_at IS NOT NULL
              FROM notes n JOIN workspaces w ON w.id = n.workspace_id
              WHERE n.id = $1::uuid AND w.kind = 'shared' LIMIT 1",
-        )
-        .bind(note_id)
-        .fetch_optional(&self.db)
-        .await
-        .map_err(|e| e.to_string())?;
-        Ok(row.map(
-            |(id, workspace_id, body, sha256, space_archived, note_archived)| StoredNote {
-                id,
-                workspace_id,
-                body,
-                sha256,
-                space_archived,
-                note_archived,
-            },
-        ))
+            )
+            .bind(note_id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(row.map(
+                |(id, workspace_id, body, sha256, space_archived, note_archived)| StoredNote {
+                    id,
+                    workspace_id,
+                    body,
+                    sha256,
+                    space_archived,
+                    note_archived,
+                },
+            ))
+        })
     }
 
-    async fn membership(
-        &self,
-        user_id: &str,
-        workspace_id: &str,
-        note_id: &str,
-    ) -> Result<Option<Member>, String> {
-        self.member(user_id, workspace_id, note_id)
-            .await
-            .map_err(refusal)
+    fn membership<'a>(
+        &'a self,
+        user_id: &'a str,
+        workspace_id: &'a str,
+        note_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Member>, String>> {
+        Box::pin(async move {
+            self.member(user_id, workspace_id, note_id)
+                .await
+                .map_err(refusal)
+        })
     }
 
     /// `writeBodyIfUnchanged` + `insertRevision`, in one transaction.
-    async fn persist(
-        &self,
-        expected_sha: &str,
-        revision: &Revision,
-    ) -> Result<Option<String>, String> {
-        let r = revision;
-        if crate::routes::notes_write::carries_template(&Value::String(r.body.clone())) {
-            return Err("A note body may not carry a credential template".into());
-        }
-        let e = |e: sqlx::Error| e.to_string();
-        let mut tx = self.db.begin().await.map_err(e)?;
-        let before: Option<String> = sqlx::query_scalar(
-            "WITH previous AS (
+    fn persist<'a>(
+        &'a self,
+        expected_sha: &'a str,
+        revision: &'a Revision,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let r = revision;
+            if crate::routes::notes_write::carries_template(&Value::String(r.body.clone())) {
+                return Err("A note body may not carry a credential template".into());
+            }
+            let e = |e: sqlx::Error| e.to_string();
+            let mut tx = self.db.begin().await.map_err(e)?;
+            let before: Option<String> = sqlx::query_scalar(
+                "WITH previous AS (
                 SELECT id, body FROM notes
                 WHERE id = $1::uuid AND workspace_id = $2::uuid AND body_sha256 = $3
                 FOR UPDATE
              )
              UPDATE notes n SET body = $4, body_sha256 = $5, updated_at = now()
              FROM previous WHERE n.id = previous.id RETURNING previous.body",
-        )
-        .bind(&r.note_id)
-        .bind(&r.workspace_id)
-        .bind(expected_sha)
-        .bind(&r.body)
-        .bind(&r.sha256)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(e)?;
-        let Some(before) = before else {
-            return Ok(None);
-        };
-        let mut authors: Vec<&str> = vec![];
-        for a in &r.authors {
-            if !authors.contains(&a.as_str()) {
-                authors.push(a);
+            )
+            .bind(&r.note_id)
+            .bind(&r.workspace_id)
+            .bind(expected_sha)
+            .bind(&r.body)
+            .bind(&r.sha256)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(e)?;
+            let Some(before) = before else {
+                return Ok(None);
+            };
+            let mut authors: Vec<&str> = vec![];
+            for a in &r.authors {
+                if !authors.contains(&a.as_str()) {
+                    authors.push(a);
+                }
             }
-        }
-        let origin = serde_json::to_value(r.origin).map_err(|e| e.to_string())?;
-        let id: String = sqlx::query_scalar(
-            "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors,
+            let origin = serde_json::to_value(r.origin).map_err(|e| e.to_string())?;
+            let id: String = sqlx::query_scalar(
+                "INSERT INTO note_revisions (note_id, workspace_id, body, body_sha256, authors,
                on_behalf_of_user_id, origin, restored_from)
              VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid[], $6::uuid, $7, $8::uuid)
              RETURNING id::text",
-        )
-        .bind(&r.note_id)
-        .bind(&r.workspace_id)
-        .bind(&r.body)
-        .bind(&r.sha256)
-        .bind(&authors)
-        .bind(&r.on_behalf_of_user_id)
-        .bind(origin.as_str())
-        .bind(&r.restored_from)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(e)?;
-        tx.commit().await.map_err(e)?;
-        // Detached: the hub still holds this note's slot, and a task update
-        // writes its line back through the same hub, so awaiting it here
-        // deadlocks the save (Node queues reconciliation too).
-        if r.origin == RevisionKind::Live
-            && before.contains("^todo-")
-            && let (Some(state), Some(author)) = (self.state.upgrade(), r.authors.last().cloned())
-        {
-            let (db, note_id, workspace_id, after) = (
-                self.db.clone(),
-                r.note_id.clone(),
-                r.workspace_id.clone(),
-                r.body.clone(),
-            );
-            tokio::spawn(async move {
-                use crate::routes::tasks::note_lines::{TaskScope, Who, reconcile};
-                let space = crate::routes::notes_space::Space {
-                    ws: workspace_id,
-                    user: author.clone(),
-                    role: "editor".into(),
-                    archived: false,
-                    folders: None,
-                };
-                let principal = space.principal();
-                reconcile(
-                    Some(&state),
-                    &db,
-                    TaskScope::Space(&principal),
-                    &note_id,
-                    (&before, &after),
-                    Who {
-                        user: &author,
-                        on_behalf_of: None,
-                    },
-                )
-                .await;
-            });
-        }
-        Ok(Some(id))
+            )
+            .bind(&r.note_id)
+            .bind(&r.workspace_id)
+            .bind(&r.body)
+            .bind(&r.sha256)
+            .bind(&authors)
+            .bind(&r.on_behalf_of_user_id)
+            .bind(origin.as_str())
+            .bind(&r.restored_from)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(e)?;
+            tx.commit().await.map_err(e)?;
+            // Detached: the hub still holds this note's slot, and a task update
+            // writes its line back through the same hub, so awaiting it here
+            // deadlocks the save (Node queues reconciliation too).
+            if r.origin == RevisionKind::Live
+                && before.contains("^todo-")
+                && let (Some(state), Some(author)) =
+                    (self.state.upgrade(), r.authors.last().cloned())
+            {
+                let (db, note_id, workspace_id, after) = (
+                    self.db.clone(),
+                    r.note_id.clone(),
+                    r.workspace_id.clone(),
+                    r.body.clone(),
+                );
+                tokio::spawn(async move {
+                    use crate::routes::tasks::note_lines::{TaskScope, Who, reconcile};
+                    let space = crate::routes::notes_space::Space {
+                        ws: workspace_id,
+                        user: author.clone(),
+                        role: "editor".into(),
+                        archived: false,
+                        folders: None,
+                    };
+                    let principal = space.principal();
+                    reconcile(
+                        Some(&state),
+                        &db,
+                        TaskScope::Space(&principal),
+                        &note_id,
+                        (&before, &after),
+                        Who {
+                            user: &author,
+                            on_behalf_of: None,
+                        },
+                    )
+                    .await;
+                });
+            }
+            Ok(Some(id))
+        })
     }
 
     /// `refreshSpaceNote`.
-    async fn reindex(
-        &self,
-        note_id: &str,
-        user_id: &str,
-        previous_body: &str,
-    ) -> Result<Option<String>, String> {
-        let state = self.state.upgrade();
-        crate::routes::notes_write::refresh_space_note(
-            state.as_deref(),
-            &self.db,
-            note_id,
-            user_id,
-            previous_body,
-        )
-        .await
-        .map_err(|f| format!("{f:?}"))
+    fn reindex<'a>(
+        &'a self,
+        note_id: &'a str,
+        user_id: &'a str,
+        previous_body: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let state = self.state.upgrade();
+            crate::routes::notes_write::refresh_space_note(
+                state.as_deref(),
+                &self.db,
+                note_id,
+                user_id,
+                previous_body,
+            )
+            .await
+            .map_err(|f| format!("{f:?}"))
+        })
     }
 
     fn send(&self, connection_id: &str, message: Value) {

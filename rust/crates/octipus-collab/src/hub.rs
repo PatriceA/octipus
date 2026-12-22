@@ -4,9 +4,9 @@
 //! `flush_all()` at shutdown; this hub starts no detached tasks.
 
 use crate::{Document, awareness, text_merge};
-use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -106,29 +106,28 @@ pub struct Limits {
 
 /// Database and gateway boundary. Errors must reach the gateway's logger; no
 /// storage failure is converted to a successful save.
-#[async_trait]
 pub trait Host: Send + Sync {
     fn now(&self) -> u64;
     fn membership_version(&self, workspace_id: &str, user_id: &str) -> u64;
-    async fn load(&self, note_id: &str) -> Result<Option<StoredNote>, String>;
-    async fn membership(
-        &self,
-        user_id: &str,
-        workspace_id: &str,
-        note_id: &str,
-    ) -> Result<Option<Member>, String>;
+    fn load<'a>(&'a self, note_id: &'a str) -> BoxFuture<'a, Result<Option<StoredNote>, String>>;
+    fn membership<'a>(
+        &'a self,
+        user_id: &'a str,
+        workspace_id: &'a str,
+        note_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Member>, String>>;
     /// None is a conditional-write conflict. Some is the committed revision id.
-    async fn persist(
-        &self,
-        expected_sha: &str,
-        revision: &Revision,
-    ) -> Result<Option<String>, String>;
-    async fn reindex(
-        &self,
-        note_id: &str,
-        user_id: &str,
-        previous_body: &str,
-    ) -> Result<Option<String>, String>;
+    fn persist<'a>(
+        &'a self,
+        expected_sha: &'a str,
+        revision: &'a Revision,
+    ) -> BoxFuture<'a, Result<Option<String>, String>>;
+    fn reindex<'a>(
+        &'a self,
+        note_id: &'a str,
+        user_id: &'a str,
+        previous_body: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>>;
     fn send(&self, connection_id: &str, message: Value);
     fn resource(&self, connection_id: &str, note_id: &str, active: bool);
     fn peers_changed(&self, workspace_id: &str);

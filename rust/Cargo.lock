@@ -2719,7 +2719,6 @@ dependencies = [
 name = "octipus-api"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "axum",
  "base64 0.22.1",
  "calamine",
@@ -2843,9 +2842,9 @@ dependencies = [
 name = "octipus-collab"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "base64 0.22.1",
  "chrono",
+ "futures-util",
  "indexmap",
  "serde",
  "serde_json",

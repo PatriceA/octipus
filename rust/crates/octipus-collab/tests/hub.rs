@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use async_trait::async_trait;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use futures_util::future::BoxFuture;
 use octipus_collab::hub::*;
 use octipus_collab::{Document, awareness};
 use serde_json::{Value, json};
@@ -25,7 +25,6 @@ struct MemoryHost {
     indexes: AtomicUsize,
     ticks: Mutex<Vec<String>>,
 }
-#[async_trait]
 impl Host for MemoryHost {
     fn now(&self) -> u64 {
         self.now.load(Ordering::SeqCst)
@@ -33,43 +32,53 @@ impl Host for MemoryHost {
     fn membership_version(&self, _workspace: &str, _user: &str) -> u64 {
         self.version.load(Ordering::SeqCst)
     }
-    async fn load(&self, note: &str) -> Result<Option<StoredNote>, String> {
-        self.loads.fetch_add(1, Ordering::SeqCst);
-        Ok(self.rows.lock().unwrap().get(note).cloned())
+    fn load<'a>(&'a self, note: &'a str) -> BoxFuture<'a, Result<Option<StoredNote>, String>> {
+        Box::pin(async move {
+            self.loads.fetch_add(1, Ordering::SeqCst);
+            Ok(self.rows.lock().unwrap().get(note).cloned())
+        })
     }
-    async fn membership(
-        &self,
-        user: &str,
-        _workspace: &str,
-        _note: &str,
-    ) -> Result<Option<Member>, String> {
-        Ok(self.members.lock().unwrap().get(user).cloned())
+    fn membership<'a>(
+        &'a self,
+        user: &'a str,
+        _workspace: &'a str,
+        _note: &'a str,
+    ) -> BoxFuture<'a, Result<Option<Member>, String>> {
+        Box::pin(async move { Ok(self.members.lock().unwrap().get(user).cloned()) })
     }
-    async fn persist(&self, expected: &str, rev: &Revision) -> Result<Option<String>, String> {
-        if self.fail.load(Ordering::SeqCst) {
-            return Err("storage unavailable".into());
-        }
-        let mut rows = self.rows.lock().unwrap();
-        let Some(row) = rows.get_mut(&rev.note_id).filter(|r| r.sha256 == expected) else {
-            return Ok(None);
-        };
-        row.body.clone_from(&rev.body);
-        row.sha256.clone_from(&rev.sha256);
-        let mut revisions = self.revisions.lock().unwrap();
-        revisions.push(rev.clone());
-        Ok(Some(format!("revision-{}", revisions.len())))
+    fn persist<'a>(
+        &'a self,
+        expected: &'a str,
+        rev: &'a Revision,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            if self.fail.load(Ordering::SeqCst) {
+                return Err("storage unavailable".into());
+            }
+            let mut rows = self.rows.lock().unwrap();
+            let Some(row) = rows.get_mut(&rev.note_id).filter(|r| r.sha256 == expected) else {
+                return Ok(None);
+            };
+            row.body.clone_from(&rev.body);
+            row.sha256.clone_from(&rev.sha256);
+            let mut revisions = self.revisions.lock().unwrap();
+            revisions.push(rev.clone());
+            Ok(Some(format!("revision-{}", revisions.len())))
+        })
     }
-    async fn reindex(
-        &self,
-        note: &str,
-        _user: &str,
-        _previous: &str,
-    ) -> Result<Option<String>, String> {
-        if self.fail_index.load(Ordering::SeqCst) {
-            return Err("index unavailable".into());
-        }
-        self.indexes.fetch_add(1, Ordering::SeqCst);
-        Ok(self.rows.lock().unwrap().get(note).map(|r| r.body.clone()))
+    fn reindex<'a>(
+        &'a self,
+        note: &'a str,
+        _user: &'a str,
+        _previous: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            if self.fail_index.load(Ordering::SeqCst) {
+                return Err("index unavailable".into());
+            }
+            self.indexes.fetch_add(1, Ordering::SeqCst);
+            Ok(self.rows.lock().unwrap().get(note).map(|r| r.body.clone()))
+        })
     }
     fn send(&self, conn: &str, message: Value) {
         self.events.lock().unwrap().push((conn.into(), message));

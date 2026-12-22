@@ -18,10 +18,10 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::future::BoxFuture;
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
@@ -433,7 +433,6 @@ fn message_parts(msg: &Value) -> Option<(String, Option<Media>)> {
     })
 }
 
-#[async_trait]
 impl Channel for WhatsApp {
     fn kind(&self) -> &'static str {
         "whatsapp"
@@ -456,45 +455,53 @@ impl Channel for WhatsApp {
         (403, "Forbidden".into())
     }
 
-    async fn webhook(&self, headers: &HeaderMap, body: Bytes) -> Response {
-        let signature = headers
-            .get("x-hub-signature-256")
-            .and_then(|v| v.to_str().ok());
-        if !self.signed(&body, signature) {
-            tracing::warn!("WhatsApp webhook signature mismatch — rejecting");
-            return text(403, "Forbidden");
-        }
-        let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
-            return text(200, "OK");
-        };
-        if let Some(me) = self.me.upgrade() {
-            tokio::spawn(async move { me.process(parsed).await });
-        }
-        text(200, "OK")
-    }
-
-    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
-        media::download(url, Some(&self.token)).await
-    }
-
-    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
-        // Files first. One that cannot be sent (a format WhatsApp refuses, a
-        // failed upload) never loses the reply: logged, the text goes out.
-        for a in &msg.attachments {
-            if let Err(err) = self.send_media(channel_id, a).await {
-                tracing::warn!(%err, kind = a.kind, filename = ?a.filename, "WhatsApp attachment could not be sent");
+    fn webhook<'a>(&'a self, headers: &'a HeaderMap, body: Bytes) -> BoxFuture<'a, Response> {
+        Box::pin(async move {
+            let signature = headers
+                .get("x-hub-signature-256")
+                .and_then(|v| v.to_str().ok());
+            if !self.signed(&body, signature) {
+                tracing::warn!("WhatsApp webhook signature mismatch — rejecting");
+                return text(403, "Forbidden");
             }
-        }
-        if msg.content.is_empty() {
-            return Ok(String::new());
-        }
-        let mut last = String::new();
-        for chunk in inbound::split_message(&msg.content, MAX_LEN) {
-            last = self
-                .send_text(channel_id, &chunk, msg.reply_to.as_deref())
-                .await?;
-        }
-        Ok(last)
+            let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
+                return text(200, "OK");
+            };
+            if let Some(me) = self.me.upgrade() {
+                tokio::spawn(async move { me.process(parsed).await });
+            }
+            text(200, "OK")
+        })
+    }
+
+    fn fetch_media<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
+        Box::pin(async move { media::download(url, Some(&self.token)).await })
+    }
+
+    fn send<'a>(
+        &'a self,
+        channel_id: &'a str,
+        msg: &'a Outbound,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            // Files first. One that cannot be sent (a format WhatsApp refuses, a
+            // failed upload) never loses the reply: logged, the text goes out.
+            for a in &msg.attachments {
+                if let Err(err) = self.send_media(channel_id, a).await {
+                    tracing::warn!(%err, kind = a.kind, filename = ?a.filename, "WhatsApp attachment could not be sent");
+                }
+            }
+            if msg.content.is_empty() {
+                return Ok(String::new());
+            }
+            let mut last = String::new();
+            for chunk in inbound::split_message(&msg.content, MAX_LEN) {
+                last = self
+                    .send_text(channel_id, &chunk, msg.reply_to.as_deref())
+                    .await?;
+            }
+            Ok(last)
+        })
     }
 }
 

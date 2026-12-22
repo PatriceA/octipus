@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message as Ws;
@@ -483,7 +483,6 @@ impl Slack {
     }
 }
 
-#[async_trait]
 impl Channel for Slack {
     fn kind(&self) -> &'static str {
         "slack"
@@ -494,88 +493,94 @@ impl Channel for Slack {
     fn connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)
     }
-    async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
-        StatusCode::NOT_FOUND.into_response()
+    fn webhook<'a>(&'a self, _: &'a HeaderMap, _: Bytes) -> BoxFuture<'a, Response> {
+        Box::pin(async move { StatusCode::NOT_FOUND.into_response() })
     }
     fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
 
-    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
-        media::download(url, Some(&self.bot_token)).await
+    fn fetch_media<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
+        Box::pin(async move { media::download(url, Some(&self.bot_token)).await })
     }
 
-    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
-        let mut body = json!({ "channel": channel_id, "text": msg.content });
-        let mut blocks = Vec::new();
-        if !msg.content.is_empty() {
-            blocks.push(
-                json!({ "type": "section", "text": { "type": "mrkdwn", "text": msg.content } }),
-            );
-        }
-        for a in msg.attachments.iter().filter(|a| a.kind == "image") {
-            if let Some(url) = &a.url {
-                blocks.push(json!({ "type": "image", "image_url": url, "alt_text": a.filename.as_deref().unwrap_or("Image") }));
+    fn send<'a>(
+        &'a self,
+        channel_id: &'a str,
+        msg: &'a Outbound,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let mut body = json!({ "channel": channel_id, "text": msg.content });
+            let mut blocks = Vec::new();
+            if !msg.content.is_empty() {
+                blocks.push(
+                    json!({ "type": "section", "text": { "type": "mrkdwn", "text": msg.content } }),
+                );
             }
-        }
-        if !blocks.is_empty() {
-            body["blocks"] = Value::Array(blocks);
-        }
-        if let Some(t) = msg.thread_id.as_deref().filter(|t| !t.is_empty()) {
-            body["thread_ts"] = json!(t);
-        }
-        let v = self.api(&self.bot_token, "chat.postMessage", &body).await?;
-        let ts = v
-            .get("ts")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        // Bytes (a generated image, a file) go into the same thread; a failed
-        // upload says so there instead of losing the file silently.
-        let thread = msg
-            .thread_id
-            .clone()
-            .or_else(|| (!ts.is_empty()).then(|| ts.clone()));
-        for a in msg
-            .attachments
-            .iter()
-            .filter(|a| a.data.is_some() && a.url.is_none())
-        {
-            if let Err(err) = self.upload(channel_id, thread.as_deref(), a).await {
-                tracing::warn!(%err, channel_id, "Slack file upload failed");
-                let mut note = json!({ "channel": channel_id, "text": format!(
+            for a in msg.attachments.iter().filter(|a| a.kind == "image") {
+                if let Some(url) = &a.url {
+                    blocks.push(json!({ "type": "image", "image_url": url, "alt_text": a.filename.as_deref().unwrap_or("Image") }));
+                }
+            }
+            if !blocks.is_empty() {
+                body["blocks"] = Value::Array(blocks);
+            }
+            if let Some(t) = msg.thread_id.as_deref().filter(|t| !t.is_empty()) {
+                body["thread_ts"] = json!(t);
+            }
+            let v = self.api(&self.bot_token, "chat.postMessage", &body).await?;
+            let ts = v
+                .get("ts")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            // Bytes (a generated image, a file) go into the same thread; a failed
+            // upload says so there instead of losing the file silently.
+            let thread = msg
+                .thread_id
+                .clone()
+                .or_else(|| (!ts.is_empty()).then(|| ts.clone()));
+            for a in msg
+                .attachments
+                .iter()
+                .filter(|a| a.data.is_some() && a.url.is_none())
+            {
+                if let Err(err) = self.upload(channel_id, thread.as_deref(), a).await {
+                    tracing::warn!(%err, channel_id, "Slack file upload failed");
+                    let mut note = json!({ "channel": channel_id, "text": format!(
                     "({} could not be uploaded here: add the files:write scope to the Slack app, or open it in the Octipus web app.)",
                     a.filename.as_deref().unwrap_or("A file")
                 ) });
-                if let Some(t) = &thread {
-                    note["thread_ts"] = json!(t);
+                    if let Some(t) = &thread {
+                        note["thread_ts"] = json!(t);
+                    }
+                    let _ = self.api(&self.bot_token, "chat.postMessage", &note).await;
                 }
-                let _ = self.api(&self.bot_token, "chat.postMessage", &note).await;
             }
-        }
-        // The bot's own posts in a listening channel: a question it answered
-        // is not "unanswered" (the listen probe reads the group buffer).
-        let listening = self
-            .listening
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(channel_id);
-        if !ts.is_empty() && listening {
-            rules::record(
-                "slack",
-                channel_id,
-                msg.thread_id.as_deref().unwrap_or(&ts),
-                rules::Buffered {
-                    id: ts.clone(),
-                    author: "Octipus".into(),
-                    author_id: Some(rules::BUFFER_BOT_ID.into()),
-                    text: msg.content.clone(),
-                    at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    addressed: false,
-                },
-            );
-        }
-        Ok(ts)
+            // The bot's own posts in a listening channel: a question it answered
+            // is not "unanswered" (the listen probe reads the group buffer).
+            let listening = self
+                .listening
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(channel_id);
+            if !ts.is_empty() && listening {
+                rules::record(
+                    "slack",
+                    channel_id,
+                    msg.thread_id.as_deref().unwrap_or(&ts),
+                    rules::Buffered {
+                        id: ts.clone(),
+                        author: "Octipus".into(),
+                        author_id: Some(rules::BUFFER_BOT_ID.into()),
+                        text: msg.content.clone(),
+                        at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        addressed: false,
+                    },
+                );
+            }
+            Ok(ts)
+        })
     }
 }
 

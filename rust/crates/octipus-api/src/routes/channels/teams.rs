@@ -35,12 +35,12 @@ use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -686,7 +686,6 @@ fn strip_mentions(activity: &Value, raw: &str) -> String {
     text
 }
 
-#[async_trait]
 impl Channel for Teams {
     fn kind(&self) -> &'static str {
         "teams"
@@ -698,122 +697,132 @@ impl Channel for Teams {
         self.password.is_some()
     }
 
-    async fn webhook(&self, headers: &HeaderMap, body: Bytes) -> Response {
-        let fail = |err: &str| {
-            tracing::error!(error = err, "Failed to process Teams webhook activity");
-            super::text(500, "Internal Server Error")
-        };
-        let Some(me) = self.me.upgrade() else {
-            return fail("Teams adapter not connected");
-        };
-        if self.password.is_none() {
-            return fail("Teams adapter not connected");
-        }
-        let Ok(activity) = serde_json::from_slice::<Value>(&body) else {
-            return fail("body is not an activity");
-        };
-        let auth = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default();
-        if let Err(err) = self.authenticate(auth, &activity).await {
-            return fail(&err);
-        }
-        if let Err(err) = Arc::clone(&me).turn(&activity).await {
-            // `onTurnError`: tell the chat; a failed apology fails the request.
-            tracing::error!(error = %err, "Teams adapter error");
-            let reference = activity
-                .pointer("/conversation/id")
-                .and_then(Value::as_str)
-                .and_then(|c| refs().get(c).cloned());
-            let Some(reference) = reference else {
-                return fail(&err);
+    fn webhook<'a>(&'a self, headers: &'a HeaderMap, body: Bytes) -> BoxFuture<'a, Response> {
+        Box::pin(async move {
+            let fail = |err: &str| {
+                tracing::error!(error = err, "Failed to process Teams webhook activity");
+                super::text(500, "Internal Server Error")
             };
-            if let Err(e) = self.reply(&activity, &reference, SORRY).await {
-                return fail(&e);
+            let Some(me) = self.me.upgrade() else {
+                return fail("Teams adapter not connected");
+            };
+            if self.password.is_none() {
+                return fail("Teams adapter not connected");
             }
-        }
-        super::text(200, "OK")
+            let Ok(activity) = serde_json::from_slice::<Value>(&body) else {
+                return fail("body is not an activity");
+            };
+            let auth = headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            if let Err(err) = self.authenticate(auth, &activity).await {
+                return fail(&err);
+            }
+            if let Err(err) = Arc::clone(&me).turn(&activity).await {
+                // `onTurnError`: tell the chat; a failed apology fails the request.
+                tracing::error!(error = %err, "Teams adapter error");
+                let reference = activity
+                    .pointer("/conversation/id")
+                    .and_then(Value::as_str)
+                    .and_then(|c| refs().get(c).cloned());
+                let Some(reference) = reference else {
+                    return fail(&err);
+                };
+                if let Err(e) = self.reply(&activity, &reference, SORRY).await {
+                    return fail(&e);
+                }
+            }
+            super::text(200, "OK")
+        })
     }
 
-    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
-        if self.password.is_none() {
-            return Err("Teams adapter not connected".into());
-        }
-        let stored = refs()
-            .get(channel_id)
-            .cloned()
-            .ok_or_else(|| format!("No conversation reference for channel: {channel_id}"))?;
-        let in_channel = stored
-            .pointer("/conversation/conversationType")
-            .and_then(Value::as_str)
-            == Some("channel");
-        let conversation = match (&msg.thread_id, in_channel) {
-            (Some(t), true) => thread_conversation_id(channel_id, Some(t)),
-            _ => stored
+    fn send<'a>(
+        &'a self,
+        channel_id: &'a str,
+        msg: &'a Outbound,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            if self.password.is_none() {
+                return Err("Teams adapter not connected".into());
+            }
+            let stored = refs()
+                .get(channel_id)
+                .cloned()
+                .ok_or_else(|| format!("No conversation reference for channel: {channel_id}"))?;
+            let in_channel = stored
+                .pointer("/conversation/conversationType")
+                .and_then(Value::as_str)
+                == Some("channel");
+            let conversation = match (&msg.thread_id, in_channel) {
+                (Some(t), true) => thread_conversation_id(channel_id, Some(t)),
+                _ => stored
+                    .pointer("/conversation/id")
+                    .and_then(Value::as_str)
+                    .unwrap_or(channel_id)
+                    .to_owned(),
+            };
+            let id = self
+                .post(
+                    &stored,
+                    &conversation,
+                    message(&msg.content),
+                    msg.reply_to.as_deref(),
+                )
+                .await?;
+            let group = self
+                .groups
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .contains(channel_id);
+            if group && (msg.thread_id.is_some() || !in_channel) {
+                // A question the bot answered is not "unanswered" (listen probe).
+                super::group::record(
+                    "teams",
+                    channel_id,
+                    msg.thread_id.as_deref().unwrap_or(super::MAIN_THREAD),
+                    super::group::Buffered {
+                        id: if id.is_empty() {
+                            format!("sent-{}", chrono::Utc::now().timestamp_millis())
+                        } else {
+                            id.clone()
+                        },
+                        author: "Octipus".into(),
+                        author_id: Some(super::group::BUFFER_BOT_ID.into()),
+                        text: msg.content.clone(),
+                        at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                        addressed: false,
+                    },
+                );
+            }
+            Ok(id)
+        })
+    }
+
+    fn typing<'a>(&'a self, channel_id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self.password.is_none() {
+                return;
+            }
+            let Some(stored) = refs().get(channel_id).cloned() else {
+                return;
+            };
+            if stored
+                .pointer("/conversation/conversationType")
+                .and_then(Value::as_str)
+                == Some("channel")
+            {
+                return;
+            }
+            let conv = stored
                 .pointer("/conversation/id")
                 .and_then(Value::as_str)
                 .unwrap_or(channel_id)
-                .to_owned(),
-        };
-        let id = self
-            .post(
-                &stored,
-                &conversation,
-                message(&msg.content),
-                msg.reply_to.as_deref(),
-            )
-            .await?;
-        let group = self
-            .groups
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(channel_id);
-        if group && (msg.thread_id.is_some() || !in_channel) {
-            // A question the bot answered is not "unanswered" (listen probe).
-            super::group::record(
-                "teams",
-                channel_id,
-                msg.thread_id.as_deref().unwrap_or(super::MAIN_THREAD),
-                super::group::Buffered {
-                    id: if id.is_empty() {
-                        format!("sent-{}", chrono::Utc::now().timestamp_millis())
-                    } else {
-                        id.clone()
-                    },
-                    author: "Octipus".into(),
-                    author_id: Some(super::group::BUFFER_BOT_ID.into()),
-                    text: msg.content.clone(),
-                    at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                    addressed: false,
-                },
-            );
-        }
-        Ok(id)
-    }
-
-    async fn typing(&self, channel_id: &str) {
-        if self.password.is_none() {
-            return;
-        }
-        let Some(stored) = refs().get(channel_id).cloned() else {
-            return;
-        };
-        if stored
-            .pointer("/conversation/conversationType")
-            .and_then(Value::as_str)
-            == Some("channel")
-        {
-            return;
-        }
-        let conv = stored
-            .pointer("/conversation/id")
-            .and_then(Value::as_str)
-            .unwrap_or(channel_id)
-            .to_owned();
-        let _ = self
-            .post(&stored, &conv, json!({ "type": "typing" }), None)
-            .await;
+                .to_owned();
+            let _ = self
+                .post(&stored, &conv, json!({ "type": "typing" }), None)
+                .await;
+        })
     }
 
     /// `disconnect()`: references are reloaded on the next connect.
