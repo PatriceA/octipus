@@ -380,8 +380,10 @@ pub async fn route_approval(
     {
         return Ok(denied);
     }
-    let attended = !background
-        || (environment.is_some_and(|e| e.background == "ask") && !caller.session_id.is_empty());
+    let can_request_background_approval = environment.is_some_and(|e| e.background == "ask")
+        && !caller.session_id.is_empty()
+        && !(caller.trigger == "monitor" && caller.attended == Some(false));
+    let attended = !background || can_request_background_approval;
     let (route, why) = route_level(level, attended);
     // The user already approved this exact call for this stage: only a
     // plain policy ASK (a DENY never gets here).

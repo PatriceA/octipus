@@ -485,10 +485,10 @@ mod tests {
     async fn bridge_health_tracks_the_extension_connection() {
         let state = Arc::new(AppState::new(None, None).unwrap());
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        state.browser_bridge().register(1, tx, Map::new());
+        state.browser_bridge().register(1, tx, Map::new(), || {});
 
         assert!(bridge_connected(&state).await);
-        state.browser_bridge().disconnect();
+        state.browser_bridge().disconnect(1, || {});
         assert!(!bridge_connected(&state).await);
     }
 

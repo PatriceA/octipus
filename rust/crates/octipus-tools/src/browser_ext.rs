@@ -133,9 +133,23 @@ impl BrowserBridge {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, String> {
+        self.send_to_connection(command, params, timeout, None)
+            .await
+    }
+
+    async fn send_to_connection(
+        &self,
+        command: &str,
+        params: Value,
+        timeout: Duration,
+        generation: Option<u64>,
+    ) -> Result<Value, String> {
         let id = uuid::Uuid::new_v4().to_string();
         let rx = {
             let mut link = self.link();
+            if generation.is_some_and(|expected| expected != link.generation) {
+                return Err("Browser extension reconnected".into());
+            }
             let ws = match (&link.ws, link.connected) {
                 (Some(ws), true) => ws.clone(),
                 _ => {
@@ -282,7 +296,8 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let mut state = self.state.lock().await;
-        let info = self.bridge.status().extension_info;
+        let status = self.bridge.status();
+        let info = status.extension_info;
         let info_user = info.get("userId").filter(|v| crate::truthy(Some(v)));
         if info_user.is_some_and(|u| u.as_str() != Some(ctx.user_id.as_str())) {
             return Err(failed("Browser extension access denied"));
@@ -322,7 +337,29 @@ impl<H: BrowserExtHost> BrowserExt<H> {
                 "Browser command failed in a protected Login session; credential-bearing details withheld",
             )
         };
-        let result = self.handle(&mut state, name, args, ctx, &key).await;
+        let result = if name == "observe" {
+            if status.connected
+                && ctx.trigger == "monitor"
+                && info_user.and_then(Value::as_str) != Some(ctx.user_id.as_str())
+            {
+                return Err(failed(
+                    "Connect your browser with a personal API token to run a monitor probe",
+                ));
+            }
+            // Observe only the connection whose owner and saved Login scope
+            // we just checked. A reconnect may replace it while this runs.
+            self.bridge
+                .send_to_connection(
+                    "observe",
+                    Value::Object(args.clone()),
+                    COMMAND_TIMEOUT,
+                    Some(status.generation),
+                )
+                .await
+                .map_err(failed)
+        } else {
+            self.handle(&mut state, name, args, ctx, &key).await
+        };
         let result = match result {
             Ok(v) => v,
             Err(e) => {
@@ -370,7 +407,6 @@ impl<H: BrowserExtHost> BrowserExt<H> {
         };
         match name {
             "fill_login" => self.fill_login(state, args, ctx, key).await,
-            "observe" => self.send("observe", Value::Object(args.clone())).await,
             "get_tabs" => self.send("get_tabs", json!({})).await,
             "new_tab" => {
                 let result = self.send("new_tab", pick(&["url", "active"])).await?;
@@ -648,9 +684,17 @@ impl<H: BrowserExtHost> ToolGroup for BrowserExt<H> {
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        tokio::runtime::Handle::try_current()
-            .map_err(|e| failed(e.to_string()))?
-            .block_on(self.run_async(name, args, ctx))
+        let runtime = tokio::runtime::Handle::try_current().map_err(|e| failed(e.to_string()))?;
+        if name == "observe" && ctx.trigger == "monitor" {
+            // Cancel waiting for the browser state lock as well as waiting
+            // for the reply, even after the dispatcher drops this worker.
+            return runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), self.run_async(name, args, ctx))
+                    .await
+                    .map_err(|_| failed("Browser monitor probe timed out"))?
+            });
+        }
+        runtime.block_on(self.run_async(name, args, ctx))
     }
 }
 
@@ -1198,6 +1242,24 @@ fn handlers() -> Vec<Handler> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn scoped_browser_probe_never_sends_to_replacement_connection() {
+        let bridge = BrowserBridge::default();
+        let (first, _first_rx) = mpsc::unbounded_channel();
+        bridge.register_connection(first, Map::new());
+        let generation = bridge.status().generation;
+        let (replacement, mut replacement_rx) = mpsc::unbounded_channel();
+        bridge.register_connection(replacement, Map::new());
+
+        assert_eq!(
+            bridge
+                .send_to_connection("observe", json!({}), COMMAND_TIMEOUT, Some(generation))
+                .await,
+            Err("Browser extension reconnected".into())
+        );
+        assert!(replacement_rx.try_recv().is_err());
+    }
 
     #[test]
     fn data_urls_and_http_schemes() {
