@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 const BOB: &str = "22222222-2222-4222-8222-222222222222";
 const WS_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 /// Quotes and a newline: its JSON form differs from the value.
-const SECRET: &str = "Vault\"Value-one\nsecond-secret-line";
+const SECRET: &str = "Kestrel\"Value-one\nsecond-secret-line";
 
 fn app(pool: &PgPool) -> Router {
     router(Arc::new(
@@ -174,7 +174,7 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
 
     for file in &files {
         let text = std::fs::read_to_string(file).unwrap();
-        for leak in ["Vault", "Value-one", "second-secret-line", "bob@example"] {
+        for leak in ["Kestrel", "Value-one", "second-secret-line", "bob@example"] {
             assert!(!text.contains(leak), "{leak} in {text}");
         }
         assert!(text.contains("[REDACTED_CREDENTIAL]") && text.contains("[EMAIL]"));
