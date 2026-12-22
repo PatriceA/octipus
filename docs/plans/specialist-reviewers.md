@@ -1,11 +1,11 @@
 # Specialist reviewers: a review panel inside Code Review
 
-Status: proposed 2026-12-01, checked against the Rust backend on 2026-12-22.
-Step 0, a bug fix the plan depends on, merged in #649. Step 1 was run
-on 2026-12-22 with two models. With the stronger one the panel found no more
-than one reviewer. With the weaker one it found 9.5 points more, just under the
-10 the rule asks for. By that rule the panel is not built. It is not in `ROADMAP.md`'s
-"After the Rust port" order yet; where it goes is an owner decision.
+Status: **dropped by the owner on 2026-12-22**. Code Review keeps its single
+reviewer. Step 0, a bug fix the plan depended on, merged in #649, and step 1
+measured the panel with two models. With the stronger one it found no more than
+one reviewer; with the weaker one it found 9.5 points more, just under the 10
+the rule asks for. Steps 2 to 4 are not built and are kept as a record of the
+design.
 
 Apart from step 0, the findings about `main` below come from reading the code.
 
@@ -300,8 +300,9 @@ findings to the same standard, without seeing the arm.
   finds 100%, for about 1.5x the cost. This was seen afterwards on the same
   data, so it is an idea to test, not a result.
 
-If this is reopened, test that pair first, not the panel. Measure on harder cases: larger diffs, and defects that
-really got past review, taken from this repository's fix commits.
+If this is reopened, test that pair first, not the panel, and on harder cases:
+larger diffs, and defects that really got past review, taken from this
+repository's fix commits.
 
 ### Step 2. Engine
 
