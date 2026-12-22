@@ -114,7 +114,12 @@ jobs:
       - name: Prepare the frozen Node reference
         run: bash conformance/scripts/node-reference.sh
 
+      # No debug info: two compiles of octipus-api run side by side and one
+      # 16 GB machine ran out of memory with it. Also a third less to write.
       - name: Test
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
         run: cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
 
