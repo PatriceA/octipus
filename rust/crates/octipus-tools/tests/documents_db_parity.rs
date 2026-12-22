@@ -7,13 +7,12 @@
 //! and the storage root masked), the exported files' bytes and the sessions'
 //! `protection_level` must be equal.
 //!
-//! The knowledge search and the renderers are the same stand-ins on both
-//! sides (item 4c makes them native). `fixtures/documents-db.json` is Node's
-//! result, recorded with `RECORD_DOCUMENTS_DB_FIXTURE=1`, so the check
-//! outlives src/.
+//! The knowledge search and the renderers are the same stand-ins on both sides
+//! (item 4c makes them native). `fixtures/documents-db.json` is Node's result,
+//! recorded from the pinned reference.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -526,11 +525,8 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/documents-db.json (record with RECORD_DOCUMENTS_DB_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/documents-db.json"))
+        .unwrap()
 }
 
 async fn rust_side(url: &str, protection_on: bool, ops: &[Value]) -> Value {
@@ -582,43 +578,6 @@ fn assert_semantics(doc: &Value) {
     );
     assert_eq!(docs[7]["summary"], Value::Null);
     assert_eq!(docs[6]["file"], "docx:Q3: report?:# Q3\n\nDone.");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node_rows() {
-    let (_pg, url, pool) = start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_root = tempfile::tempdir().unwrap();
-    let node_answers = node(&node_url, node_root.path(), true, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(&node_db, node_root.path(), node_answers).await;
-
-    let rust_got = rust_side(&rust_url, true, &ops).await;
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        // Known issue #10: Node's query failures carry the SQL; none is sent here.
-        assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(
-        rust_got["documents"], got["documents"],
-        "the documents rows differ"
-    );
-    assert_eq!(
-        rust_got["sessions"], got["sessions"],
-        "the session levels differ"
-    );
-    assert_semantics(&got);
-
-    if std::env::var_os("RECORD_DOCUMENTS_DB_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
 }
 
 /// With the `protection` module off the level is still raised and stored,

@@ -1,11 +1,10 @@
-//! Gateway event bus parity: one scripted sequence of subscriptions,
-//! publishes (replay buffer, recorded `swarm.*` buffer, session cap, idle
-//! eviction, oversized payloads, unrecorded types), replay reads and
-//! `chat.delta` coalescing runs through Node (tests/gateway-bus-peer.ts,
-//! `src/core/gateway/event-bus.ts`, `delta-coalescer.ts`) and through
-//! `octipus_agent::hub`; every answer must be equal.
-//! `fixtures/gateway-bus.json` is Node's answer, recorded with
-//! `RECORD_GATEWAY_BUS_FIXTURE=1`; it keeps the check alive once src/ is gone.
+//! Gateway event bus parity: one scripted sequence of subscriptions, publishes
+//! (replay buffer, recorded `swarm.*` buffer, session cap, idle eviction,
+//! oversized payloads, unrecorded types), replay reads and `chat.delta`
+//! coalescing runs through Node (`src/core/gateway/event-bus.ts`,
+//! `delta-coalescer.ts`) and through `octipus_agent::hub`; every answer must
+//! be equal. `fixtures/gateway-bus.json` is Node's answer, recorded from the
+//! pinned reference.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -13,16 +12,10 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
-
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 
-use common::{node_command, repo_root};
 use octipus_agent::hub::{DeltaCoalescer, EventBus, GatewayEvent, NewEvent, REPLAY_IDLE_TTL_MS};
 use serde_json::{Value, json};
 
@@ -269,36 +262,8 @@ fn run_rust(ops: &[Value]) -> Vec<Value> {
     out
 }
 
-fn node(ops: &[Value]) -> Vec<Value> {
-    let mut child = node_command(
-        "postgres://unused@127.0.0.1:1/unused",
-        &repo_root().join("rust/crates/octipus-agent/tests/gateway-bus-peer.ts"),
-    )
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-    let input = Value::Array(ops.to_vec()).to_string();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "gateway bus peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/gateway-bus.json (record with RECORD_GATEWAY_BUS_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/gateway-bus.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -311,25 +276,7 @@ fn assert_ops_equal(got: &[Value], want: &[Value], ops: &[Value], what: &str) {
     }
 }
 
-/// Node and Rust give equal answers; Node's answer is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let ops = ops();
-    let from_node = node(&ops);
-    assert_ops_equal(&run_rust(&ops), &from_node, &ops, "Node");
-    if std::env::var_os("RECORD_GATEWAY_BUS_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let ops = ops();

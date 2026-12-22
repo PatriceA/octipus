@@ -3,9 +3,8 @@
 //! `octipus_tools::Voice`, each over the same fake telephony provider, call
 //! manager and settings (`Host` here, its twin in the peer). Answers, the log
 //! of every service call and the call records left behind must be equal.
-//! `fixtures/voice.json` is Node's side, recorded with
-//! `RECORD_VOICE_FIXTURE=1`; it keeps the check alive once src/ is gone. The
-//! live comparison needs the repository's `node_modules`.
+//! `fixtures/voice.json` is Node's side, recorded from the pinned reference.
+//! The tests that still run Node need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -518,11 +517,7 @@ fn rust(ops: &[Value]) -> Value {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/voice.json (record with RECORD_VOICE_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/voice.json")).unwrap()
 }
 
 fn assert_side(ops: &[Value], want: &Value, got: &Value, what: &str) {
@@ -536,29 +531,7 @@ fn assert_side(ops: &[Value], want: &Value, got: &Value, what: &str) {
     }
 }
 
-/// Node and Rust give equal answers, service logs and call records; Node's
-/// side is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let ops = ops();
-    let node_side = node(&ops);
-    assert_side(&ops, &node_side, &rust(&ops), "Node");
-    if std::env::var_os("RECORD_VOICE_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node_side).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node_side,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL

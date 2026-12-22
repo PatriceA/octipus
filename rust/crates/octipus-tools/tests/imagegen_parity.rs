@@ -2,12 +2,11 @@
 //! image lane and providers (tests/imagegen-peer.test.ts, under vitest) and
 //! through `octipus_tools::ImageGen` + `octipus_models::image_lane`, each
 //! against a fresh fake provider (tests/fake-image-provider.py) and the same
-//! initial workspace. Answers (results, refusals, errors, usage records,
-//! turn media), the requests the provider saw and the files left in the
-//! workspace must be equal. `fixtures/imagegen.json` is Node's side,
-//! recorded with `RECORD_IMAGEGEN_FIXTURE=1`; it keeps the check alive once
-//! src/ is gone. The live comparison needs the repository's `node_modules`
-//! and `python3`.
+//! initial workspace. Answers (results, refusals, errors, usage records, turn
+//! media), the requests the provider saw and the files left in the workspace
+//! must be equal. `fixtures/imagegen.json` is Node's side, recorded from the
+//! pinned reference. The tests that still run Node need the repository's
+//! `node_modules` and `python3`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -686,11 +685,8 @@ fn rust(world: &World, ops: &[Value]) -> (Value, Value, Value) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/imagegen.json (record with RECORD_IMAGEGEN_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/imagegen.json"))
+        .unwrap()
 }
 
 fn assert_side(ops: &[Value], want: &Value, got: (Value, Value, Value), what: &str) {
@@ -728,31 +724,7 @@ fn compact(op: &Value) -> String {
     }
 }
 
-/// Node and Rust give equal answers, provider requests and workspace files;
-/// Node's side is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let ops = ops();
-    let world = World::new();
-    let (answers, requests, files) = node(&world, &ops);
-    let node_side = json!({ "answers": answers, "requests": requests, "files": files });
-    assert_side(&ops, &node_side, rust(&world, &ops), "Node");
-    if std::env::var_os("RECORD_IMAGEGEN_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node_side).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node_side,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL

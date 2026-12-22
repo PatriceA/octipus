@@ -3,9 +3,8 @@
 //! against one fake `gh` (a script first on PATH that answers by rules and
 //! logs every argv with the environment variables gh's runner sets or must
 //! drop). Answers and the logged gh runs must be equal. `fixtures/github.json`
-//! is Node's side, recorded with `RECORD_GITHUB_FIXTURE=1`; it keeps the
-//! check alive once src/ is gone. The live comparison needs the repository's
-//! `node_modules` and `python3` (the fake).
+//! is Node's side, recorded from the pinned reference. The tests that still
+//! run Node need the repository's `node_modules` and `python3` (the fake).
 //!
 //! Both sides run in a child process with the same isolated environment: the
 //! fake's PATH, a HOME whose gh `hosts.yml` names one host (`ghe.example`,
@@ -587,8 +586,7 @@ fn compact(v: Value) -> Value {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/github.json (record with RECORD_GITHUB_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/github.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -623,43 +621,7 @@ fn assert_gh_environment(log: &[Value]) {
     }
 }
 
-/// Node and Rust give equal answers and run gh with equal argv and
-/// environment; Node's side is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let ops = ops();
-    let world = World::new();
-    let (node_answers, node_log) = node(&world, &ops);
-    let (rust_answers, rust_log) = rust(&world, &ops);
-    assert_eq!(node_answers.len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_answers[i], node_answers[i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(rust_log.len(), node_log.len(), "gh run counts differ");
-    for (i, (r, n)) in rust_log.iter().zip(&node_log).enumerate() {
-        assert_eq!(r, n, "gh run {i} differs from Node");
-    }
-    assert_gh_environment(&node_log);
-    let node_side = compact(json!({ "answers": node_answers, "gh": node_log }));
-    if std::env::var_os("RECORD_GITHUB_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node_side).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node_side,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL

@@ -2,20 +2,19 @@
 //! (tests/notes-tool-peer.ts, src/tools/notes/index.ts) and through
 //! [`octipus_api::notes_tool::Notes`], each against its own copy of one
 //! migrated and seeded database. Answers and the resulting `notes`,
-//! `knowledge_links` and `index_backlog` rows must be equal, with fresh
-//! times, capture clock times (`- HH:MM`) and new ids masked (ids numbered
-//! by first appearance across answers and rows together, so an edge that
-//! points at the wrong new note differs).
-//! `fixtures/notes_tool.json` is Node's result, recorded with
-//! `RECORD_NOTES_TOOL_FIXTURE=1`, so the check outlives src/.
+//! `knowledge_links` and `index_backlog` rows must be equal, with fresh times,
+//! capture clock times (`- HH:MM`) and new ids masked (ids numbered by first
+//! appearance across answers and rows together, so an edge that points at the
+//! wrong new note differs). `fixtures/notes_tool.json` is Node's result,
+//! recorded from the pinned reference.
 //!
 //! The calls Rust refuses on purpose (unported dependencies, known issue
 //! #10) are checked by `rust_refuses_what_it_does_not_serve` and
 //! `rust_fixes_node_defects`; the ones it once refused and now serves, live
 //! against Node, by `ported_calls_match_node`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -538,55 +537,8 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/notes_tool.json (record with RECORD_NOTES_TOOL_FIXTURE=1)"),
-    )
-    .unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(node(&node_url, &ops), rows(&node_db).await);
-
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_got = snapshot(rust(&rust_db, &ops).await, rows(&rust_db).await);
-
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    for table in ["notes", "links", "backlog", "embeddings"] {
-        assert_eq!(
-            rust_got["rows"][table], got["rows"][table],
-            "the {table} rows differ"
-        );
-    }
-
-    // Node still has known issue #10 (a malformed id leaks the query).
-    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
-    let node_defects = node(&node_url, &defects);
-    assert!(
-        node_defects[0]["error"]
-            .as_str()
-            .is_some_and(|e| e.starts_with("Failed query")),
-        "{}",
-        node_defects[0]
-    );
-
-    if std::env::var_os("RECORD_NOTES_TOOL_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/notes_tool.json"))
+        .unwrap()
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

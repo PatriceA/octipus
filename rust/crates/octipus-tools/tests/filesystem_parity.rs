@@ -1,10 +1,9 @@
 //! Filesystem tool parity: the same calls run through Node's handlers
-//! (tests/filesystem-peer.ts, src/tools/filesystem/index.ts) and through
-//! this crate, each on a fresh copy of one fixture tree at the same path,
-//! must give equal answers and leave equal trees. `fixtures/filesystem.json`
-//! is Node's answer, recorded with `RECORD_FS_FIXTURE=1`; it keeps the check
-//! alive once src/ is gone. The live comparison needs the repository's
-//! `node_modules`.
+//! (tests/filesystem-peer.ts, src/tools/filesystem/index.ts) and through this
+//! crate, each on a fresh copy of one fixture tree at the same path, must give
+//! equal answers and leave equal trees. `fixtures/filesystem.json` is Node's
+//! answer, recorded from the pinned reference. The tests that still run Node
+//! need the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/node_reference.rs"]
@@ -722,40 +721,11 @@ fn run(
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/filesystem.json (record with RECORD_FS_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/filesystem.json");
     serde_json::from_str(&text).unwrap()
 }
 
-/// Node and Rust give equal answers and leave equal trees; Node's answers
-/// are still the fixture.
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let ops = ops();
-    let world = World::new();
-    let (from_node, node_tree) = run(&world, node, &ops);
-    let (from_rust, rust_tree) = run(&world, rust, &ops);
-    assert_eq!(from_node.len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(from_rust[i], from_node[i], "op {i} differs from Node: {op}");
-    }
-    assert_eq!(rust_tree, node_tree, "the trees differ after the run");
-    if std::env::var_os("RECORD_FS_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL
@@ -765,13 +735,21 @@ fn rust_matches_the_recorded_fixture() {
     let recorded = recorded();
     assert_eq!(recorded.len(), ops.len(), "fixture and ops out of step");
     let world = World::new();
-    let (from_rust, _) = run(&world, rust, &ops);
+    let (from_rust, tree) = run(&world, rust, &ops);
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(
             from_rust[i], recorded[i],
             "op {i} differs from the fixture: {op}"
         );
     }
+    let recorded_tree = std::fs::read_to_string(fixture().with_file_name("filesystem-tree.json"))
+        .unwrap()
+        .replace("<ROOT>", &world.root);
+    assert_eq!(
+        json!(tree),
+        serde_json::from_str::<Value>(&recorded_tree).unwrap(),
+        "the files left behind differ"
+    );
 }
 
 /// The fixture exercises results, refusals and failures of every handler.

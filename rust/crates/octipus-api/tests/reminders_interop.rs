@@ -1,17 +1,14 @@
 //! Plan item 3d-5: the cron tick's follow-up sweep
-//! ([`octipus_api::reminders`]) beside a real Node backend.
+//! ([`octipus_api::reminders`]).
 //!
-//! - `rust_sweep_leaves_the_rows_node_leaves`: the same due reminders and
-//!   orphaned series in two databases; Node (workers on, its boot tick)
-//!   sweeps one, Rust the other. Notifications, the tasks (the new
-//!   occurrences, their steps, stars and note links) and the reminder stamps
-//!   come out equal.
-//! - `each_reminder_fires_once_with_rust_owner`: Node on
-//!   `OCTIPUS_BACKGROUND_WORKERS=off` sweeps nothing; four concurrent Rust
-//!   sweeps file each reminder once and make each next occurrence once.
+//! - One sweep: notifications, the tasks (the new occurrences, their steps,
+//!   stars and note links) and the reminder stamps come out as the old
+//!   backend left them for the same seed (`fixtures/reminders.json`).
+//! - Four concurrent sweeps file each reminder once and make each next
+//!   occurrence once.
 //!
-//! Needs Docker and the repository's `node_modules`; containers carry the
-//! label `octipus-rust-test=1` and are removed on drop.
+//! Needs Docker; containers carry the label `octipus-rust-test=1` and are
+//! removed on drop.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -21,10 +18,10 @@
 
 mod common;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use chrono::{DateTime, Utc};
-use common::{Node, start_pg};
+use common::start_pg;
 use octipus_api::reminders;
 use sqlx::PgPool;
 
@@ -381,8 +378,43 @@ async fn snapshot(db: &PgPool) -> Vec<String> {
     .await
     .unwrap();
     out.extend(links);
+    for (token, at) in next_dates(db).await {
+        for row in &mut out {
+            *row = row.replace(&at, &token);
+        }
+    }
     out.sort();
     out
+}
+
+/// The dates the healed series must get, which move with today: worked out
+/// here in SQL, apart from the code under test. A row keeps any other date,
+/// so a wrong one fails the comparison with the recorded rows.
+async fn next_dates(db: &PgPool) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "WITH t AS (SELECT (now() AT TIME ZONE 'Europe/Berlin')::date AS today),
+              s1 AS (SELECT (today + time '09:00:00.25') AT TIME ZONE 'Europe/Berlin' AS due FROM t)
+         SELECT '<S1 due>', due::text FROM s1
+         UNION ALL SELECT '<S1 remind>', (due - interval '1 hour')::text FROM s1
+         -- The 31st, or the last day of a shorter month: the reminder's next
+         -- one, and without a due date one step on from today.
+         UNION ALL SELECT '<S2 due>', ((date_trunc('month', today) + interval '2 months - 1 day')::date
+                    + time '23:59:59.999') AT TIME ZONE 'Europe/Berlin' || '' FROM t
+         UNION ALL SELECT '<S2 remind>', ((date_trunc('month', today) + interval '1 month - 1 day')::date
+                    + time '09:30') AT TIME ZONE 'Europe/Berlin' || '' FROM t
+         -- Tuesdays and Thursdays of every second week.
+         UNION ALL (SELECT '<S3 due>', (d::date + time '00:59:59.999') AT TIME ZONE 'Europe/Berlin' || ''
+                    FROM t, generate_series(date '2026-04-07', today + 14, interval '1 day') d
+                    WHERE d::date >= today AND extract(dow FROM d) IN (2, 4)
+                      AND (d::date - date '2026-04-06') / 7 % 2 = 0
+                    ORDER BY d LIMIT 1)
+         UNION ALL (SELECT '<S8 due>', (d + time '13:00') AT TIME ZONE 'Europe/Berlin' || ''
+                    FROM t, generate_series(2025, 2125) y, make_date(y, 2, 28) d
+                    WHERE d >= today ORDER BY d LIMIT 1)",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap()
 }
 
 /// Notifications and next occurrences the seed's sweep makes.
@@ -401,49 +433,35 @@ async fn counts(db: &PgPool) -> (i64, i64) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_sweep_leaves_the_rows_node_leaves() {
-    let (_pg_node, url_node, db_node) = start_pg().await;
-    let (_pg_rust, _url_rust, db_rust) = start_pg().await;
-    seed(&db_node).await;
-    seed(&db_rust).await;
+async fn sweep_leaves_the_recorded_rows() {
+    let (_pg, _url, db) = start_pg().await;
+    seed(&db).await;
 
-    let node = Node::start(&url_node, None);
-    let deadline = Instant::now() + Duration::from_mins(1);
-    while counts(&db_node).await != (NOTIFICATIONS, MADE) {
-        assert!(
-            Instant::now() < deadline,
-            "Node's sweep: {:?}\n{}",
-            counts(&db_node).await,
-            node.log_text()
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    // Let a slower write of the same sweep land before reading.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    drop(node);
-
-    let sent = reminders::fire_due_reminders(&db_rust, Utc::now(), reminders::REMINDERS_PER_TICK)
+    let sent = reminders::fire_due_reminders(&db, Utc::now(), reminders::REMINDERS_PER_TICK)
         .await
         .unwrap();
-    let made = reminders::heal_series(&db_rust).await.unwrap();
+    let made = reminders::heal_series(&db).await.unwrap();
     assert_eq!(
         (i64::try_from(sent).unwrap(), i64::try_from(made).unwrap()),
         (NOTIFICATIONS, MADE)
     );
 
-    let (node_rows, rust_rows) = (snapshot(&db_node).await, snapshot(&db_rust).await);
+    let rows = snapshot(&db).await;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/reminders.json");
+    let recorded: Vec<String> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let only = |a: &[String], b: &[String]| -> Vec<String> {
         a.iter().filter(|r| !b.contains(r)).cloned().collect()
     };
     assert_eq!(
-        rust_rows,
-        node_rows,
-        "only Rust: {:#?}\nonly Node: {:#?}",
-        only(&rust_rows, &node_rows),
-        only(&node_rows, &rust_rows)
+        rows,
+        recorded,
+        "only here: {:#?}\nonly recorded: {:#?}",
+        only(&rows, &recorded),
+        only(&recorded, &rows)
     );
-    // Spot checks that the comparison saw the work.
-    let joined = rust_rows.join("\n");
+    // Spot checks that the recording saw the work.
+    let joined = rows.join("\n");
     for needle in [
         "Follow-up: R9 \"quoted\" case",
         &format!("\"caseIds\": [\"{}\"]", id(900)),
@@ -457,12 +475,9 @@ async fn rust_sweep_leaves_the_rows_node_leaves() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn each_reminder_fires_once_with_rust_owner() {
-    let (_pg, url, db) = start_pg().await;
+async fn concurrent_sweeps_fire_each_reminder_once() {
+    let (_pg, _url, db) = start_pg().await;
     seed(&db).await;
-    let node = Node::start(&url, Some("off"));
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(counts(&db).await, (0, 0), "Node swept with workers off");
 
     // Phases are joined so the totals do not depend on timing: a healed
     // occurrence's reminder may already be due (S1 daily: today 06:00 UTC),
@@ -521,18 +536,12 @@ async fn each_reminder_fires_once_with_rust_owner() {
         .await
         .unwrap();
         assert!(per_task.iter().all(|(_, n)| *n == 1), "{per_task:?}");
-        assert_eq!(
-            counts(&db).await,
-            (NOTIFICATIONS + healed_due, MADE),
-            "{}",
-            node.log_text()
-        );
+        assert_eq!(counts(&db).await, (NOTIFICATIONS + healed_due, MADE));
     };
     check().await;
 
-    // A later sweep finds nothing; neither does Node.
+    // A later sweep finds nothing.
     assert!(reminders::sweep(&db, later).await);
-    tokio::time::sleep(Duration::from_secs(2)).await;
     check().await;
 }
 

@@ -1,19 +1,18 @@
-//! Plan and task-state tool parity: the same calls run through Node's
-//! handlers (tests/plan-peer.ts, src/tools/plan, src/tools/task-state) and
-//! through [`octipus_tools::Plan`] / [`octipus_tools::TaskState`], each
-//! against its own copy of one migrated and seeded database. Answers, the
-//! handlers' schemas and the resulting `plan_items`, `pipelines.metadata`
-//! and `sessions.metadata` (the projected visible work plan) must be equal,
-//! with fresh times masked and new ids numbered by first appearance across
-//! answers and rows together.
-//! `fixtures/plan.json` is Node's result, recorded with
-//! `RECORD_PLAN_FIXTURE=1`, so the check outlives src/.
+//! Plan and task-state tool parity: the same calls run through Node's handlers
+//! (tests/plan-peer.ts, src/tools/plan, src/tools/task-state) and through
+//! [`octipus_tools::Plan`] / [`octipus_tools::TaskState`], each against its
+//! own copy of one migrated and seeded database. Answers, the handlers'
+//! schemas and the resulting `plan_items`, `pipelines.metadata` and
+//! `sessions.metadata` (the projected visible work plan) must be equal, with
+//! fresh times masked and new ids numbered by first appearance across answers
+//! and rows together. `fixtures/plan.json` is Node's result, recorded from the
+//! pinned reference.
 //!
 //! Deliberate fixes (known issue #10, no SQL text in errors) are checked by
-//! `rust_fixes_node_defects`; the live test also asserts Node still leaks.
+//! `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -591,11 +590,7 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/plan.json (record with RECORD_PLAN_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/plan.json")).unwrap()
 }
 
 /// Known issue #48 (accepted deviation): `update_item` applies `dependsOn`
@@ -689,69 +684,6 @@ fn assert_projection(doc: &Value) {
     let pipelines = doc["rows"]["pipelines"].to_string();
     assert!(!pipelines.contains("environmentBlock"), "{pipelines}");
     assert!(pipelines.contains("pendingItemEdits"), "{pipelines}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_out = node(&node_url, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(
-        node_out["answers"].as_array().unwrap().clone(),
-        rows(&node_db).await,
-    );
-
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    assert_eq!(
-        schemas(&rust_db),
-        node_out["schemas"],
-        "handler schemas differ"
-    );
-    let rust_got = snapshot(rust(&rust_db, &ops).await, rows(&rust_db).await);
-
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    // Node's answers with the accepted #48 deviation applied.
-    let want = with_issue48(&got, &rust_got);
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["answers"][i], want["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    for table in ["plan_items", "pipelines", "sessions"] {
-        assert_eq!(
-            rust_got["rows"][table], want["rows"][table],
-            "{table} rows differ"
-        );
-    }
-    assert_projection(&got);
-
-    // Node still leaks the query text where Rust answers plainly (#10).
-    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
-    let node_defects = node(&node_url, &defects);
-    for (i, d) in node_defects["answers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .enumerate()
-    {
-        assert!(
-            d["error"]
-                .as_str()
-                .is_some_and(|e| e.starts_with("Failed query")),
-            "defect {i}: {d}"
-        );
-    }
-
-    let doc = json!({ "result": got, "schemas": node_out["schemas"] });
-    if std::env::var_os("RECORD_PLAN_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&doc).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(recorded(), doc, "Node no longer gives the recorded answers");
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

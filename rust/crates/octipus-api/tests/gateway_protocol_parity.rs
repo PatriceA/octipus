@@ -1,24 +1,20 @@
-//! Client message validation parity: a corpus generated from the 26
-//! client → server schemas of `contract/ws-messages.schema.json` (a valid
-//! full and minimal message of each type, and for every field: removal, each
-//! wrong JSON type, length, enum, format, integer and array-size boundaries,
-//! unknown keys, and pairs of bad fields for the first-issue order) runs
-//! through Node's `parseClientMessage` (`tests/gateway_protocol_peer.ts`) and
-//! through `octipus_api::gateway::protocol`. Accept/reject, the
-//! `INVALID_MESSAGE` text and the parsed message must be equal.
-//! `gateway_protocol_fixture.json` is Node's answer, recorded with
-//! `RECORD_GATEWAY_PROTOCOL_FIXTURE=1`; it keeps the check alive once src/ is
-//! gone.
+//! Client message validation parity: a corpus generated from the 26 client →
+//! server schemas of `contract/ws-messages.schema.json` (a valid full and
+//! minimal message of each type, and for every field: removal, each wrong JSON
+//! type, length, enum, format, integer and array-size boundaries, unknown
+//! keys, and pairs of bad fields for the first-issue order) runs through
+//! Node's `parseClientMessage` and through `octipus_api::gateway::protocol`.
+//! Accept/reject, the `INVALID_MESSAGE` text and the parsed message must be
+//! equal. `gateway_protocol_fixture.json` is Node's answer, recorded from the
+//! pinned reference.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
 
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::Stdio;
 
-use common::{node_command, repo_root};
+use common::repo_root;
 use octipus_api::gateway::protocol::{CLIENT_MESSAGE_TYPES, parse_client_message};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -303,33 +299,8 @@ fn run_rust(frames: &[String]) -> Vec<Value> {
         .collect()
 }
 
-fn node(frames: &[String]) -> Vec<Value> {
-    let mut child = node_command(
-        "postgres://unused@127.0.0.1:1/unused",
-        &repo_root().join("rust/crates/octipus-api/tests/gateway_protocol_peer.ts"),
-    )
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-    let input = serde_json::to_string(frames).unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "gateway protocol peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("gateway_protocol_fixture.json (record with RECORD_GATEWAY_PROTOCOL_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("gateway_protocol_fixture.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -361,25 +332,7 @@ fn assert_equal(got: &[Value], want: &[Value], frames: &[String], what: &str) {
     );
 }
 
-/// Node and Rust give equal answers; Node's answer is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let frames = corpus();
-    let from_node = node(&frames);
-    assert_equal(&run_rust(&frames), &from_node, &frames, "node");
-    if std::env::var_os("RECORD_GATEWAY_PROTOCOL_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let frames = corpus();

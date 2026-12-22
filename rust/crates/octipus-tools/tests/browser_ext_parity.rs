@@ -1,13 +1,11 @@
 //! Browser-extension parity: the same calls run through Node's
-//! `BrowserExtTool`, `closeAgentTabs` and `BrowserBridgeService`
-//! (tests/browser-ext-peer.test.ts, under vitest) and through
-//! `octipus_tools::BrowserExt` and `BrowserBridge`, each with a fake
-//! extension registered as the bridge's socket that answers by the same
-//! rules. The answers, the commands the extension received (with their
-//! parameters) and the diagnostics-redaction calls must be equal.
-//! `fixtures/browser-ext.json` is Node's side, recorded with
-//! `RECORD_BROWSER_EXT_FIXTURE=1`. Normalized: generated file names
-//! (`<uuid>`) and the media copy's path and digest.
+//! `BrowserExtTool`, `closeAgentTabs` and `BrowserBridgeService` and through
+//! `octipus_tools::BrowserExt` and `BrowserBridge`, each with a fake extension
+//! registered as the bridge's socket that answers by the same rules. The
+//! answers, the commands the extension received (with their parameters) and
+//! the diagnostics-redaction calls must be equal. `fixtures/browser-ext.json`
+//! is Node's side, recorded from the pinned reference. Normalized: generated
+//! file names (`<uuid>`) and the media copy's path and digest.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -15,11 +13,7 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -312,46 +306,6 @@ fn normalize(v: &Value) -> Value {
     }
 }
 
-fn node(ops: &[Value], dir: &Path) -> Value {
-    let root = node_reference();
-    let ops_file = dir.join("ext-ops.json");
-    let out_file = dir.join("ext-node.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/browser-ext.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir.join("home"))
-        .env("TMPDIR", std::env::temp_dir())
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", dir.join("ws-node"))
-        .env("BROWSER_EXT_OPS", &ops_file)
-        .env("BROWSER_EXT_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "browser-ext peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    normalize(&serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap())
-}
-
 fn rust(ops: &[Value], dir: &Path) -> Value {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -446,21 +400,6 @@ fn assert_same(ops: &[Value], want: &Value, got: &Value) {
         diffs.len(),
         diffs.join("\n")
     );
-}
-
-#[test]
-fn rust_matches_node() {
-    let dir = tempfile::tempdir().unwrap();
-    let ops = ops();
-    let want = node(&ops, dir.path());
-    if std::env::var_os("RECORD_BROWSER_EXT_FIXTURE").is_some() {
-        std::fs::write(
-            recorded_path(),
-            serde_json::to_string_pretty(&want).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    assert_same(&ops, &want, &rust(&ops, dir.path()));
 }
 
 #[test]

@@ -9,9 +9,9 @@
 //!   ends a `collect_children` wait, reaches a busy parent as one notice,
 //!   is withdrawn when resolved, and leaves an auto-collect alone.
 //!
-//! `fixtures/swarm-collect.json` is Node's answer, recorded with
-//! `RECORD_SWARM_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! The live comparison needs the repository's `node_modules`.
+//! `fixtures/swarm-collect.json` is Node's answer, recorded from the pinned
+//! reference. The tests that still run Node need the repository's
+//! `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -621,8 +621,7 @@ fn node(input: &Value) -> Value {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/swarm-collect.json (record with RECORD_SWARM_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/swarm-collect.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -641,26 +640,6 @@ fn assert_parts_equal(got: &Value, want: &Value, against: &str) {
             assert_eq!(g, w, "{part} case {i} differs from {against}");
         }
     }
-}
-
-/// Node and Rust give equal answers; Node's answer is still the fixture.
-#[tokio::test]
-async fn rust_matches_node() {
-    let input = input();
-    let from_node = node(&input);
-    let mut got = rust(&input).await;
-    normalise(&mut got);
-    assert_parts_equal(&got, &from_node, "Node");
-    if std::env::var_os("RECORD_SWARM_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
 }
 
 /// The peer's answer outgrows the 64 KiB pipe buffer and still arrives
@@ -708,7 +687,7 @@ async fn node_answers_preserve_empty_and_escaped_unicode_results() {
     assert_parts_equal(&got, &from_node, "Node (empty and escaped Unicode)");
 }
 
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[tokio::test]
 async fn rust_matches_the_recorded_fixture() {
     let mut got = rust(&input()).await;

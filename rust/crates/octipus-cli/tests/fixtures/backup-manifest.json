@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "id": null,
+  "createdAt": null,
+  "reason": "manual",
+  "octipusVersion": null,
+  "storageMode": "external",
+  "database": {
+    "file": "database.dump",
+    "kind": "pg_dump",
+    "sha256": null,
+    "bytes": null
+  },
+  "vault": {
+    "rows": 1,
+    "keyChecked": true
+  },
+  "files": [
+    {
+      "file": "files-1.tar.gz",
+      "sha256": null,
+      "bytes": null,
+      "root": "<WS>"
+    }
+  ],
+  "verified": {
+    "at": null,
+    "ok": true,
+    "problems": []
+  }
+}

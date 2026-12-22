@@ -1,19 +1,14 @@
 //! Swarm spawn-policy parity: call graph and fingerprints, runtime role rules
 //! and limits, the concurrency and per-user fan-out refusals, the space
-//! classification and the child's tool scope run through Node
-//! (tests/swarm-policy-peer.ts) and through this crate must give the same
-//! answers. `fixtures/swarm-policy.json` is Node's answer, recorded with
-//! `RECORD_SWARM_FIXTURE=1`; it keeps the check alive once src/ is gone.
+//! classification and the child's tool scope run through Node and through this
+//! crate must give the same answers. `fixtures/swarm-policy.json` is Node's
+//! answer, recorded from the pinned reference.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
-
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use common::{node_command, repo_root};
 use futures_util::future::BoxFuture;
 use octipus_agent::swarm::{
     BriefKey, CallGraph, CallGraphs, ChildKind, ChildResult, ChildStatus, FanOutLimiter, GraphNode,
@@ -634,52 +629,12 @@ fn rust(op: &Value) -> Value {
     }
 }
 
-fn node(ops: &[Value]) -> Vec<Value> {
-    let out = node_command(
-        "postgres://unused@127.0.0.1:1/unused",
-        &repo_root().join("rust/crates/octipus-agent/tests/swarm-policy-peer.ts"),
-    )
-    .arg(Value::Array(ops.to_vec()).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "swarm policy peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/swarm-policy.json (record with RECORD_SWARM_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/swarm-policy.json");
     serde_json::from_str(&text).unwrap()
 }
 
-/// Node and Rust give equal answers; Node's answer is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let ops = ops();
-    let from_node = node(&ops);
-    assert_eq!(from_node.len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(rust(op), from_node[i], "op {i} differs from Node: {op}");
-    }
-    let from_node = Value::Array(from_node);
-    if std::env::var_os("RECORD_SWARM_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        Value::Array(recorded()),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let ops = ops();

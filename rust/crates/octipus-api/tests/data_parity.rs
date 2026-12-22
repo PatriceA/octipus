@@ -1,20 +1,19 @@
 //! `data` tool parity: the same calls run through Node's handlers
-//! (tests/data-peer.ts, src/tools/data/index.ts over the vault, postgres.js,
-//! `SheetJS` and `PGlite`) and through [`octipus_tools::Data`] on
-//! [`octipus_api::data_host::VaultDataHost`], each against its own copy of
-//! one migrated and seeded database. Answers and the vault rows they touch
-//! (access counts, `credential_accessed` audit rows) must be equal, with
-//! `elapsedMs` and the workspace root masked. Both sides query the same
-//! read-only `warehouse` database; Rust's `csv_query` runs on a `scratch`
-//! database of the same server (Node: an in-process `PGlite`).
+//! (src/tools/data/index.ts over the vault, postgres.js, `SheetJS` and
+//! `PGlite`) and through [`octipus_tools::Data`] on
+//! [`octipus_api::data_host::VaultDataHost`], each against its own copy of one
+//! migrated and seeded database. Answers and the vault rows they touch (access
+//! counts, `credential_accessed` audit rows) must be equal, with `elapsedMs`
+//! and the workspace root masked. Both sides query the same read-only
+//! `warehouse` database; Rust's `csv_query` runs on a `scratch` database of
+//! the same server (Node: an in-process `PGlite`).
 //!
-//! `fixtures/data.json` is Node's result, recorded with
-//! `RECORD_DATA_FIXTURE=1`, so the check outlives src/. Dates read from a
-//! spreadsheet are local wall times, so the recorded replay only runs where
-//! the local zone has Europe/Berlin's offsets (the recording host's).
+//! `fixtures/data.json` is Node's result, recorded from the pinned reference.
+//! Dates read from a spreadsheet are local wall times, so on a host outside
+//! Europe/Berlin (the recording host's zone) the test runs itself again with
+//! that zone.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -25,7 +24,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use chrono::{Local, Offset as _, TimeZone as _};
@@ -44,7 +42,6 @@ const SECRET: &str = "wh-s3cret!";
 
 struct Env {
     _pg: common::Pg,
-    node_url: String,
     rust_url: String,
     scratch: String,
     root: tempfile::TempDir,
@@ -442,14 +439,10 @@ async fn env() -> Env {
         .unwrap();
     }
     pool.close().await;
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-    }
     admin.close().await;
 
     let root = tempfile::tempdir().unwrap();
@@ -483,52 +476,10 @@ async fn env() -> Env {
 
     Env {
         _pg: pg,
-        node_url: url.replace("/octipus", "/node_side"),
         rust_url: url.replace("/octipus", "/rust_side"),
         scratch: url.replace("/octipus", "/scratch"),
         root,
     }
-}
-
-fn node(env: &Env, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    cmd.arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-api/tests/data-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", MASTER)
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("WORKSPACE_PATH", env.root.path())
-        .env("DATABASE_URL", &env.node_url);
-    // Spreadsheet dates are local wall times: the same zone as this process.
-    if let Some(tz) = std::env::var_os("TZ") {
-        cmd.env("TZ", tz);
-    }
-    let out = cmd
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "data peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
 async fn rust(env: &Env, db: &PgPool, ops: &[Value]) -> Vec<Value> {
@@ -629,11 +580,7 @@ fn snapshot(env: &Env, answers: Vec<Value>, rows: Value) -> Value {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/data.json (record with RECORD_DATA_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/data.json")).unwrap()
 }
 
 /// The recording host's zone: Europe/Berlin's winter and summer offsets.
@@ -664,83 +611,30 @@ fn deviations() -> Vec<(usize, Value)> {
     )]
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let env = env().await;
-    let ops = ops();
-    let node_answers = node(&env, &ops);
-    let node_db = PgPool::connect(&env.node_url).await.unwrap();
-    let got = snapshot(&env, node_answers, rows(&node_db).await);
-
-    let rust_db = PgPool::connect(&env.rust_url).await.unwrap();
-    let rust_got = snapshot(&env, rust(&env, &rust_db, &ops).await, rows(&rust_db).await);
-
-    let deviations = deviations();
-    let mut diffs = Vec::new();
-    for (i, op) in ops.iter().enumerate() {
-        let (r, n) = (&rust_got["answers"][i], &got["answers"][i]);
-        let want = deviations
-            .iter()
-            .find(|(k, _)| *k == i)
-            .map_or(n, |(_, a)| a);
-        if r != want {
-            diffs.push(format!("op {i}: {op}\n  rust: {r}\n  want: {want}"));
-        }
-    }
-    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
-    assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
-    assert!(!got.to_string().contains(SECRET), "the password leaked");
-
-    // Keep metadata out of the recorded answer fixture: compare registration
-    // directly, including permission actions used by the shared executor.
-    let metadata = [op(U1, "__metadata", json!({}))];
-    let before = rows(&rust_db).await;
-    let node_before = rows(&node_db).await;
-    let rust_metadata = rust(&env, &rust_db, &metadata).await;
-    let node_metadata = node(&env, &metadata);
-    assert_eq!(
-        rust_metadata[0]["result"]["handlers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    assert_eq!(
-        rust_metadata[0]["result"]["permissions"]
-            .as_array()
-            .unwrap()
-            .len(),
-        3
-    );
-    assert_eq!(
-        rust_metadata, node_metadata,
-        "data registration contract differs"
-    );
-    assert_eq!(
-        rows(&rust_db).await,
-        before,
-        "metadata touched Rust vault rows"
-    );
-    assert_eq!(
-        rows(&node_db).await,
-        node_before,
-        "metadata touched Node vault rows"
-    );
-
-    if std::env::var_os("RECORD_DATA_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    if berlin_offsets() {
-        assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
-    }
-}
-
 /// The recorded Node result, replayed against Rust alone (no Node needed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     if !berlin_offsets() {
-        eprintln!("skipped: the fixture's spreadsheet dates are Europe/Berlin wall times");
+        // The fixture's spreadsheet dates are Europe/Berlin wall times, and a
+        // process cannot change its zone once running: run this test again in one
+        // that has it.
+        assert!(
+            std::env::var_os("DATA_PARITY_BERLIN").is_none(),
+            "no Europe/Berlin zone on this host (tzdata)"
+        );
+        let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "rust_matches_the_recorded_fixture",
+                "--exact",
+                "--nocapture",
+            ])
+            .env("TZ", "Europe/Berlin")
+            .env("DATA_PARITY_BERLIN", "1")
+            .kill_on_drop(true)
+            .status()
+            .await
+            .unwrap();
+        assert!(status.success(), "failed in Europe/Berlin, see above");
         return;
     }
     let env = env().await;
@@ -753,6 +647,19 @@ async fn rust_matches_the_recorded_fixture() {
         want["answers"][i] = Value::Null;
     }
     assert_eq!(got, want);
+
+    // The registration, permission actions used by the shared executor
+    // included, and that reading it leaves the vault alone.
+    let before = rows(&db).await;
+    let metadata = rust(&env, &db, &[op(U1, "__metadata", json!({}))]).await;
+    let registration =
+        std::fs::read_to_string(fixture().with_file_name("data-registration.json")).unwrap();
+    assert_eq!(
+        metadata[0]["result"],
+        serde_json::from_str::<Value>(&registration).unwrap(),
+        "data registration contract differs"
+    );
+    assert_eq!(rows(&db).await, before, "metadata touched vault rows");
 }
 
 /// Without a scratch database the schema mode still answers; a query says why not.

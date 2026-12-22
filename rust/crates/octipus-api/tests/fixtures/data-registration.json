@@ -1,0 +1,109 @@
+{
+  "id": "data",
+  "handlers": [
+    {
+      "name": "list_connections",
+      "description": "List the database connections this user has registered. A connection is a vault secret holding a PostgreSQL connection string, tagged \"database\". Call this before sql_query rather than guessing a name.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "permissionAction": "list"
+    },
+    {
+      "name": "sql_query",
+      "description": "Run ONE read-only SQL statement against a registered database and return the rows. Reads only: the statement must be a SELECT, WITH, EXPLAIN, SHOW, TABLE or VALUES, and it runs inside a read-only transaction, so INSERT / UPDATE / DDL will be refused. Pass the connection NAME from list_connections, never a connection string. Use $1, $2 placeholders and `params` rather than pasting values into the SQL.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "Connection name from list_connections"
+          },
+          "query": {
+            "type": "string",
+            "description": "One read-only SQL statement"
+          },
+          "params": {
+            "type": "array",
+            "description": "Values for the $1, $2 placeholders in the query",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum rows to return (default 200, max 5000)",
+            "default": 200
+          },
+          "timeout_ms": {
+            "type": "number",
+            "description": "Server-side statement timeout in milliseconds (default 30000, max 120000)",
+            "default": 30000
+          }
+        },
+        "required": [
+          "connection",
+          "query"
+        ]
+      },
+      "permissionAction": "query"
+    },
+    {
+      "name": "csv_query",
+      "description": "Run read-only SQL over a CSV, TSV or spreadsheet file in the workspace. The rows are loaded into a temporary table (named `data` unless you set `table`) and the statement runs against it in PostgreSQL SQL. Call it WITHOUT a query first to see the column names and inferred types, then again with the query.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the file, relative to the workspace"
+          },
+          "query": {
+            "type": "string",
+            "description": "One read-only SQL statement over the table. Omit to inspect the schema instead."
+          },
+          "table": {
+            "type": "string",
+            "description": "Name the loaded table (default \"data\")",
+            "default": "data"
+          },
+          "sheet": {
+            "type": "string",
+            "description": "Worksheet name, for a multi-sheet spreadsheet"
+          },
+          "limit": {
+            "type": "number",
+            "description": "Maximum rows to return (default 200, max 5000)",
+            "default": 200
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "permissionAction": "read"
+    }
+  ],
+  "permissions": [
+    {
+      "action": "query",
+      "description": "Run read-only SQL against a registered database connection",
+      "defaultLevel": "ALLOW",
+      "dangerous": false
+    },
+    {
+      "action": "read",
+      "description": "Read and query CSV / spreadsheet files in the workspace",
+      "defaultLevel": "ALLOW",
+      "dangerous": false
+    },
+    {
+      "action": "list",
+      "description": "List the database connections registered for this user",
+      "defaultLevel": "ALLOW",
+      "dangerous": false
+    }
+  ]
+}

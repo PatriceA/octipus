@@ -1,14 +1,8 @@
 //! Cron topic ownership (plan item 3d): the schedule-hook claim
-//! ([`octipus_api::cron`]) beside a real Node backend on the same Postgres.
+//! ([`octipus_api::cron`]). Four concurrent consumers claim every due hook
+//! exactly once, and a stale read of a claimed slot loses the compare-and-set.
 //!
-//! - Node started with `OCTIPUS_BACKGROUND_WORKERS=off` consumes nothing,
-//!   and four concurrent Rust consumers claim every due hook exactly once.
-//! - Control: Node with its workers on claims the same due hook at boot, and
-//!   Rust then finds it taken. Two consumers of one topic stay race-safe, but
-//!   the work lands at random, hence one owner per topic.
-//!
-//! Needs Docker and the repository's `node_modules`. Each test owns a
-//! container (label `octipus-rust-test=1`) and a Node process group, both
+//! Needs Docker. Each test owns a container (label `octipus-rust-test=1`),
 //! removed on drop, failed or not.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
@@ -18,7 +12,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use common::{Node, start_pg};
+use common::start_pg;
 use octipus_api::cron;
 use sqlx::PgPool;
 
@@ -78,7 +72,7 @@ async fn seed_user(db: &PgPool) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
+async fn concurrent_consumers_claim_each_due_hook_once() {
     let (_pg, url, db) = start_pg().await;
     seed_user(&db).await;
     let past = -5;
@@ -160,17 +154,6 @@ async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
     .await;
     let before = hooks(&db).await;
 
-    let node = Node::start(&url, Some("off"));
-    // Node with workers on claims due hooks in its first tick, at boot (see
-    // the control test); give it the same window and more.
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert_eq!(
-        hooks(&db).await,
-        before,
-        "Node with workers off must not consume the cron topic"
-    );
-    assert_eq!(executions(&db).await, 0);
-
     // Four Rust instances (own pools), three ticks each, started together.
     // One fixed cutoff: a later wall clock could pass a rewritten
     // `* * * * *` next_run_at at a minute boundary and re-claim it.
@@ -225,7 +208,7 @@ async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
             );
         }
     }
-    // Unclaimed rows untouched; the invalid cron stays due (Node would throw).
+    // Unclaimed rows untouched; the invalid cron stays due (logged).
     for (id, row) in &before {
         if !due.contains(id) {
             assert_eq!(&after[id], row, "hook {id}");
@@ -233,72 +216,7 @@ async fn rust_is_the_single_consumer_beside_node_with_workers_off() {
     }
     assert!(before.contains_key(&invalid));
     assert!(cron::claim_due(&db, cutoff).await.unwrap().is_empty());
-    assert_eq!(executions(&db).await, 0, "Node fired nothing");
-
-    let log = node.log_text();
-    assert!(log.contains("OCTIPUS_BACKGROUND_WORKERS=off: cron, monitors, companion, job queues and role heartbeats are not started"), "{log}");
-    assert!(!log.contains("Starting cron loop"), "{log}");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn node_with_workers_on_consumes_the_same_topic() {
-    let (_pg, url, db) = start_pg().await;
-    seed_user(&db).await;
-    let id = hook(
-        &db,
-        "due",
-        "schedule",
-        r#"{"cronExpression":"* * * * *","timezone":"UTC"}"#,
-        true,
-        -5,
-    )
-    .await;
-    let read = cron::due_hooks(&db, Utc::now()).await.unwrap();
-    assert_eq!(read.len(), 1);
-
-    let node = Node::start(&url, None);
-    let deadline = Instant::now() + Duration::from_mins(1);
-    while cron::due_hooks(&db, Utc::now())
-        .await
-        .unwrap()
-        .iter()
-        .any(|h| h.id == id)
-    {
-        assert!(
-            Instant::now() < deadline,
-            "Node did not claim the due hook:\n{}",
-            node.log_text()
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    // Rust's stale read of the same slot loses the compare-and-set.
-    assert!(
-        !cron::claim_due_hook(
-            &db,
-            &read[0],
-            Some("2030-01-01T00:00:00.000Z"),
-            false,
-            Utc::now()
-        )
-        .await
-        .unwrap()
-    );
-    assert!(cron::claim_due(&db, Utc::now()).await.unwrap().is_empty());
-    assert!(node.log_text().contains("Starting cron loop"));
-}
-
-/// 1f52a043: a port taken between the pick and Node's bind is reported as
-/// that collision (so `Node::start` retries on a fresh port), not as a
-/// failure of the test under way.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn node_start_reports_a_taken_port_as_a_collision() {
-    let (_pg, url, _db) = start_pg().await;
-    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = taken.local_addr().unwrap().port();
-    let Err(log) = Node::spawn_on(port, &url, Some("off"), &[]) else {
-        panic!("Node listened on a taken port");
-    };
-    assert!(log.contains("EADDRINUSE"), "{log}");
+    assert_eq!(executions(&db).await, 0, "claiming alone fires nothing");
 }
 
 #[test]
