@@ -1,10 +1,11 @@
 # Specialist reviewers: a review panel inside Code Review
 
-Status: proposed 2026-12-01, checked against the Rust backend on 2026-12-22.
-Step 0, a bug fix the plan depends on, merged in #649. The tooling for step 1 is
-ready but no model has been run. The panel itself is not built, and step 1
-decides whether it should be. It is not in `ROADMAP.md`'s
-"After the Rust port" order yet; where it goes is an owner decision.
+Status: **dropped by the owner on 2026-12-22**. Code Review keeps its single
+reviewer. Step 0, a bug fix the plan depended on, merged in #649, and step 1
+measured the panel with two models. With the stronger one it found no more than
+one reviewer; with the weaker one it found 9.5 points more, just under the 10
+the rule asks for. Steps 2 to 4 are not built and are kept as a record of the
+design.
 
 Apart from step 0, the findings about `main` below come from reading the code.
 
@@ -52,7 +53,8 @@ Three things on `main` get in the way:
    to `build` and `review` to `verify`. A security reviewer that used its
    role's topic would share the model that wrote the code.
 2. **The same-model notice is gone.** `docs/plans/gauntlet-loop.md` describes
-   a `qa_same_model` notice. The Rust code has none.
+   a `qa_same_model` notice. The Rust code had none; it was restored on
+   2026-12-22, and covers Code Review as well as QA.
 3. **Custom recipes cannot declare review stages.** `step_config`
    (`octipus-api/src/routes/pipelines.rs`) refuses unknown fields, and its
    list has no `readOnly`, `runsCommands` or `verifyCommand`.
@@ -232,8 +234,8 @@ tools. The panel's snapshot (D6) follows the stage flag too.
 
 ### Step 1. Measure, with no product change
 
-The cases and the script are in [`eval/review-panel/`](../../eval/review-panel/README.md);
-no model has been run yet. 24 small diffs, 20 with 35 planted defects and 4
+The cases and the script are in [`eval/review-panel/`](../../eval/review-panel/README.md).
+24 small diffs, 20 with 35 planted defects and 4
 clean, compare (a) today's Code Review prompt with (b) the three focused prompts
 merged by D5, on the same model, and (c) the panel with `security` on a second
 model. A fourth arm merges three runs of (a), to tell the effect of focus from
@@ -247,6 +249,61 @@ use, so step 3 checks it on real runs.
 Decide from the numbers, by the rule in that README. The token cost is unknown;
 three times the review stage is the working ceiling. If the split does not find
 clearly more defects, stop here and record the result.
+
+#### Result, 2026-12-22
+
+DeepSeek V4.1 Flash 1214 (OpenRouter, Cloudflare) for every reviewer, three
+repeats, 288 calls, $0.37. No second model, so arm (c) was not run.
+
+| | single | panel | single x3 |
+|---|---|---|---|
+| Reviews scored | 72 | 72 | 24 |
+| Planted defects found | 100% | 100% | 100% |
+| Critical or major false alarms per diff | 0.28 | 0.17 | 0.29 |
+| Other real problems reported per diff | 1.5 | 2.0 | 2.6 |
+| Cost against `single` | 1x | 3.1x | 3.0x |
+
+- **The rule says stop.** The panel had no gain over one reviewer or over three
+  plain reviews, and cost slightly more than the 3x ceiling.
+- **The test could not have shown a gain.** One reviewer already found
+  everything, so this says nothing about harder defects. It does show that small
+  diffs with textbook defects need no panel, even on a cheap model.
+- "Other real problems" are true findings that were not planted, such as missing
+  tests. They hint that asking three times helps more than focus lines do, but
+  they were not the measure chosen beforehand.
+- One session wrote the cases and judged all 1,330 findings, without seeing the
+  arm. The word matching alone gives 99%, 99% and 100% found. Case 24 was meant
+  to be clean but has a real flaw: it drops non-ASCII dashes and joins the words.
+
+#### Second model, 2026-12-22
+
+Mistral 5 Nano (OpenRouter, Mistral) on the same cases, to leave room for a
+gain: 288 calls, $0.30, one reply unusable. The same session judged all 474
+findings to the same standard, without seeing the arm.
+
+| | single | panel | single x3 |
+|---|---|---|---|
+| Planted defects found | 90.5% | 100% | 94.3% |
+| - correctness | 100% | 100% | 100% |
+| - security | 97% | 100% | 100% |
+| - simplicity | 57% | 100% | 71% |
+| Critical or major false alarms per diff | 0.04 | 0.06 | 0.08 |
+| Cost against `single` | 1x | 2.3x | 3.0x |
+
+- **The rule still says stop, narrowly.** Parts 2 to 4 hold. Part 1 does not: the
+  gain is 9.5 points (95% interval 2 to 18), and 10 were needed. Counting a
+  defect only when the finding itself describes it, not just its fix, gives 12.4
+  points (3 to 22), which would pass. That count was added after the fact.
+- **Nearly all of the gain is simplicity**: 9 of the 10 misses are dead code,
+  repeated code or a misleading name. The tenth is a security defect in the one
+  review with no usable reply.
+- **One extra reviewer does the same.** `single` plus the simplicity reviewer also
+  finds 100%, for about 1.5x the cost. This was seen afterwards on the same
+  data, so it is an idea to test, not a result.
+
+If this is reopened, test that pair first, not the panel, and on harder cases:
+larger diffs, and defects that really got past review, taken from this
+repository's fix commits.
 
 ### Step 2. Engine
 
