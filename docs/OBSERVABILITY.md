@@ -228,19 +228,63 @@ ledger write can never break the pipeline.
 
 ## Trajectory export
 
-Recorded trajectories (see `TRAJECTORY_LOGGING`, `trajectory_runs`, and the
-daily JSONL under `<workspace>/trajectories/`) can be exported as chat-format
-training data for offline eval / fine-tune pipelines:
+`octipus trajectories export` turns recorded runs into training or evaluation
+data, one JSON example per line. It is an operator command on the host; there is
+no API route for it.
 
 ```
-npx tsx scripts/trajectories/export.ts \
-  [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--outcome success] [--out file.jsonl]
+octipus trajectories export [--format chat|tools|rollout] [--out file.jsonl]
+  [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--outcome success|failure|partial|cancelled]
+  [--verified passed|failed|any] [--model <name or id>] [--dir <workspace root>]
 ```
 
-It reads the dailies (compressed or plain), emits one `{ messages, meta }`
-example per run (a `user → assistant` pair plus outcome/topic/tokens metadata),
-**re-runs the PII filter at export time** (belt-and-braces over the recorder's
-inline scrub), and prints a `scanned / exported / filtered / malformed` summary
-to stderr — no silent truncation. Without `--out` it writes JSONL to stdout.
-The same records feed the learning loop via `skill_distill source=trajectory`
-(see [Skill lifecycle](LANE-ROLE-SKILL-ROUTING.md)).
+| Format | Source | One line per |
+|---|---|---|
+| `chat` (default) | the daily records in `<workspace>/trajectories/` (see `TRAJECTORY_LOGGING`, `trajectory_runs`) | root turn |
+| `tools` | the full traces in `<workspace>/trajectories/traces/<day>/` | stretch of an agent run in which the model saw one growing conversation |
+| `rollout` | the full traces | agent run |
+
+Example lines, shortened (`…`) and wrapped:
+
+```
+chat     {"messages":[{"role":"user","content":"List the files"},{"role":"assistant","content":"There is one file."}],
+          "meta":{"rootSessionId":"…","outcome":"success","startedAt":"…","endedAt":"…","steps":3,"totalTokens":912,"modelsUsed":["local"]}}
+tools    {"messages":[{"role":"system","content":"…"},{"role":"user","content":"List the files"},
+            {"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"ls","arguments":{"path":"."}}}]},
+            {"role":"tool","tool_call_id":"c1","name":"ls","content":"a.txt"},{"role":"assistant","content":"There is one file."}],
+          "tools":[{"type":"function","function":{"name":"ls","description":"…","parameters":{…}}}],
+          "meta":{"rootSessionId":"…","agentId":"…","parentAgentId":null,"outcome":"success","model":"local","adapter":null,"startedAt":"…","endedAt":"…","verified":true,"channel":"webchat"}}
+rollout  {"prompt":[…],"completion":[…],"tools":[…],"reward_inputs":{"verified":true,"checks":2,"failed":0,"toolCalls":1},"meta":{…}}
+```
+
+- **`tools`** is the layout TRL's `SFTTrainer` takes. A compaction or another
+  edit of earlier messages starts a new example, and so does a change of the
+  tool set. Replies the agent discarded are left out. A recorded reasoning text
+  is written as `reasoning_content`. `arguments` is an object, as chat templates
+  expect; load the file with a `datasets` version that has the `Json` type
+  (checked with 5.2.0), because older ones pad the arguments with `null`.
+- **`rollout`** ends the prompt before the run's first reply; the rest is the
+  completion. `verified` is `null` when no check ran. Runs with a compaction or
+  a tool set change are skipped and counted.
+- **Filters.** `--from` and `--to` compare the start time, both inclusive, and
+  also take RFC 3339 times; a plain date is a UTC day. `--verified passed` needs
+  at least one check and no failed one; a run without checks is neither `passed`
+  nor `failed`.
+- **Workspace root.** The stored `workspace.rootPath`, else `WORKSPACE_PATH`,
+  else `~/.octipus/workspace`. The command prints the directory it uses, and
+  says so when it could not read the setting from the database.
+- **Summary.** Counts of scanned, exported, filtered, malformed, incomplete (no
+  end recorded, such as a run still going) and skipped runs go to stderr. An
+  empty result exits 0; a missing directory or a failed write does not. `.jsonl`
+  and `.jsonl.gz` files are both read.
+
+**Privacy.** The PII filter runs again over every message, tool argument, tool
+result and tool description, on top of the recorder's own redaction. It matches
+patterns (mail addresses, phone and card numbers, keys, IP addresses), not names
+or anything else that identifies a person, and it leaves numbers in tool
+arguments, tool names and call ids as they are. The user id is not exported. Read
+an export before you share it. `--out` creates the file with mode 0600 and
+replaces it only when the export is complete.
+
+The daily records also feed the learning loop via
+`skill_distill source=trajectory` (see [Skill lifecycle](LANE-ROLE-SKILL-ROUTING.md)).
