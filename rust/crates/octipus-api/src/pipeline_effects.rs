@@ -136,6 +136,26 @@ fn strings(v: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// `stageRoleOf`: the role a step runs as, from its `topic`. A registered
+/// role is that role. A lane name that is no role runs as `general`, as
+/// recipes saved with one always did. Any other name is kept, so a removed
+/// role fails by name instead of running as `general`.
+async fn stage_role_of(db: &PgPool, topic: &str) -> Result<String, String> {
+    use crate::routes::roles::{is_lane_name, is_registered_role};
+    let topic = if topic.is_empty() { "general" } else { topic };
+    let registered = is_registered_role(db, topic)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !registered && is_lane_name(topic) {
+        tracing::warn!(
+            topic,
+            "Recipe step names a lane, not a role; it runs as general"
+        );
+        return Ok("general".into());
+    }
+    Ok(topic.to_owned())
+}
+
 /// `buildStagesFromTemplate` over a stored `pipeline_templates.steps`: the
 /// stage's declared `toolIds`, else its role's.
 pub(crate) async fn template_specs(db: &PgPool, steps: &Value) -> Result<Vec<StageSpec>, String> {
@@ -149,7 +169,7 @@ pub(crate) async fn template_specs(db: &PgPool, steps: &Value) -> Result<Vec<Sta
                 .and_then(Value::as_u64)
                 .and_then(|v| u32::try_from(v).ok())
         };
-        let role_name = s("role").unwrap_or_else(|| "general".into());
+        let role_name = stage_role_of(db, step["topic"].as_str().unwrap_or_default()).await?;
         let role = role_row(db, &role_name).await.map_err(|e| e.to_string())?;
         let declared = strings(step.get("toolIds"));
         out.push(StageSpec {
@@ -467,8 +487,12 @@ impl NativeEffects {
                 .filter(|t| t.requires.iter().all(|r| caps.contains(&r.as_str())))
                 .collect();
         let spec = &run.spec;
-        let read_only = role.read_only || spec.read_only;
-        let role_tools = stage_tools(registered, &role.tool_ids, &spec.tool_ids, read_only);
+        let role_tools = stage_tools(
+            registered,
+            &role.tool_ids,
+            &spec.tool_ids,
+            role.read_only || spec.read_only,
+        );
         let plan = Arc::new(Plan::new(db.clone()));
         let mut specs: Vec<ToolSpec> = if spec.produces_plan || spec.stage.loop_over_plan {
             plan_specs(&plan)
@@ -647,10 +671,13 @@ impl NativeEffects {
                 .to_string_lossy()
                 .into_owned(),
         };
-        let watched = read_only || spec.produces_artifacts;
+        // Only the stage's own `readOnly` judges its changes
+        // (`stageEvidenceFailure`); a read-only role just lost its writers
+        // above. The presets' Testing stage is `qa` and writes tests.
+        let watched = spec.read_only || spec.produces_artifacts;
         let before = if watched { snapshot(&root).await } else { None };
         // #34/#37: a read-only stage is judged by git content, not mtimes.
-        let git_before = if read_only {
+        let git_before = if spec.read_only {
             git_snap(&root).await
         } else {
             None
@@ -755,7 +782,7 @@ impl NativeEffects {
             ..StageCounters::default()
         };
         // `assertStageEvidence`'s read-only and file-change rules.
-        if read_only && read_only_touched.is_some_and(|n| n > 0) {
+        if spec.read_only && read_only_touched.is_some_and(|n| n > 0) {
             let shown: Vec<&str> = changed_list.iter().take(10).map(String::as_str).collect();
             return StageResult::Failed {
                 message: format!(

@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 
 const section = (category: string, tier: string, label: string, tokens: number, extra: Record<string, unknown> = {}) =>
@@ -33,6 +33,7 @@ test('the context inspector shows what the latest request held, by category, wit
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
 
+  await openChatTool(page, 'Context');
   const panel = page.getByRole('region', { name: 'Context' });
   await expect(panel).toContainText('~64.8k of 200k · 32% full');
   // Where the window starts losing context: one line, since both fall at 100k on a 200k window.
@@ -60,6 +61,7 @@ test('after a restart the sizes stay and the text is said to be unavailable, not
   }));
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Context');
   const panel = page.getByRole('region', { name: 'Context' });
   await expect(panel).toContainText('~64.8k tokens');
   await panel.getByRole('button', { name: /Open$/ }).click();
@@ -73,6 +75,7 @@ test('an unmeasured session says so instead of showing zero', async ({ authentic
   await page.route('**/api/sessions/sess-1/context', (route) => json(route, 200, { latest: null, turns: [], usage: null }));
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Context');
   const panel = page.getByRole('region', { name: 'Context' });
   await expect(panel).toContainText('Not measured yet');
 });

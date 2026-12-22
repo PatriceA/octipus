@@ -374,6 +374,75 @@ async fn fresh_database_migrated_by_rust_equals_the_contract_dump() {
 }
 
 #[tokio::test]
+async fn file_product_migration_backfills_latest_events_for_existing_sessions() {
+    let pg = Pg::start();
+    let migrations = read_migrations(&migrations_dir()).unwrap();
+    let end = migrations
+        .iter()
+        .position(|migration| migration.tag == "0214_session_file_products")
+        .unwrap();
+    let mut conn = pg.conn().await;
+    migrate(&mut conn, &migrations[..end]).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO users (id, username) VALUES ('11111111-1111-4111-8111-111111111111', 'products');
+           INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES
+             ('11111111-1111-4111-8111-111111111112', '11111111-1111-4111-8111-111111111111', 'telegram', 'products');
+           INSERT INTO agent_events (agent_id, session_id, type, data) VALUES
+             ('worker','11111111-1111-4111-8111-111111111112','action','{"type":"file_change","path":"cat.txt","action":"write"}'),
+             ('worker','11111111-1111-4111-8111-111111111112','action','{"type":"file_change","path":"cat.txt","action":"edit"}'),
+             ('worker','11111111-1111-4111-8111-111111111112','action','{"type":"tool_call","path":"read.txt"}'),
+             ('orphan','11111111-1111-4111-8111-111111111113','action','{"type":"file_change","path":"orphan.txt"}');"#,
+    ).execute(&mut conn).await.unwrap();
+    migrate(&mut conn, &migrations[..=end]).await.unwrap();
+    let latest: Vec<(String, String, i64, i64)> =
+        sqlx::query_as("SELECT path, action, first_event_id, event_id FROM session_file_products")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].0, "cat.txt");
+    assert_eq!(latest[0].1, "edit");
+
+    // A replayed older event can arrive after the backfill, but cannot undo it.
+    sqlx::query("DELETE FROM agent_events WHERE id = $1::bigint - 1")
+        .bind(latest[0].3)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"INSERT INTO agent_events (id, agent_id, session_id, type, data)
+        VALUES (($1::bigint - 1)::int, 'worker','11111111-1111-4111-8111-111111111112','action',
+          '{"type":"file_change","path":"cat.txt","action":"write"}')"#,
+    )
+    .bind(latest[0].3)
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM agent_events")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let retained: Vec<(String, String, i64, i64)> =
+        sqlx::query_as("SELECT path, action, first_event_id, event_id FROM session_file_products")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(latest, retained);
+
+    sqlx::query("DELETE FROM sessions WHERE id = '11111111-1111-4111-8111-111111111112'")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM session_file_products")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
 async fn database_migrated_by_node_applies_only_rust_owned_migrations() {
     let pg = Pg::start();
     let reference = common::node_reference();

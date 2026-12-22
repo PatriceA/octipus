@@ -48,7 +48,7 @@ test('preview, save and reload appearance; replies opened from the desktop compa
   await page.getByRole('button', { name: 'Open Octipus companion' }).click();
   const companion = page.getByRole('dialog', { name: 'Octipus companion' });
   await companion.getByRole('link', { name: 'Open full chat' }).click();
-  await expect(page).toHaveURL(/\/chat\?session=sess-1$/);
+  await expect(page.locator('[data-chat-session="sess-1"]')).toBeVisible();
   const avatar = page.getByTestId('chat-timeline').locator('[data-role="assistant"]').filter({ hasText: reply }).locator('.octi-companion');
   await expect(avatar).toHaveAttribute('data-form', 'ribbon');
   await expect(avatar).toHaveAttribute('data-color', 'coral');

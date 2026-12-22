@@ -16,9 +16,22 @@ export function json(route: Route, status: number, body: unknown): Promise<void>
   });
 }
 
-/** Select a chat session through the same sidebar control a user clicks. */
+/** Change the primary conversation route without reloading the document or losing drafts. */
 export async function selectChatSession(page: Page, sessionId: string): Promise<void> {
-  await page.locator(`[data-session-id="${sessionId}"]`).click();
+  const href = `/chat?${new URLSearchParams({ session: sessionId })}`;
+  const current = new URL(page.url());
+  if (current.pathname + current.search !== href) await page.evaluate(href => {
+    window.history.pushState({ idx: (window.history.state?.idx ?? 0) + 1, key: crypto.randomUUID() }, '', href);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  }, href);
+  await page.locator(`[data-desktop-pane="primary"] [data-chat-session="${sessionId}"]`).waitFor();
+}
+
+export async function openChatTool(page: Page, name: string) {
+  const dialog = page.getByRole('dialog', { name: 'Session tools', exact: true });
+  if (!(await dialog.isVisible())) await page.getByRole('button', { name: 'Session tools', exact: true }).click();
+  await dialog.getByRole('button', { name, exact: true }).click();
+  return dialog;
 }
 
 export async function stubHealth(page: Page): Promise<void> {

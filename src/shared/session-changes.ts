@@ -61,6 +61,23 @@ export interface SessionChangeDiff {
   modified: string;
   /** True when either side was omitted because it exceeded the size cap. */
   truncated: boolean;
+  /** The current or baseline version contains binary data. */
+  binary?: boolean;
+}
+
+/** An evidenced path that belongs to the session's visible workspace. */
+export interface SessionWorkProduct {
+  path: string;
+  displayPath: string;
+  group: string;
+  status: string;
+  evidenceId: string;
+}
+
+export interface SessionWorkProducts {
+  items: SessionWorkProduct[];
+  nextCursor: string | null;
+  limited: boolean;
 }
 
 /** Max bytes of a single file side we return in a diff before truncating. */

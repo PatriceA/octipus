@@ -7,9 +7,10 @@ test('native selects use workspace surfaces with readable text', async ({ authen
   }));
   await page.goto('/eval');
 
-  const select = page.locator('select').first();
+  const select = page.getByRole('combobox', { name: /Model to run evaluations against/ });
   await expect(select).toBeVisible();
   await select.focus();
+  await expect(select).toBeFocused();
   const colors = await select.evaluate((element) => {
     const control = getComputedStyle(element);
     const option = element.querySelector('option:not(:checked)') ?? element.querySelector('option');

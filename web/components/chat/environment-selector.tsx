@@ -13,12 +13,17 @@ export function EnvironmentSelector({ sessionId, running }: { sessionId: string 
   const [error, setError] = useState('');
   const [pending, setPending] = useState<{ id: string; path: string } | null>(null);
   const [saving, setSaving] = useState(false);
-  const { data, error: loadError } = useQuery({ queryKey: ['session-environment', sessionId], queryFn: () => api.get<Selection>(`/sessions/${sessionId}/execution-environment`), enabled: !!sessionId, staleTime: 10000 });
+  const queryKey = ['session-environment', api.getWorkspaceId(), sessionId];
+  const { data, error: loadError } = useQuery({ queryKey, queryFn: () => api.get<Selection>(`/sessions/${sessionId}/execution-environment`), enabled: !!sessionId, staleTime: 10000 });
   if (loadError) return <div role="alert" className="px-4 py-2 text-xs">Could not load execution environment: {loadError.message}</div>;
-  if (!sessionId || !data || (!data.available.length && data.environment.backend === 'legacy')) return null;
+  if (!sessionId) return null;
+  if (!data) return <p role="status" className="px-4 py-2 text-xs">Loading execution environment…</p>;
+  if (!data.available.length && data.environment.backend === 'legacy') {
+    return <p className="px-4 py-2 text-xs">No execution environments are configured. <a href="/settings?tab=environments" className="text-primary underline">Environment access</a></p>;
+  }
   async function apply(id: string, projectPath?: string) {
     setSaving(true); setError('');
-    try { await api.put(`/sessions/${sessionId}/execution-environment`, { environmentId: id || null, projectPath, expectedEnvironmentId: data?.selectedEnvironmentId ?? null }); await client.invalidateQueries({ queryKey: ['session-environment', sessionId] }); setPending(null); }
+    try { await api.put(`/sessions/${sessionId}/execution-environment`, { environmentId: id || null, projectPath, expectedEnvironmentId: data?.selectedEnvironmentId ?? null }); await client.invalidateQueries({ queryKey }); setPending(null); }
     catch (err) { setError((err as Error).message); }
     finally { setSaving(false); }
   }

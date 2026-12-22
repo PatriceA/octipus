@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { json, selectChatSession, stubAllDefaults } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession, stubAllDefaults } from './fixtures/api-stubs';
 import { expect, STUB_USER, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -37,8 +37,8 @@ test('two tabs of one user both receive the user\'s events', async ({ authentica
   for (const tab of [page, second]) {
     const activity = tab.getByRole('region', { name: 'Chat activity' });
     await expect(activity.getByRole('status')).toHaveText('Failed');
-    await activity.getByText('Agent activity', { exact: true }).click();
-    await expect(activity.getByRole('list', { name: 'Session updates' }).getByText('Error: model unavailable')).toBeVisible();
+    const inspector = await openChatTool(tab, 'Activity');
+    await expect(inspector.getByRole('list', { name: 'Session updates' }).getByText('Error: model unavailable')).toBeVisible();
   }
 });
 

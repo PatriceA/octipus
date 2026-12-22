@@ -1,7 +1,9 @@
 import { ArrowLeft, ChevronRight, CircleHelp, Columns2, History, House, ListTodo, MessageSquare, NotebookPen, Pin, PinOff, Plus, Search, Settings, Shield, Sun, X } from 'lucide-react';
 import Link from 'next/link';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useSessionValue } from '@/components/chat/use-session-value';
+import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { openQuickAddTodo } from '@/components/todos/quick-add-dialog';
 import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
@@ -9,7 +11,10 @@ import { overlayOpen } from '@/lib/shortcut-guard';
 import { useWorkspace } from '@/lib/workspace-context';
 import { destinationForLocation, type Destination } from './destinations';
 import { useDestinationGroups } from './use-destinations';
-import { useDesktopPanes } from './panes';
+import { PaneLayoutPicker, useDesktopPanes } from './panes';
+import { OPEN_SESSIONS_LAUNCHER } from './launcher-navigation';
+import { LauncherSessionBrowser } from './launcher-session-browser';
+import { useLauncherSessions } from './launcher-sessions';
 import { BackgroundWork } from './background-work';
 import { defaultLauncherPreferences, MAX_LAUNCHER_PINS, useLauncherPreferences } from './launcher-preferences';
 import { windowLocation } from './window-pages';
@@ -28,6 +33,10 @@ const creationActions = [
   { id: 'add-todo', title: 'Add to-do', href: '/tasks', aliases: 'new create task todo todos', icon: ListTodo },
   { id: 'new-note', title: 'New note', href: '/notes', aliases: 'add create document', icon: NotebookPen },
 ] as const;
+
+const SESSION_GROUP = 'sessions';
+const newSessionHref = '/chat?new=1';
+const sessionHref = (id: string) => `/chat?session=${encodeURIComponent(id)}`;
 
 const commonWords = new Set(['a', 'an', 'the', 'to', 'do', 'i', 'me', 'my', 'where', 'what', 'how', 'can', 'from', 'for', 'in']);
 
@@ -55,7 +64,16 @@ export function WorkspaceDock() {
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');
+  const [launcherOpen, setLauncherOpen] = useState(false);
   const entries = groups.flatMap(item => item.entries);
+  const sessionEntry = entries.find(entry => entry.id === 'sessions');
+  const workspaceId = activeWorkspace?.id ?? null;
+  const sessionQuery = useLauncherSessions(workspaceId, launcherOpen && !!sessionEntry);
+  const companion = useCompanionChat();
+  const companionSessionId = activeWorkspace?.kind === 'personal' ? companion.data?.supervisorSessionId : null;
+  const sessions = (sessionQuery.data?.sessions ?? []).filter(session => session.id !== companionSessionId);
+  const [, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const showSessionBrowser = launcherOpen && group === SESSION_GROUP && !!sessionEntry && workspaceId !== null;
   const roomSpaceId = activeWorkspace?.kind === 'shared' && entries.some(entry => entry.id === 'rooms') ? activeWorkspace.id : null;
   const rooms = useRooms(roomSpaceId);
   const unreadRooms = (rooms.data ?? []).reduce((count, room) => count + (room.muted ? 0 : room.unreadCount), 0);
@@ -72,6 +90,7 @@ export function WorkspaceDock() {
   const pinned = preferences.pins.flatMap(id => entries.find(entry => entry.id === id) ?? []);
   const unavailablePins = catalogReady ? preferences.pins.filter(id => !pinned.some(entry => entry.id === id)) : [];
   const recent = preferences.recent.flatMap(item => {
+    if (companionSessionId && windowLocation(item.href)?.identity === sessionHref(companionSessionId)) return [];
     const entry = destinationForLocation(entries, item.href);
     const isDuplicate = pinned.some(pin => pin.id === item.id && pin.href === item.href);
     return entry?.id === item.id && !isDuplicate ? [{ ...entry, href: item.href }] : [];
@@ -84,34 +103,45 @@ export function WorkspaceDock() {
     const previous = trackedLocation.current;
     const inherited = !!previous && previous.href === href && (previous.workspace !== workspaceKey || previous.inherited);
     trackedLocation.current = { workspace: workspaceKey, href, inherited };
-    if (hereId && !inherited) rememberDestination(workspaceKey, { id: hereId, href });
-  }, [hereId, href, rememberDestination, workspaceKey]);
+    const companionChat = companionSessionId && windowLocation(href)?.identity === sessionHref(companionSessionId);
+    if (hereId && !inherited && !companionChat) rememberDestination(workspaceKey, { id: hereId, href });
+  }, [companionSessionId, hereId, href, rememberDestination, workspaceKey]);
   const results = query.trim() ? entries.filter(entry => matches(entry, query)) : [];
   const visible = query.trim() ? results : currentGroup?.entries;
   const canCreate = !!activeWorkspace && activeWorkspace.kind !== 'remote' && access.canWrite;
   const actions = canCreate ? creationActions.filter(available) : [];
   const matchingActions = query.trim() ? actions.filter(action => matches(action, query)) : [];
+  const matchingSessions = query.trim() ? sessions.filter(session =>
+    matches({ id: session.id, href: '', title: session.title, aliases: session.projectName }, query)) : [];
+  const paneSession = [...(desktop?.panes ?? []), ...(desktop?.hidden ?? [])].find(pane => pane.id === desktop?.selected);
+  const activeSessionId = windowLocation(paneSession?.href ?? href)?.url.searchParams.get('session') ?? null;
 
   function close() {
     dialog.current?.close();
   }
 
-  function show() {
+  function show(initialGroup = '') {
     setQuery('');
-    setGroup('');
-    dialog.current?.showModal();
-    search.current?.focus();
+    setGroup(initialGroup);
+    if (!dialog.current?.open) dialog.current?.showModal();
+    setLauncherOpen(true);
+    if (!initialGroup) search.current?.focus();
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || (!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
       if (dialog.current?.open || overlayOpen()) return;
       event.preventDefault();
       show();
     }
+    const openSessions = () => show(SESSION_GROUP);
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    window.addEventListener(OPEN_SESSIONS_LAUNCHER, openSessions);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener(OPEN_SESSIONS_LAUNCHER, openSessions);
+    };
   }, []);
 
   function newItem(path: string) {
@@ -126,6 +156,8 @@ export function WorkspaceDock() {
     if (action.id === 'add-todo') {
       close();
       openQuickAddTodo();
+    } else if (action.id === 'new-session') {
+      openSession(newSessionHref);
     } else newItem(action.href);
   }
 
@@ -137,7 +169,24 @@ export function WorkspaceDock() {
 
   function selectGroup(title: string) {
     setGroup(title);
-    search.current?.focus();
+    queueMicrotask(() => search.current?.focus());
+  }
+
+  function openSession(next: string) {
+    close();
+    const companionChat = companionSessionId && windowLocation(next)?.identity === sessionHref(companionSessionId);
+    if (workspaceKey && sessionEntry && next !== newSessionHref && !companionChat) rememberDestination(workspaceKey, { id: sessionEntry.id, href: next });
+    if (desktop) desktop.openSession(next);
+    else navigate(next);
+  }
+
+  function sessionDeleted(id: string) {
+    setPendingDraft(current => current === id ? null : current);
+    const target = sessionHref(id);
+    for (const pane of [...(desktop?.panes ?? []), ...(desktop?.hidden ?? [])]) {
+      if (windowLocation(pane.href)?.identity === target) desktop?.close(pane.id);
+    }
+    if (windowLocation(href)?.identity === target) navigate('/');
   }
 
   function focusOpenPane(entry: Destination) {
@@ -149,10 +198,25 @@ export function WorkspaceDock() {
     return true;
   }
 
+  function openDestination(entry: Destination) {
+    if (focusOpenPane(entry)) return true;
+    if (desktop?.layout !== 'floating' || desktop.capacity <= 1) return false;
+    if (desktop.openCurrent(entry.href)) return true;
+    if (!desktop.canOpen(entry.href)) return false;
+    desktop.open(entry.href);
+    return true;
+  }
+
   function openLink(event: MouseEvent<HTMLAnchorElement>, entry: Destination) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (entry.id === 'sessions') {
+      event.preventDefault();
+      if (entry.href === '/chat') show(SESSION_GROUP);
+      else openSession(entry.href);
+      return;
+    }
     if (workspaceKey) rememberDestination(workspaceKey, { id: entry.id, href: entry.href });
-    if (focusOpenPane(entry)) event.preventDefault();
+    if (openDestination(entry)) event.preventDefault();
     close();
   }
 
@@ -168,7 +232,7 @@ export function WorkspaceDock() {
           className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-on-primary">{unreadRooms}</span>}
         <ChevronRight size={16} aria-hidden />
       </Link>
-      {desktop?.canOpen(entry.href) && <button type="button" className="launcher-action" title={`Open ${entry.title} beside`}
+      {entry.href !== '/chat' && desktop?.canOpen(entry.href) && <button type="button" className="launcher-action" title={`Open ${entry.title} beside`}
         aria-label={`Open ${entry.title} beside`} onClick={() => { close(); desktop.open(entry.href); }}>
         <Columns2 size={16} aria-hidden />
       </button>}
@@ -182,7 +246,7 @@ export function WorkspaceDock() {
 
   return <>
     <nav aria-label="Workspace dock" className="workspace-dock">
-      <button type="button" className="workspace-launch-button" onClick={show} aria-label="Open Octipus launcher"
+      <button type="button" className="workspace-launch-button" onClick={() => show()} aria-label="Open Octipus launcher"
         aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" title="Octipus launcher">
         <img src="/companion-mark.svg" width="32" height="32" alt="" />
       </button>
@@ -198,9 +262,13 @@ export function WorkspaceDock() {
         </Link>;
       })}
       <BackgroundWork />
+      {desktop && <PaneLayoutPicker />}
     </nav>
 
     <dialog ref={dialog} aria-labelledby="workspace-launcher-title" className="workspace-launcher"
+      onClose={() => {
+        if (!dialog.current?.open) setLauncherOpen(false);
+      }}
       onClick={event => { if (event.target === event.currentTarget) close(); }}>
       <div className="workspace-launcher-panel">
         <div className="flex items-start gap-3 px-4 pt-4">
@@ -212,30 +280,52 @@ export function WorkspaceDock() {
           </div>
           <button type="button" aria-label="Close launcher" className="rounded-lg p-2 hover:bg-surface-container-high" onClick={close}><X size={18} aria-hidden /></button>
         </div>
-        <form className="mx-4 my-3 flex items-center gap-2 rounded-xl border border-outline-variant bg-surface-container-low px-3 focus-within:border-primary"
+        {!showSessionBrowser && <form className="mx-4 my-3 flex items-center gap-2 rounded-xl border border-outline-variant bg-surface-container-low px-3 focus-within:border-primary"
           onSubmit={event => {
             event.preventDefault();
             const first = results[0];
+            const matchedSession = matchingSessions[0];
             const action = matchingActions.find(item => item.title.toLowerCase() === query.trim().toLowerCase())
-              ?? (!first ? matchingActions[0] : undefined);
+              ?? (!first && !matchedSession ? matchingActions[0] : undefined);
             if (action) { runCreation(action); return; }
+            if (matchedSession && (!first || matchedSession.title.toLowerCase() === query.trim().toLowerCase())) {
+              openSession(sessionHref(matchedSession.id));
+              return;
+            }
             if (!first) return;
+            if (first.id === 'sessions') { selectGroup(SESSION_GROUP); return; }
             close();
             if (workspaceKey) rememberDestination(workspaceKey, { id: first.id, href: first.href });
-            if (!focusOpenPane(first)) navigate(first.href);
+            if (!openDestination(first)) navigate(first.href);
           }}>
           <Search size={17} className="shrink-0 text-primary" aria-hidden />
           <input ref={search} type="search" aria-label="Search destinations" placeholder="Find a page or setting"
             className="h-11 min-w-0 flex-1 bg-transparent text-base outline-none"
             value={query} onChange={event => setQuery(event.target.value)} />
-        </form>
+        </form>}
         <div className="workspace-launcher-scroll px-3 pb-3">
+          {showSessionBrowser ? <>
+            <button type="button" onClick={() => selectGroup('')} className={row}><ArrowLeft size={16} aria-hidden />Back to launcher</button>
+            {sessionQuery.isPending ? <p role="status" className="px-3 py-5 text-sm text-on-surface-variant">Loading sessions…</p>
+              : sessionQuery.isError ? <p role="alert" className="px-3 py-5 text-sm text-on-surface-variant">Could not load sessions. <button type="button" className="underline" onClick={() => void sessionQuery.refetch()}>Try again</button></p>
+              : <LauncherSessionBrowser key={workspaceId} workspaceId={workspaceId} personal={activeWorkspace?.kind === 'personal'}
+                  sessions={sessions} retentionDays={sessionQuery.data?.retentionDays} canWrite={canCreate} activeSessionId={activeSessionId}
+                  onSelect={id => openSession(sessionHref(id))} onCreate={() => openSession(newSessionHref)}
+                  onDeleted={sessionDeleted} />}
+          </> : <>
           {currentGroup && !query.trim() && <button type="button" onClick={() => selectGroup('')} className={row}>
             <ArrowLeft size={16} aria-hidden />{currentGroup.title}
           </button>}
-          {visible ? visible.length || matchingActions.length ? <>
+          {visible ? visible.length || matchingActions.length || matchingSessions.length ? <>
             {matchingActions.length > 0 && <div className="flex flex-wrap gap-2 px-1 pb-2">{matchingActions.map(creationButton)}</div>}
             {visible.map(destinationLink)}
+            {matchingSessions.length > 0 && <section aria-label="Matching sessions" className="mt-2 border-t border-outline-variant/50">
+              {matchingSessions.map(session => <button key={session.id} type="button" className={row} onClick={() => openSession(sessionHref(session.id))}>
+                <MessageSquare size={16} aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{session.title}</span>
+                <span className="shrink-0 text-xs text-on-surface-variant">Session</span>
+              </button>)}
+            </section>}
           </> : <p role="status" className="px-3 py-5 text-sm text-on-surface-variant">No destinations match.</p> : <>
             {actions.length > 0 && <div className="mb-2 flex flex-wrap gap-2 border-b border-outline-variant/50 px-1 pb-3">
               {actions.map(creationButton)}
@@ -276,6 +366,7 @@ export function WorkspaceDock() {
               </span>
               <ChevronRight className="shrink-0 text-primary" size={15} aria-hidden />
             </button>)}
+          </>}
           </>}
         </div>
         <div className="shrink-0 border-t border-outline-variant px-4 py-2">
