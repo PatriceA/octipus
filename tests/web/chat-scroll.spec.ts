@@ -77,7 +77,8 @@ test('switching sessions keeps the composer, draft, attachment and reading posit
   expect(await composer.evaluate((node, original) => node === original, element!)).toBe(true);
   await expect.poll(() => timeline.evaluate(el => el.scrollTop)).toBeCloseTo(320, 0);
 
-  await page.getByRole('link', { name: 'Today', exact: true }).first().click();
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('link', { name: 'Today', exact: true }).click();
   await expect(page).toHaveURL(/\/today$/);
   await page.goBack();
   await selectChatSession(page, 'sess-1');

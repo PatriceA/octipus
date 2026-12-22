@@ -649,10 +649,10 @@ test('a settings link from a focused Calendar pane reveals the primary page', as
   await page.setViewportSize({ width: 390, height: 844 });
   await stubCalendar(page, { events: [], calendars: [], extra: { providers: [], microsoftSharedAccess: null }, list: { providers: [] } });
   await page.goto('/settings?tab=appearance');
-  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('button', { name: 'Add a window' }).click();
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
   await launcher.getByRole('searchbox').fill('calendar');
-  await launcher.getByRole('button', { name: 'Open Calendar beside', exact: true }).click();
+  await launcher.getByRole('link', { name: 'Calendar', exact: true }).click();
   const calendar = page.getByRole('region', { name: 'Calendar pane' });
   await calendar.getByRole('link', { name: 'Settings → Integrations' }).click();
   await expect(page).toHaveURL(/\/settings\?tab=integrations$/);

@@ -58,7 +58,7 @@ test.describe('chat page', () => {
     await selectChatSession(page, 'sess-1');
     await expect(page).toHaveURL(/\/chat/);
     await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
-    await expect(page.locator('header[aria-label="Conversation header"]').getByRole('button')).toHaveCount(1);
+    await expect(page.locator('[aria-label="Conversation header"]').getByRole('button')).toHaveCount(1);
     await expect(page.getByRole('button', { name: /New work|Switch conversation|Open Companion chat/ })).toHaveCount(0);
     await expect(page.getByTestId('session-usage')).toHaveCount(0);
     await expect(page.getByRole('region', { name: 'Work plan' })).toHaveCount(0);

@@ -135,15 +135,17 @@ test.describe('Today', () => {
     await expect.poll(() => s.notes[0].body).toMatch(/- \[ \] Call Anna \^todo-[a-z0-9]{8}\n/);
   });
 
-  test('at phone width the page is one column: to-dos, then the calendar, then the note; nothing scrolls sideways', async ({ authenticatedPage: page }) => {
+  test('at phone width the agenda and daily note share one pane without sideways scrolling', async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await stubGateway(page);
     await serve(page, { tasks: [T('pick', 'Write the report', { myDayOn: TODAY })], events: [] });
     await page.goto('/today');
-    await expect(page.getByTestId('today-note').locator('.cm-content')).toBeVisible();
+    await expect(page.getByTestId('today-note')).toBeHidden();
     const top = async (id: string) => (await page.getByTestId(id).boundingBox())?.y ?? 0;
     expect(await top('today-todos')).toBeLessThan(await top('today-events'));
-    expect(await top('today-events')).toBeLessThan(await top('today-note'));
+    await page.getByRole('button', { name: 'Daily note', exact: true }).click();
+    await expect(page.getByTestId('today-note').locator('.cm-content')).toBeVisible();
+    await expect(page.getByTestId('today-events')).toBeHidden();
     const box = await page.getByTestId('today-note').boundingBox();
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
     expect(await page.locator('.today-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);

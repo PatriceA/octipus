@@ -1,9 +1,15 @@
 # Project Desk and settings
 
-The start screen focuses on session state, not installation statistics. It has
-direct entry points to a new session, the saved Companion conversation, current
-sessions, and ideas saved as to-dos. Shared and remote workspaces open their rooms
-and next steps instead of showing personal sessions or Companion data.
+Open the Octipus mark in the dock or press Ctrl+K (Cmd+K on Mac) to
+search for a page, session or setting. The desktop offers a new or unfinished
+session, a recent conversation and Today when available. Choose **Project desk**
+for session state and the inspector. Shared and remote workspaces respect the
+current space and its permissions.
+
+Use the window placement controls to preview a position before committing.
+On smaller screens the window switcher keeps other views available.
+Notes uses the width of its own window to switch between the list and editor.
+Settings and Administration let you search directly or browse one group at a time.
 
 ## What the state means
 

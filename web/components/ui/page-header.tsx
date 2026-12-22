@@ -22,13 +22,13 @@ export function PageHeader({
   return (
     <div
       className={cn(
-        'flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5 font-sans',
+        'workspace-page-header flex flex-wrap items-center justify-between gap-3 mb-5 font-sans',
         className,
       )}
     >
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-semibold tracking-tight text-on-surface break-words">
+          <h1 className="workspace-page-title text-2xl font-semibold tracking-tight text-on-surface break-words">
             {title.charAt(0).toUpperCase() + title.slice(1)}
           </h1>
           {badge}
@@ -39,7 +39,7 @@ export function PageHeader({
           </p>
         )}
       </div>
-      {actions && <div className="flex items-center gap-2 shrink-0">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 min-w-0">{actions}</div>}
     </div>
   );
 }

@@ -50,9 +50,9 @@ export function AppearanceEditor({ saved = DEFAULT_COMPANION_APPEARANCE, name, o
   return (
     <section className="rounded-xl term-frame p-5" aria-labelledby="companion-appearance-title">
       <h2 id="companion-appearance-title" className="mb-2 section-label">Your companion’s look</h2>
-      <p className="text-xs text-on-surface-variant">A little more you. Choose a shape and color for {name}.</p>
+      <p className="text-xs text-on-surface-variant">Choose a shape and color for {name}.</p>
       <div className="my-5 flex flex-col items-center gap-3 rounded-lg bg-companion-paper text-on-companion-paper p-4" data-testid="appearance-preview">
-        <CompanionAvatar appearance={draft} size={180} state={state} animated={!paused} followPointer />
+        <CompanionAvatar own character="account" appearance={draft} size={180} state={state} animated={!paused} followPointer />
         <span className="text-sm font-medium">{name}</span>
         <div className="flex flex-wrap justify-center gap-2" aria-label="Preview activity">
           {states.map(item => (
@@ -71,7 +71,7 @@ export function AppearanceEditor({ saved = DEFAULT_COMPANION_APPEARANCE, name, o
         <div className="grid grid-cols-3 gap-3">
           {COMPANION_FORMS.map(form => (
             <label key={form} className={cn('flex cursor-pointer flex-col items-center rounded-lg border p-2', draft.form === form ? 'border-primary bg-primary-container/20' : 'border-outline-variant')}>
-              <CompanionAvatar appearance={{ ...draft, form }} size={64} />
+              <CompanionAvatar own character="account" appearance={{ ...draft, form }} size={64} />
               <span className="flex items-center gap-2 text-xs">
                 <input type="radio" name="companion-form" value={form} checked={draft.form === form}
                   onChange={() => { setDraft({ ...draft, form }); setNotice(''); }} />
@@ -103,7 +103,7 @@ export function AppearanceEditor({ saved = DEFAULT_COMPANION_APPEARANCE, name, o
         <span role="status" className="text-xs text-on-surface-variant">{notice || (changed ? 'Preview · not saved yet' : 'Saved to your companion')}</span>
       </div>
       {error && <p role="alert" className="mt-3 text-sm text-error">Could not save appearance: {error}</p>}
-      <p className="mt-3 text-xs text-on-surface-variant">Used in your chats and new shared-room replies. Earlier room replies keep their original look. Reduced-motion preferences are respected.</p>
+      <p className="mt-3 text-xs text-on-surface-variant">This saved look travels with your account. Choose a device character under Appearance. Earlier shared-room replies keep their original look.</p>
     </section>
   );
 }

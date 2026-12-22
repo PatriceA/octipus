@@ -59,8 +59,8 @@ export function PreferencesIndex({
   })).filter(group => group.entries.length) : selected ? [selected] : [];
   const browsing = !terms.length && !selected;
 
-  return <div className="space-y-5">
-    {selected && <Link href={href} onClick={() => setQuery('')} className="inline-flex items-center gap-2 text-sm text-primary hover:underline">
+  return <div className="preferences-index" data-view={terms.length ? 'search' : selected ? 'group' : 'overview'}>
+    {selected && <Link href={href} onClick={() => setQuery('')} className="preferences-back inline-flex items-center gap-2 text-sm text-primary hover:underline">
       <ArrowLeft size={16} aria-hidden />{backLabel}
     </Link>}
     <label className="settings-search !mb-0 focus-within:outline-2 focus-within:outline-primary">
@@ -69,14 +69,14 @@ export function PreferencesIndex({
       <input type="search" placeholder={searchLabel} value={query} onChange={event => setQuery(event.target.value)} />
     </label>
 
-    {browsing && <nav aria-label="Categories" className="overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low">
-      <ul className="divide-y divide-outline-variant">
+    {!terms.length && <nav aria-label="Categories" className="preferences-categories">
+      <ul>
         {permitted.map(({ id, name, description, icon: Icon }) => <li key={id}>
-          <Link href={`${href}?group=${id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-container-high focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
+          <Link aria-current={selected?.id === id ? 'page' : undefined} href={`${href}?group=${id}`} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-container-high focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
             <Icon size={20} aria-hidden className="shrink-0 text-primary" />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium">{name}</span>
-              <span className="block text-xs text-on-surface-variant">{description}</span>
+              <span className="preferences-description block text-xs text-on-surface-variant">{description}</span>
             </span>
             <ChevronRight size={16} aria-hidden className="shrink-0 text-on-surface-variant" />
           </Link>
@@ -85,7 +85,7 @@ export function PreferencesIndex({
     </nav>}
 
     {results.map(group => <section key={group.id} aria-label={group.name}>
-      <h2 className="mb-2 text-sm font-semibold text-on-surface">{group.name}</h2>
+      <h2 className="mb-3 text-lg font-medium text-on-surface">{group.name}</h2>
       <ul className="divide-y divide-outline-variant overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low">
         {group.entries.map(entry => <li key={entry.href}>
           <Link href={entry.href} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-container-high focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">

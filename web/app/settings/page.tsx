@@ -49,6 +49,7 @@ export default function SettingsPage() {
     && (!entry.href || pageOn(entry.href))
   );
   const panels: Record<string, React.ReactNode> = {
+    'session-budget': <ConfigurationTab budgetOnly />,
     appearance: <AppearanceTab />, general: <GeneralTab />, modules: <ModulesTab />, configuration: <ConfigurationTab />, environments: <EnvironmentsTab />,
     integrations: <>{emailIndexAvailable && !mailEnabled && <EmailIndexSetting />}<IntegrationsTab /></>,
     folders: <IntegrationsTab foldersOnly />, 'cli-tools': <CliToolsTab />,

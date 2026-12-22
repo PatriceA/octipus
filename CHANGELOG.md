@@ -9,6 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- The workspace uses an ocean background, floating dock and compact launcher.
+  Settings are grouped, Notes responds to its window width, and window placement
+  previews show where each view will go.
+
 - **Rust backend on `main` (PR #634).** The `octipus` binary serves HTTP,
   WebSocket traffic and the built web app. The standalone MCP server is
   `octipus-mcp`. The backend and runtime image require no Node.js.

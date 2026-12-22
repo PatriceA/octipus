@@ -128,6 +128,9 @@ test.describe('interactive answers in the chat', () => {
 
   test('a link becomes a chip the user clicks; the frame never navigates', async ({ authenticatedPage: page }) => {
     await stubBlocks(page);
+    await page.route('**/api/sessions/sess-1/messages**', (route) => json(route, 200, {
+      messages: [{ id: 'm1', role: 'user', content: 'Show the sources', createdAt: new Date().toISOString() }],
+    }));
     const gateway = await stubGateway(page);
     const outbound: string[] = [];
     await page.context().route('https://example.test/**', (route) => { outbound.push(route.request().url()); return route.fulfill({ status: 200, body: 'x' }); });
@@ -135,8 +138,8 @@ test.describe('interactive answers in the chat', () => {
     await selectChatSession(page, 'sess-1');
     await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
 
+    await expect(page.getByText('Show the sources', { exact: true }).first()).toBeVisible();
     replyEvent(gateway, marker(LINKS));
-    await page.waitForTimeout(500);
     await clickInBlock(page, 'Sources');
     const chip = page.getByTestId('inline-ui-link');
     await expect(chip).toContainText('https://example.test/doc');

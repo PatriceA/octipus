@@ -39,7 +39,7 @@ test.describe('cases, contacts and records', () => {
     await expect(page.getByText('client', { exact: true })).toBeVisible();
     await page.getByLabel('Follow-up').fill('Check payment');
     await page.getByLabel('Remind on').fill('2030-01-15');
-    await page.getByRole('button', { name: 'Add' }).click();
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
     await expect.poll(() => followUp).toMatchObject({ title: 'Check payment', remindAt: '2030-01-15' });
   });
 
