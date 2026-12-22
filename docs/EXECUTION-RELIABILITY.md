@@ -1,10 +1,8 @@
-# Execution reliability audit
+# Execution reliability
 
-Audited on 2026-09-12. This review covers execution, tool permissions,
-cancellation and restart reconciliation. It is not a certification of every
-provider, tool or deployment mode.
+This guide explains cancellation, tool permissions and restart reconciliation for operators and contributors working with the Rust backend.
 
-## Changes
+## Runtime behavior
 
 - Tool dispatch checks cancellation before internal tools, parallel child
   groups and execution after asynchronous permission or hook work. Cancellation
@@ -34,7 +32,7 @@ provider, tool or deployment mode.
 
 The regression tests exercise production worker, executor and middleware code
 with controlled providers and repository failures. Database-backed tests use
-embedded PGlite or a disposable Docker PostgreSQL instance. Shell checks include
+PostgreSQL. Shell checks include
 real local subprocesses and a check that pre-aborted execution never calls spawn.
 
 | Area | Evidence |
@@ -48,58 +46,14 @@ real local subprocesses and a check that pre-aborted execution never calls spawn
 | Restart reconciliation | Persisted interrupted pipeline fixtures become paused/resumable; completed pipelines stay completed; live stages reset |
 | Permissions and persistence | Existing real-middleware authorization, workspace, tenant isolation and task-state repository tests |
 
-Validation recorded for this change:
+See [tool recovery](../rust/crates/octipus-tools/src/recovery.rs), the [agent runtime](../rust/crates/octipus-agent/src), and [API integration tests](../rust/crates/octipus-api/tests) for implementation and verification.
 
-- Broad core/security/shell suite: 2,941 passed, 56 skipped.
-- Final targeted regressions after the last review fixes: 68 passed, one live
-  vendor CLI check skipped. These overlap the broad suite; counts are not additive.
-- Selected Docker database checks: 66 passed.
-- Typecheck and lint of changed production files passed.
+## Recovery limits
 
-Reproduce the broad core checks:
+Run one active backend per database. Startup reconciliation does not establish ownership leases between backend instances, so a second instance can invalidate active work.
 
-```sh
-npm test -- src/core src/security src/tools/shell
-npm run typecheck
-```
+An interrupted stage can run again after resume. External actions may succeed before their results reach the journal. [Action recovery](ACTION-RECOVERY.md) describes the approval required for unresolved mutations and pipeline replay.
 
-Run the selected external-database checks separately; the runner creates and
-removes its disposable database container:
+Cancellation stops local shell process groups. Work already submitted to a remote service can continue after cancellation or shutdown.
 
-```sh
-npm run test:integration -- src/core/agent/pipeline-interrupted.test.ts src/core/swarm/ledger.test.ts src/security/permissions.isolation.test.ts src/security/workspace-fs.test.ts src/db/repositories/task-state-repository.test.ts
-```
-
-The core suite needs localhost sockets, Git subprocesses and, where available,
-the process sandbox runner. Restricted execution environments can prevent those
-checks from running correctly.
-
-## Follow-up: action replay protection
-
-[Action recovery](ACTION-RECOVERY.md) adds durable mutation records, separate
-recovery consent for unresolved outcomes and a pipeline replay review before
-checkpoint changes. This follow-up addresses silent replay risk without claiming
-exactly-once delivery or automatic vendor reconciliation.
-
-## Limits and next work
-
-- **One active backend per database:** boot-time orphan approval and pipeline
-  reconciliation do not establish ownership leases between backend instances.
-  Starting a second backend against a live backend's database can invalidate
-  active work. Multi-instance recovery needs a separate ownership design.
-- **Recovery is not exactly-once execution:** resuming a pipeline can rerun its
-  interrupted stage. A process can crash after an external action succeeds but
-  before its result is persisted. Unresolved mutations now require recovery review; pipeline replay also asks
-  before rerunning prior work. Tool-specific idempotency or reconciliation is
-  still needed for stronger automatic guarantees.
-- **Cancellation cannot undo completed actions:** local shell process groups are
-  covered; remote services and tools that do not cooperate with cancellation
-  may continue work already submitted. Shutdown has a timeout, not an unlimited
-  guarantee that all external work has stopped.
-- **Restart evidence is fixture-based:** tests exercise the shipping boot
-  reconciliation code against interrupted database records. This audit did not
-  kill the user's running backend during a paid provider session.
-- Native Windows process trees, live vendor outages, backup/restore,
-  scheduling and semantic memory quality need their own checks. The broad core
-  run exercises existing tests in some of these areas but does not replace a
-  dedicated audit.
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

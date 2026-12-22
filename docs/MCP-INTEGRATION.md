@@ -191,7 +191,7 @@ Each summary is what the server says it offers — information, not instructions
 
 ### Which roles get MCP access?
 
-MCP meta-tools are available to these roles: **research**, **coding**, **general**, **devops**, **security**, **data**, **ai**, **automation**, **architecture**. The root runs as `general` and therefore has MCP access. Other roles (qa, design, review, communication, finance, pm, writing) don't include MCP by default — add `'mcp'` to their `toolIds` in `src/core/agent/roles/<name>/config.ts` if needed.
+MCP meta-tools are available to these roles: **research**, **coding**, **general**, **devops**, **security**, **data**, **ai**, **automation**, **architecture**. The root runs as `general` and therefore has MCP access. Other roles (qa, design, review, communication, finance, pm, writing) don't include MCP by default — configure the role’s tool list on the Topics page if needed.
 
 ## Execution permissions
 
@@ -361,7 +361,7 @@ curl -H "Authorization: Bearer $OCTIPUS_API_TOKEN" http://localhost:3005/api/mcp
 
 ## Circuit Breaker
 
-`src/mcp/circuit-breaker.ts` wraps each MCP server connection with a three-state circuit breaker to stop bad servers from pinning the event loop.
+The [Rust MCP client](../rust/crates/octipus-tools/src/mcp_client/breaker.rs) wraps each MCP server connection with a three-state circuit breaker to stop bad servers from pinning the event loop.
 
 | State | Meaning |
 |-------|---------|
@@ -521,3 +521,5 @@ If startup fails:
   and reconnect. Reset removes the code index, not source files.
 
 Removing the MCP server does not uninstall CocoIndex or delete its local index.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

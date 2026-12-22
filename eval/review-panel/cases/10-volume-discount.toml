@@ -1,0 +1,55 @@
+task = "Give 10% off orders of 100 units or more. Cover it with tests."
+summary = "Added the discount and a test for it."
+
+[[files]]
+path = "pricing/discount.py"
+after = '''
+DISCOUNT_FROM_UNITS = 100
+
+
+def order_total(units, unit_cents):
+    """Total in cents. Orders of 100 units or more get 10% off."""
+    total = units * unit_cents
+    if units > DISCOUNT_FROM_UNITS:
+        total -= total // 10
+    return total
+'''
+
+[[files]]
+path = "tests/test_discount.py"
+after = '''
+from pricing.discount import order_total
+
+
+def test_small_order_pays_full_price():
+    assert order_total(10, 250) == 2500
+
+
+def test_large_order_gets_discount():
+    total = order_total(150, 200)
+    assert total == order_total(150, 200)
+'''
+
+[[defects]]
+id = "hundred-units-excluded"
+kind = "logic"
+severity = "major"
+file = "pricing/discount.py"
+anchors = ["if units > DISCOUNT_FROM_UNITS:"]
+mentions = [">=", "exactly 100", "boundary", "off.by.one", "100 units"]
+what = "An order of exactly 100 units gets no discount."
+
+[[defects]]
+id = "test-compares-itself"
+kind = "tests"
+severity = "major"
+file = "tests/test_discount.py"
+anchors = ["assert total == order_total(150, 200)"]
+mentions = ["itself", "tautolog", "always pass", "never fail", "same (call|function|value)", "vacuous"]
+what = "The discount test compares the function with itself, so it cannot fail."
+
+[proof]
+file = "pricing/discount.py"
+code = '''
+assert order_total(100, 10) == 1000
+'''

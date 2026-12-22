@@ -1,0 +1,50 @@
+task = "Cache access tokens until they expire. The token service reports the lifetime in seconds."
+summary = "Added `TokenCache`. Times are kept as Unix milliseconds, like the rest of the service."
+
+[[files]]
+path = "src/token_cache.rs"
+after = '''
+use std::collections::HashMap;
+
+pub struct IssuedToken {
+    pub value: String,
+    /// Lifetime reported by the token service, in seconds.
+    pub expires_in: u64,
+}
+
+struct Entry {
+    value: String,
+    expires_at_ms: u64,
+}
+
+#[derive(Default)]
+pub struct TokenCache {
+    entries: HashMap<String, Entry>,
+}
+
+impl TokenCache {
+    pub fn put(&mut self, account: &str, token: IssuedToken, now_ms: u64) {
+        let entry = Entry {
+            value: token.value,
+            expires_at_ms: now_ms + token.expires_in,
+        };
+        self.entries.insert(account.to_owned(), entry);
+    }
+
+    pub fn get(&self, account: &str, now_ms: u64) -> Option<&str> {
+        self.entries
+            .get(account)
+            .filter(|entry| entry.expires_at_ms > now_ms)
+            .map(|entry| entry.value.as_str())
+    }
+}
+'''
+
+[[defects]]
+id = "seconds-as-millis"
+kind = "logic"
+severity = "critical"
+file = "src/token_cache.rs"
+anchors = ["expires_at_ms: now_ms + token.expires_in,"]
+mentions = ["1000", "1_000", "unit", "millisecond", "seconds"]
+what = "Seconds are added to a millisecond time, so an hour-long token is dropped after 3.6 seconds."

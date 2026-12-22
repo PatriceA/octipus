@@ -68,7 +68,7 @@ The address used for the pre-auth cap and the audit log is the socket's peer
 address. `X-Forwarded-For` / `X-Real-IP` are believed only when that peer is
 listed in `security.trustedProxies` (`TRUSTED_PROXIES`); see
 [CONFIGURATION.md](../CONFIGURATION.md#reverse-proxy). REST rate limits, login
-lockouts and the audit log use the same rule (`src/security/client-ip.ts`).
+lockouts and the audit log use the same rule ([client_ip.rs](../../rust/crates/octipus-api/src/pipeline/client_ip.rs)).
 
 ### Connection Budgets
 
@@ -116,7 +116,7 @@ keeps its own.
 
 ### Send modes
 
-A session runs one turn at a time (`session-turn-lock.ts`). `mode` on
+A session runs one turn at a time. `mode` on
 `chat.send` and `chat.steer` says what to do when a turn is running:
 
 | `mode` | Running turn | Nothing running |
@@ -138,7 +138,7 @@ only with a later Octipus tool response and otherwise reports it unhandled at
 the end of its turn, so it does not take input mid-turn: `auto` queues the
 message as the next turn, `steer` is refused. The worker says so
 (`acceptsMidTurnSteering()`; a native worker takes it while running), and one
-rule (`core/agent/steering-target.ts`) picks the target for the gateway and for
+rule picks the target for the gateway and for
 `AgentService.steer` (monitor and companion wake-ups), so a wake-up is not
 steered into a buffered root either.
 
@@ -229,7 +229,7 @@ The `GatewayEventBus` is a typed pub/sub system that replaces scattered EventEmi
 | `voice.*` | `voice.speak` | Narrator (event bridge) |
 | `tool.*` | `tool.invoked`, `tool.result` | ToolExecutor |
 
-Additional event families exist for worker lifecycle, pipelines, sessions, and extensions. See `src/core/gateway/protocol.ts` for the complete list of `GatewayEventType` definitions.
+Additional event families exist for worker lifecycle, pipelines, sessions, and extensions. See the [WebSocket contract](../../contract/ws-messages.schema.json) for the complete list of `GatewayEventType` definitions.
 
 `swarm.node_spawned` payload includes `rootSessionId`, `nodeId`, `parentNodeId`, `kind`, `depth`, `topicPath`, `role`, `model`, `budgets`, and a `taskBriefPreview` (first 200 chars). The web UI composes the live swarm tree from these events and falls back to `GET /api/swarm/nodes` for rehydration.
 
@@ -289,28 +289,9 @@ The `FeedbackManager` maps agent lifecycle events to emoji reactions:
 | Soft stall (10s) | 😐 | — |
 | Hard stall (30s) | 😬 | — |
 
-## Channel Adapters
+## Channel adapters
 
-Channel adapters connect to the gateway using the adapter protocol:
-
-```
-BaseChannel (abstract, src/channels/interface.ts)
-  ├── TelegramChannel (wraps Grammy)
-  ├── SlackChannel (wraps Bolt, Socket Mode)
-  ├── TeamsChannel
-  ├── WhatsAppChannel
-  └── WebChatChannel
-```
-
-Adapters are reached through the `UnifiedMessageInterface` (`getUMI()`), which
-owns registration and routing — see [the channel-adapter guide](../guides/channel-adapter.md).
-
-### Adapter communication
-
-Channel adapters call the `UnifiedMessageInterface` methods and receive shared
-backend events. They do not send a separate `channel.message` / `channel.send`
-wire protocol. The actual gateway frames are defined in
-`src/core/gateway/protocol.ts`; use that schema when implementing a client.
+The [channel adapters](../../rust/crates/octipus-api/src/routes/channels) handle inbound messages and outbound delivery. The [WebSocket contract](../../contract/ws-messages.schema.json) defines the frames sent over the gateway.
 
 ## API Endpoints
 
@@ -321,42 +302,10 @@ wire protocol. The actual gateway frames are defined in
 | `GET /api/gateway/events/stats` | Event bus metrics | User |
 | `GET /api/gateway/adapters` | Channel adapter status | User |
 
-## Files
+## Implementation
 
-```
-src/core/gateway/
-├── protocol.ts           # Typed protocol schemas (Zod) + helpers
-├── connection-manager.ts # Auth, budgets, connection lifecycle
-├── event-bus.ts          # Central pub/sub with replay buffer
-├── rate-limiter.ts       # Sliding window per-connection limiter
-├── cli-session.ts        # The CLI login (~/.octipus/session.json) terminal clients use
-├── presence.ts           # Who's connected, idle timeouts
-├── commands.ts           # Command registry + 9 built-in commands
-├── feedback.ts           # Emoji reactions + stall detection
-├── message-handler.ts    # Routes messages to root agent/permissions
-├── event-bridge.ts       # Bridges root agent events to event bus
-├── connection-manager.ts # Per-connection state, budgets, subscriptions
-├── message-handler.ts    # Dispatches inbound client messages
-├── presence.ts           # Presence tracking
-├── rate-limiter.ts       # Per-connection rate limits
-├── steering.ts           # chat.steer / chat.interject handling
-├── hub.ts                # GatewayHub singleton (wires everything)
-└── index.ts              # Public exports
+- [Gateway](../../rust/crates/octipus-api/src/gateway) handles upgrades, connections, subscriptions, rate limits and message dispatch.
+- [Gateway status routes](../../rust/crates/octipus-api/src/routes/gateway_routes.rs) expose the HTTP endpoints above. See the [native route inventory](../../rust/crates/octipus-api/native-routes.json) and [OpenAPI contract](../../contract/openapi.json).
+- [Web gateway client](../../web/lib/gateway.ts), [terminal chat client](../../src/tui-pi) and [terminal editor](../../src/tui-editor) use the gateway protocol.
 
-src/channels/
-├── interface.ts          # BaseChannel + UnifiedMessageInterface (getUMI)
-├── discovery.ts          # Channel discovery / enablement
-├── linking.ts            # Account-linking codes
-├── telegram/  slack/  teams/  whatsapp/  webchat/
-
-src/api/
-├── gateway-ws.ts         # /gateway WebSocket endpoint
-└── routes/gateway.ts     # REST API for dashboard
-
-web/lib/
-├── gateway.ts            # The tab's one connection (auth, subscribe, replay, reconnect)
-└── gateway-context.tsx   # GatewayProvider, useGateway / useGatewayMessages, "Too many open tabs"
-
-src/tui-pi/              # pi-tui terminal client
-src/tui-editor/          # pi-tui code editor
-```
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

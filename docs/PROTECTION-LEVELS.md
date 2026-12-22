@@ -68,13 +68,13 @@ never goes down within the session. While the `protection` module is on:
 - **Level 1-2:** the bound model, which may be Claude in the EU.
 
 A model counts as local when its data policy says `hosting: local`, as
-`src/models/decision.ts` decides for decision models: Ollama on a private
+`rust/crates/octipus-api/src/install_host/decision.rs` decides for decision models: Ollama on a private
 endpoint (and not one of Ollama's cloud models), the speech engines and the
 local embedding engine Octipus runs itself, or a row with an explicit local
 `dataPolicy`. For a custom endpoint (llama.cpp, LM Studio, vLLM, …) that is
 the model editor's **Runs on this machine / network** switch: it is offered,
 and accepted by the API, only for an endpoint at localhost, a private address
-or a `.local`/`.lan` host (`src/shared/local-hosting.ts`), and moving such a
+or a `.local`/`.lan` host (`rust/crates/octipus-api/src/install_host/decision.rs`), and moving such a
 row to a public endpoint is refused. Tick it only when that server runs the
 model itself, not when it forwards to a cloud service. A CLI agent runs on its
 vendor's servers and never counts as local, and neither does a LiteLLM proxy
@@ -162,7 +162,7 @@ a tool gets the real e-mail address, not `[EMAIL_1]`.
   gets its own. Each request is pseudonymized whole from the stored
   conversation, which always holds the real values, so a restart only
   renumbers the placeholders.
-- **What it finds** (`src/core/protection/pseudonymize.ts`): a common first
+- **What it finds** (`rust/crates/octipus-tools/src/pseudonymize.rs`): a common first
   name and a surname (Anna Müller, Hans-Peter Schmidt-Rottluff); a title and a
   name (Frau Dr. Özdemir, Herrn René Dupont); one or two first names and a
   surname (Anna Lena Müller); a street and number (Lindenstraße 12a,
@@ -226,3 +226,5 @@ Alternatively, start a new conversation and classify the screenshots as Public
 or Internal before sending, after checking they contain no sensitive information.
 Do not edit the database label: running processes and previous CLI contexts may
 still retain content from the original conversation.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

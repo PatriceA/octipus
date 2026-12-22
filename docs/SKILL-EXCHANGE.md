@@ -359,7 +359,7 @@ builds.
 ## SKILL.md
 
 Import accepts an agentskills.io `SKILL.md` too, read by the same parser that
-mounts skill folders (`src/skills/external-loader.ts`): `name` and
+mounts skill folders: `name` and
 `description` are required in the frontmatter; `category` is read; the body
 becomes the skill's content. Other frontmatter (`allowed-tools`, `license`,
 `metadata`, …) is left out and named in the preview: an imported skill grants
@@ -402,3 +402,5 @@ These replace `POST /api/skills/import`, which wrote unsigned skills with no
 preview, no trust check and no audit. Its inputs still import: the JSON
 `skills` array as `{ bundle: JSON.stringify({ skills }) }`, its markdown as
 `{ skillMd }` ([Older exports](#older-exports)).
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

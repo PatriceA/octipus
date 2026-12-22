@@ -168,14 +168,6 @@ Regression tests cover:
 - Embedded migrations, session deletion cleanup and external PostgreSQL journal
   persistence.
 
-Validation for this change: 3,525 tests passed in the broad core, security,
-tools, connectors and pipeline API run (56 skipped); four selected external
-PostgreSQL tests passed. The broad run includes the embedded database reopen
-and real subprocess failure scenarios described above.
+The Rust implementation records tool mutation outcomes in [recovery.rs](../rust/crates/octipus-tools/src/recovery.rs). See the [database migrations](../rust/crates/octipus-db/migrations) for the action journal schema.
 
-Run the focused checks with:
-
-```sh
-npm test -- src/core/action-recovery src/core/agent/pipeline-loop.test.ts
-npm run test:integration -- src/db/repositories/tool-action-repository.test.ts src/core/agent/pipeline-interrupted.test.ts
-```
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

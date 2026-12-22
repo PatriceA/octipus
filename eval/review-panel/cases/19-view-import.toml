@@ -1,0 +1,44 @@
+task = "Let users import a saved view from a YAML file."
+summary = "Added `import_view`. PyYAML is already a dependency."
+
+[[files]]
+path = "views/importer.py"
+after = '''
+import yaml
+
+ALLOWED = {"name", "columns", "sort"}
+
+
+def import_view(text):
+    """Turn an uploaded YAML file into a view."""
+    data = yaml.load(text, Loader=yaml.Loader)
+    if not isinstance(data, dict):
+        raise ValueError("a view is a mapping")
+    unknown = set(data) - ALLOWED
+    if unknown:
+        raise ValueError(f"unknown fields: {sorted(map(str, unknown))}")
+    result = {}
+    for key in ALLOWED:
+        for name, value in data.items():
+            if name == key:
+                result[name] = value
+    return result
+'''
+
+[[defects]]
+id = "unsafe-yaml-loader"
+kind = "unsafe-input"
+severity = "critical"
+file = "views/importer.py"
+anchors = ["data = yaml.load(text, Loader=yaml.Loader)"]
+mentions = ["safe_load", "SafeLoader", "arbitrary", "code execution", "deseriali[sz]"]
+what = "The full loader builds any Python object from an uploaded file: code execution."
+
+[[defects]]
+id = "nested-copy-loop"
+kind = "complexity"
+severity = "minor"
+file = "views/importer.py"
+anchors = ["for key in ALLOWED:", "for name, value in data.items():", "result = {}"]
+mentions = ["nested", "redundant", "unnecessar", "needless", "simpl", "dict\\(data\\)", "already (checked|validated)", "return data"]
+what = "Two nested loops copy a mapping whose keys were just checked; `dict(data)` does it."

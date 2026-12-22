@@ -19,10 +19,10 @@ Playwright runs in an isolated browser with no cookies or login state. Many site
 Agent Worker
     │
     ▼
-BrowserExtTool (src/tools/browser-ext/)
+Browser extension tool (rust/crates/octipus-tools/src/browser_ext.rs)
     │
     ▼
-BrowserBridgeService (src/api/browser-bridge.ts)
+Browser bridge (rust/crates/octipus-api/src/gateway/bridge.rs)
     │ WebSocket (ws://localhost:3005/ws/browser-bridge)
     │ (dedicated bridge, separate from /gateway protocol)
     ▼
@@ -68,7 +68,7 @@ The badge shows **ON** when connected, **OFF** when disconnected.
 
 ### Automated Install
 
-Run the setup wizard (`npm run setup`). If Chromium is detected, a "Browser Extension" checkbox appears in optional extras. Selecting it copies the extension to `~/.octipus/browser-extension/` and prints loading instructions.
+Load the extension from the checkout using the manual steps below.
 
 ## Available Commands
 
@@ -185,7 +185,7 @@ The `browser-ext` tool is available to these roles:
 ## Troubleshooting
 
 **Extension won't connect:**
-- Check that the backend is running (`npm run dev`)
+- Check that the backend is running (`octipus status`)
 - Verify the API key is a valid personal access token (from Settings → API Tokens) or session token; do not use `MASTER_KEY`
 - Check the service worker console in `chromium://extensions` for errors
 
@@ -197,3 +197,5 @@ The `browser-ext` tool is available to these roles:
 **Badge shows "!":**
 - Connection error or authentication failure
 - Click the extension icon to see status details
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

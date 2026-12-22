@@ -37,7 +37,7 @@ Pricing source and the rate snapshot are retained with each estimate. An
 ambiguous model ID produces an unknown estimate instead of choosing an alias's
 prices arbitrarily. If cache tokens arrive for a model whose row has no
 `cacheRead` or `cacheWrite` rate, `CostTracker.logUsageWithCost`
-(`src/models/cost-tracker.ts`) logs a WARN once per model and the entry's cost
+(`rust/crates/octipus-models/src/cost.rs`) logs a WARN once per model and the entry's cost
 stays unknown — octipus never invents a cache discount.
 
 Cache savings are an estimate against the same request at uncached input rates,
@@ -47,14 +47,14 @@ Token totals include reasoning when the upstream includes it in output counts;
 the reasoning breakdown is retained separately and never billed twice.
 
 Every provider boundary reconciles cache counters through one convention
-(`foldCacheCounters` in `src/models/providers/usage.ts`): `inputTokens` is the
+(`foldCacheCounters` in `rust/crates/octipus-models/src/usage.rs`): `inputTokens` is the
 grand total, and `cacheReadTokens`/`cacheCreationTokens` are subsets of it —
 including on the CLI one-shot path (`claude --output-format json`), which
 previously dropped Anthropic's `cache_read_input_tokens`/
 `cache_creation_input_tokens` fields entirely and under-reported input on a
 heavily-cached run. That grand total is what session ledgers and
 `sessions.token_count` use. Budget and quota gates instead compare
-`billableTokens` (`src/models/billable-tokens.ts`): fresh input plus cache writes plus output. Cache reads are excluded from this
+Billable tokens: fresh input plus cache writes plus output. Cache reads are excluded from this
 token proxy, but are still charged by the monetary ledger at configured rates.
 Cache writes are paid work, including any provider write premium in the cost ledger. See CONFIGURATION.md's Swarm Config section for
 where that distinction is enforced.
@@ -109,8 +109,7 @@ cache breakpoints, Anthropic's limit:
    workspace, inline-UI rules);
 4. the conversation history, so an agent loop's accumulated tool results are
    re-read at cache rates instead of full price on iterations 2..N
-   (`markHistoryCacheBreakpoint` in
-   `src/models/providers/custom/anthropic-compat-provider.ts`). In a
+   using a history cache breakpoint. In a
    conversation (a request with a cache scope, as every agent turn has) it is
    on the newest turn, which the next request reads back; a one-shot completion
    stops at the settled history, the turn before the newest.
@@ -119,8 +118,7 @@ On an attended turn 1–3 get a one-hour lifetime and the history five minutes
 (one-hour entries must precede shorter ones).
 
 **Tool order.** Tools precede the system prompt in every provider's prefix, so
-the agent sends them in three tiers (`orderForCache` in
-`src/core/agent/tool-split.ts`), stable within each:
+the agent sends them in three tiers. The order within each tier is stable.
 
 1. *shared*: the install's built-in tools, the meta-tools (`spawn_child`, …),
    the MCP meta-tools (`mcp_list_tools`, `mcp_call_tool`,
@@ -159,126 +157,6 @@ the model finds a direct MCP tool through the search tool before its first
 call. The floor's shared tools, the MCP meta-tools among them, come first and
 carry the breakpoint; the inline-UI tool is in the floor and follows it.
 
-Measured on a model of the root's assembly (`tool-cache-order.test.ts`), two
-users whose plugin tools, direct MCP tools, extension tools, inline-UI offer and sticky
-groups all differ send byte-identical tools up to and including breakpoint 1
-in all three cases: native with tool search, native without it (lazy or full),
-and the leading `sharedToolCount` entries of an OpenAI-compatible request.
-
-### Measuring the layout against the API
-
-`npm run measure:cache` (`scripts/measure-prompt-cache.ts`) builds the root
-agent's native request bodies for four steps through the same assembly the
-tests above use (`src/core/agent/root-request-fixture.ts`: role prompt, persona
-insertion, delegation text, install-tier split, a real `AgentWorker`'s tool
-order and deferral over the root role's real toolboxes, and
-`AnthropicProvider`'s native body builder), and prints for each request its
-breakpoints and lifetimes, token counts per segment, the predicted cache usage,
-and the byte-identities between steps the design relies on.
-
-```sh
-npm run measure:cache -- --dry-run                    # no network, ever
-npm run measure:cache -- --dry-run --no-tool-search   # the layout without tool search
-ANTHROPIC_API_KEY=... npm run measure:cache           # live plan + maximum cost; sends nothing
-ANTHROPIC_API_KEY=... npm run measure:cache -- --yes  # count, then send
-```
-
-- **Dry run** (`--dry-run`, and the default without `ANTHROPIC_API_KEY`): no
-  network. Token counts are the repo's `estimateTokens` heuristic and are
-  labelled as estimates; the breakpoints, identities and the shape of the
-  prediction are exact. It exits 1 when a layout check fails, so it can gate a
-  change to the prompt or tool assembly.
-- **Live** needs `ANTHROPIC_API_KEY` and always talks to `api.anthropic.com`.
-  `ANTHROPIC_BASE_URL` alone is refused: it can route to a proxy or another
-  account, not the cache of the key being measured. Without `--yes` it prints
-  the plan and an estimated maximum cost (every step a full one-hour write)
-  and sends nothing. With `--yes` it counts each prefix with the free
-  `count_tokens` endpoint (at most 12 calls), prints the exact maximum cost and
-  refuses above `--max-cost` (default $2), then sends the four steps through
-  `AnthropicProvider.complete()` — at most 4 billed Messages requests (a 429 is retried once; a 429 is not billed) — with
-  `max_tokens: 0`, the documented cache pre-warm: prefill only, no output
-  billed. `--max-tokens 1` is the fallback for a model or account that rejects
-  0. Pricing comes from the claude-api skill (Opus 5.5: $4 input, $0.20 cache
-  read, $5 / $8 for 5-minute / one-hour writes per MTok); `--model` picks the
-  model (default `claude-opus-5-5`: the root's model is routed per turn from
-  the database, so pass the one your install uses). The cache minimum is
-  512 tokens on the 5.x models and up to 4,096 on older ones; a breakpoint
-  below it writes nothing, silently.
-
-What to expect, with tool search on (the default):
-
-| Step | Request | `cache_read_input_tokens` | `cache_creation_input_tokens` |
-|---|---|---|---|
-| A1 | user A, turn 1 | 0 | the whole prompt (tools, install tier, system at 1h; the turn at 5m) |
-| A2 | user A, turn 2 | A1's whole prompt (found at its history breakpoint) | answer 1 + turn 2 only |
-| B1 | user B, turn 1 | A1's tools + install tier (about 2.2k + 5.9k estimated tokens) | B's persona/workspace tail + turn |
-| A3 | user A, turn 3, after a direct MCP tool appeared | A2's whole prompt: the new tool is deferred | answer 2 + turn 3 only |
-
-`input_tokens` (uncached) stays near zero, since the last breakpoint is on the
-newest turn. With `--no-tool-search`, B1 and A3 read only the tools entry:
-per-user tools and the new MCP tool load after breakpoint 1 and precede the
-install tier, so its entry is per-user — by design, and the dry run says so.
-
-**Reading a mismatch.** The live report puts expected next to actual for each
-counter, within 64 tokens or 3% (counted prefixes include a one-token
-placeholder turn), and flags `[sent body differs from the analysed one!]` if
-the provider sent something other than the body it analysed.
-
-- *A1 reads instead of writing*: an earlier run within the hour left the
-  one-hour entries warm. Expected on a re-run within the hour; judge the later
-  steps, or wait an hour.
-- *Everything is a write, nothing is ever read*: the prefix is under the
-  model's minimum, or the requests ran in different workspaces (caches are
-  per workspace), or longer than five minutes apart for the history entries.
-- *B1 reads only the tools entry*: a byte before the install breakpoint
-  differs between users — a loaded per-user tool (run the dry run: the
-  `A1 vs B1 … install-tier` check fails and the step's `tools after it`
-  segment is non-zero), or per-user text has leaked into the install tier.
-- *B1 reads nothing*: the shared tools themselves differ (a tool description
-  that embeds user or time state), or `tool_choice`/thinking settings differ.
-- *A3 reads only up to the tools entry*: the MCP tool was not deferred
-  (`agent.nativeToolSearch` off, a model without tool search, or the tool is
-  in the loaded floor).
-- *A write lands on the 5-minute counter where 1h was expected* (or the
-  reverse): the breakpoint lifetimes changed (`cacheTtlsFor`).
-
-The same split (`src/models/providers/prompt-cache.ts`,
-`applyAnthropicCacheControl`) also applies to the OpenAI-compat pass-through —
-LiteLLM and OpenRouter — restricted to Anthropic-family models
-(`isAnthropicFamily`: a `claude` id or an `anthropic/` path segment); there the
-install tier is the first system message and the last leading system message
-ends the prefix, so it marks both, plus the history (no tool breakpoint). OpenAI,
-Gemini and the other automatic prefix caches need no marker: the install tier is
-simply the first system text they receive. Passing
-`cachePolicy: 'off'` on a completion call now genuinely disables every
-breakpoint on every path, including LiteLLM/OpenRouter, which previously had
-no such gate; a caller that leaves `cachePolicy` unset is unaffected. The
-static prefix only caches once it clears the model's minimum cacheable size
-(`minCacheableChars` in `prompt-cache.ts`): ~1024 tokens (4000 chars) for
-Sonnet-4.5-class and unrecognized/aliased models, ~2048 tokens (8192 chars) for
-Fable/Mythos 5, Sonnet-4.6 and Haiku-3.x, and ~4096 tokens (16384 chars) for
-Opus-4.x and Haiku-4.5 — below the floor Anthropic silently ignores the
-breakpoint (`cache_creation_input_tokens` stays 0), so it's a free no-op rather
-than a wasted write. Signed thinking and redacted blocks survive tool
-round trips, and native JSON Schema responses and strict tools are supported on
-recognized models. `ANTHROPIC_NATIVE_MESSAGES=0` restores the compatibility path;
-it has no prompt caching or enforced structured output, and those editor controls
-are disabled. Manual thinking cannot use required tool choice. Adaptive thinking
-supports forced tools except on Fable/Mythos 5.1; the worker respects these limits.
-
-**OpenAI:** cache reads/writes and reasoning counters are preserved. Session
-policy supplies a hashed cache-affinity key. Advanced cache settings remain
-model-specific `extraBody` options; Octipus does not guess a retention policy.
-
-**Gemini:** the configured output ceiling is respected. Reasoning effort or
-Google-specific `extraBody` thinking settings control reasoning, rather than
-silently increasing Flash output limits. Tool-call thought signatures are
-preserved; foreign-provider raw messages are not replayed as Gemini messages.
-
-**Mistral/Grok:** existing session cache-affinity hints are retained and can be
-suppressed. **DeepSeek, Moonshot and z.ai:** compatible cached-token counters are
-normalized; provider reasoning context is preserved where implemented.
-
 ## Optional organization billing reports
 
 Administrators can call:
@@ -299,9 +177,9 @@ The TUI and gateway transport are being updated independently. This change does
 not edit those surfaces. They can consume the shared `UsageStats` fields
 `reportedCost`, `estimatedCost`, `unknownCostRequests`, `unknownUsageRequests`,
 `cacheReadTokens`, `cacheCreationTokens`, and `estimatedCacheSavings`, and reuse
-`src/models/usage-summary.ts`. The model API exposes `metadata.providerSettings`,
+`rust/crates/octipus-models/src/usage.rs`. The model API exposes `metadata.providerSettings`,
 `metadata.pricing`, and `defaultMaxTokens`; the shared validation/control helpers
-are in `src/shared/provider-settings.ts`.
+are in `rust/crates/octipus-models/src/provider_settings.rs`.
 
 ## Validation and sources
 
@@ -348,7 +226,7 @@ keeps a long session's prefix stable:
 - **Compaction** runs after a turn only once the conversation passes half the
   session model's context window, capped at 64k tokens (below the agent loop's
   own 100k in-turn compaction), or 300 rows (`compactionTriggerTokens` in
-  `session-compaction.ts`). It used to run at 8k tokens or 20 rows — on almost
+  `rust/crates/octipus-agent/src/session_compaction.rs`). It used to run at 8k tokens or 20 rows — on almost
   every turn of a tool-heavy session.
 - **The saved conversation** (`nativeConversation`) is capped at 1M characters
   and, past it, trimmed to half at once rather than one turn per turn.
@@ -361,7 +239,7 @@ keeps a long session's prefix stable:
   for the clear generation and checkpoint).
 - **The root agent's model** follows the routed lane only when it is a step up
   in price while the conversation is warm (`warmConversationOf`,
-  `keepWarmModel` in `model-selector.ts`); a cheaper lane would save less than
+  the model selection rules); a cheaper lane would save less than
   re-reading the history costs. `/model` still wins, and so does a rebound
   lane: once the lane that chose the model no longer resolves to it, the next
   turn follows the route.
@@ -370,8 +248,7 @@ Claude binds its thinking blocks to the system prompt, tools and messages
 before them ("preserved thinking"); replayed after an edit they are rejected
 (accounts created on or after 2026-08-31) or dropped. Wherever Octipus edits a
 conversation — truncation, compaction, a trimmed snapshot, a changed prompt or
-tool set between requests — it removes the signed reasoning from that point on
-(`stripSignedReasoning`, `guardSignedReasoning` in `agent-worker.ts`). Under
+tool set between requests — it removes the signed reasoning from that point on. Under
 manual thinking (`budget_tokens`, accepted only by models from before the
 check) the agent loop keeps it: those models need the in-flight tool round's
 thinking block. A native Claude request that configures thinking explicitly
@@ -381,9 +258,7 @@ to the model's default is not given a mode. A reported
 `prefix_binding_mismatch` is logged as a warning.
 
 Every Claude request, on every path and for every model, carries no forced tool
-choice (`required` becomes `auto`) and no `temperature`/`top_p`/`top_k`
-(`claude-request.ts`) — rules each release has tightened, kept by family rather
-than by a version list. A non-Claude model behind an Anthropic-compatible
+choice (`required` becomes `auto`) and no `temperature`/`top_p`/`top_k`. A non-Claude model behind an Anthropic-compatible
 endpoint keeps both.
 
 **Session cache keys.** The affinity key (`cacheAffinityKey`) hashes user,
@@ -414,23 +289,10 @@ Anthropic cache controls mark the stable system prefix and latest eligible input
 block. Eligibility is decided by the provider over the full prefix, including
 tools. An explicit breakpoint is not a cache hit. Automatic top-level Anthropic
 cache control is not forced through OpenRouter because endpoint support differs.
-Responses API state, managed Gemini explicit-cache objects, and model-specific
-reasoning/context modes remain optional future work, not prerequisites for
-correct stateless continuity.
 
 Sources: [OpenRouter prompt caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching),
 [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection),
 [reasoning preservation](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
 [usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting).
 
-Run the deterministic lifecycle benchmark with `npx vitest run src/core/session-turns.test.ts`.
-Set `SESSION_BENCHMARK_REPORT` to write its structural metrics. It covers 40 turns,
-three compactions, a clear, tool evidence, and synthetic recall. These are not
-measured provider cache hits or dollar savings.
-
-For actual OpenRouter cache/cost/latency counters, set `OPENROUTER_API_KEY` and
-`OPENROUTER_BENCHMARK_MODEL`, then run `npm run benchmark:sessions:openrouter`.
-This opt-in paid benchmark uses only synthetic conversations, alternates streaming
-and non-streaming, and defaults to 20 turns (2–50 via `SESSION_BENCHMARK_TURNS`).
-It tests the provider wire path; it does not measure live Octipus compaction or CLI
-performance. The output defaults to `openrouter-session-benchmark.json`.
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

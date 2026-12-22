@@ -62,7 +62,7 @@ Assignee rules: `assigneeKind` and `assigneeRef` are set together. A null or
 empty kind, or a null ref on its own, clears the assignee. A ref without a
 kind is refused (`400`).
 
-The schema is `src/db/schema/tasks.ts`; the board columns and the
+The schema is in `rust/crates/octipus-db/migrations/`; the board columns and the
 `task_comments` table come from migration `0113_task_board.sql`.
 
 ## Checkout and lease
@@ -76,7 +76,7 @@ refused with `409` and `reason: "blocked"`, listing what it waits on. A
 successful claim moves the task to `in_progress`.
 
 - **Duration.** A checkout is a 30-minute lease (`TASK_CHECKOUT_TTL_MS` in
-  `src/core/tasks/checkout.ts`), judged entirely on the database clock.
+  `rust/crates/octipus-api/src/routes/tasks/write.rs`), judged entirely on the database clock.
 - **Renewal.** Checking out again as the same holder is idempotent and moves
   `checkedOutAt` to now. A holder renews even if it has since split the task
   into sub-tasks (the blocked rule applies only to new claimers).
@@ -142,7 +142,7 @@ Who is notified:
 Wakeups run detached from the write: they never slow it down or fail it.
 They are a shortcut, not the only way work is found; a role agent's regular
 heartbeat still picks up ready tasks. The code is in
-`src/core/tasks/wakeups.ts`.
+`rust/crates/octipus-api/src/task_wakeups.rs`.
 
 ## Goal ancestry in child briefs
 
@@ -153,7 +153,7 @@ own children, their message includes a short "Why this task exists (the tasks
 above yours, top down)" section. Entries that only repeat the original
 request or the parent summary are dropped, and each entry goes through the
 same input guard as the task brief. See `composeChildMessage` in
-`src/core/swarm/spawner.ts`.
+`rust/crates/octipus-agent/src/swarm/routing.rs`.
 
 ## Tasks taken on in a group channel
 
@@ -173,9 +173,9 @@ the task is open, each turn in the thread sees it with its newest board
 comments, and the root agent can close it with `complete_taken_task`, which
 reaches only the tasks taken in that thread and adds its result as a comment.
 Closing, archiving or deleting the task by any route posts one line in the
-thread (`onTaskClosed` in `src/core/tasks/wakeups.ts`). Board comments are not
+thread (`onTaskClosed` in `rust/crates/octipus-api/src/task_wakeups.rs`). Board comments are not
 posted in the channel. While the task is open its thread session is kept by
-the session retention sweep. The code is in `src/core/channels/taken-tasks.ts`.
+the session retention sweep.
 
 ## Audit trail
 
@@ -245,7 +245,7 @@ working it in one agent turn: in the Role agents panel, set **Works each
 task** to *through the <template> pipeline* (`PUT /api/tasks/role-agents`
 with `pipelineTemplate`, stored as `triggerConfig.pipelineTemplate`). Big
 ideas then get the template's planning, plan loop and QA without anyone
-starting the run (`src/core/tasks/role-pipelines.ts`).
+starting the run (`rust/crates/octipus-api/src/routes/tasks/role_agents.rs`).
 
 - **One task per heartbeat turn.** The server checks the task out as the role
   agent (`<role>@<hook session>`), comments which pipeline run took it, and
@@ -271,7 +271,7 @@ On external PostgreSQL, wakeups reach every server process: the originating
 process files the notification and marks role hooks due, then publishes the
 event over `LISTEN/NOTIFY` on the `octipus_task_wakeups` channel. Other
 processes re-emit it locally for in-memory use only, so side effects happen
-once. On embedded PGlite there is one process and none of this runs.
+once.
 
 Leases on role hooks lapse on their own if a process dies. Two environment
 variables decide which leases a process may clear at startup:
@@ -296,3 +296,5 @@ All paths are under `/api` and act on the caller's own tasks.
 | GET | `/api/tasks/role-agents` | Roles with task counts, hook state, `boardWritesAllowed` and `heartbeatEnabled`. |
 | PUT | `/api/tasks/role-agents` | Turn a role agent on or off; body `{ role, enabled }`. |
 | GET | `/api/admin/audit?action=task_mutated` | Admin only: task mutation audit rows. |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

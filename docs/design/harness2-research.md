@@ -62,7 +62,9 @@ Octipus requires an executor adapter or a native implementation of the loop.
 - https://github.com/google-research/harness2
 - https://arxiv.org/html/2610.14224v1
 - https://github.com/google-research/harness2/blob/main/docs/EXPERIMENTS.md
-- ../SESSION-LEARNING.md
-- ../../src/core/learning/
-- ../../src/eval/runner.ts
-- ../../../harness-arena/README.md
+- [Session learning](../SESSION-LEARNING.md)
+- [Skill proposal routes](../../rust/crates/octipus-api/src/routes/skill_proposals.rs)
+- [Evaluation runner](../../rust/crates/octipus-api/src/routes/evaluation_runner.rs)
+- `harness-arena/README.md` in the sibling project
+
+**Last updated:** 2026-12-21. Checked local references against the Rust tree. The research proposal and its reported results were not retested.
