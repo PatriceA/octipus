@@ -208,9 +208,10 @@ async fn compile_brief(app: &Arc<AppState>, db: &PgPool, user: &str, s: &State) 
         ..Requester::default()
     };
     let registry = ModelRegistry::new(db.clone());
-    // ponytail: a CLI row cannot answer one-shot here (no tool-less CLI mode): fixed brief.
+    // A CLI row answers through KeyedProvider's tool-less one-shot; a vendor
+    // with no tool-less mode errors and falls back below.
     let row = match resolve_by_topic(&registry, &|_| false, who, "everyday", false, true).await {
-        Ok(Some(r)) if r.provider != "cli" => r,
+        Ok(Some(r)) => r,
         Ok(_) => return s.fallback_brief(),
         Err(err) => {
             tracing::warn!(%err, "Failed to compile brief with LLM, using fallback");
