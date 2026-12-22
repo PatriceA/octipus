@@ -107,7 +107,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends ffmpeg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          npx -y playwright@1.66.1 install --with-deps chromium
+          # Not --with-deps: the runner has Chromium's libraries, and the extra
+          # fonts it adds took 7 and 22 minutes from a slow mirror.
+          npx -y playwright@1.66.1 install chromium
           chrome=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome | head -n1)
           echo "OCTIPUS_TEST_CHROMIUM=$chrome" >> "$GITHUB_ENV"
 
