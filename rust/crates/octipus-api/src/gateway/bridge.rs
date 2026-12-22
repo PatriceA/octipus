@@ -52,6 +52,7 @@ impl BrowserBridge {
         socket: u64,
         tx: UnboundedSender<Outbound>,
         info: Map<String, Value>,
+        replace_tool_socket: impl FnOnce(),
     ) {
         let mut s = lock(&self.state);
         if let Some((_, old)) = s.socket.take() {
@@ -61,20 +62,44 @@ impl BrowserBridge {
         tracing::info!(version = ?info.get("version"), tab_count = ?info.get("tabCount"), "Browser extension connected");
         s.socket = Some((socket, tx));
         s.info = info;
+        // Keep the gateway and tool views of the active socket in sync.
+        replace_tool_socket();
     }
 
-    /// `handleDisconnect` (Node clears the bridge on any authed socket's close).
-    pub(crate) fn disconnect(&self) {
+    /// Remove only the connection that is closing.
+    pub(crate) fn disconnect(&self, socket: u64, disconnect_tools: impl FnOnce()) {
         let mut s = lock(&self.state);
+        if s.socket
+            .as_ref()
+            .is_none_or(|(active, _)| *active != socket)
+        {
+            return;
+        }
         s.socket = None;
         reject_all(&mut s.pending, "Browser extension disconnected");
+        disconnect_tools();
         tracing::info!("Browser extension disconnected");
     }
 
     /// `handleResult`.
-    pub(crate) fn result(&self, id: &Value, result: Option<&Value>, error: Option<&Value>) {
+    pub(crate) fn result(
+        &self,
+        socket: u64,
+        id: &Value,
+        result: Option<&Value>,
+        error: Option<&Value>,
+        forward_tools: impl FnOnce(),
+    ) {
         let Some(id) = id.as_str() else { return };
-        let Some(tx) = lock(&self.state).pending.remove(id) else {
+        let mut s = lock(&self.state);
+        if s.socket
+            .as_ref()
+            .is_none_or(|(active, _)| *active != socket)
+        {
+            return;
+        }
+        forward_tools();
+        let Some(tx) = s.pending.remove(id) else {
             return;
         };
         let outcome = match error.filter(|e| super::connections::js_truthy(e)) {
@@ -85,8 +110,14 @@ impl BrowserBridge {
     }
 
     /// `handleTabUpdate`.
-    pub(crate) fn tab_update(&self, tab: Option<&Value>) {
-        lock(&self.state).last_tab = tab.cloned();
+    pub(crate) fn tab_update(&self, socket: u64, tab: Option<&Value>) {
+        let mut s = lock(&self.state);
+        if s.socket
+            .as_ref()
+            .is_some_and(|(active, _)| *active == socket)
+        {
+            s.last_tab = tab.cloned();
+        }
     }
 
     /// `sendCommand`: run a command in the extension and wait for its result.
@@ -239,7 +270,7 @@ mod tests {
                 .starts_with("Browser extension is not connected")
         );
         let (tx, mut rx) = unbounded_channel();
-        bridge.register(1, tx, Map::new());
+        bridge.register(1, tx, Map::new(), || {});
         let b = Arc::clone(&bridge);
         let call = tokio::spawn(async move {
             b.send_command("tabs", json!({"a": 1}), DEFAULT_COMMAND_TIMEOUT)
@@ -250,11 +281,11 @@ mod tests {
         };
         let frame: Value = serde_json::from_str(&frame).unwrap();
         assert_eq!(frame["command"], "tabs");
-        bridge.result(&frame["id"], Some(&json!([1])), None);
+        bridge.result(1, &frame["id"], Some(&json!([1])), None, || {});
         assert_eq!(call.await.unwrap(), Ok(json!([1])));
         // A new extension socket closes the old one.
         let (tx2, _rx2) = unbounded_channel();
-        bridge.register(2, tx2, Map::new());
+        bridge.register(2, tx2, Map::new(), || {});
         assert_eq!(
             rx.recv().await,
             Some(Outbound::Close(4001, "Replaced by new connection".into()))
@@ -264,5 +295,48 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err, "Browser command \"x\" timed out after 20ms");
+    }
+
+    #[tokio::test]
+    async fn stale_socket_cleanup_and_results_leave_replacement_browser_working() {
+        let bridge = BrowserBridge::default();
+        let tools = Arc::new(octipus_tools::browser_ext::BrowserBridge::default());
+        let (old_tx, mut old_rx) = unbounded_channel();
+        let (old_tools, _old_requests) = unbounded_channel();
+        bridge.register(1, old_tx, Map::new(), || {
+            tools.register_connection(old_tools, Map::new());
+        });
+        let (new_tx, _new_rx) = unbounded_channel();
+        let (new_tools, mut requests) = unbounded_channel();
+        bridge.register(2, new_tx, Map::new(), || {
+            tools.register_connection(new_tools, Map::new());
+        });
+        assert!(matches!(old_rx.try_recv(), Ok(Outbound::Close(4001, _))));
+
+        let tools_for_call = Arc::clone(&tools);
+        let pending = tokio::spawn(async move {
+            tools_for_call
+                .send_command("observe", json!({}), DEFAULT_COMMAND_TIMEOUT)
+                .await
+        });
+        let frame = tokio::time::timeout(Duration::from_secs(2), requests.recv())
+            .await
+            .expect("replacement should receive its command")
+            .unwrap();
+        let request: Value = serde_json::from_str(&frame).unwrap();
+
+        bridge.disconnect(1, || tools.handle_disconnect());
+        bridge.disconnect(3, || tools.handle_disconnect());
+        assert!(bridge.connected() && tools.status().connected);
+        let id = request["id"].as_str().unwrap();
+        bridge.result(1, &request["id"], None, None, || {
+            tools.handle_result(id, json!("stale"), None);
+        });
+        bridge.result(2, &request["id"], None, None, || {
+            tools.handle_result(id, json!("current"), None);
+        });
+        assert_eq!(pending.await.unwrap(), Ok(json!("current")));
+        bridge.disconnect(2, || tools.handle_disconnect());
+        assert!(!bridge.connected() && !tools.status().connected);
     }
 }

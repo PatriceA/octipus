@@ -493,6 +493,135 @@ async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     .unwrap();
 }
 
+async fn insert_monitor_fixtures(pool: &PgPool) {
+    let now = chrono::Utc::now();
+    let at = (now - chrono::Duration::minutes(1)).to_rfc3339();
+    let event = json!({
+        "kind": "event", "type": "monitor.test",
+        "condition": {"path": "payload.state", "operator": "equals", "value": "finished"}
+    });
+    for (name, generation, source, minutes, status) in [
+        (
+            "due timer",
+            "",
+            json!({"kind": "time", "at": at}),
+            5,
+            "armed",
+        ),
+        (
+            "expired timer",
+            "",
+            json!({"kind": "time", "at": at}),
+            -1,
+            "armed",
+        ),
+        (
+            "old generation",
+            "cleared",
+            json!({"kind": "time", "at": at}),
+            5,
+            "armed",
+        ),
+        (
+            "interrupted delivery",
+            "",
+            json!({"kind": "time", "at": at}),
+            5,
+            "delivering",
+        ),
+        ("gateway signal", "", event, 5, "armed"),
+    ] {
+        sqlx::query(
+            "INSERT INTO monitors (user_id, session_id, generation, role, name, continuation, source,
+                                   interval_seconds, deadline, status, lease_until)
+             VALUES ($1::uuid, $2::uuid, $3, 'general', $4, 'Report this fixture result', $5::jsonb,
+                     30, $6::timestamptz, $7, CASE WHEN $7 = 'delivering' THEN now() - interval '1 minute' END)",
+        )
+        .bind(ALICE)
+        .bind(CHAT)
+        .bind(generation)
+        .bind(name)
+        .bind(source.to_string())
+        .bind((now + chrono::Duration::minutes(minutes)).to_rfc3339())
+        .bind(status)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn boot_workers_check_and_deliver_session_monitors() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "monitor-test", "cloud", true).await;
+    insert_monitor_fixtures(&pool).await;
+
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let _router = router(Arc::clone(&state));
+    let tasks = octipus_api::boot_workers::start(&state);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        let mut signalled = false;
+        loop {
+            let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT name, status, observation->>'reason' FROM monitors ORDER BY name",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let has = |name: &str, status: &str, reason: Option<&str>| {
+                rows.iter()
+                    .any(|(n, s, r)| n == name && s == status && r.as_deref() == reason)
+            };
+            if has("due timer", "completed", Some("matched"))
+                && has("expired timer", "completed", Some("timeout"))
+                && has("interrupted delivery", "blocked", None)
+                && has("old generation", "cancelled", None)
+            {
+                if has("gateway signal", "completed", Some("matched")) {
+                    break;
+                }
+                if !signalled {
+                    let hub = state.gateway().unwrap().hub();
+                    hub.publish_event(octipus_agent::hub::NewEvent::new(
+                        "monitor.test",
+                        "fixture",
+                        Some(ALICE),
+                        Some(CHAT),
+                        json!({"state": "finished"}),
+                    ));
+                    signalled = true;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+    if result.is_err() {
+        let rows: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT name, status, last_error FROM monitors ORDER BY name")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        panic!("session monitor workers did not finish in time: {rows:?}");
+    }
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| sent_text(call).contains("Monitor wake-up"))
+    );
+}
+
 type GatewaySocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -1504,9 +1633,9 @@ async fn a_supervisor_session_keeps_its_bound_model() {
     ] {
         model_row(&pool, &fake, name, "cloud", default).await;
     }
-    sqlx::query("UPDATE sessions SET context = $2 WHERE id = $1::uuid")
+    sqlx::query("UPDATE sessions SET context = $2::jsonb WHERE id = $1::uuid")
         .bind(CHAT)
-        .bind(json!({"companionSupervisor": {"modelName": "bound-model"}}))
+        .bind(json!({"companionSupervisor": {"modelName": "bound-model"}}).to_string())
         .execute(&pool)
         .await
         .unwrap();

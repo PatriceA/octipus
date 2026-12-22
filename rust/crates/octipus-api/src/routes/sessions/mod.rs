@@ -54,6 +54,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 use super::notifications::query_map;
 use super::spaces::{Out, Refusal, can as role_can, done, iso, refuse};
 use crate::AppState;
+use crate::monitor_events::canonical;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
@@ -1280,52 +1281,6 @@ pub(crate) async fn monitors(
     )
 }
 
-/// `canonical`: JSON with sorted keys.
-fn canonical(v: &Value) -> String {
-    match v {
-        Value::Array(a) => format!(
-            "[{}]",
-            a.iter().map(canonical).collect::<Vec<_>>().join(",")
-        ),
-        Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            let parts: Vec<String> = keys
-                .into_iter()
-                .map(|k| format!("{}:{}", Value::String(k.clone()), canonical(&m[k])))
-                .collect();
-            format!("{{{}}}", parts.join(","))
-        }
-        other => other.to_string(),
-    }
-}
-
-/// `field(value, path)`.
-fn field<'a>(value: Option<&'a Value>, path: &str) -> Option<&'a Value> {
-    let mut v = value?;
-    for key in path.split('.').filter(|_| !path.is_empty()) {
-        v = v.as_object()?.get(key)?;
-    }
-    Some(v)
-}
-
-/// `matches(condition, value, previous)`.
-fn condition_matches(condition: &Value, value: Option<&Value>, previous: Option<&Value>) -> bool {
-    let Some(value) = value else { return false };
-    let wanted = condition.get("value");
-    match condition.get("operator").and_then(Value::as_str) {
-        Some("equals") => wanted.is_some_and(|w| canonical(value) == canonical(w)),
-        Some("in") => wanted
-            .and_then(Value::as_array)
-            .is_some_and(|a| a.iter().any(|w| canonical(w) == canonical(value))),
-        Some("contains") => {
-            matches!((value, wanted), (Value::String(v), Some(Value::String(w))) if v.contains(w.as_str()))
-        }
-        Some("changed") => previous.is_some_and(|prev| canonical(value) != canonical(prev)),
-        _ => false,
-    }
-}
-
 /// `POST /api/sessions/{id}/monitors/events`: `monitorService.event`.
 pub(crate) async fn monitor_event(
     State(state): State<Arc<AppState>>,
@@ -1345,69 +1300,28 @@ pub(crate) async fn monitor_event(
             repos_can(&p, "run_agent")?;
             let payload = b.get("payload").cloned().unwrap_or(Value::Null);
             if payload.to_string().chars().count() > 16_000 {
-                return Err(reply(StatusCode::BAD_REQUEST, json!({ "error": "Event payload is too large" })));
+                return Err(reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({ "error": "Event payload is too large" }),
+                ));
             }
-            let value = json!({ "payload": b.get("payload"), "sessionId": s.id(), "source": "api" });
+            let value =
+                json!({ "payload": b.get("payload"), "sessionId": s.id(), "source": "api" });
             let value = if b.contains_key("payload") {
                 value
             } else {
                 json!({ "sessionId": s.id(), "source": "api" })
             };
-            let candidates: Vec<(String, String, Option<String>, String)> = sqlx::query_as(
-                "SELECT id::text, source::text, previous::text, updated_at::text FROM monitors
-                 WHERE user_id = $1::uuid AND status = 'armed' AND session_id = $2::uuid AND deadline > now()",
+            crate::monitor_events::record(
+                db,
+                s.user_id(),
+                kind,
+                Some(s.id()),
+                true,
+                &value,
+                chrono::Utc::now(),
             )
-            .bind(s.user_id())
-            .bind(s.id())
-            .fetch_all(db)
             .await?;
-            let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
-            for (monitor, source, previous, updated) in candidates {
-                let source = parse_row(&source)?;
-                if source.get("kind").and_then(Value::as_str) != Some("event")
-                    || source.get("type").and_then(Value::as_str) != Some(kind)
-                {
-                    continue;
-                }
-                let condition = source.get("condition").cloned().unwrap_or(Value::Null);
-                let path = condition.get("path").and_then(Value::as_str).unwrap_or_default();
-                let selected = field(Some(&value), path);
-                if selected.is_some_and(|v| v.to_string().chars().count() > 16_000) {
-                    continue;
-                }
-                let previous = previous.map(|p| parse_row(&p)).transpose()?;
-                let prev_value = previous.as_ref().and_then(|p| p.get("value"));
-                if condition_matches(&condition, selected, prev_value) {
-                    let mut observation = json!({ "reason": "matched", "observedAt": now });
-                    if let Some(v) = selected {
-                        observation["value"] = v.clone();
-                    }
-                    sqlx::query(
-                        "UPDATE monitors SET status = 'ready', observation = $2::jsonb, last_error = NULL,
-                           lease_token = NULL, lease_until = NULL, updated_at = now()
-                         WHERE id = $1::uuid AND status = 'armed'",
-                    )
-                    .bind(&monitor)
-                    .bind(observation.to_string())
-                    .execute(db)
-                    .await?;
-                } else if condition.get("operator").and_then(Value::as_str) == Some("changed")
-                    && let Some(v) = selected
-                {
-                    sqlx::query(
-                        "UPDATE monitors SET previous = $2::jsonb, updated_at = now()
-                         WHERE id = $1::uuid AND status = 'armed' AND updated_at = $3::timestamptz",
-                    )
-                    .bind(&monitor)
-                    .bind(json!({ "value": v }).to_string())
-                    .bind(&updated)
-                    .execute(db)
-                    .await?;
-                }
-            }
-            // ponytail: Node's monitor tick trusts an idle probe for 30 s
-            // (IDLE_RECHECK_MS), so a monitor made ready here is delivered
-            // within that window rather than on the next tick.
             Ok(Reply::ok(json!({ "accepted": true })))
         }
         .await,
@@ -2967,6 +2881,7 @@ mod tests {
 
     #[test]
     fn monitor_conditions_match_like_node() {
+        use crate::monitor_events::{condition_matches, field};
         let eq = json!({ "operator": "equals", "value": { "b": 1, "a": 2 } });
         assert!(condition_matches(
             &eq,
@@ -2987,6 +2902,14 @@ mod tests {
         assert_eq!(field(Some(&v), "payload.n"), Some(&json!(1)));
         assert_eq!(field(Some(&v), ""), Some(&v));
         assert_eq!(field(Some(&v), "payload.x"), None);
+        let jobs = json!({ "payload": { "jobs": [{ "attempt": 1.0 }] } });
+        let selected = field(Some(&jobs), "payload.jobs.0.attempt");
+        assert!(condition_matches(
+            &json!({"operator": "equals", "value": 1}),
+            selected,
+            None
+        ));
+        assert_eq!(field(Some(&jobs), "payload.jobs.00"), None);
     }
 
     #[test]

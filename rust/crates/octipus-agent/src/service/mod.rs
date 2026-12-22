@@ -202,6 +202,8 @@ pub struct TurnPlan<'a> {
     /// The `model_config.name` the caller asked for, over the session's
     /// `/model` and the lane's binding. The factory runs it or fails.
     pub model: Option<&'a str>,
+    /// The saved generation of an unattended monitor continuation.
+    pub monitor_generation: Option<&'a str>,
     /// `AgentTrigger` of the turn (`user`, `monitor`, `room`).
     pub trigger: &'static str,
     /// Companion's own turn, see [`MessageOptions::internal`].
@@ -782,6 +784,49 @@ impl<F: RootAgentFactory> AgentService<F> {
         Ok(result)
     }
 
+    /// Revalidate and claim a monitor wake after reaching the head of the same
+    /// queue as user messages. The preparation step returns the fenced prompt.
+    ///
+    /// # Errors
+    /// The wake is cancelled, no longer authorized, or has lost its lease.
+    pub async fn handle_monitor(
+        &self,
+        session_id: &str,
+        user_id: &str,
+        generation: &str,
+        prepare: impl Future<Output = Result<String, String>> + Send,
+    ) -> Result<MessageResult, String> {
+        let result = self
+            .turns
+            .run(
+                session_id,
+                TurnOptions {
+                    owner: Some(user_id.to_owned()),
+                    kind: TurnKind::Background,
+                    ..TurnOptions::default()
+                },
+                None,
+                crate::session_compaction::with_session_conversation(session_id, async {
+                    let message = prepare.await?;
+                    let opts = MessageOptions {
+                        channel: Some("monitor".into()),
+                        forced_output_mode: Some("inline"),
+                        ..MessageOptions::default()
+                    };
+                    Ok::<_, String>(
+                        self.handle_locked(session_id, user_id, &message, &opts, Some(generation))
+                            .await,
+                    )
+                }),
+            )
+            .await
+            .map_err(|error| error.reason)??;
+        if let Some(finished) = &self.finished {
+            finished(session_id, &result);
+        }
+        Ok(result)
+    }
+
     /// The root worker's turn runs inside the session's conversation lock
     /// (`AgentWorker.run` → `withSessionConversation`): a compaction pass
     /// waits for the turn's snapshot, and the turn reads the pass's.
@@ -811,7 +856,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         crate::session_compaction::with_session_conversation(
             session_id,
-            Box::pin(self.handle_locked(session_id, user_id, message, opts)),
+            Box::pin(self.handle_locked(session_id, user_id, message, opts, None)),
         )
         .await
     }
@@ -863,17 +908,26 @@ impl<F: RootAgentFactory> AgentService<F> {
         user_id: &str,
         message: &str,
         opts: &MessageOptions,
+        monitor_generation: Option<&str>,
     ) -> MessageResult {
         // The personal ownership gate: the user's own chat, never a room.
         let session = match self.store.session(session_id).await {
-            Ok(Some(s)) if s.user_id == user_id && s.kind != "room" => s,
+            Ok(Some(s))
+                if s.user_id == user_id
+                    && s.kind != "room"
+                    && monitor_generation.is_none_or(|generation| {
+                        s.kind == "chat" && s.generation() == generation
+                    }) =>
+            {
+                s
+            }
             Ok(_) => {
                 return self
                     .turn_failed(
                         TurnError::Failed("Session not found".into()),
                         session_id,
                         message,
-                        false,
+                        (false, monitor_generation),
                         opts.internal.hidden(),
                     )
                     .await;
@@ -884,7 +938,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                         TurnError::Failed(e),
                         session_id,
                         message,
-                        false,
+                        (false, monitor_generation),
                         opts.internal.hidden(),
                     )
                     .await;
@@ -922,7 +976,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 &session,
                 user_id,
                 (typed, message),
-                opts,
+                (opts, monitor_generation),
                 &mut saved,
                 &mut trajectory,
             )
@@ -937,8 +991,14 @@ impl<F: RootAgentFactory> AgentService<F> {
                     trajectories::Outcome::Failure,
                     Some(e.message()),
                 );
-                self.turn_failed(e, &session.id, typed, saved, opts.internal.hidden())
-                    .await
+                self.turn_failed(
+                    e,
+                    &session.id,
+                    typed,
+                    (saved, monitor_generation),
+                    opts.internal.hidden(),
+                )
+                .await
             }
         }
     }
@@ -949,7 +1009,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         session: &SessionRow,
         user_id: &str,
         (typed, message): (&str, &str),
-        opts: &MessageOptions,
+        (opts, monitor_generation): (&MessageOptions, Option<&str>),
         saved: &mut bool,
         trajectory: &mut Option<TrajectoryRecorder>,
     ) -> Result<MessageResult, TurnError> {
@@ -964,9 +1024,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             .unwrap_or_default()
             .trim()
             .to_lowercase();
-        if title.is_empty()
-            || GENERIC_TITLES.contains(&title.as_str())
-            || title.ends_with(" conversation")
+        if monitor_generation.is_none()
+            && (title.is_empty()
+                || GENERIC_TITLES.contains(&title.as_str())
+                || title.ends_with(" conversation"))
         {
             let auto = crate::text::js_slice(message, 0, 80).replace('\n', " ");
             let auto = crate::text::js_trim(&auto);
@@ -1012,7 +1073,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             let reply = block_response(guard.block_reason.unwrap_or_default());
             for (role, content) in [("user", message), ("assistant", reply.as_str())] {
                 store
-                    .create_message(row(sid, role, content, None, json!({})), None)
+                    .create_message(row(sid, role, content, None, json!({})), monitor_generation)
                     .await
                     .map_err(fail)?;
             }
@@ -1057,12 +1118,16 @@ impl<F: RootAgentFactory> AgentService<F> {
         classification.output_mode = Some(output_mode);
 
         let started = Instant::now();
-        let generation = store
-            .session(sid)
-            .await
-            .map_err(fail)?
-            .map(|s| s.generation())
-            .unwrap_or_default();
+        let generation = if let Some(generation) = monitor_generation {
+            generation.to_owned()
+        } else {
+            store
+                .session(sid)
+                .await
+                .map_err(fail)?
+                .map(|s| s.generation())
+                .unwrap_or_default()
+        };
 
         let channel = opts.channel.as_deref().unwrap_or("api");
         // An internal turn is never the owner's, whatever channel it names.
@@ -1091,6 +1156,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
                 model: opts.model.as_deref(),
+                monitor_generation,
                 trigger,
                 internal: &opts.internal,
             })
@@ -1403,7 +1469,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         error: TurnError,
         session_id: &str,
         message: &str,
-        saved: bool,
+        (saved, monitor_generation): (bool, Option<&str>),
         hidden: bool,
     ) -> MessageResult {
         let fixed = Classification::fixed("casual", 0.0);
@@ -1443,7 +1509,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         hide(&mut meta, hidden);
         rows.push(row(session_id, "assistant", &text, None, meta));
         for r in rows {
-            if let Err(err) = self.store.create_message(r, None).await {
+            if let Err(err) = self.store.create_message(r, monitor_generation).await {
                 tracing::warn!(%err, session_id, "Could not persist the limit refusal");
                 break;
             }

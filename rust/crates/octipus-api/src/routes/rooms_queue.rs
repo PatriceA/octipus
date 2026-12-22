@@ -575,32 +575,39 @@ async fn answer(
     let agent_id = handle.id();
     set_model(state, room, &req.requester_id, &row.model_id);
     host.run_worker(Arc::clone(&handle), content).await;
-    // ponytail: polls the worker's status (no completion signal on the
-    // handle); 100 ms of latency per turn at most.
-    while !handle.status().is_terminal() && !abort.is_cancelled() {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    host.forget(&agent_id);
-    if abort.is_cancelled() || handle.status() == AgentStatus::Stopped {
-        return Ok(());
-    }
+    // ponytail: polls the worker (no completion signal on the handle); 100 ms
+    // of latency per turn at most. The status alone is not enough: it turns
+    // terminal just before the event that carries the answer is recorded.
     let manager = host.manager();
-    let events = manager.events(&agent_id, 0);
-    if handle.status() == AgentStatus::Failed {
-        let error = events
-            .iter()
-            .rev()
-            .find(|e| e.event.kind == AgentEventKind::Error)
-            .and_then(|e| e.event.data["error"].as_str().map(str::to_owned))
-            .unwrap_or_else(|| "The agent failed".into());
-        return Err(Fault::Failed(error));
+    let ended = loop {
+        if abort.is_cancelled() || handle.status() == AgentStatus::Stopped {
+            host.forget(&agent_id);
+            return Ok(());
+        }
+        if handle.status().is_terminal() {
+            let known = manager.get(&agent_id).is_some();
+            let last = manager.events(&agent_id, 0).into_iter().rev().find(|e| {
+                matches!(
+                    e.event.kind,
+                    AgentEventKind::Complete | AgentEventKind::Error
+                )
+            });
+            if let Some(last) = last {
+                break last.event;
+            }
+            if !known {
+                host.forget(&agent_id);
+                return Err(Fault::Failed("The agent was removed".into()));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    host.forget(&agent_id);
+    if ended.kind == AgentEventKind::Error {
+        let error = ended.data["error"].as_str().unwrap_or("The agent failed");
+        return Err(Fault::Failed(error.to_owned()));
     }
-    let text = events
-        .iter()
-        .rev()
-        .find(|e| e.event.kind == AgentEventKind::Complete)
-        .and_then(|e| e.event.data["result"].as_str().map(str::to_owned))
-        .unwrap_or_default();
+    let text = ended.data["result"].as_str().unwrap_or_default().to_owned();
     store_answer(&sp, &access.room, req, &agent_id, &text).await?;
     Ok(())
 }
