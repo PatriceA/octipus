@@ -61,7 +61,7 @@ The shape `artifacts_toolbox__validate` accepts and `artifacts.get_live_artifact
 }
 ```
 
-**Naming rules** (the validator enforces these — see `src/core/artifacts/toolbox/validator.ts`):
+**Naming rules** (the validator enforces these — see `rust/crates/octipus-artifacts/src/toolbox/validator.rs`):
 
 - `source.name` / `transform.name`: identifier `[a-zA-Z_][a-zA-Z0-9_]*` — unique within their array.
 - `widget.slot`: unique per artifact.
@@ -415,3 +415,5 @@ Use the agent path:
 4. Only after that — verify the upstream actually has data. For GitHub, `gh api` with the same URL is the ground truth.
 
 Do **not** grep the source tree, guess at HTTP status codes, or invent token-scope diagnoses. If you don't have a real tool result, you don't have a diagnosis.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

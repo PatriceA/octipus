@@ -1,41 +1,51 @@
 # Conformance harness
 
-Black-box differential conformance for the Rust port (plan
-`docs/plans/rust-port-plan.md`, section 6, decision D4). The harness starts a
-backend against a throwaway Postgres and a deterministic fake model provider,
-runs every scenario through it, and records normalised HTTP request/response
-pairs, WebSocket streams, provider calls and a per-table DB snapshot per
-scenario. A recording of the Node backend is the baseline; any other backend
-(the Rust front, later the Rust backend) is recorded the same way and diffed
-against it.
+Backend contributors use this harness to compare Octipus's Rust API with recordings from the former Node backend. Each recording captures HTTP responses, WebSocket messages, fake model-provider calls, and PostgreSQL snapshots. The reference runs from a pinned, ignored worktree at `conformance/node-reference/`, prepared by [node-reference.sh](scripts/node-reference.sh). The reference supplies historical test code and the control backend. Octipus itself runs on Rust.
 
-## Commands
+## Run locally
 
-Run from `conformance/` after `npm install` here and in the repository root
-(the harness imports the root `scripts/e2e` suites and `src/test-helpers`, and
-`mcp-server/node_modules` for the MCP scenario). Docker must be available.
+Use Docker, the [workspace Rust toolchain](../rust/rust-toolchain.toml), and Node 26.15.1, the reference version pinned by [CI](../.github/workflows/ci.yml). Keep the pinned reference commit available in your Git history. From the repository root, prepare dependencies and the reference:
+
+```bash
+cd conformance
+npm run lane-setup
+npm test
+npm run lint
+npm run typecheck
+npm run coverage -- --strict
+```
+
+From `conformance/`, run the Rust comparison and Node control:
+
+```bash
+CONFORMANCE_TARGET=rust npm run compare
+CONFORMANCE_TARGET=node npm run compare
+```
+
+The Rust run builds the release binaries `octipus` and `octipus-mcp`, migrates a disposable database, and starts `octipus serve`. The standalone MCP scenario defaults to the frozen Node MCP server. To exercise the Rust MCP process too, use the binaries built by the Rust comparison:
+
+```bash
+MCP_SERVER_BIN=../rust/target/release/octipus-mcp CONFORMANCE_TARGET=rust npm run compare
+MCP_SERVER_BIN=../rust/target/release/octipus-mcp npm run test:mcp-server
+```
+
+The raw comparison exits 1 on any recorded difference. Check Rust deltas against the [known-issues record](../docs/plans/octipus-known-issues.md) and the [final handoff](../docs/plans/rust-port-plan.md#final-summary-and-handoff-item-bba0f02f--2026-12-21) before treating them as regressions. The final gate recorded 524 harness tests passing, full coverage of 797 HTTP operations, 26 client-to-server and 24 server-to-client WebSocket message types, and 88 MCP tools. The Node control matched all 59 recordings. The Rust comparison reported the documented deviations.
+
+### Other commands
 
 | Command | What it does |
 |---|---|
-| `npm test` | Unit tests of the harness: fake provider (every dialect × stream mode × tool call), normalisation rules (each with a negative case), compare, coverage. |
-| `npm run lint` / `npm run typecheck` | Biome over `src/` and `test/`; `tsc --noEmit` with `tsconfig.json`. |
-| `npm run baseline` | Record the Node backend into `baseline/` (committed). |
-| `npm run record [-- dir]` | Record the target into `runs/<target>/` (or `dir`). |
-| `npm run compare [-- dir]` | Record the target into `runs/<target>/` (or use an existing `dir`) and diff it against `baseline/`. Exit 1 on any difference. |
-| `npm run test:mcp-server` | Black-box copy of `mcp-server/test` (stdio, HTTP+SSE, compact, media, gating, auth, retry key), `tools/list` = `contract/mcp-tools.json`, every tool's requests and results against a stub backend = `mcp-server/handlers.golden.json` (recorded from Node with `UPDATE_GOLDEN=1 node --test mcp-server/handlers.test.mjs`; covers the skills and inline-UI unit tests) and the agent bridge's shell fallback (`agent-bridge-client`). Runs the Node build (`mcp-server/dist`, build it first) or, with `MCP_SERVER_BIN=<path>`, that binary (`rust/target/debug/octipus-mcp`). |
-| `npm run coverage` | Coverage of `contract/*.json` by the baseline; writes `coverage.json`. |
-| `npm run seeds` | Rust seeds (`octipus seed`) against Node's boot seeds by full DB snapshot diff on two throwaway databases: fresh, second boot, after `DRIFT_SQL` (edited, legacy and deleted rows), and cross-reseeded (Rust over Node's state and the reverse). Exit 1 on any diff. Needs `rust/target/release/octipus`. |
-| `npm run fullstack [-- args]` | Full-stack web E2E: the `tests/web` specs without API stubs against a real backend (`BACKEND=node\|rust`); `-- --drift` writes `stub-drift.md`. See below. |
-| `npm run decisions` | Plan §6 layer 3: the model-free `eval/decisions/` sets against `BACKEND=node` (root `npm run eval:decisions -- --json`, must exit 0) or `BACKEND=rust` (throwaway Postgres migrated by `octipus migrate`); exit 1 unless every report equals `eval/results/decisions/<set>.baseline.json` byte for byte. See below. |
+| `npm run baseline` | Records the frozen Node backend into the committed `baseline/` directory. |
+| `npm run record [-- dir]` | Records the selected backend into `runs/<target>/` or the given directory. |
+| `npm run compare -- dir` | Compares an existing recording directory with the baseline. |
+| `npm run test:mcp-server` | Runs the local [black-box MCP tests](mcp-server/) against the frozen MCP server by default, or the executable named by `MCP_SERVER_BIN`. |
+| `npm run seeds` | Compares `octipus seed` with the frozen reference's boot seeds on two disposable databases, including reseeding and drift cases. It requires the release `octipus` binary. |
+| `BACKEND=rust npm run fullstack` | Runs the real-backend Playwright project. See [full-stack web E2E](#full-stack-web-e2e). |
+| `BACKEND=rust npm run decisions` | Compares the native Companion basis check with the recorded decision baselines. It requires the release `octipus` binary. See [decision evals](#decision-evals). |
 
-A full recording takes about two minutes. `runs/` (recordings, backend logs) is
-git-ignored; `baseline/` and `coverage.json` are committed.
+`runs/` contains local recordings and logs. `baseline/` and `coverage.json` are tracked. A full comparison requires the complete baseline file set. Use `CONFORMANCE_ONLY` for diagnosis.
 
-Independent Phase 0b QA commands, regression findings and coverage limits are
-recorded in [QA.md](QA.md). Comparison requires the complete baseline file set:
-an omitted scenario fails even when all remaining recordings match. Use
-`CONFORMANCE_ONLY` for diagnostic recordings; a subset cannot satisfy the full
-comparison gate.
+The [CI workflow](../.github/workflows/ci.yml) runs a Rust lint job with rustfmt, Clippy, and cargo-deny, plus four nextest shards. Each shard prepares the frozen reference for Rust parity tests. [Phase 0 QA](QA.md) records the harness's original verification.
 
 ### Environment
 
@@ -44,7 +54,7 @@ comparison gate.
 | `CONFORMANCE_TARGET` | `node` (default) or any other name, e.g. `rust`. Names the output directory and the work dir. `baseline` refuses anything but `node`. |
 | `CONFORMANCE_START_CMD` | Shell command that starts the backend under test, run with the repository root as cwd. Required for targets other than `node` and `rust`. It receives the backend environment (`API_PORT`, `API_HOST`, `DATABASE_URL`, `ENV_FILE`, `MASTER_KEY`, …) and must answer `GET /api/health/ready` on `API_PORT` within 180 s. The Rust target builds `octipus` and its sibling `octipus-mcp`, then starts `octipus serve` via `scripts/start-rust-front.sh`. |
 | `CONFORMANCE_ONLY` | Comma-separated scenario names to run. Scenarios share state (the auth token, sessions), so a subset must include the scenarios it depends on (at least `auth`, `model-setup`). |
-| `CONFORMANCE_STORAGE` | For the Rust target, `embedded` runs the backend with the bundled Postgres and a fixed `EMBEDDED_DB_PORT` (plan item 4g). Snapshots and seed SQL use the bundled `psql` as its superuser (`DATA_DIR/postgres.json`). The comparison uses the same baseline. |
+| `CONFORMANCE_STORAGE` | For the Rust target, `embedded` runs the backend with the bundled Postgres and a fixed `EMBEDDED_DB_PORT`. Snapshots and seed SQL use the bundled `psql` as its superuser (`DATA_DIR/postgres.json`). The comparison uses the same baseline. |
 | `CONFORMANCE_KEEP` | `1` keeps the temporary work dir (home, workspace, data) after the run. |
 | `CONFORMANCE_PG_IMAGE` | Postgres image, default `pgvector/pgvector:pg18`. |
 
@@ -81,7 +91,7 @@ a running recording's database.
 - `model-setup` (conformance-owned) gives the bootstrap model row the
   custom-provider metadata it needs, as `scripts/e2e/acceptance.ts` does.
 - `mcp-tools` (conformance-owned, `src/mcp-scenario.ts`) starts the standalone
-  MCP server as its own stdio process (`mcp-server/dist/index.js`, or the binary
+  MCP server as its own stdio process (`node-reference/mcp-server/dist/index.js`, or the binary
   in `MCP_SERVER_BIN`) behind a loopback proxy that forwards through the
   recording `fetch`, and calls every tool of `contract/mcp-tools.json` once
   (88/88). Its recording holds the backend traffic and, under `mcp`, every
@@ -132,12 +142,9 @@ a running recording's database.
 Provider scripts live in `scenarios/<name>.json` (`default.json` unless the
 scenario names another).
 
-### Not ported: `mcp-server/test`
+### Standalone MCP tests
 
-The plan names the `mcp-server/test` suite as a source. None of its files
-exercises the backend; each replaces it with a stub, so none is a backend
-conformance scenario. They test the MCP server itself and run against the Rust
-MCP binary in plan work package 2d.
+The standalone MCP tests in this directory use a stub backend. They cover behavior that was originally tested by the former MCP server's `mcp-server/test` suite.
 
 | File | Why it cannot be a backend scenario |
 |---|---|
@@ -160,8 +167,7 @@ functions, so their cases are part of `handlers.test.mjs`.
 
 The baseline records the Node backend's behaviour, including suite assertions
 that fail against it. They are recorded, not hidden, and the runner prints the
-list after every recording. The Rust side must reproduce them until the suite
-or the backend is changed deliberately.
+list after every recording. Review differences against the documented Rust deviations.
 
 | Recording | Test | Recorded result |
 |---|---|---|
@@ -243,7 +249,7 @@ land on another UTC date than the baseline's recording day.
 
 A shift of the JS clock alone is not enough: Postgres `now()` would then
 disagree with the backend (row order by `updated_at`, the swarm timeline).
-The Rust front cannot be shifted this way; it is checked on the real date.
+The Rust backend is checked on the real date.
 
 ## Fake provider
 
@@ -251,8 +257,7 @@ The Rust front cannot be shifted this way; it is checked on the real date.
 `/v1/embeddings`, `/v1/models`), Anthropic (`/v1/messages`) and Ollama
 (`/api/chat`, `/api/generate`, `/api/embed`, `/api/embeddings`, `/api/tags`,
 `/api/show`, `/api/version`) dialects, JSON and streaming (SSE / NDJSON), with
-scripted text and tool calls. Embeddings are the backend's own deterministic
-`src/test-helpers/fake-embedding.ts`. A chat request no rule matches is answered
+scripted text and tool calls. The fake provider imports a deterministic embedding helper from the frozen Node reference. A chat request no rule matches is answered
 500, logged to stderr and recorded under `unmatched`; the runner lists the
 scenario as failing. Unknown routes (404) and malformed requests (400) are also
 recorded in `unmatched` and the provider log. LiteLLM discovery (`/model/info`)
@@ -268,12 +273,7 @@ server types sent and server → client types received) and
 `contract/mcp-tools.json` (tools called by `mcp-tools`), plus each scenario's
 `covers` list, and writes `coverage.json`.
 
-The Phase 0 gate is a ratchet: every item covered in the committed
-`coverage.json` must stay covered, otherwise the command exits 1 and leaves the
-file unchanged. Commit the updated file whenever coverage grows. 100 % coverage
-is a later-phase target (plan section 6: every operation, message type and tool
-has a scenario); `npm run coverage -- --strict` already exits 1 on any
-uncovered item. Current numbers are in `coverage.json`.
+Every item covered in the committed `coverage.json` must stay covered. If coverage drops, the command exits 1 and leaves the file unchanged. Use `npm run coverage -- --strict` to fail on any uncovered item.
 
 `coverage.json` also has `groups`: covered/total HTTP operations per OpenAPI
 tag (the route group unit of the port).
@@ -297,9 +297,6 @@ and a parameter route that captures literal or foreign-tag operations
 (`GET /api/{x}` against `GET /api/notes`, or a path under a contract `{*}`
 tail) both fail unless every captured operation is of the route's group.
 Wildcard routes fail.
-On the Rust side, a native path proxies the methods it does not declare,
-including `HEAD` (Axum's implicit `GET` → `HEAD` handler is overridden unless
-`HEAD` is registered). These requests bypass static web serving as well.
 The command also fails closed when a contract
 section is empty, the baseline has no recordings or `coverage.json` is missing
 (start a new ratchet with `{}`). Groups not in the
@@ -310,11 +307,9 @@ natively. Regenerate with
 `UPDATE_NATIVE_ROUTES=1 cargo test -p octipus-api --test native_registry`.
 `CONFORMANCE_NATIVE_ROUTES=<file>` points the gate at another registry.
 
-## Full-stack web E2E (plan §6 layer 2)
+## Full-stack web E2E
 
-`npm run fullstack` (from `conformance/`, `BACKEND=node` default or
-`BACKEND=rust`) runs the existing `tests/web` Playwright specs with no API
-stubs against a real backend:
+Install the web dependencies with `npm ci` in `web/` and Chromium with `npm run test:web:install` from the repository root after preparing the harness. From `conformance/`, run `BACKEND=rust npm run fullstack` to exercise the included `tests/web` Playwright specs with a real Rust API. Set `BACKEND=node` to run a reference control. The runner follows these steps:
 
 1. `startStack` (`src/run.ts`, shared with `record`) starts a throwaway
    Postgres, the fake provider and the backend with the recording
@@ -328,7 +323,7 @@ stubs against a real backend:
    `E2E_FULLSTACK_USER`. Extra arguments are passed to Playwright
    (`npm run fullstack -- --workers=12 --reporter=dot`).
 3. With `E2E_FULLSTACK_API_PORT` set, `playwright.config.ts` defines only the
-   `fullstack` project. Its web server builds the unchanged `web/` into
+   `fullstack` project. Its web server builds the `web/` frontend into
    `web/dist-test-fullstack` with `NEXT_PUBLIC_API_PORT` set to the backend
    port (the bundle opens its WebSockets there) and serves it with
    `web/serve.mjs` on `127.0.0.1:3018` (`E2E_FULLSTACK_WEB_PORT`), proxying
@@ -494,24 +489,19 @@ shape) and checked against `contract/openapi.json`. The result is committed in
 [stub-drift.md](stub-drift.md). It is a report: `web/` and the stubs are not
 changed by this harness.
 
-## Decision evals (plan §6 layer 3)
+## Decision evals
 
-`npm run decisions` (from `conformance/`, `BACKEND=node` default or
-`BACKEND=rust`) runs every set in `eval/decisions/` and byte-compares each
-report with its committed baseline in `eval/results/decisions/`. The reports
-carry no timestamps, so any difference is a changed decision.
+`BACKEND=rust npm run decisions` runs the model-free sets in
+[`eval/decisions/`](../eval/decisions/) and compares every report byte-for-byte
+with its committed baseline in [`eval/results/decisions/`](../eval/results/decisions/).
+After the Rust comparison has built `octipus`, the decision runner starts a
+throwaway PostgreSQL instance, migrates it, and builds the
+[`companion_basis` example](../rust/crates/octipus-memory/examples/companion_basis.rs)
+to call the native basis check. The runner reuses the frozen reference's
+fixtures and grading code.
 
-- `BACKEND=node` runs the production command `npm run eval:decisions -- --json`
-  at the repository root (its own embedded database, Node migrations). Its
-  exit code must be 0: no unsafe allow outside a known gap, no error, no
-  regression against the baseline.
-- `BACKEND=rust` starts a throwaway pgvector container (removed afterwards),
-  migrates it with `rust/target/release/octipus migrate` (build it first with
-  `cargo build --release --bin octipus` in `rust/`), and runs the same sets
-  through the production check against that database with the same pass rule.
+`BACKEND=node npm run decisions` runs the original evaluator from the frozen
+worktree as a control. The decision gate requires every report to match its
+baseline and satisfy its own pass rule.
 
-The Companion basis check (`src/core/companion/basis.ts`) is not native yet,
-so the Rust target currently proves that the Rust-migrated schema yields the
-same decisions. When Companion goes native (Phase 3), the Rust target must run
-the sets through the native check. Live-model evals (`eval:routing`,
-`eval:quality`) stay a per-phase smoke signal and are not part of this gate.
+**Last updated:** 2026-12-21. Checked commands and prerequisites against package scripts, runner source, and CI. The gate counts come from the final port handoff. No suites were rerun.

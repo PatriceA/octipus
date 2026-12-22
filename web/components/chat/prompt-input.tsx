@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
 import type { RealtimeState } from '@/hooks/useVoiceRealtime';
+import { randomId } from '@/lib/random-id';
 import { api } from '@/lib/api';
 import type { TranscribeAnswer } from '@/lib/types/voice';
 import { cn } from '@/lib/utils';
@@ -65,7 +66,7 @@ export interface PromptInputHandle {
 }
 
 interface PromptInputProps {
-  onSend: (message: string, attachments?: Attachment[], options?: { inlineUiProvenance?: string; attachmentProtectionLevel?: ProtectionLevel }) => void;
+  onSend: (message: string, attachments?: Attachment[], options?: { inlineUiProvenance?: string; attachmentProtectionLevel?: ProtectionLevel; onUnsent?: () => void }) => void;
   /** Files already attached from the workspace file viewer. */
   hasAttachedFiles?: boolean;
   /** The composer handle (`insertDraft`). */
@@ -240,7 +241,7 @@ export default function PromptInput({
       const preview = type === 'image' ? URL.createObjectURL(file) : undefined;
       if (preview) previewUrls.add(preview);
       return {
-        id: crypto.randomUUID(),
+        id: randomId(),
         file,
         preview,
         type,
@@ -278,6 +279,17 @@ export default function PromptInput({
     onSend(trimmed, attachments.length > 0 ? attachments : undefined, {
       ...(inlineUiSource ? { inlineUiProvenance: inlineUiSource.inlineUiId } : {}),
       ...(hasFiles && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
+      onUnsent: () => queueMicrotask(() => {
+        setText(current => trimmed && current ? `${trimmed}\n\n${current}` : trimmed || current);
+        setAttachments(current => [...attachments.map(attachment => {
+          if (!attachment.preview) return attachment;
+          const preview = URL.createObjectURL(attachment.file);
+          previewUrls.add(preview);
+          return { ...attachment, preview };
+        }), ...current]);
+        setAttachmentProtectionLevel(current => current || attachmentProtectionLevel);
+        setInlineUiSource(current => current ?? inlineUiSource);
+      }),
     });
     setText('');
     for (const attachment of attachments) {

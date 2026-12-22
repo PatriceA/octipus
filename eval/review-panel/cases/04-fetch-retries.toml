@@ -1,0 +1,80 @@
+task = "Retry the exchange-rate request when the network fails. Callers must still see the error if every attempt fails."
+summary = "`fetch_rates` now tries three times with a growing pause."
+
+[[files]]
+path = "rates/backoff.py"
+before = '''
+import time
+
+
+def with_backoff(call, attempts=3, base_delay=0.5, sleep=time.sleep):
+    """Run call(), retrying ConnectionError. The last failure is raised."""
+    for attempt in range(attempts):
+        try:
+            return call()
+        except ConnectionError:
+            if attempt == attempts - 1:
+                raise
+            sleep(base_delay * 2 ** attempt)
+'''
+
+[[files]]
+path = "rates/client.py"
+before = '''
+class RatesClient:
+    def __init__(self, transport):
+        self._transport = transport
+
+    def fetch_rates(self, currency):
+        return self._transport.get(f"/rates/{currency}")
+'''
+[[files.edits]]
+old = '''
+class RatesClient:
+'''
+new = '''
+import time
+
+
+class RatesClient:
+'''
+[[files.edits]]
+old = '''
+        return self._transport.get(f"/rates/{currency}")
+'''
+new = '''
+        for attempt in range(3):
+            try:
+                return self._transport.get(f"/rates/{currency}")
+            except ConnectionError:
+                time.sleep(0.5 * 2 ** attempt)
+        return None
+'''
+
+[[defects]]
+id = "failure-returns-none"
+kind = "error-handling"
+severity = "critical"
+file = "rates/client.py"
+anchors = ["return None", "except ConnectionError:"]
+mentions = ["swallow", "\\bNone\\b", "re-?raise", "never (raised|surfaced)", "silent"]
+what = "After three failures it returns None instead of raising, against the task."
+
+[[defects]]
+id = "second-backoff"
+kind = "duplication"
+severity = "minor"
+file = "rates/client.py"
+anchors = ["for attempt in range(3):", "time.sleep(0.5 * 2 ** attempt)"]
+mentions = ["with_backoff", "backoff\\.py", "existing (helper|function|utility)", "duplicat", "reuse"]
+what = "It rewrites the retry loop that `with_backoff` already provides."
+
+[proof]
+file = "rates/client.py"
+code = '''
+time.sleep = lambda s: None
+class Down:
+    def get(self, path):
+        raise ConnectionError
+assert RatesClient(Down()).fetch_rates("EUR") is None
+'''

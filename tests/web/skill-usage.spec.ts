@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 
 test('chat skill modes persist on reopen and default controls omit session-only selection', async ({ authenticatedPage: page }) => {
@@ -17,15 +17,15 @@ test('chat skill modes persist on reopen and default controls omit session-only 
   });
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
-  await page.getByRole('button', { name: /Skills/ }).click();
+  await (await openChatTool(page, 'Skills')).getByRole('button', { name: /Skills/ }).filter({ hasNotText: /^Skills$/ }).click();
   await page.getByLabel('Writing', { exact: true }).selectOption('session');
   await expect(page.getByLabel('Writing', { exact: true })).toHaveValue('session');
   expect(updates.at(-1)).toEqual({ skillId: 'writing', mode: 'session', sessionId: 'sess-1' });
   await page.reload();
-  await page.getByRole('button', { name: /Skills/ }).click();
+  await (await openChatTool(page, 'Skills')).getByRole('button', { name: /Skills/ }).filter({ hasNotText: /^Skills$/ }).click();
   await expect(page.getByLabel('Writing', { exact: true })).toHaveValue('session');
   await selectChatSession(page, 'sess-2');
-  await page.getByRole('button', { name: /Skills/ }).click();
+  await (await openChatTool(page, 'Skills')).getByRole('button', { name: /Skills/ }).filter({ hasNotText: /^Skills$/ }).click();
   await expect(page.getByLabel('Writing', { exact: true })).toHaveValue('automatic');
   await page.goto('/skills');
   await page.getByRole('button', { name: /Skills/ }).click();

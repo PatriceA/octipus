@@ -101,7 +101,7 @@ session's label is recorded on each answer when it is stored:
 | --- | --- | --- |
 | Direct providers | `ToolExecutor` before the permission route | after each successful call |
 | CLI Octipus tools (bridge) | `ToolExecutor` (same as direct providers) | same |
-| Claude Code native tools | stdio permission relay (`cli-permissions.ts`) | the output stream (`cli_tool_use`), so auto-allowed `Read`/`Bash` count too |
+| Claude Code native tools | stdio permission relay | the output stream (`cli_tool_use`), so auto-allowed `Read`/`Bash` count too |
 | Codex native tools | not checked (no per-call relay; the sandbox and shell guard still apply) | the output stream (`command_execution`, `web_search`) |
 
 Limits:
@@ -174,7 +174,7 @@ Limits:
 
 - It is a hint to the model, not an enforcement boundary. A model can still be
   talked into following wrapped text. Enforcement stays with permissions, the
-  flow guard above and the sandbox; the input guard (`src/security/input-guard.ts`)
+  flow guard above and the sandbox; the input guard
   still checks what users send.
 - It does not scan for injection phrases.
 - Workspace files (`filesystem` reads, shell output) are not wrapped, even when
@@ -189,13 +189,11 @@ Limits:
   `execute_tool` actions, a CLI agent's native `WebFetch`) are not wrapped.
 - Each wrapped result costs about 40 extra tokens.
 
-The code is in `src/security/untrusted-envelope.ts`.
-
 ## Configuration
 
 `agent.flowGuard`: `ask` (default) or `off`. Environment variable:
 `AGENT_FLOW_GUARD=off`.
 
-The code is in `src/security/flow-guard.ts`. `classifyFlow` holds the contracts;
-extend it when you add a tool that reads untrusted or private data, or one that
-sends data out.
+[flow_guard.rs](../rust/crates/octipus-tools/src/flow_guard.rs) defines flow rules for tools that read untrusted or private data and tools that send data out.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

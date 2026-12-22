@@ -2,7 +2,7 @@
 
 What tools may reach on the network, set by the operator in one place:
 `security.egressPolicy` (Settings → Security, or `PUT /api/settings`). One
-engine (`src/security/egress-policy.ts`) decides for every outbound path a
+engine ([egress_policy.rs](../rust/crates/octipus-tools/src/egress_policy.rs)) decides for every outbound path a
 tool can take; what each path actually holds on your host is reported at
 `GET /api/settings/egress` (admin).
 
@@ -308,3 +308,5 @@ A refused request:
   `permission_denied`, resource `egress`, `host:port`, with
   `{ host, port, scheme, tool, role, rule, path }` — never a URL path, query,
   header or body.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

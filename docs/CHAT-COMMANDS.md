@@ -1,27 +1,12 @@
 # Chat Commands
 
-Chat commands are slash commands you can use in any channel (WebChat, Telegram, Slack, Teams, WhatsApp, TUI) to control Octipus.
+Use slash commands to control your terminal chat and manage the current session.
 
-## Available Commands
+## Available commands
 
-### All Channels (Root agent Commands)
+The terminal client sends session commands through the [Rust gateway command handler](../rust/crates/octipus-api/src/gateway/handlers/commands.rs). Enter `/help` in the terminal client to see its command list. Enter `/history` to review the current session, or `/clear` to reset its chat context.
 
-| Command | Description |
-|---------|-------------|
-| `/help` | Show available commands |
-| `/docs <query>` | Search the product documentation (setup, channels, providers, configuration) — returns matching sections directly, no LLM call |
-| `/status` | Check session status, running agents |
-| `/stop` | Stop all running agents in the session and drop your messages queued behind them (the reply says how many) |
-| `/clear` | Clear conversation context and start fresh |
-| `/model [name]` | Switch to a specific model for the session |
-| `/models` | List available models |
-| `/plan [on|off]` | Toggle plan-first mode: explore and propose before implementation |
-| `/capture <text>` | Append a timestamped line to today's daily note; `[[wikilinks]]` and `#tags` in the text are wired into the [knowledge graph](KNOWLEDGE-GRAPH.md) immediately |
-| `/cost` | Show token usage and cost for the session |
-| `/sessions` | List your recent sessions (in the TUI, `/sessions` alone opens a picker; `/sessions list` prints the list and `/resume <n|id>` reopens one) |
-| `/history` | Replay the current session's last 50 user/assistant messages |
-| `/cancel` | Abort an active multi-step command |
-| `/eval` | Run evaluation scenarios or compare models |
+The root chat command handler serves `/help` and reports the status of `/cancel`. The help list also includes names the handler currently reports as unavailable. For provider tests and model scoring, open [Evaluations](EVALUATIONS.md).
 
 ### Persona
 
@@ -76,7 +61,6 @@ These commands are available in the TUI and gateway clients (not web/channel cli
 | `/diff` | — | Show `git diff --stat` for workspace changes |
 | `/changes` | — | Review git changes in the workspace — `/changes` for the list, `/changes <path>` for a file diff |
 | `/help` | `/h`, `/?` | List available commands |
-| `/reload-extensions` | `/reload` | Re-discover and reload user extensions from `~/.octipus/extensions/` (admins only) |
 | `/persona` | — | Configure the root agent persona — name, tone, narration, free-form facts |
 | `/version` | `/v` | Show Octipus version and build info |
 
@@ -110,27 +94,6 @@ specialist role with `spawn_child`. Role selection happens per delegated task;
 there is no user-facing `/expert` or `/experts` command and no persistent expert
 catalog to switch between. Use `/persona` for the root agent's voice and
 `/skills` for session skill selection.
-
----
-
-## Searching the Docs (`/docs`)
-
-`/docs <query>` searches Octipus's own product documentation — which is
-auto-indexed into the knowledge base at boot (see [`docs/RAG.md`](RAG.md) →
-*Product docs auto-index at boot*) — and returns the top matching sections
-directly:
-
-```
-/docs how do I set up Telegram
-/docs add a model provider
-/docs configure Slack
-```
-
-It is a deterministic lookup (no LLM call), so it works even when no chat
-model is configured. Each hit shows the section heading, a short snippet, and
-the source file. To get a synthesized answer instead of raw sections, just ask
-in plain language ("how do I connect Telegram?") — knowledge-tool agents are
-instructed to consult the same docs and cite them.
 
 ---
 
@@ -173,30 +136,6 @@ A typing indicator is also sent while the agent works (refreshes every 4 seconds
 
 ---
 
-## How Commands Work
-
-Commands go through the **root agent command registry** (`src/core/commands/`), not directly to agents. They execute immediately without an LLM call.
-
-```
-User sends "Review the API documentation and propose corrections"
-    |
-    v
-Channel receives message -> starts with "/"
-    |
-    v
-Root agent handles the request and chooses whether to call `spawn_child`
-    |
-    v
-The child receives its selected role, model topic, tools, and deliverable
-    |
-    v
-Response: root agent answer with the delegated result
-```
-
-The TUI has an additional set of commands via the **gateway command registry** (`src/core/gateway/commands.ts`) which include `/cost`, `/diff`, `/compact`, and other local operations.
-
----
-
 ## Troubleshooting
 
 ### Command not recognized
@@ -210,3 +149,5 @@ The TUI has an additional set of commands via the **gateway command registry** (
 - For a completely fresh start, create a new session in the web UI
 
 See [Visible work plans](WORK-PLANS.md) for progress and feedback in the web workspace and TUI.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

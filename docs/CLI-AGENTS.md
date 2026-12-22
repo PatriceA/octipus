@@ -516,7 +516,7 @@ input carries the prompt and images — on stdin, never argv, no temp file.
 Octipus sends the turn only once the session is open (MSP serves requests
 concurrently, so a pipelined turn races its session), and ends stdin when
 `turn/completed` arrives, after which serve exits. The stream is parsed live
-(`parseMuseEvent` in `src/core/cli-adapters.ts`): tool calls and the answer
+(`parseMuseEvent` in `rust/crates/octipus-tools/src/cli_agent/vendors.rs`): tool calls and the answer
 from `item/*`, token usage per model call from `session/tokenUsage`, the
 allowance from `usage/changed`. One-shot completions still use `muse exec`
 (table below).
@@ -528,7 +528,7 @@ allowance from `usage/changed`. One-shot completions still use `muse exec`
 
 **How a run is isolated.** muse reads its whole user configuration from
 `$XDG_CONFIG_HOME/muse`, so each run gets a private one
-(`prepareMuseHome` in `src/core/cli-adapters.ts`), removed afterwards:
+(`prepareMuseHome` in `rust/crates/octipus-tools/src/cli_agent/vendors.rs`), removed afterwards:
 
 - `run.toolset` lists exactly the bridge's tools (`mcp__octipus__<tool>`). A
   tool not listed is not offered, so every native tool is gone: shell, file
@@ -767,7 +767,7 @@ host filesystem.
 An install CLI model is the operator's personal subscription: it serves agents
 in a shared space only when its model row sets
 `metadata.cliAgent.sharedUse: true`. In a space each adapter runs in its
-declared space mode (`CLI_SPACE_MODES` in `src/core/cli-adapters.ts`), where
+declared space mode (`CLI_SPACE_MODES` in `rust/crates/octipus-tools/src/cli_agent/vendors.rs`), where
 its native tools cannot act outside Octipus's decision path: Claude-binary
 tools (Claude Code, GLM, Kimi) use `--permission-mode default` with the stdio
 permission tool, drop pre-approved `allowedTools`, and read no user, project
@@ -799,7 +799,7 @@ cannot infer the final bill from a login. There is no implicit retry from a
 failed CLI to the default/API model. Explicit topic backup bindings are still
 an operator-configured fallback and can have different billing.
 
-Build the bridge with `npm run build --prefix mcp-server` along with the backend.
+Install the `octipus-mcp` binary beside the backend. The Rust installer builds both binaries.
 Missing compiled bridge files fail at startup of the run. Capability details are
 shown in the model settings and `/work-plan` for a CLI root.
 
@@ -920,7 +920,7 @@ When the latest root agent saved a resumable CLI session, `/compact` runs that
 provider's native compaction on its exact vendor session ID. The confirmation
 names that provider. Automatic Octipus summarization leaves that session alone.
 For Muse Code that is `session/compact` over `muse serve` (`compactMuseSession`
-in `src/core/cli-compaction.ts`), in a config home of its own with no tools:
+in `rust/crates/octipus-tools/src/cli_agent/worker.rs`), in a config home of its own with no tools:
 resume the session, compact it, and wait for the compaction item's outcome,
 not the acknowledgement. Focus instructions are refused, as for Codex; "nothing
 to compact" is reported as such; a missing context limit is explained (see
@@ -1089,9 +1089,6 @@ arguments. The vendor flags themselves (`--permission-prompt-tool stdio`,
 `--input-format stream-json`, Codex `-c mcp_servers=…`, Antigravity managed custom-agent startup) are
 only exercised by the opt-in live test and can drift with vendor releases. An
 opt-in test (`OCTIPUS_LIVE_CLI=claude-code`, `codex`, `grok-build`, `vibe` or `antigravity` with Vitest's
-`src/core/cli-agent-bridge.test.ts`) exercises a configured real CLI login against
-isolated sample tools and an in-memory plan repository. It does not contact
-personal accounts or modify project files, but consumes vendor usage.
 
 Approximately 90% coverage of useful everyday workflows is the implementation
 target, not a measured compatibility percentage or a promise of feature parity.
@@ -1345,3 +1342,5 @@ Separately, quota badges indicate blocks recorded by Octipus, not a remaining
 subscription balance. Grok, z.ai and Kimi use their actual quota-provider IDs,
 independent of their display names. Grok's managed headless runtime cannot
 currently retrieve a plan balance and labels it unavailable.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

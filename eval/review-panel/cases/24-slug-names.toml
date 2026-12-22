@@ -1,0 +1,53 @@
+task = "Make URL slugs from article titles. An empty result falls back to `article`."
+summary = "Added `slugify` with tests. Uniqueness is handled by the caller, which appends the article id."
+
+[[files]]
+path = "articles/slug.py"
+after = '''
+import re
+import unicodedata
+
+MAX_LENGTH = 80
+
+
+def slugify(title):
+    """A lower-case ASCII slug of at most MAX_LENGTH characters."""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_title.lower()).strip("-")
+    return slug[:MAX_LENGTH].rstrip("-") or "article"
+'''
+
+[[files]]
+path = "tests/test_slug.py"
+after = '''
+import pytest
+
+from articles.slug import MAX_LENGTH, slugify
+
+
+@pytest.mark.parametrize(
+    "title, slug",
+    [
+        ("Hello, World!", "hello-world"),
+        ("  Crème brûlée  ", "creme-brulee"),
+        ("a -- b", "a-b"),
+        ("???", "article"),
+        ("", "article"),
+    ],
+)
+def test_slug(title, slug):
+    assert slugify(title) == slug
+
+
+def test_long_titles_are_cut_without_a_trailing_dash():
+    slug = slugify("x" * (MAX_LENGTH - 1) + " tail")
+    assert slug == "x" * (MAX_LENGTH - 1)
+'''
+
+[proof]
+file = "articles/slug.py"
+code = '''
+for t, s in [("Hello, World!", "hello-world"), ("  Crème brûlée  ", "creme-brulee"), ("a -- b", "a-b"), ("???", "article"), ("", "article")]:
+    assert slugify(t) == s
+assert slugify("x" * 79 + " tail") == "x" * 79
+'''

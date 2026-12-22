@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { useWorkspace, useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
@@ -38,7 +39,7 @@ function MailboxManagerScope() {
   };
   return <section className="space-y-4" aria-label="Mailbox accounts">
     <div className="flex justify-between gap-3"><h2 className="text-lg font-bold">Mailboxes</h2>{canManage && <button className={mailButton} disabled={busy} onClick={() => { setEditing('new'); setError(''); }}>Add mailbox</button>}</div>
-    <p className="text-sm text-on-surface-variant">Connect multiple IMAP or POP3 inboxes, with optional SMTP for sending. Google Workspace and Microsoft 365 are connected in <a className="text-primary underline" href="/settings?tab=integrations">Integrations</a>.</p>
+    <p className="text-sm text-on-surface-variant">Connect multiple IMAP or POP3 inboxes, with optional SMTP for sending. Google Workspace and Microsoft 365 are connected in <Link className="text-primary underline" href="/settings?tab=integrations">Integrations</Link>.</p>
     {access.role !== null && <p className="text-sm">These mailboxes belong to the selected space. Space owners manage connections; editors can draft and send.</p>}
     {(error || accounts.error) && <p role="alert" className="text-error">{error || accounts.error?.message}</p>}
     {notice && <p role="status">{notice}</p>}

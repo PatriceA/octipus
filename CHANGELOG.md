@@ -7,6 +7,18 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Changed
+
+- **Rust backend on `main` (PR #634).** The `octipus` binary serves HTTP,
+  WebSocket traffic and the built web app. The standalone MCP server is
+  `octipus-mcp`. The backend and runtime image require no Node.js.
+- **Embedded PostgreSQL 18.7 with pgvector** replaces PGlite on Linux x86_64.
+  The updater imports existing embedded data with `octipus import-pglite`.
+  Windows backend installations use WSL2 or Docker. See the
+  [installation and upgrade guide](docs/INSTALLATION.md).
+
+**Rust cutover entry updated 2026-12-21.** Checked the merged source and installer scripts.
+
 ### Added
 
 - **Trajectory records list the turn's steps, tokens and models.** They were
@@ -20,6 +32,13 @@ labels reflect blast radius, not contract guarantees.
   retention time and a size limit per workspace. An admin impersonating the
   owner cannot opt in for them, and deleting the session or workspace deletes
   its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
+
+- **`octipus trajectories export` replaces `scripts/trajectories/export.ts`.** It
+  writes recorded runs as training JSONL: `chat` as the script did, and from full
+  traces `tools` (conversations with tool calls and schemas, for TRL's SFT
+  trainer) and `rollout` (prompt, completion and the checks' result). New filters:
+  `--verified`, `--model` and `--dir`. A `--to` date now includes that whole day.
+  See [Observability](docs/OBSERVABILITY.md#trajectory-export).
 
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and

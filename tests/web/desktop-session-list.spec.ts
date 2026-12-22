@@ -2,6 +2,34 @@ import { expect, FULLSTACK, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 
+test('Browse sessions is available without a dock pin and includes completed conversations', async ({ authenticatedPage: page }) => {
+  test.skip(!!FULLSTACK, 'Supplies a completed mobile conversation through the browser fixture');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const updatedAt = new Date().toISOString();
+  await page.route('**/api/sessions', route => json(route, 200, { sessions: [
+    { id: 'sess-1', title: 'Release notes from mobile', status: 'completed', channelType: 'telegram', updatedAt, messageCount: 1, tokenCount: 0 },
+  ] }));
+  await page.route('**/api/sessions/sess-1/messages?**', route => json(route, 200, {
+    messages: [{ id: 'release-notes', role: 'user', content: 'Draft the release notes', createdAt: updatedAt }],
+  }));
+  await page.goto('/');
+  const dock = page.getByRole('navigation', { name: 'Workspace dock' });
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await dock.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await launcher.getByRole('button', { name: 'Unpin Sessions' }).click();
+  await expect(dock.getByRole('link', { name: 'Sessions', exact: true })).toHaveCount(0);
+  const row = launcher.getByRole('button', { name: /Open conversation Release notes from mobile/ });
+  await launcher.getByRole('button', { name: 'Browse sessions' }).click();
+  await expect(row).toBeVisible();
+  await launcher.getByRole('button', { name: 'Close launcher' }).click();
+
+  await page.getByRole('region', { name: 'Desktop' }).getByRole('button', { name: 'Browse sessions' }).click();
+  await launcher.getByRole('searchbox', { name: 'Search sessions' }).fill('telegram');
+  await row.click();
+  await expect(page.getByRole('region', { name: 'Release notes from mobile pane' }).getByTestId('chat-timeline')).toContainText('Draft the release notes');
+  await expect(page).toHaveURL(/\/$/);
+});
+
 test('desktop Sessions filters verified activity and remembers the chosen density', async ({ authenticatedPage: page }) => {
   test.skip(!!FULLSTACK, 'Supplies a workspace-scoped live run snapshot and gateway events');
   const gateway = await stubGateway(page);
@@ -35,9 +63,13 @@ test('desktop Sessions filters verified activity and remembers the chosen densit
   await page.goto('/settings?tab=appearance');
   await page.getByLabel('Session list density').selectOption('compact');
   await page.goto('/chat?session=running');
+  const dock = page.getByRole('navigation', { name: 'Workspace dock' });
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  const openSessions = () => dock.getByRole('link', { name: 'Sessions', exact: true }).click();
+  await openSessions();
 
-  const filter = page.getByLabel('Filter sessions');
-  const search = page.getByRole('searchbox', { name: 'Search sessions' });
+  const filter = launcher.getByLabel('Filter sessions');
+  const search = launcher.getByRole('searchbox', { name: 'Search sessions' });
   const runningRow = page.getByRole('button', { name: /Open conversation Prepare release/ });
   await expect(page.locator('[data-session-density="compact"]')).toHaveCount(6);
   await filter.selectOption('working');
@@ -62,10 +94,55 @@ test('desktop Sessions filters verified activity and remembers the chosen densit
   await expect(page.getByRole('button', { name: /Open conversation Unconfirmed session/ })).toHaveCount(0);
   await filter.selectOption('paused');
   await page.getByRole('button', { name: /Open conversation Import issues/ }).click();
-  await expect(page).toHaveURL(/session=paused$/);
+  await expect(page.getByRole('region', { name: 'Import issues pane' })).toBeVisible();
+  await expect(page).toHaveURL(/session=running$/);
+  await openSessions();
   await filter.selectOption('saved');
   await expect(page.getByRole('button', { name: /Open conversation Meeting notes/ })).toBeVisible();
   await page.reload();
+  await openSessions();
   await filter.selectOption('failed');
   await expect(page.getByRole('button', { name: /Open conversation Investigate sync/ })).toContainText('Failed');
+});
+
+test('rename, keep, and delete remain available from the launcher Sessions list', async ({ authenticatedPage: page }) => {
+  test.skip(!!FULLSTACK, 'Uses a disposable session from the browser fixture');
+  const id = 'editable-session';
+  let sessions = [{ id, title: 'Release checklist', pinned: false, status: 'active', messageCount: 1, updatedAt: new Date().toISOString() }];
+  const writes: unknown[] = [];
+  await page.route('**/api/sessions', route => json(route, 200, { sessions }));
+  await page.route(`**/api/sessions/${id}`, route => {
+    if (route.request().method() === 'DELETE') {
+      writes.push('delete');
+      sessions = [];
+      return json(route, 200, { ok: true });
+    }
+    const patch = route.request().postDataJSON();
+    writes.push(patch);
+    sessions = sessions.map(session => ({ ...session, ...patch }));
+    return json(route, 200, sessions[0]);
+  });
+
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('navigation', { name: 'Workspace dock' }).getByRole('link', { name: 'Sessions', exact: true }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  const actions = launcher.getByRole('button', { name: 'Session actions' });
+  await actions.click();
+  await launcher.getByRole('button', { name: 'rename', exact: true }).click();
+  const rename = launcher.getByRole('textbox');
+  await rename.fill('Review checklist');
+  await rename.press('Enter');
+  await expect(launcher.getByRole('button', { name: /Open conversation Review checklist/ })).toBeVisible();
+
+  await actions.click();
+  await launcher.getByRole('button', { name: 'keep', exact: true }).click();
+  await launcher.getByLabel('Filter sessions').selectOption('saved');
+  await expect(launcher.getByRole('button', { name: /Open conversation Review checklist/ })).toBeVisible();
+
+  await actions.click();
+  await launcher.getByRole('button', { name: 'delete', exact: true }).click();
+  await launcher.getByRole('button', { name: 'confirm?', exact: false }).click();
+  await expect(launcher.getByRole('button', { name: /Open conversation Review checklist/ })).toHaveCount(0);
+  expect(writes).toEqual([{ title: 'Review checklist' }, { pinned: true }, 'delete']);
+  await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
 });

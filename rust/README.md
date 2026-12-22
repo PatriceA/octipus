@@ -1,87 +1,71 @@
 # Octipus Rust backend
 
-Cargo workspace of the Octipus backend, ported from the former Node backend
-(`docs/plans/rust-port-plan.md`). `conformance/` proves parity against the
-frozen Node reference (`conformance/scripts/node-reference.sh`), which exists
-only as a test reference.
+This Cargo workspace implements the Octipus backend, operator CLI and
+standalone MCP server. The [port handoff](../docs/plans/rust-port-plan.md)
+records the cutover. [Conformance tests](../conformance/README.md) use the
+frozen Node reference.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `crates/octipus-core` | Configuration (same env names and `.env` rules as Node), shared error types, and failure classification (`FailoverReason` / `RecoveryAction`, port of `src/core/errors/classification.ts`) |
-| `crates/octipus-db` | Postgres pool, the SQL migrations (`crates/octipus-db/migrations`) and their runner, the `kv_store` / `kv_queue` / `LISTEN`/`NOTIFY` storage shared with Node (`kv`, `queue`, `pubsub`), and the system-data seeds (`seed`, data in `contract/seeds.json`) |
-| `crates/octipus-api` | The HTTP server: native routes, WebSocket gateway, `web/dist` |
-| `crates/octipus-mcp` | Binary `octipus-mcp`, the port of `mcp-server/`: stdio and HTTP+SSE transports, backend auth, module/capability gating, compact toolset, run-scoped agent bridge. Tool definitions come from `contract/mcp-tools.json` |
-| `crates/octipus-models` | Model provider clients in three wire dialects (OpenAI-compatible, Anthropic Messages, Ollama native): whole and streamed completions, tool-call assembly, usage normalisation, classified errors |
-| `crates/octipus-agent` | The agent loop (port of `src/core/agent-worker.ts` and the modules it calls): root `general`-role turn, tool loop, compaction, input/output guards, failure streak, mid-run steering, role prompt composition from the same `roles/<role>/prompt{,.lite}.md` files (`insta` snapshots in `tests/snapshots`). Not wired to routes yet |
-| `crates/octipus-rag` | Knowledge retrieval (port of `src/core/rag/knowledge-scope.ts` and the searches of `src/core/rag/embeddings.ts`): knowledge scopes incl. guest folders, vector-only, full-text, hybrid (BM25 + pgvector, RRF) and any-term hybrid search with Node's SQL; ranking parity with Node on a fixed corpus with fake embeddings (`tests/rag_parity.rs`, `tests/fixtures/rag-ranking.json`). Not wired to routes yet |
-| `crates/octipus-tools` | Built-in tools (port of `src/tools/*`) and the tool executor's call and result shaping (`src/core/tool-executor.ts`, `src/tools/base-tool.ts`): `ToolGroup`/`call` with the required-parameter check, near-miss tool names, model-facing result text, the agent-loop adapter `format::agent_tools`, `WorkspaceFs` (personal workspace sandbox) and the `filesystem` group (11 handlers). Parity with Node's handlers in `tests/filesystem_parity.rs` (`tests/filesystem-peer.ts`, `tests/fixtures/filesystem.json`). Not wired to routes yet |
-| `bin/octipus` | The `octipus` binary: `octipus serve`, `octipus migrate`, `octipus seed` |
+| `crates/octipus-core` | Bootstrap configuration, shared errors and failure classification |
+| `crates/octipus-db` | PostgreSQL pool, repositories, SQL migrations, seeds, queue and pub/sub |
+| `crates/octipus-api` | HTTP routes, WebSocket gateway, middleware, worker startup and static web serving |
+| `crates/octipus-mcp` | Standalone `octipus-mcp` server with stdio and HTTP+SSE transports |
+| `crates/octipus-models` | Provider clients, streaming and usage accounting |
+| `crates/octipus-agent` | Agent execution, delegation, scheduling and pipeline walks |
+| `crates/octipus-rag` | Knowledge scopes and vector, full-text and hybrid retrieval |
+| `crates/octipus-tools` | Built-in tools and the tool execution boundary |
+| `crates/octipus-memory` | Persistent agent memory and Companion evidence |
+| `crates/octipus-security` | Authentication, authorization and vault operations |
+| `crates/octipus-collab` | Live collaboration |
+| `crates/octipus-plugins` | Plugin loading and runtime |
+| `crates/octipus-plugin-sdk` | Rust SDK for plugin authors |
+| `crates/octipus-artifacts` | Artifact rendering and hosting |
+| `crates/octipus-cli` | Setup, process management, diagnostics, backup and maintenance commands |
+| `bin/octipus` | The `octipus` binary, including `serve`, `migrate`, `seed`, `setup` and `import-pglite` |
+
+The [native route inventory](crates/octipus-api/native-routes.json) and
+[OpenAPI](../contract/openapi.json) describe HTTP. See also the
+[MCP tools](../contract/mcp-tools.json) and [WebSocket schema](../contract/ws-messages.schema.json).
 
 ## Running
 
-```sh
-cd rust
-cargo run -- serve
-```
-
-Migrations (run from the repository root; the default directory is
-`rust/crates/octipus-db/migrations`, how to add one is in its README):
+Build both binaries with the pinned Rust 1.96 toolchain. From the
+repository root:
 
 ```sh
-DATABASE_URL=postgres://… cargo run --manifest-path rust/Cargo.toml -- migrate
-# or: octipus migrate --migrations-dir /path/to/migrations
+(cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
 ```
 
-`octipus migrate` continues the Drizzle journal (`drizzle.__drizzle_migrations`)
-exactly like Node's `npm run db:migrate`: a database migrated by Node is not
-migrated again, and Node continues where Rust stopped. It honours
-`SKIP_MIGRATIONS=true` and uses the `DB_*` pool settings. All pending
-migrations run in one transaction under a Postgres advisory lock that also
-locks the journal table, so a Node migrator starting meanwhile waits and then
-applies nothing. When migrations are pending and another session of the
-database may be a migrator (it is inside a transaction, or its last statement
-touched the journal), `octipus migrate` rolls back, waits and retries for up to
-a minute, then fails without applying anything; a Node migration in progress
-is therefore waited out, and nothing is ever applied twice. A long-running
-transaction of a serving Node app can delay it the same way. See `crates/octipus-db/src/migrate.rs` for the exact
-differences from Node. A caller waits for a pooled connection without limit, as
-with postgres-js; `DB_CONNECTION_TIMEOUT` bounds opening the first connection.
-`octipus serve` does not migrate; the container entrypoint
-(`docker/entrypoint.sh`) runs `octipus migrate` and `octipus seed` first.
+See [Installation](../docs/INSTALLATION.md) for administrator setup.
+Run `octipus migrate` before serving against an existing database.
+The migration runner uses the compatibility journal
+`drizzle.__drizzle_migrations`, so an upgraded installation retains its
+applied migration history. Pending migrations run in a transaction under
+a PostgreSQL advisory lock. See the [migration guide](crates/octipus-db/migrations/README.md)
+and [runner](crates/octipus-db/src/migrate.rs).
 
-`octipus seed` applies the seeds Node's boot runs (preset pipeline
-templates, skills, skill-topic assignments, roles; src/index.ts order) with
-Node's idempotent rules: missing rows are inserted, untouched shipped content
-is refreshed, user edits are kept. A failing step is logged and the others
-still run; the command then exits non-zero. The data is
-`contract/seeds.json`, captured from the former Node code; parity is checked by
-`npm run seeds` in `conformance/`.
+`octipus seed` inserts missing shipped records, refreshes untouched
+shipped content and preserves user edits. A failed step is logged and the
+command reports failure after attempting the remaining steps.
+The [container entrypoint](docker/entrypoint.sh) runs migrations and seeds
+before serving.
 
-The migration guard also treats sessions with redacted activity (different
-login roles without activity visibility) or disabled `track_activities` as
-unsafe. Pending work waits and then fails without applying anything; close
-those sessions or restore activity visibility before retrying. An already
-current database still permits a no-op migration without waiting.
+Bootstrap configuration uses process variables over the selected environment
+file (`ENV_FILE`, otherwise `./.env`). A malformed file stops startup.
+See [Configuration](../docs/CONFIGURATION.md) for precedence.
 
-Configuration is read from the environment and from `.env` exactly like
-`src/config/bootstrap-loader.ts` and `src/config/load-env-file.ts` do
-(`ENV_FILE`, else `./.env`; variables already set win; skipped when
-`NODE_ENV=test`). One difference: a malformed `.env` stops the Rust binary,
-where Node only prints a warning.
-
-Variables that exist only on the Rust side:
-
-| Variable | Required | Meaning |
-| --- | --- | --- |
-| `WEB_DIST_DIR` | no | Directory of the built web app; must exist when set. Unset: `web/dist` if it exists, else no static serving |
-| `OCTIPUS_CRON_OWNER` | no | Unset: `octipus serve` runs the schedule-hook cron loop, the task-wakeup listener and the `tasks:queue` consumer whenever it has a database. `rust` requires a database; `off` leaves them to another process on the same database. Any other value, including the retired `node`, is an error |
-| `EMBEDDED_DB_PORT` | no | `STORAGE_MODE=embedded` only: loopback port of the bundled Postgres; unset or `0` picks a free port per start |
+| Variable | Meaning |
+| --- | --- |
+| `WEB_DIST_DIR` | Built web directory. When unset, use `web/dist` if present. |
+| `OCTIPUS_CRON_OWNER` | Leave unset for normal scheduling, set to `rust` to require a database or `off` to delegate scheduling to another process on the same database. |
+| `EMBEDDED_DB_PORT` | Embedded PostgreSQL loopback port. Unset or `0` chooses a free port. |
 
 ### Embedded mode (`STORAGE_MODE=embedded`, decision D1)
 
-Where Node runs PGlite in-process, the Rust binary runs a bundled
+In embedded mode, the Rust binary runs a bundled
 PostgreSQL 18.7 with pgvector 0.8.7 (`bin/octipus/src/embedded.rs`, through
 `postgresql_embedded`). `serve`, `migrate` and `seed` start it on
 `127.0.0.1` and stop it when they exit; nothing is downloaded at runtime. Under
@@ -91,10 +75,7 @@ with punctuation ignored at the first level, so text sorts like the
 `en_US.UTF-8` reference databases, and PGlite's character classes `C.UTF-8`), `postgres.credentials` (0600, generated passwords) and,
 while running, `postgres.json` (0600: port, URLs, binary directory). The
 backend connects as `octipus`, a non-superuser without `BYPASSRLS` that owns
-the `octipus` database, so row-level security applies (PGlite runs as a
-superuser). While Node still sits behind the front, it connects to the same
-server as an external database (`DATABASE_URL` from `postgres.json`; see
-`conformance/scripts/start-rust-front.sh`). A front killed with SIGKILL leaves
+the `octipus` database, so row-level security applies. A backend killed with SIGKILL leaves
 the server running; stop it with `pg_ctl stop -D DATA_DIR/postgres`.
 
 The bundle is built into the binary by `bin/octipus/build.rs`: the
@@ -109,10 +90,11 @@ and embedded mode then refuses to start.
 **Upgrading a Node embedded install.** A PGlite directory is a Postgres 18
 cluster compiled for wasm32: its 8-byte types (`int8`, `float8`,
 `timestamptz`, ...) are passed by reference, so `serve` refuses a `DATA_DIR`
-holding one. Run once:
+holding one. Set `DATA_DIR` to the existing embedded data directory in your deployment
+configuration, stop the old backend and run:
 
 ```sh
-STORAGE_MODE=embedded DATA_DIR=… octipus import-pglite
+octipus import-pglite
 ```
 
 It needs nothing of the old Node install. It renames `DATA_DIR` to
@@ -126,50 +108,22 @@ against the source. Any failure moves the original back.
 
 ### Serving
 
-`octipus serve` owns the public port (`API_HOST:API_PORT`). Routing lives in
-one table, `crates/octipus-api/src/lib.rs`:
+`octipus serve` listens on the configured `API_HOST:API_PORT`. It serves
+the [native HTTP routes](crates/octipus-api/native-routes.json), the WebSocket
+gateway and the built web app on the same port. Application routes need a
+database. `GET /health` is a liveness check. `GET /metrics` requires a
+configured metrics token.
 
-| Route kind | Requests |
-| --- | --- |
-| `native` | `GET /health`, `GET /metrics`, and the contract route groups listed in `crates/octipus-api/native-routes.json` (need `DATABASE_URL`) |
-| `static` | `GET`/`HEAD` outside the backend prefixes, file present in the web dist (extensionless path: `index.html`) |
-
-Anything else answers `503`. Native contract routes run behind
-`crates/octipus-api/src/pipeline/`: session, API-token and cookie auth,
-workspace/space resolution, module guard, rate limits, auth guard, error and
-validation shapes, CORS and security headers, audit shadow.
-
-Top-level endpoints (outside the app's `/api/*`):
-
-- `GET /health` – always `200 {"status":"ok"}`.
-- `GET /metrics` – Prometheus text: `404` while neither
-  `OCTIPUS_FRONT_METRICS_TOKEN` nor `METRICS_TOKEN` is set, `401` unless the
-  token is sent as `Authorization: Bearer <token>` or `?token=<token>`. Series:
-  `http_requests_total{route_kind,status}`,
-  `http_request_duration_seconds{route_kind}`.
-
-Logging uses `LOG_LEVEL` (pino names; `fatal` maps to `error`, `silent` turns
-logging off) and `LOG_FORMAT` (`pretty`, anything else is JSON; unset means
-pretty on a terminal and JSON otherwise), as in `src/utils/logger.ts`.
-SIGINT and SIGTERM drain in-flight requests before exit.
+The HTTP [request pipeline](crates/octipus-api/src/pipeline) handles
+authentication, workspace and space resolution, module guards, limits and
+response shaping. Set `LOG_LEVEL` and `LOG_FORMAT` to adjust the logging
+output. SIGINT and SIGTERM trigger graceful shutdown.
 
 ## Quality gates
 
-Run in `rust/`:
+Follow the [testing guide](../docs/TESTING.md). CI runs Cargo formatting,
+Clippy and `cargo deny` in its Rust lint job and nextest across four shards.
+Clippy enables the pedantic group for the workspace and denies `unwrap`
+and `expect` outside tests.
 
-```sh
-cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
-cargo deny check   # cargo install cargo-deny --locked
-```
-
-`cargo test` needs Docker and the frozen Node reference
-(`conformance/scripts/node-reference.sh`):
-`crates/octipus-db/tests/migrate_pg.rs` starts throwaway
-`pgvector/pgvector:pg18` containers (label `octipus-rust-test=1`, removed after
-each test) and compares Rust-, Node- and mixed-migrated databases with
-`contract/db-schema.sql`.
-
-Clippy's `pedantic` group is enabled for the whole workspace; `unwrap` and
-`expect` are denied outside tests (`clippy.toml`).
+**Last updated 2026-12-21.** Checked the Rust workspace, commands and storage code. Builds were not run.

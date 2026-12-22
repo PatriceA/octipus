@@ -12,7 +12,7 @@ that it is off ([MODULES.md → Capability gates](MODULES.md#capability-gates)).
 | **hear** — speech to text | the **Transcription** lane ([VOICE.md](VOICE.md)) | nothing bound |
 | **speak** — text to speech | the **Speech** lane ([VOICE.md](VOICE.md)) | nothing bound |
 
-One resolver decides (`src/models/media-resolver.ts`); the Topics page (its
+One resolver decides (`rust/crates/octipus-models/src/media.rs`); the Topics page (its
 **Media** group) and Health show what actually serves each lane, or why it is
 off. Protection levels apply: content
 that stays local is only read by a local model (seeing and OCR switch to one;
@@ -207,7 +207,7 @@ lanes themselves ([MCP-SERVER.md](MCP-SERVER.md#media-media-group)):
 `image-in-message` and `image-after-tool-result` (Models → Test) check that a
 provider takes an image in a chat turn and after a tool result. A provider
 that rejects the second is listed in `acceptsImagesAfterToolResults`
-(`src/models/providers/media-content.ts`).
+
 
 ## Settings
 
@@ -217,3 +217,5 @@ that rejects the second is listed in `acceptsImagesAfterToolResults`
 | `media.audioInput` | `transcribe` | `native`: a model that hears audio also gets the recording itself (WAV/MP3). |
 | `media.replayRecentImages` | 3 | How many image-bearing messages keep their pixels. |
 | `media.fileChannelImages` | off | Also file images sent alone on a channel as documents. |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -11,6 +11,7 @@ pub mod doctor;
 pub mod embeddings;
 pub mod ops;
 pub mod setup;
+pub mod trajectories;
 pub mod vault_rotation;
 
 use std::path::Path;
@@ -19,9 +20,10 @@ use octipus_core::config::Env;
 use sqlx::PgPool;
 
 pub use ops::OpsCommand;
+pub use trajectories::TrajectoriesCommand;
 
-/// Subcommands that need no database: `bin/octi`'s process control,
-/// `doctor` and `setup`.
+/// Subcommands that run without a database: `bin/octi`'s process control,
+/// `doctor`, `setup` and `trajectories` (which only looks up one setting).
 #[derive(Debug, Clone, clap::Subcommand)]
 pub enum CliCommand {
     #[command(flatten)]
@@ -36,6 +38,11 @@ pub enum CliCommand {
     Setup {
         #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
+    },
+    /// Recorded runs as training data (docs/OBSERVABILITY.md).
+    Trajectories {
+        #[command(subcommand)]
+        command: TrajectoriesCommand,
     },
 }
 
@@ -54,6 +61,7 @@ impl CliCommand {
             },
             Self::Doctor { args } => doctor::main(project, env, args).await,
             Self::Setup { args } => setup::main(project, env, args).await,
+            Self::Trajectories { command } => command.run(env).await,
         }
     }
 }

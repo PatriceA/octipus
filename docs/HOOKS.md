@@ -63,7 +63,7 @@ Not every chat id is accepted: see [Who a hook may notify](#who-a-hook-may-notif
 
 ### Who a hook may notify
 
-Hooks, scheduled tasks, monitors, notifications and agent tools send on behalf of a user, so the bot only messages chats that user may notify. The rule lives in `src/channels/ownership.ts` and is applied to every outbound send: a notify hook's `notifyChannels` / `channelType` + `channelId`, a notification's `deliverTo`, a monitor's reply, and the `messaging` tool.
+Hooks, scheduled tasks, monitors, notifications and agent tools send on behalf of a user, so the bot only messages chats that user may notify. The rule lives in `rust/crates/octipus-api/src/routes/channels/delivery.rs` and is applied to every outbound send: a notify hook's `notifyChannels` / `channelType` + `channelId`, a notification's `deliverTo`, a monitor's reply, and the `messaging` tool.
 
 A target (`channelType`, `channelId`) is allowed when it is one of:
 
@@ -337,7 +337,7 @@ A recurring schedule whose action is an orchestrated `spawn_agent` turn may
 name the sources it depends on in `triggerConfig.watch` (at most 5). Before
 each scheduled run the cron runner reads them **without a model call** and
 hashes the observations, together with the hook's action config, into a
-fingerprint (`src/hooks/schedule-watch.ts`). The run is **skipped** only when
+fingerprint. The run is **skipped** only when
 
 1. every source was read,
 2. the fingerprint equals the one the previous run recorded, and
@@ -380,10 +380,10 @@ overlapping run never overwrites a newer one.
 
 | `kind` | Reads | Probe |
 |--------|-------|-------|
-| `url` (`url`) | A public HTML page: the hash of its extracted article text | The plugin host's `web:read` fetch (`src/core/web-read/fetch.ts`): SSRF-guarded, HTML only, 5 MB cap |
+| `url` (`url`) | A public HTML page: the hash of its extracted article text | The plugin host's `web:read` fetch checks the destination and admits up to 5 MB of HTML. |
 | `file` (`path`) | A file (content hash up to 5 MB, else size + modification time) or a directory (its entries' names, sizes and times, not recursive, at most 1000) in the owner's workspace; a missing path is an observation | `WorkspaceFS` path resolution: relative to the workspace, nothing outside it |
 | `tasks` | The owner's personal task board: count and latest update | One database query |
-| `inbox` | The ids of recent inbox mail (the last 3 days, Gmail's bulk tabs excluded) | The heartbeat's inbox probe (`src/core/email/watch.ts`); needs the `inbox` module and a connected mailbox |
+| `inbox` | The ids of recent inbox mail (the last 3 days, Gmail's bulk tabs excluded) | The heartbeat's inbox probe; needs the `inbox` module and a connected mailbox |
 | `github_prs` | Open pull requests by the token's user whose checks are failing | The heartbeat's GitHub probe (the server's `gh`); admins only, a DENY on `github/read` wins |
 
 In the web editor this is the **Watch** list of a recurring agent schedule:
@@ -443,7 +443,7 @@ What this does not cover:
 
 A `spawn_agent` hook may set `actionConfig.awayDigestHours` (a positive
 number). Before the run, the owner's "while you were away" digest for that
-many hours (`src/core/digest/away.ts`: finished and failed agents, pipelines
+many hours (`rust/crates/octipus-api/src/routes/digest.rs`: finished and failed agents, pipelines
 finished or waiting, pending approvals, new to-dos, unread count) is rendered
 as markdown and prepended to `agentPrompt`. No model call is spent on it, and
 a digest that cannot be built is logged and skipped rather than failing the
@@ -467,7 +467,7 @@ curl -X POST localhost:3005/api/hooks/briefing -H "Authorization: Bearer $TOKEN"
 curl -X DELETE localhost:3005/api/hooks/briefing -H "Authorization: Bearer $TOKEN"   # pause
 ```
 
-Code: `src/core/briefing.ts`. The heartbeat ([HEARTBEAT.md](./HEARTBEAT.md)) is
+Code: `rust/crates/octipus-api/src/heartbeat.rs`. The heartbeat ([HEARTBEAT.md](./HEARTBEAT.md)) is
 the complementary loop — silent unless something is pending, off by default.
 
 ### Task Status (derived)
@@ -550,3 +550,5 @@ The swarm root agent (Root agent → Agent → Subagent) publishes its own gatew
 All `swarm.*` events participate in the gateway replay buffer (`swarm.*` pattern); subscribers can catch up after reconnect.
 
 Wake-gate: scheduled hooks can carry a `wakeGate` (`command` / `http` / `tool`) evaluated just-before-run. A failing gate emits `skipped_by_wakegate` and skips execution.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

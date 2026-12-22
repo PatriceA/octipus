@@ -6,7 +6,7 @@
 
 Every message runs the same agent turn: the root agent, holding the general
 toolset plus `spawn_child`. The keyword classifier
-(`src/core/agent/classifier.ts`) does **not** decide whether an agent
+([classifier.rs](../rust/crates/octipus-agent/src/classifier.rs)) does **not** decide whether an agent
 runs, and has not chosen the specialist since Phase 2 — a capable model reads
 the request better than a regex table. What it still does: scope memory
 retrieval by topic, and, for a small (lite-tier) model only, ride along as a
@@ -125,7 +125,7 @@ they do not change the active child model resolution path.
 
 The role table above lists tool containers, not individual callable functions.
 Use `GET /api/tools`, `GET /api/tools/all`, or `GET /api/tools/role-map` for
-current handler names, schemas, and role bindings. Manifests in `src/tools/`
+current handler names, schemas, and role bindings. Tool definitions in [octipus-tools](../rust/crates/octipus-tools/src)
 are authoritative; callable names and permission action names can differ.
 Tool availability does not authorize execution: ASK needs an attended approval
 surface or a valid reviewed grant; unattended ASK is blocked.
@@ -137,3 +137,5 @@ primary binding is used. Unresolved worker bindings fail with a configuration
 error. The root can use the configured default. See [Model routing](MODEL-ROUTING.md)
 for executor, backup, and worker path details; model capabilities and routing
 behavior differ by execution path.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

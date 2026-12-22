@@ -2,6 +2,7 @@
 
 import { RoleAgentsPanel } from '@/components/tasks/work-board';
 import { HeartPulse, Loader2, Mail } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { usePageOn } from '@/lib/modules';
@@ -198,7 +199,7 @@ export function HeartbeatTab() {
             : 'none yet. Write a note with the slug "heartbeat" (who you are, what counts as urgent, what the agent may do on its own) and pin it.'}
         </p>
         <p>
-          Assign a to-do to a role on the <a href="/tasks" className="underline text-primary">tasks page</a>, and the personal heartbeat picks it up. Configure a role here to override that behavior or pause it.
+          Assign a to-do to a role on the <Link href="/tasks" className="underline text-primary">tasks page</Link>, and the personal heartbeat picks it up. Configure a role here to override that behavior or pause it.
         </p>
       </div>
     </div>

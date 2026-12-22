@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures/auth';
-import { json } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 
 const userId = '11111111-1111-4111-8111-111111111111';
 test('switching sessions keeps exactly one environment row with the current project', async ({ authenticatedPage: page }) => {
@@ -9,7 +9,8 @@ test('switching sessions keeps exactly one environment row with the current proj
   });
   await page.goto('/chat?session=sess-1');
   for (const sessionId of ['sess-1', 'sess-2', 'sess-1', 'sess-2', 'sess-1']) {
-    await page.locator(`[data-session-id="${sessionId}"]`).first().click();
+    await selectChatSession(page, sessionId);
+    await openChatTool(page, 'Environment');
     const selector = page.getByRole('combobox', { name: 'Project execution environment' });
     await expect(selector).toHaveCount(1);
     await expect(page.locator('[aria-label="Execution environment"]')).toHaveText(new RegExp(`/projects/${sessionId}`));
@@ -59,6 +60,7 @@ test('session selection sends the remote folder and shows the actual remote acco
       available: [{ id: 'tower', name: 'Tower', backend: 'ssh', roots: ['/opt/project'] }] });
   });
   await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Environment');
   await page.getByRole('combobox', { name: 'Project execution environment' }).selectOption('tower');
   await page.getByRole('button', { name: 'Use this folder' }).click();
   await expect.poll(() => writes).toEqual([{ environmentId: 'tower', projectPath: '/opt/project', expectedEnvironmentId: null }]);
@@ -72,6 +74,7 @@ test('selecting a broad environment preserves a nested project and shows default
     return json(route, 200, { selectedEnvironmentId: null, defaultEnvironmentId: 'host', projectPath: '/home/owner/projects/app', environment: { id: 'host', backend: 'host', name: 'Computer' }, available: [{ id: 'host', backend: 'host', name: 'Computer', roots: ['/home/owner/projects'] }] });
   });
   await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Environment');
   const selector = page.getByRole('combobox', { name: 'Project execution environment' });
   await expect(selector).toHaveValue('');
   await selector.selectOption('host');
@@ -122,6 +125,7 @@ test('account environment selection preserves another local worktree without add
     return json(route, 200, { selectedEnvironmentId: null, projectPath: '/home/owner/worktrees/app', environment: { backend: 'host' }, available: [{ id: 'account', backend: 'host', authority: 'account', name: 'Automation', roots: ['/home/owner/projects'] }] });
   });
   await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Environment');
   await page.getByRole('combobox', { name: 'Project execution environment' }).selectOption('account');
   await expect.poll(() => writes).toEqual([{ environmentId: 'account', projectPath: '/home/owner/worktrees/app', expectedEnvironmentId: null }]);
   await expect(page.getByRole('button', { name: 'Use this folder' })).toHaveCount(0);

@@ -10,7 +10,7 @@ test.describe('smoke — page load + nav', () => {
   });
 
   for (const [title, href] of [
-    ['Sessions', '/chat'], ['Available models & providers', '/models'],
+    ['Available models & providers', '/models'],
     ['Knowledge', '/knowledge'], ['Skills', '/skills'], ['All settings', '/settings'],
   ] as const) {
     test(`launcher opens ${title}`, async ({ authenticatedPage: page }) => {
@@ -22,6 +22,16 @@ test.describe('smoke — page load + nav', () => {
       await expect(page).toHaveURL(url => url.pathname === href);
     });
   }
+
+  test('launcher opens a saved session as a conversation pane', async ({ authenticatedPage: page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('searchbox').fill('Sessions');
+    await launcher.getByRole('link', { name: 'Sessions', exact: true }).click();
+    await launcher.getByRole('button', { name: /^Open conversation First chat/ }).click();
+    await expect(page.getByRole('region', { name: 'First chat pane' }).getByRole('heading', { name: 'First chat' })).toBeVisible();
+  });
 
   test('direct route: /mcp loads', async ({ authenticatedPage: page, consoleErrors }) => {
     await page.goto('/mcp');

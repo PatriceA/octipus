@@ -6,11 +6,11 @@ test('desktop activity shows live work, tool details, queue order and the reques
   test.skip(!!FULLSTACK, 'Drives the browser gateway fixture');
   await page.setViewportSize({ width: 1440, height: 900 });
   const gateway = await stubGateway(page);
-  await page.goto('/settings?tab=appearance');
-  await page.getByRole('link', { name: 'Sessions', exact: true }).click();
+  await page.goto('/chat?session=sess-1');
   await expect(page).toHaveURL(/\/chat\?session=sess-1$/);
   const strip = page.getByRole('region', { name: 'Chat activity' });
-  await expect(strip.getByRole('status')).toHaveText('Ready');
+  await expect.poll(() => gateway.sent.some(message => message.type === 'subscribe' && message.resources?.includes('chat:inbox'))).toBe(true);
+  await expect(strip).toHaveCount(0);
 
   gateway.event('agent.spawned', { agentId: 'researcher', role: 'research', model: 'test-model' }, 'sess-1');
   gateway.event('agent.action', { agentId: 'researcher', toolCalls: [{ id: 'tool-1', name: 'read_file', title: 'Read project brief' }] }, 'sess-1');
@@ -18,9 +18,11 @@ test('desktop activity shows live work, tool details, queue order and the reques
   await expect(strip.getByRole('status')).toContainText('Waiting for a child');
   await expect(strip.getByRole('status')).toContainText('research');
   await expect(page.getByTestId('chat-timeline').getByText('Read project brief')).toHaveCount(0);
-  await strip.getByText('Agent activity', { exact: true }).click();
-  await strip.getByText('1 tool call', { exact: true }).click();
-  await expect(strip.getByText('Read project brief', { exact: true })).toBeVisible();
+  const inspector = page.getByRole('dialog', { name: 'Session tools' });
+  await strip.getByRole('button', { name: 'View activity' }).click();
+  await inspector.getByText('1 tool call', { exact: true }).click();
+  await expect(inspector.getByText('Read project brief', { exact: true })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Close session tools' }).click();
 
   const composer = page.getByPlaceholder('Send a message or change direction...');
   await composer.fill('Check the delivery date');
@@ -34,7 +36,9 @@ test('desktop activity shows live work, tool details, queue order and the reques
   await expect(strip.getByRole('status')).toContainText('Working');
   gateway.event('chat.response', { turnId, response: { outcome: 'failed', response: 'Model connection failed' } }, 'sess-1');
   await expect(strip.getByRole('status')).toContainText('Failed');
-  await expect(strip.getByText('Model connection failed', { exact: true })).toBeVisible();
+  await strip.getByRole('button', { name: 'View activity' }).click();
+  await expect(inspector.getByText('Model connection failed', { exact: true })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Close session tools' }).click();
 
   await composer.fill('Please try again');
   await composer.press('Enter');
@@ -45,7 +49,9 @@ test('desktop activity shows live work, tool details, queue order and the reques
   await expect(strip.getByRole('status')).toContainText('Working');
   gateway.send({ type: 'error', sessionId: 'sess-1', turnId: retryTurnId, code: 'FORBIDDEN', message: 'This session is read only' });
   await expect(strip.getByRole('status')).toContainText('Failed');
-  await expect(strip.getByText('This session is read only', { exact: true })).toBeVisible();
+  await strip.getByRole('button', { name: 'View activity' }).click();
+  await expect(inspector.getByText('This session is read only', { exact: true })).toBeVisible();
+  await inspector.getByRole('button', { name: 'Close session tools' }).click();
 
   gateway.event('permission.request', { requestId: 'unknown-request', toolId: 'read_file', action: 'Other workspace request' }, 'unlisted-session');
   gateway.event('permission.request', { requestId: 'other-request', toolId: 'read_file', action: 'Inspect the release checklist' }, 'sess-2');

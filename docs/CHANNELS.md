@@ -25,7 +25,7 @@ User ─── Email ─────┤
 User ─── WebChat ───┘
 ```
 
-Channels are registered at startup in `src/channels/index.ts` and **hot-reload on save** — change a setting in the web UI and the channel picks it up without a full restart. If a channel doesn't reconnect after a token change, restart the backend.
+Channels are registered at startup in `rust/crates/octipus-api/src/routes/channels/registry.rs` and **hot-reload on save** — change a setting in the web UI and the channel picks it up without a full restart. If a channel doesn't reconnect after a token change, restart the backend.
 
 ### Attachment Processing
 
@@ -75,7 +75,7 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
 
 **Protocol:** Long polling (no public URL required)
 **Library:** [grammY](https://grammy.dev/)
-**Source:** `src/channels/telegram/index.ts`
+**Source:** `rust/crates/octipus-api/src/routes/channels/telegram.rs`
 
 ### Setup
 
@@ -116,7 +116,7 @@ Notifications, hook `notify` actions, hook results (`notifyOwner`) and approval 
 
 **Protocol:** Socket Mode (no public URL required)
 **Library:** [Bolt.js](https://slack.dev/bolt-js/)
-**Source:** `src/channels/slack/index.ts`
+**Source:** `rust/crates/octipus-api/src/routes/channels/slack.rs`
 
 ### Setup
 
@@ -402,7 +402,7 @@ space](SPACES.md#group-channels-bound-to-a-space).
 
 **Protocol:** Webhook (requires public URL)
 **Library:** [Bot Framework](https://dev.botframework.com/)
-**Source:** `src/channels/teams/index.ts`
+**Source:** `rust/crates/octipus-api/src/routes/channels/teams.rs`
 
 ### Setup
 
@@ -473,7 +473,7 @@ a quote attributed to a named person is worse than a shorter transcript.
 
 **Protocol:** Webhook (requires public URL)
 **API:** [Meta WhatsApp Cloud API](https://developers.facebook.com/docs/whatsapp/cloud-api) v21.0
-**Source:** `src/channels/whatsapp/index.ts`
+**Source:** `rust/crates/octipus-api/src/routes/channels/whatsapp.rs`
 
 ### Setup
 
@@ -558,7 +558,7 @@ The temporary token expires after 24 hours. For production:
 
 **Protocol:** IMAP polling of a mailbox; answers as draft replies, or sent over SMTP (no public URL required)
 **Library:** the mail stack of [MAIL.md](MAIL.md) (imapflow, mailparser, nodemailer)
-**Source:** `src/channels/email/`
+**Source:** `rust/crates/octipus-api/src/routes/channels/email.rs`
 
 You talk to Octipus by sending a mail to a dedicated address. Each mail
 becomes a turn, and the answer is a reply in the same thread; replying to it
@@ -786,7 +786,7 @@ conversation** in the Mail page. Tell your users. What Octipus does keep out:
 ## WebChat
 
 **Protocol:** WebSocket
-**Source:** `src/channels/webchat/index.ts`
+**Source:** `rust/crates/octipus-api/src/gateway/`
 
 The built-in WebSocket chat is always available and is the primary interface through the web UI.
 
@@ -895,3 +895,5 @@ answers the one posted last.
 - [CONFIGURATION-PRECEDENCE.md](CONFIGURATION-PRECEDENCE.md) — how env, DB settings, and the vault interact (env is a first-boot seed; DB/vault win at runtime)
 - [CONFIGURATION.md](CONFIGURATION.md) — full environment-variable reference, ports, and services
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing connection, auth, and delivery problems
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
