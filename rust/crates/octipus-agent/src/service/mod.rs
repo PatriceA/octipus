@@ -468,6 +468,7 @@ pub struct AgentService<F> {
     /// The between-turn checkpoint pass (`maybeCompactSession`).
     compactor: Option<Arc<crate::session_compaction::SessionCompactor>>,
     config: ServiceConfig,
+    session_budget_default: Option<SessionBudgetDefault>,
     interjects: Mutex<HashMap<String, Vec<Instant>>>,
     /// `recordContextFill`: the last composed prompt's tokens and the model's
     /// window per session, for `session.stats`.
@@ -480,6 +481,9 @@ pub struct AgentService<F> {
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
 pub type TurnFinished = Arc<dyn Fn(&str, &MessageResult) + Send + Sync>;
+
+/// Read the installation's current cumulative chat limit before starting a turn.
+type SessionBudgetDefault = Arc<dyn Fn() -> BoxFuture<'static, u64> + Send + Sync>;
 
 /// The trajectory recorder's database and workspace root.
 #[derive(Clone)]
@@ -523,6 +527,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             commands: None,
             compactor: None,
             config: ServiceConfig::default(),
+            session_budget_default: None,
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
             trajectories: None,
@@ -641,6 +646,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     #[must_use]
     pub fn with_config(mut self, config: ServiceConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    /// Resolve the default from the host at the start of each turn.
+    #[must_use]
+    pub fn with_session_budget_default(mut self, budget: SessionBudgetDefault) -> Self {
+        self.session_budget_default = Some(budget);
         self
     }
 
@@ -880,7 +892,11 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
 
         // The session's cumulative token budget.
-        let (cap, explicit) = session_token_budget(&session.context, self.config.max_token_budget);
+        let (mut cap, explicit) =
+            session_token_budget(&session.context, self.config.max_token_budget);
+        if !explicit && let Some(budget) = &self.session_budget_default {
+            cap = budget().await;
+        }
         let used = u64::try_from(session.token_count).unwrap_or(0);
         if cap > 0 {
             if used >= cap {

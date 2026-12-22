@@ -1516,9 +1516,19 @@ impl AgentHost {
             })
         });
         let pipelines = pipeline_effects::manager(state, db.clone());
+        let budget_state = Arc::downgrade(state);
         Arc::new(Self {
             service: Arc::new(
                 AgentService::new(runner, Arc::clone(&store), factory)
+                    .with_session_budget_default(Arc::new(move || {
+                        let state = budget_state.upgrade();
+                        Box::pin(async move {
+                            match state {
+                                Some(state) => AgentSettings::read(&state).await.token_budget,
+                                None => DEFAULT_TOKEN_BUDGET,
+                            }
+                        })
+                    }))
                     .with_finished(finish_root_turn(Arc::downgrade(state), db.clone()))
                     .with_side_question(Arc::new(
                         crate::gateway::handlers::side_question::DirectSide {
