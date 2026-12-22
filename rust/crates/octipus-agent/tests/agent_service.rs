@@ -1789,6 +1789,16 @@ async fn an_active_command_takes_plain_messages_and_go_runs_the_brief() {
         .content
         .clone();
     assert!(ask.contains("Execute this project plan.") && ask.contains("Build the parser"));
+    assert!(
+        store.rows().iter().any(|r| r.0 == "user" && r.1 == "go"),
+        "the typed text is stored"
+    );
+    assert!(
+        store
+            .rows()
+            .iter()
+            .all(|r| !r.1.contains("Execute this project plan"))
+    );
     assert_eq!(say("go").await.unwrap().response, "Hi.");
     assert_eq!(
         calls.lock().unwrap().len(),

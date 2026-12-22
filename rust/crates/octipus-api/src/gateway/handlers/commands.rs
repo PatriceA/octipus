@@ -346,7 +346,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
                 "capture" => return Some(capture_command(&db, user_id, args).await),
                 "todo" => return Some(todo_command(&state, user_id, args).await),
                 "docs" => return Some(docs_command(args)),
-                "intake" => return Some(super::intake::start(&db, session_id).await),
+                "intake" => return Some(super::intake::start(&db, session_id, user_id).await),
                 "eval" => {
                     let admin = is_admin(&db, user_id).await.unwrap_or(false);
                     return Some(

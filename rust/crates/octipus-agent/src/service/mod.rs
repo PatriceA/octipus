@@ -793,34 +793,38 @@ impl<F: RootAgentFactory> AgentService<F> {
                     .await;
             }
         };
-        // "go" after an `/intake` brief runs the brief as this turn (the
-        // plan execution of Node's `handleMessage`).
+        // "go" after an `/intake` brief runs the brief as the model's input
+        // (the plan execution of Node's `handleMessage`); the stored user row
+        // stays what was typed. The brief is cleared first, so a failed clear
+        // runs "go" as a plain message rather than repeating the plan later.
+        let typed = message;
         let planned;
-        let message = if opts.channel.as_deref() != Some("email")
-            && let Some(brief) = plan_to_run(&session.context, message)
+        let mut message = message;
+        if opts.channel.as_deref() != Some("email")
+            && let Some(brief) = plan_to_run(&session.context, typed)
         {
             let clear = serde_json::Map::from_iter([("planningState".to_owned(), Value::Null)]);
-            if let Err(err) = self
+            match self
                 .store
                 .patch_context_if_generation(&session.id, &session.generation(), clear)
                 .await
             {
-                tracing::warn!(%err, "Plan state not cleared");
+                Ok(true) => {
+                    planned = format!(
+                        "Execute this project plan. Follow the brief and use the appropriate tools and agents:\n\n{brief}"
+                    );
+                    message = planned.as_str();
+                }
+                other => tracing::warn!(?other, "Plan state not cleared; not running the plan"),
             }
-            planned = format!(
-                "Execute this project plan. Follow the brief and use the appropriate tools and agents:\n\n{brief}"
-            );
-            planned.as_str()
-        } else {
-            message
-        };
+        }
         let mut saved = false;
         let mut trajectory = self.trajectory(&session, user_id, message, opts).await;
         match self
             .run_turn(
                 &session,
                 user_id,
-                message,
+                (typed, message),
                 opts,
                 &mut saved,
                 &mut trajectory,
@@ -836,7 +840,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     trajectories::Outcome::Failure,
                     Some(e.message()),
                 );
-                self.turn_failed(e, &session.id, message, saved).await
+                self.turn_failed(e, &session.id, typed, saved).await
             }
         }
     }
@@ -846,7 +850,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         &self,
         session: &SessionRow,
         user_id: &str,
-        message: &str,
+        (typed, message): (&str, &str),
         opts: &MessageOptions,
         saved: &mut bool,
         trajectory: &mut Option<TrajectoryRecorder>,
@@ -1070,7 +1074,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             }
             user_meta["promptComposition"] = composition;
         }
-        let user_row = row(sid, "user", message, Some(&agent_id), user_meta);
+        let user_row = row(sid, "user", typed, Some(&agent_id), user_meta);
         let user_cursor = match store.create_message(user_row, Some(&generation)).await {
             Ok(Some(cursor)) => {
                 *saved = true;

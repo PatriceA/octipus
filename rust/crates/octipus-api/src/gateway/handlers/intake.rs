@@ -280,14 +280,21 @@ async fn compile_brief(app: &Arc<AppState>, db: &PgPool, user: &str, s: &State) 
 }
 
 /// `context = (context - drop) || patch`.
-async fn save(db: &PgPool, session: &str, drop: &[&str], patch: &Value) -> Result<(), String> {
+async fn save(
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    drop: &[&str],
+    patch: &Value,
+) -> Result<(), String> {
     sqlx::query(
         "UPDATE sessions SET context = (coalesce(context, '{}'::jsonb) - $2::text[]) || $3::jsonb, updated_at = now()
-          WHERE id = $1::uuid",
+          WHERE id = $1::uuid AND user_id = $4::uuid",
     )
     .bind(session)
     .bind(drop)
     .bind(patch.to_string())
+    .bind(user)
     .execute(db)
     .await
     .map(|_| ())
@@ -295,7 +302,7 @@ async fn save(db: &PgPool, session: &str, drop: &[&str], patch: &Value) -> Resul
 }
 
 /// The first call: arm the command and list the areas.
-pub(super) async fn start(db: &PgPool, session: &str) -> String {
+pub(super) async fn start(db: &PgPool, session: &str, user: &str) -> String {
     let s = State {
         active: true,
         step: 0,
@@ -307,6 +314,7 @@ pub(super) async fn start(db: &PgPool, session: &str) -> String {
     if let Err(e) = save(
         db,
         session,
+        user,
         &[],
         &json!({"activeCommand": "intake", "planningState": s}),
     )
@@ -326,8 +334,8 @@ pub(super) async fn start(db: &PgPool, session: &str) -> String {
     )
 }
 
-/// `handleCommand`'s branch for an active `/intake`: `None` when it is not
-/// active, or the message is another known slash command (which runs as usual).
+/// [`step_locked`] under the session's conversation lock, so two quick answers
+/// (or an answer and `/cancel`) never read the same state.
 pub(super) async fn step(
     app: &Arc<AppState>,
     db: &PgPool,
@@ -335,10 +343,27 @@ pub(super) async fn step(
     user: &str,
     input: &str,
 ) -> Option<String> {
+    octipus_agent::session_compaction::with_session_conversation(
+        session,
+        step_locked(app, db, session, user, input),
+    )
+    .await
+}
+
+/// `handleCommand`'s branch for an active `/intake`: `None` when it is not
+/// active, or the message is another known slash command (which runs as usual).
+async fn step_locked(
+    app: &Arc<AppState>,
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    input: &str,
+) -> Option<String> {
     let text: Option<String> = sqlx::query_scalar(
-        "SELECT coalesce(context, '{}'::jsonb)::text FROM sessions WHERE id = $1::uuid",
+        "SELECT coalesce(context, '{}'::jsonb)::text FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid",
     )
     .bind(session)
+    .bind(user)
     .fetch_optional(db)
     .await
     .ok()?;
@@ -348,7 +373,14 @@ pub(super) async fn step(
     }
     let t = js_trim(input);
     if t.eq_ignore_ascii_case("/cancel") {
-        let done = save(db, session, &["activeCommand", "planningState"], &json!({})).await;
+        let done = save(
+            db,
+            session,
+            user,
+            &["activeCommand", "planningState"],
+            &json!({}),
+        )
+        .await;
         return Some(done.map_or_else(|e| e, |()| "Command cancelled.".into()));
     }
     if t.starts_with('/') {
@@ -366,14 +398,14 @@ pub(super) async fn step(
     let mut s: State = serde_json::from_value(ctx["planningState"].clone()).ok()?;
     let reply = match s.advance(t) {
         Next::Reply(r) => {
-            let done = save(db, session, &[], &json!({"planningState": s})).await;
+            let done = save(db, session, user, &[], &json!({"planningState": s})).await;
             return Some(done.map_or_else(|e| e, |()| r));
         }
         // ponytail: no "working on the brief" notice (no notify channel here); it arrives with the brief.
         Next::Compile => compile_brief(app, db, user, &s).await,
     };
     let patch = json!({"planningState": {"brief": reply, "active": false, "executed": false}});
-    if let Err(e) = save(db, session, &["activeCommand"], &patch).await {
+    if let Err(e) = save(db, session, user, &["activeCommand"], &patch).await {
         return Some(e);
     }
     Some(format!(
