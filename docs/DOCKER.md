@@ -11,29 +11,37 @@ Octipus runs as a multi-container Docker application with two services:
 
 ## Quick Start
 
-From a fresh checkout, use Docker Compose v2. Prepare a private
-`.env.compose` with `MASTER_KEY`, `JWT_SECRET`, `SESSION_SECRET` and
-`POSTGRES_PASSWORD`. Generate deployment secrets with your usual secret
-manager and preserve them when updating. Keep the checked-in `.env.docker`
-template available because Compose loads it into the application container.
+From a fresh checkout, with Docker Compose v2 and OpenSSL installed:
 
 ```bash
-docker compose --env-file .env.compose up -d --build
+bash scripts/install-docker.sh
 ```
 
-Once the service is healthy, supply `OCTIPUS_SETUP_ADMIN_USER` and
-`OCTIPUS_SETUP_ADMIN_PASS` in your operator shell and run:
+The installer asks for your administrator account and model provider, generates `.env.compose` if needed, builds and starts the stack, and runs native `octipus setup` inside the healthy container. Password and API key prompts hide your input. Docker builds the web bundle with Node.js. The running image and host do not need Node.js or npm. Open **http://localhost:3017** and sign in with your setup account.
+
+For unattended setup, supply `OCTIPUS_SETUP_ADMIN_USER`, `OCTIPUS_SETUP_ADMIN_PASS`, and the provider settings through your shell or a secret manager. The default provider is OpenAI and requires `OCTIPUS_SETUP_API_KEY`. Set `OCTIPUS_SETUP_PROVIDER` to choose another provider. For Ollama or LiteLLM, set `OCTIPUS_SETUP_BASE_URL` to an address reachable from the container. Set `OCTIPUS_SETUP_MODEL` to override the provider's default model. The installer forwards these setup variables only to the setup command.
+
+The checked-in `docker-compose.yml` also declares `.env.docker` as the
+container `env_file`. Keep that template present (or copy your deployment
+values into a private `.env.docker`) before starting Compose; `.env.compose`
+supplies Compose interpolation and the generated secrets used by the installer.
+Do not commit either file with real secrets.
+
+Keep `.env.compose` with database backups; it contains the vault encryption key and database password. For subsequent commands use `docker compose --env-file .env.compose logs`, `stop`, or `up -d`. Existing deployments must retain their original secrets/environment file rather than generate replacements. See [INSTALLATION.md](INSTALLATION.md) for native and headless paths.
+
+For manual Docker setup, supply `MASTER_KEY`, `JWT_SECRET`, `SESSION_SECRET` and `POSTGRES_PASSWORD` in a private Compose environment file. Use that same `--env-file` for every command. After startup, run the following for the default OpenAI provider. The subshell keeps the prompted credentials out of the parent shell's environment.
 
 ```bash
-docker compose --env-file .env.compose exec \
-  -e OCTIPUS_SETUP_ADMIN_USER -e OCTIPUS_SETUP_ADMIN_PASS \
-  octipus octipus setup --remote http://127.0.0.1:3005
+(
+  read -r -p 'Admin username: ' OCTIPUS_SETUP_ADMIN_USER
+  read -r -s -p 'Admin password: ' OCTIPUS_SETUP_ADMIN_PASS; printf '\n'
+  read -r -s -p 'OpenAI API key: ' OCTIPUS_SETUP_API_KEY; printf '\n'
+  export OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS OCTIPUS_SETUP_API_KEY
+  docker compose --env-file .env.compose exec -T \
+    -e OCTIPUS_SETUP_ADMIN_USER -e OCTIPUS_SETUP_ADMIN_PASS -e OCTIPUS_SETUP_API_KEY \
+    octipus octipus setup --remote http://127.0.0.1:3005
+)
 ```
-
-Open **http://localhost:3017**. Keep the Compose environment file with the
-database backup. The current [installer script](../scripts/install-docker.sh)
-still invokes npm for the final setup step. If the stack was already created
-by the script, reuse its `.env.compose` and run the Rust setup command above.
 
 **Ports** (configurable via env):
 
