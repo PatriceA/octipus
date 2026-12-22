@@ -152,7 +152,7 @@ the training export. Settings, under **Settings → Configuration → Logging**:
 
 | Key | Default | Purpose |
 |---|---|---|
-| `trajectories.fullTrace` | `false` | Allow full traces. A workspace is traced only when its owner turned them on as well. |
+| `trajectories.fullTrace` | `false` | Allow full traces. A workspace is traced only when its owner turned them on as well. Set `security.shellSandbox` to `required` too: without a sandbox, shell commands can read every trace. |
 | `trajectories.traceRetentionDays` | 30 | Delete traces older than this many days (at least 1). |
 | `trajectories.traceMaxMbPerWorkspace` | 512 | Disk space for the traces of one workspace, in MB (at least 1). At the limit tracing pauses. |
 

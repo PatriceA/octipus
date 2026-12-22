@@ -157,6 +157,9 @@ impl TraceScope for Shared {
         self.0.stored.lock().unwrap().push((trace, lines));
         async { Some("path".to_owned()) }.boxed()
     }
+    fn discard(&self) {
+        self.0.stored.lock().unwrap().clear();
+    }
 }
 
 fn scope(limit: usize, mask: fn(&str) -> String) -> (Arc<Scope>, Arc<TurnLog>) {
@@ -450,7 +453,7 @@ async fn the_compact_record_lists_steps_tokens_and_models_without_content() {
             ("llm_call", "served-model", "ok"),
             ("tool_call", "look", "ok"),
             ("tool_call", "fails", "error"),
-            ("tool_call", "missing", "error"),
+            ("tool_call", "unknown", "error"),
             ("tool_call", "unknown", "error"),
             ("llm_call", "m", "error"),
             ("llm_call", "served-model", "ok"),

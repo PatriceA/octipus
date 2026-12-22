@@ -31,7 +31,9 @@ async fn opt_in(app: &Router, on: bool) {
     assert_eq!(body["name"], "Default");
 }
 
-async fn add_secret(pool: &PgPool) {
+/// Stores `secret` as Alice's only credential.
+async fn put_secret(pool: &PgPool, secret: &str) {
+    exec(pool, "DELETE FROM vault").await;
     let ct = VaultKeys::new(&env()["MASTER_KEY"])
         .unwrap()
         .encrypt_for_row(
@@ -40,7 +42,7 @@ async fn add_secret(pool: &PgPool) {
                 user_id: ALICE,
                 workspace_id: None,
             },
-            SECRET,
+            secret,
         )
         .unwrap();
     sqlx::query(
@@ -64,6 +66,33 @@ fn trace_files(root: &Path) -> Vec<PathBuf> {
         .collect();
     out.sort();
     out
+}
+
+/// The trace files once there are `n`.
+async fn wait_for_files(root: &Path, n: usize) -> Vec<PathBuf> {
+    for _ in 0..200 {
+        let files = trace_files(root);
+        if files.len() == n {
+            return files;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("not {n} files: {:?}", trace_files(root));
+}
+
+/// A trace file `days` old of `session` in `workspace`; its directory.
+fn put_trace(root: &Path, days: i64, session: &str, workspace: &str, filler: usize) -> PathBuf {
+    let day = (chrono::Utc::now() - chrono::Duration::days(days)).format("%Y-%m-%d");
+    let dir = root.join("trajectories/traces").join(day.to_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = json!({"type": "header", "workspaceId": workspace});
+    let agent = &workspace[..4];
+    std::fs::write(
+        dir.join(format!("{session}.{agent}.jsonl")),
+        format!("{header}\n{}\n", "x".repeat(filler)),
+    )
+    .unwrap();
+    dir
 }
 
 fn lines(path: &Path) -> Vec<Value> {
@@ -106,31 +135,42 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
         ]}),
         json!({"when": "child-shell", "content": format!("CHILD-DONE {SECRET}")}),
         json!({"when": "TRACE-RUN", "content": "", "tool_calls": [
-            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": format!("MARK-CHILD {SECRET}")})),
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": format!("MARK-CHILD {SECRET}"),
+                                               "scorers": [{"kind": "non_empty"}]})),
         ]}),
         json!({"when": SPAWNED, "content": format!("ROOT-DONE {SECRET} bob@example.org")}),
     ])
     .await;
     seed(&pool, &fake, root.path()).await;
-    add_secret(&pool).await;
+    put_secret(&pool, SECRET).await;
     setting(&pool, "trajectories.fullTrace", "true", "boolean").await;
     role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
     let app = app(&pool);
     opt_in(&app, true).await;
+    // Another agent's check during the turn.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO verification_evidence (session_id, node_id, kind, passed, created_at)
+             VALUES ('{CHAT}', 'other', 'adhoc', false, now() + interval '1 hour')"
+        ),
+    )
+    .await;
+
+    // Reading the checks works, but the child's verdict is slow to arrive.
+    let mut verdict = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE verification_evidence IN SHARE MODE")
+        .execute(&mut *verdict)
+        .await
+        .unwrap();
 
     let (status, body) = chat(&app, &format!("TRACE-RUN {SECRET} bob@example.org")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let compact = record(root.path(), 1).await;
     settled_child(&pool, "coding").await;
-    let mut files = Vec::new();
-    for _ in 0..200 {
-        files = trace_files(root.path());
-        if files.len() == 2 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert_eq!(files.len(), 2, "{files:?}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    verdict.rollback().await.unwrap();
+    let files = wait_for_files(root.path(), 2).await;
 
     for file in &files {
         let text = std::fs::read_to_string(file).unwrap();
@@ -171,6 +211,11 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
     assert_eq!(
         child.last().unwrap()["finalResponse"],
         "CHILD-DONE [REDACTED_CREDENTIAL]"
+    );
+    // The child's own verdict, recorded after its run ended.
+    assert_eq!(
+        child.last().unwrap()["verification"],
+        json!({"checks": 1, "passed": 1, "failed": 0})
     );
     let calls = &child.iter().find(|l| l["type"] == "response").unwrap()["toolCalls"];
     let mask = "[REDACTED_CREDENTIAL]";
@@ -262,13 +307,84 @@ async fn only_a_turn_with_both_opt_ins_and_a_readable_vault_is_traced() {
         );
     }
 
-    add_secret(&pool).await;
+    put_secret(&pool, SECRET).await;
     exec(&pool, "UPDATE vault SET encryption_auth_tag = 'invalid'").await;
     let (status, body) = chat(&app(&pool), "hello again").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let compact = record(root.path(), recorded + 1).await;
     assert!(compact.get("trace").is_none(), "{compact}");
     assert_eq!(trace_files(root.path()).len(), 1);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A turn whose reply takes a while; what `during` does meanwhile happens
+/// after the model was asked.
+async fn slow_chat(app: &Router, fake: &Fake, during: impl Future<Output = ()>) {
+    let asked = fake.chats.lock().unwrap().len();
+    let turn = tokio::spawn({
+        let app = app.clone();
+        async move { chat(&app, "SLOW-RUN").await }
+    });
+    while fake.chats.lock().unwrap().len() == asked {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    during.await;
+    assert!(!turn.is_finished(), "the reply came too early");
+    let (status, body) = turn.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// What happens while a turn runs: a replaced secret is still masked, an
+/// opt-out stops its trace, and `/clear` removes its finished children's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_changes_during_a_turn_counts() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let slow = |text: &str| json!({"when": "SLOW-RUN", "content": text, "delay_ms": 2000});
+    let fake = Fake::start(vec![
+        slow("old-secret-value new-secret-value"),
+        slow("not traced"),
+        json!({"when": "SLOW-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD"})),
+        ]}),
+        json!({"when": SPAWNED, "content": "cleared", "delay_ms": 4000}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    put_secret(&pool, "old-secret-value").await;
+    setting(&pool, "trajectories.fullTrace", "true", "boolean").await;
+    role_tools(&pool, "coding", &json!(["filesystem"])).await;
+    let app = app(&pool);
+    opt_in(&app, true).await;
+
+    slow_chat(&app, &fake, put_secret(&pool, "new-secret-value")).await;
+    let compact = record(root.path(), 1).await;
+    let trace = lines(&root.path().join(compact["trace"].as_str().unwrap()));
+    assert_eq!(
+        trace.last().unwrap()["finalResponse"],
+        "[REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]"
+    );
+
+    slow_chat(&app, &fake, opt_in(&app, false)).await;
+    let compact = record(root.path(), 2).await;
+    assert!(compact.get("trace").is_none(), "{compact}");
+    assert_eq!(trace_files(root.path()).len(), 1);
+
+    opt_in(&app, true).await;
+    slow_chat(&app, &fake, async {
+        wait_for_files(root.path(), 2).await;
+        // What `/clear` does.
+        exec(
+            &pool,
+            "UPDATE sessions SET context = context || '{\"conversationGeneration\": \"next\"}'",
+        )
+        .await;
+    })
+    .await;
+    wait_for_files(root.path(), 1).await;
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -299,6 +415,18 @@ async fn only_the_owner_of_a_personal_workspace_opts_in() {
         let (app, path) = (app.clone(), format!("/api/me/workspaces/{ws}"));
         async move { request(&app, "PATCH", &path, body).await }
     };
+    let shared = "55555555-0000-4000-8000-000000000005";
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, created_by, slug, name, files_dir, kind)
+               VALUES ('{shared}', '{ALICE}', 'team', 'Team', 'team', 'shared');
+             INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ('{shared}', '{ALICE}', 'owner');"
+        ),
+    )
+    .await;
+    let (status, body) = patch(shared, json!({"fullTrace": true})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     // Alice is an admin; Bob's workspace is still not hers.
     let (status, _) = patch(WS_B, json!({"fullTrace": true})).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -331,6 +459,39 @@ async fn only_the_owner_of_a_personal_workspace_opts_in() {
             .await
             .unwrap();
     assert_eq!(metadata, ["{}", "{}"]);
+
+    // Acting as Bob, Alice can turn his traces off but not on.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO impersonation_sessions (actor_user_id, target_user_id, actor_session_hash, expires_at)
+             VALUES ('{ALICE}', '{BOB}', '{}', now() + interval '1 hour')",
+            octipus_security::crypto::sha256_hex(b"alice")
+        ),
+    )
+    .await;
+    let (status, body) = patch(WS_B, json!({"fullTrace": true})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = patch(WS_B, json!({"fullTrace": false})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["metadata"], json!({"fullTrace": false}));
+
+    // A deleted workspace takes its traces with it; its sessions stay.
+    put_trace(root.path(), 0, CHAT, mine, 1);
+    put_trace(root.path(), 0, CHAT, WS_B, 1);
+    let (status, body) = request(
+        &app,
+        "DELETE",
+        &format!("/api/me/workspaces/{mine}"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let left = trace_files(root.path());
+    assert!(
+        left.len() == 1 && left[0].ends_with(format!("{CHAT}.bbbb.jsonl")),
+        "{left:?}"
+    );
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -346,24 +507,13 @@ async fn a_full_workspace_pauses_once_until_the_sweep_makes_room() {
     seed(&pool, &fake, root.path()).await;
     setting(&pool, "trajectories.fullTrace", "true", "boolean").await;
     setting(&pool, "trajectories.traceMaxMbPerWorkspace", "1", "number").await;
-    let traces = root.path().join("trajectories/traces");
     let now = chrono::Utc::now();
-    let put = |days: i64, session: &str, filler: usize| {
-        let day = (now - chrono::Duration::days(days)).format("%Y-%m-%d");
-        let dir = traces.join(day.to_string());
-        std::fs::create_dir_all(&dir).unwrap();
-        let header = json!({"type": "header", "workspaceId": WS_A});
-        std::fs::write(
-            dir.join(format!("{session}.a.jsonl")),
-            format!("{header}\n{}\n", "x".repeat(filler)),
-        )
-        .unwrap();
-        dir
-    };
+    let put = |days, session, ws, filler| put_trace(root.path(), days, session, ws, filler);
     let other = "eeeeeeee-0000-4000-8000-00000000000e";
-    let expired = put(31, CHAT, 1024 * 1024);
-    let kept = put(30, CHAT, 100);
-    let orphan = put(2, other, 100);
+    let expired = put(31, CHAT, WS_A, 1024 * 1024);
+    let kept = put(30, CHAT, WS_A, 100);
+    let orphan = put(2, other, WS_A, 100);
+    let ownerless = put(3, CHAT, other, 100);
     let app = app(&pool);
     opt_in(&app, true).await;
     for n in 1..=2 {
@@ -377,20 +527,36 @@ async fn a_full_workspace_pauses_once_until_the_sweep_makes_room() {
             .await
             .unwrap();
     assert_eq!(told, [(ALICE.to_owned(), "1".to_owned())]);
-    assert_eq!(trace_files(root.path()).len(), 3, "nothing half-written");
+    assert_eq!(trace_files(root.path()).len(), 4, "nothing half-written");
 
     let handles = octipus_api::cron::sweeps::tick(&state(&pool), now).await;
     for h in handles {
         h.await.unwrap();
     }
-    assert!(!expired.exists() && !orphan.exists());
+    assert!(!expired.exists() && !orphan.exists() && !ownerless.exists());
     assert_eq!(
         trace_files(root.path()),
-        [kept.join(format!("{CHAT}.a.jsonl.gz"))]
+        [kept.join(format!("{CHAT}.aaaa.jsonl.gz"))]
     );
     let (status, body) = chat(&app, "hello there").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(record(root.path(), 3).await.get("trace").is_some());
+
+    // The session retention takes the traces with the session.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO sessions (id, user_id, channel_type, channel_id, updated_at)
+             VALUES ('{other}', '{ALICE}', 'telegram', 't', now() - interval '400 days')"
+        ),
+    )
+    .await;
+    let kept = trace_files(root.path());
+    put(0, other, WS_A, 1);
+    let (_, deleted) = octipus_api::cron::cleanup_sessions(&state(&pool), now)
+        .await
+        .unwrap();
+    assert_eq!((deleted, trace_files(root.path())), (1, kept));
     drop(fake);
     pool.close().await;
     drop(pg);

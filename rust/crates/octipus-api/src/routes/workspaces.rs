@@ -348,7 +348,8 @@ pub(crate) async fn create(
 /// `PATCH /api/me/workspaces/{id}`: the changed row (`rename`). `fullTrace`
 /// opts the caller's own personal workspace in to full traces
 /// ([`crate::trace_store`]) or out again; setting it also resumes tracing
-/// paused at the space cap.
+/// paused at the space cap. An admin acting as the user cannot consent for
+/// them, only withdraw the consent.
 pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
@@ -367,20 +368,16 @@ pub(crate) async fn update(
         Ok(n) => n,
         Err(reply) => return Ok(reply),
     };
-    let db = state.db()?;
-    if full_trace == Some(true) {
-        match find_owned(db, user, &id).await? {
-            None => return Ok(not_found()),
-            Some(w) if w.kind != "personal" => {
-                return Ok(coded(
-                    StatusCode::BAD_REQUEST,
-                    "full traces can only be turned on for a personal workspace",
-                    "not_personal",
-                ));
-            }
-            Some(_) => {}
-        }
+    let impersonated = p.user.as_ref().is_some_and(|u| u.actor_user_id.is_some());
+    if full_trace == Some(true) && impersonated {
+        return Ok(coded(
+            StatusCode::FORBIDDEN,
+            "only the workspace owner can turn on full traces, not an admin acting as them",
+            "impersonating",
+        ));
     }
+    // A shared workspace has no owning user, so it is not found here.
+    let db = state.db()?;
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH w AS (
            UPDATE workspaces SET name = coalesce($3, name), updated_at = now(),
@@ -491,6 +488,7 @@ pub(crate) async fn delete(
     if !deleted {
         return Ok(not_found());
     }
+    crate::trace_store::workspace_deleted(&state, &id).await;
     // `removeWorkspaceFiles`: `rm -rf`, a missing directory is fine.
     let dir = workspace_dir(&data_root(native).await?, user, &existing.files_dir)?;
     match tokio::fs::remove_dir_all(&dir).await {

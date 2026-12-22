@@ -1431,7 +1431,7 @@
       "category": "logging",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Allow full traces: the whole masked conversation of an agent run, for the training export. Only personal workspaces whose owner turned them on are traced.",
+      "description": "Allow full traces: the whole masked conversation of an agent run, for the training export. Only personal workspaces whose owner turned them on are traced. Set security.shellSandbox to required as well: without a sandbox, shell commands of any agent can read the traces of every user.",
       "isSecret": false,
       "check": {
         "kind": "plain"

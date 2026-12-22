@@ -40,11 +40,15 @@ pub type TraceHost =
 
 /// One traced root turn: its rules, shared by the turn's child agents.
 pub trait TraceScope: Send + Sync {
-    /// The most bytes one run may hold in memory, about the size of its file.
+    /// The most bytes one run may take: about the size of its file, and more
+    /// than it holds in memory.
     fn limit(&self) -> usize;
     /// Mask and write a finished run. The file's path relative to the
     /// workspace root; `None` when nothing was written (logged).
     fn store(&self, trace: FinishedTrace) -> BoxFuture<'static, Option<String>>;
+    /// The turn left nothing to record: remove what its runs stored and store
+    /// no more of them. Does not wait for the files.
+    fn discard(&self);
 }
 
 /// The agent a run belongs to and the model row it runs on.
@@ -93,14 +97,26 @@ impl Entry {
 
     fn size(&self) -> usize {
         PER_LINE
-            + self.content.len()
-            + self.reasoning.as_ref().map_or(0, String::len)
+            + written(&self.content)
+            + self.reasoning.as_deref().map_or(0, written)
             + calls_size(&self.tool_calls)
     }
 }
 
 /// Bytes counted for the keys and ids of one stored entry.
 const PER_LINE: usize = 128;
+
+/// The bytes of `s` in the file, its JSON escapes included. Masking may still
+/// change them.
+fn written(s: &str) -> usize {
+    s.bytes()
+        .map(|b| match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            0..=0x1f => 6,
+            _ => 1,
+        })
+        .sum()
+}
 
 fn calls_size(calls: &[ToolCall]) -> usize {
     calls
@@ -190,7 +206,10 @@ impl Buffer {
                 .tools
                 .iter()
                 .map(|t| {
-                    PER_LINE + t.name.len() + t.description.len() + t.parameters.to_string().len()
+                    PER_LINE
+                        + t.name.len()
+                        + written(&t.description)
+                        + t.parameters.to_string().len()
                 })
                 .sum::<usize>();
             self.events.push(Event::Tools(r.tools.clone()));
@@ -230,8 +249,8 @@ impl Buffer {
         let event = match out {
             Ok(c) => {
                 self.bytes += PER_LINE
-                    + c.content.len()
-                    + c.reasoning_content.as_ref().map_or(0, String::len)
+                    + written(&c.content)
+                    + c.reasoning_content.as_deref().map_or(0, written)
                     + calls_size(&c.tool_calls);
                 Event::Response {
                     step,
@@ -244,7 +263,7 @@ impl Buffer {
                 }
             }
             Err(e) => {
-                self.bytes += PER_LINE + e.message.len();
+                self.bytes += PER_LINE + written(&e.message);
                 Event::Error {
                     step,
                     message: e.message.clone(),
@@ -559,5 +578,21 @@ impl FinishedTrace {
         }
         line(&footer);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_string_counts_as_it_is_written() {
+        for s in [
+            "plain",
+            "a \"b\" \\ \n\r\t \u{8}\u{c}",
+            "\u{0}\u{1f}\u{7f}",
+            "é/🐙",
+        ] {
+            let json = serde_json::to_string(s).unwrap();
+            assert_eq!(super::written(s), json.len() - 2, "{json}");
+        }
     }
 }

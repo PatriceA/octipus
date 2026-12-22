@@ -12,6 +12,13 @@ use serde_json::{Map, Value};
 const MASK: &str = "[REDACTED_CREDENTIAL]";
 /// Shortest base64/hex form masked (see [`credential_variants`]).
 const MIN_ENCODED: usize = 8;
+/// Shortest part of a credential masked on its own because of its name or
+/// place (`password` in a JSON credential, the password of a URL): "db" or
+/// "on" would mask that word everywhere, and protects little.
+const MIN_NAMED_PART: usize = 4;
+/// Shortest other part masked on its own: a line of a multi-line credential
+/// or any string of a JSON one, which also holds words like "bearer".
+const MIN_PART: usize = 12;
 
 /// Each value, its JSON-escaped body, `encodeURIComponent`, base64 and hex;
 /// unique, longest (UTF-16 length) first, ties in insertion order.
@@ -86,6 +93,57 @@ pub fn database_credential_values(dsn: &str) -> Vec<String> {
     unique
 }
 
+/// `values` and the parts of them that are secrets by themselves, for a text
+/// that may show only a part: the strings of a JSON credential, the lines of
+/// a multi-line one and the password inside a URL. Under a name that says
+/// secret a string counts from [`MIN_NAMED_PART`] bytes, else from
+/// [`MIN_PART`].
+#[must_use]
+pub fn with_secret_parts(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    /// The strings of `v` and whether their name, or that of an object
+    /// around them, says secret.
+    fn strings(v: Value, named: bool, out: &mut Vec<(String, bool)>) {
+        match v {
+            Value::String(s) => out.push((s, named)),
+            Value::Array(a) => a.into_iter().for_each(|v| strings(v, named, out)),
+            Value::Object(o) => {
+                for (k, v) in o {
+                    let k = k.to_lowercase();
+                    // `token_type` holds "Bearer".
+                    let named = !k.ends_with("type")
+                        && (named
+                            || ["pass", "pwd", "secret", "token", "key", "credential"]
+                                .iter()
+                                .any(|n| k.contains(n)));
+                    strings(v, named, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    let mut all: Vec<String> = values.into_iter().collect();
+    for value in &all {
+        parts.push((value.clone(), false));
+        if let Ok(v @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str(value) {
+            strings(v, false, &mut parts);
+        }
+    }
+    for (part, named) in parts {
+        // The first value is `part` itself.
+        let passwords = database_credential_values(&part).into_iter().skip(1);
+        all.extend(passwords.filter(|p| p.len() >= MIN_NAMED_PART));
+        if part.contains('\n') {
+            let lines = part.lines().map(str::trim);
+            all.extend(lines.filter(|l| l.len() >= MIN_PART).map(str::to_owned));
+        }
+        if part.len() >= if named { MIN_NAMED_PART } else { MIN_PART } {
+            all.push(part);
+        }
+    }
+    all
+}
+
 /// `decodeURIComponent`; `None` where it throws (bad escape, bad UTF-8).
 #[must_use]
 pub fn decode_uri_component(s: &str) -> Option<String> {
@@ -157,6 +215,33 @@ mod tests {
             ["postgres://u:bad%zz@h/db", "bad%zz"]
         );
         assert_eq!(database_credential_values("not a url"), ["not a url"]);
+    }
+
+    #[test]
+    fn the_parts_of_a_secret_are_masked_too() {
+        let mask = |secret: &str, text: &str| {
+            let all = with_secret_parts([secret.to_owned()]);
+            mask_credentials(text, &credential_variants(&all)).replace(MASK, "#")
+        };
+        let key = "-----BEGIN KEY-----\nMIIBVgIBADANBgkq\nshort\n";
+        assert_eq!(mask(key, "  MIIBVgIBADANBgkq\n  short"), "  #\n  short");
+        assert_eq!(mask(key, key), "#");
+        assert_eq!(mask("p\"w", "a p\"w b p\\\"w"), "a # b #");
+
+        // Short only under a name that says secret, and not too short.
+        let login = r#"{"user": "xavier", "password": "hunter22", "PIN_KEY": "on"}"#;
+        assert_eq!(mask(login, "xavier hunter22 on"), "xavier # on");
+        let nested =
+            r#"{"tokens": [{"token_type": "bearer", "v": "ab12"}], "t": ["refresh-token-1"]}"#;
+        assert_eq!(mask(nested, "bearer ab12 refresh-token-1"), "bearer # #");
+
+        let dsn = "postgres://app:dsnPassw0rd9@db.internal:5432/app";
+        assert_eq!(mask(dsn, "PGPASSWORD=dsnPassw0rd9 app"), "PGPASSWORD=# app");
+        assert_eq!(mask(dsn, dsn), "#");
+        let inside = format!(r#"{{"url": "{dsn}"}}"#);
+        assert_eq!(mask(&inside, "dsnPassw0rd9"), "#");
+        assert_eq!(mask("https://u:p%40ssw@h/", "p@ssw p%40ssw u"), "# # u");
+        assert_eq!(mask("https://u:pw@h/", "pw"), "pw");
     }
 
     #[test]

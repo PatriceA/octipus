@@ -554,11 +554,7 @@ impl<M: ChatModel> Agent<M> {
         let out = Err(format!("Tool not found: {name}"));
         // The model made the name up: it may hold anything, and the log holds
         // no content.
-        let plain = name.len() <= 64
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-.:".contains(&b));
-        self.log_tool(if plain { name } else { "unknown" }, &out, None);
+        self.log_tool("unknown", &out, None);
         out
     }
 

@@ -349,10 +349,13 @@ impl TrajectoryRecorder {
         Some((Arc::clone(&log), RunLog::new(log, self.trace.as_ref())))
     }
 
-    /// The turn left nothing to record.
+    /// The turn left nothing to record; its child agents' traces go too.
     pub fn discard(self) {
         if let Some(trace) = self.trace {
             trace.discard();
+        }
+        if let Some(scope) = &self.log.trace {
+            scope.discard();
         }
     }
 

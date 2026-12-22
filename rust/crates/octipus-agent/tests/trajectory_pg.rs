@@ -246,6 +246,8 @@ impl TraceScope for Scope {
             .push((t.run.agent_id, t.outcome, t.final_response));
         async { Some("trajectories/traces/x".to_owned()) }.boxed()
     }
+    // The child agents' files, of which there are none here.
+    fn discard(&self) {}
 }
 
 /// Every turn that ran an agent stores one trace with how it ended; a

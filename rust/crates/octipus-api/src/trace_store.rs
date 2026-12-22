@@ -11,28 +11,28 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Once, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::FutureExt as _;
 use futures_util::future::{BoxFuture, Shared};
 use octipus_agent::trajectories::trace::{FinishedTrace, TraceHost, TraceScope, TraceTurn};
-use octipus_tools::credential_redaction::{credential_variants, mask_credentials};
+use octipus_tools::shell::sandbox::SandboxMode;
 use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::routes::agents_views::MaskOnly;
 
-/// The most one run holds in memory, about its file; a larger one is not
-/// written.
+/// The most one run may take, about the size of its file; a larger one is
+/// not written.
 const MAX_RUN_BYTES: u64 = 32 * 1024 * 1024;
 /// How long the measured use of the workspaces is trusted: another process
-/// may write to the same directory.
+/// may write to the same directory. Measuring reads the header of every file,
+/// 0.3 s for 10,000 of them (1 s when not cached by the system), too much for
+/// every run.
 const USAGE_FRESH: Duration = Duration::from_hours(1);
-/// A line of a multi-line secret, or a string of a JSON one, this long is
-/// masked on its own too: a tool may print it indented, or only that part.
-const MIN_SECRET_PART: usize = 12;
 const PARTIAL: &str = ".partial-";
 
 fn dir(root: &Path) -> PathBuf {
@@ -43,6 +43,7 @@ struct Settings {
     on: bool,
     cap_mb: i64,
     retention_days: i64,
+    sandbox: SandboxMode,
 }
 
 impl Settings {
@@ -62,6 +63,9 @@ impl Settings {
             on: get("trajectories.fullTrace").and_then(Value::as_bool) == Some(true),
             cap_mb: at_least_one("trajectories.traceMaxMbPerWorkspace", 512),
             retention_days: at_least_one("trajectories.traceRetentionDays", 30),
+            sandbox: SandboxMode::from_setting(
+                get("security.shellSandbox").and_then(Value::as_str),
+            ),
         }
     }
 
@@ -101,12 +105,10 @@ async fn allowed(
 
 /// The vault values the turn could have seen; `None` when they could not be
 /// read, and then nothing is written.
-type Secrets = Option<Arc<Vec<String>>>;
+type Secrets = Option<Arc<MaskOnly>>;
 
 async fn secrets(state: &AppState, turn: &TraceTurn) -> Secrets {
-    match crate::routes::agents_views::vault_values(state, &turn.user_id, Some(&turn.workspace_id))
-        .await
-    {
+    match MaskOnly::read(state, &turn.user_id, &turn.workspace_id).await {
         Ok(values) => Some(Arc::new(values)),
         Err(err) => {
             tracing::warn!(
@@ -119,37 +121,6 @@ async fn secrets(state: &AppState, turn: &TraceTurn) -> Secrets {
     }
 }
 
-/// Everything to mask for `values`, longest first. A credential kept as JSON
-/// (an OAuth token set, a service account) also counts by its strings.
-fn needles(values: impl IntoIterator<Item = String>) -> Vec<String> {
-    fn strings(v: Value, out: &mut Vec<String>) {
-        match v {
-            Value::String(s) => out.push(s),
-            Value::Array(a) => a.into_iter().for_each(|v| strings(v, out)),
-            Value::Object(o) => o.into_iter().for_each(|(_, v)| strings(v, out)),
-            _ => {}
-        }
-    }
-    let mut all: Vec<String> = values.into_iter().collect();
-    let mut parts = Vec::new();
-    for value in &all {
-        if let Ok(v @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str(value) {
-            strings(v, &mut parts);
-        }
-    }
-    let lines: Vec<String> = all
-        .iter()
-        .chain(&parts)
-        .filter(|v| v.contains('\n'))
-        .flat_map(|v| v.lines())
-        .map(str::trim)
-        .map(str::to_owned)
-        .collect();
-    parts.extend(lines);
-    all.extend(parts.into_iter().filter(|p| p.len() >= MIN_SECRET_PART));
-    credential_variants(&all)
-}
-
 /// The `with_traces` host of the agent service.
 pub(crate) fn host(state: Weak<AppState>, db: PgPool) -> TraceHost {
     Arc::new(move |turn| {
@@ -158,6 +129,13 @@ pub(crate) fn host(state: Weak<AppState>, db: PgPool) -> TraceHost {
             let state = weak.upgrade()?;
             match allowed(&state, &db, &turn).await {
                 Ok(Some(settings)) => {
+                    static WARNED: Once = Once::new();
+                    if settings.sandbox.runs_unwrapped() {
+                        WARNED.call_once(|| tracing::warn!(
+                            mode = settings.sandbox.as_str(),
+                            "Full traces are written while shell commands run without a sandbox: an agent of any user can read the traces of every user. Set security.shellSandbox to required (bwrap or firejail installed)"
+                        ));
+                    }
                     // Read now as well as at the end: a secret the turn
                     // replaces or deletes is gone from the vault by then. The
                     // turn does not wait for it.
@@ -173,6 +151,7 @@ pub(crate) fn host(state: Weak<AppState>, db: PgPool) -> TraceHost {
                         turn,
                         before,
                         limit: settings.cap_bytes().min(MAX_RUN_BYTES),
+                        written: Mutex::new(Some(Vec::new())),
                     })));
                     Some(scope)
                 }
@@ -192,6 +171,8 @@ struct Rules {
     turn: TraceTurn,
     before: Shared<BoxFuture<'static, Secrets>>,
     limit: u64,
+    /// The turn's files, relative to the root; `None` once it was discarded.
+    written: Mutex<Option<Vec<String>>>,
 }
 
 struct Scope(Arc<Rules>);
@@ -213,6 +194,16 @@ impl TraceScope for Scope {
             }
         })
     }
+
+    fn discard(&self) {
+        let written = lock(&self.0.written).take().unwrap_or_default();
+        let root = self.0.turn.workspace_root.clone();
+        tokio::task::spawn_blocking(move || remove_files(&root, &written));
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 type AnyError = Box<dyn std::error::Error + Send + Sync>;
@@ -274,8 +265,8 @@ impl Rules {
         .await?;
         let job = turn.clone();
         let written = tokio::task::spawn_blocking(move || {
-            let needles = needles(before.iter().chain(after.iter()).cloned());
-            let mask = |s: &str| octipus_memory::pii::filter_pii(&mask_credentials(s, &needles)).0;
+            let secrets = MaskOnly::mask(&[&before, &after]);
+            let mask = |s: &str| octipus_memory::pii::filter_pii(&secrets(s)).0;
             let bytes = trace.to_jsonl(
                 &job,
                 env!("CARGO_PKG_VERSION"),
@@ -290,16 +281,24 @@ impl Rules {
             pause(&self.db, turn, settings.cap_mb).await?;
             return Ok(None);
         };
-        // Deleted while the file was being written: the delete found nothing.
-        let gone: bool =
-            sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM sessions WHERE id = $1::uuid)")
-                .bind(&turn.root_session_id)
-                .fetch_one(&self.db)
-                .await?;
-        if gone {
-            let (root, id) = (turn.workspace_root.clone(), turn.root_session_id.clone());
-            tokio::task::spawn_blocking(move || remove_sessions(&root, &HashSet::from([id])))
-                .await??;
+        // The session or the workspace was deleted, or the turn discarded,
+        // while the file was being written: whoever did found nothing.
+        let owned: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1::uuid)
+                AND EXISTS (SELECT 1 FROM workspaces WHERE id = $2::uuid)",
+        )
+        .bind(&turn.root_session_id)
+        .bind(&turn.workspace_id)
+        .fetch_one(&self.db)
+        .await?;
+        let kept = owned
+            && lock(&self.written)
+                .as_mut()
+                .map(|w| w.push(path.clone()))
+                .is_some();
+        if !kept {
+            let root = turn.workspace_root.clone();
+            tokio::task::spawn_blocking(move || remove_files(&root, &[path])).await?;
             return Ok(None);
         }
         Ok(Some(path))
@@ -341,34 +340,41 @@ struct Usage {
 /// file a session delete just removed. Usage by traces directory.
 // ponytail: one lock per process, not per directory (there is one). Another
 // process is covered by the daily sweep, which drops the traces of deleted
-// sessions.
+// sessions and workspaces.
 static FILES: Mutex<Option<HashMap<PathBuf, Usage>>> = Mutex::new(None);
 
 type Held = std::sync::MutexGuard<'static, Option<HashMap<PathBuf, Usage>>>;
 
 fn hold() -> Held {
-    FILES.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&FILES)
 }
 
-/// The day directories; none when nothing was traced yet.
-fn days(traces: &Path) -> std::io::Result<Vec<(NaiveDate, PathBuf)>> {
-    let entries = match std::fs::read_dir(traces) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        r => r?,
+/// What `result` holds. One unreadable or stray entry must not stop the work
+/// on the others: it is logged and passed over.
+fn or_skip<T>(path: &Path, result: std::io::Result<T>) -> Option<T> {
+    result
+        .inspect_err(|err| tracing::warn!(%err, path = %path.display(), "Full trace entry skipped"))
+        .ok()
+}
+
+fn entries(dir: &Path) -> Vec<PathBuf> {
+    let read = match std::fs::read_dir(dir) {
+        // Nothing was traced yet, or the day just went.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        r => or_skip(dir, r),
     };
-    let mut out = Vec::new();
-    for entry in entries {
-        let path = entry?.path();
-        if let Ok(date) = NaiveDate::parse_from_str(name(&path), "%Y-%m-%d") {
-            out.push((date, path));
-        }
-    }
-    Ok(out)
+    read.into_iter()
+        .flatten()
+        .filter_map(|e| or_skip(dir, e))
+        .map(|e| e.path())
+        .collect()
 }
 
-fn files(day: &Path) -> std::io::Result<Vec<PathBuf>> {
-    std::fs::read_dir(day)?
-        .map(|f| f.map(|f| f.path()))
+/// The day directories.
+fn days(traces: &Path) -> Vec<(NaiveDate, PathBuf)> {
+    entries(traces)
+        .into_iter()
+        .filter_map(|p| Some((NaiveDate::parse_from_str(name(&p), "%Y-%m-%d").ok()?, p)))
         .collect()
 }
 
@@ -401,20 +407,18 @@ fn workspace_of(path: &Path) -> std::io::Result<Option<String>> {
         .and_then(|h| h.get("workspaceId")?.as_str().map(str::to_owned)))
 }
 
-fn measure(traces: &Path) -> std::io::Result<Usage> {
+fn measure(traces: &Path) -> Usage {
     let mut bytes = HashMap::new();
-    for (_, day) in days(traces)? {
-        for path in files(&day)? {
-            // An unreadable file must not stop tracing; it goes uncounted.
-            if let (Ok(meta), Ok(Some(ws))) = (std::fs::metadata(&path), workspace_of(&path)) {
-                *bytes.entry(ws).or_insert(0) += meta.len();
-            }
+    for path in days(traces).iter().flat_map(|(_, day)| entries(day)) {
+        // One that cannot be read goes uncounted.
+        if let (Ok(meta), Ok(Some(ws))) = (std::fs::metadata(&path), workspace_of(&path)) {
+            *bytes.entry(ws).or_insert(0) += meta.len();
         }
     }
-    Ok(Usage {
+    Usage {
         at: Instant::now(),
         bytes,
-    })
+    }
 }
 
 /// Write a masked trace; its path relative to the workspace root, or `None`
@@ -439,7 +443,7 @@ fn write(
         .get(&traces)
         .is_some_and(|u| u.at.elapsed() < USAGE_FRESH && fits(u));
     if !known {
-        all.insert(traces.clone(), measure(&traces)?);
+        all.insert(traces.clone(), measure(&traces));
     }
     let Some(usage) = all.get_mut(&traces).filter(|u| fits(u)) else {
         return Ok(None);
@@ -495,18 +499,15 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     done
 }
 
-/// Remove the traces of `sessions`; how many files went.
-fn remove_sessions(root: &Path, sessions: &HashSet<String>) -> std::io::Result<usize> {
+/// Remove the files `which` picks; how many went.
+fn remove(root: &Path, which: impl Fn(&Path) -> bool) -> usize {
     let traces = dir(root);
     let mut held = hold();
     let mut removed = 0;
-    for (_, day) in days(&traces)? {
+    for (_, day) in days(&traces) {
         let before = removed;
-        for path in files(&day)? {
-            if sessions.contains(session_of(&path)) {
-                std::fs::remove_file(&path)?;
-                removed += 1;
-            }
+        for path in entries(&day).iter().filter(|p| which(p)) {
+            removed += usize::from(or_skip(path, std::fs::remove_file(path)).is_some());
         }
         if removed > before {
             // Goes only when empty.
@@ -518,17 +519,42 @@ fn remove_sessions(root: &Path, sessions: &HashSet<String>) -> std::io::Result<u
     {
         all.remove(&traces);
     }
-    Ok(removed)
+    removed
 }
 
-/// Delete the traces of a deleted session. A failure is logged; the daily
-/// sweep tries again.
+fn remove_sessions(root: &Path, sessions: &HashSet<String>) -> usize {
+    remove(root, |p| sessions.contains(session_of(p)))
+}
+
+fn remove_workspaces(root: &Path, workspaces: &HashSet<String>) -> usize {
+    remove(
+        root,
+        |p| matches!(workspace_of(p), Ok(Some(ws)) if workspaces.contains(&ws)),
+    )
+}
+
+/// `files` are paths as [`write()`] returns them; one may be gzipped by now.
+fn remove_files(root: &Path, files: &[String]) -> usize {
+    let files: Vec<PathBuf> = files.iter().map(|f| root.join(f)).collect();
+    remove(root, |p| files.iter().any(|f| p == f || p == gz(f)))
+}
+
+/// Delete the traces of a deleted session. What could not be removed is
+/// logged; the daily sweep tries again.
 pub(crate) async fn session_deleted(state: &AppState, session: &str) {
+    owner_deleted(state, session, remove_sessions).await;
+}
+
+/// [`session_deleted`] for a workspace: its sessions stay, without one.
+pub(crate) async fn workspace_deleted(state: &AppState, workspace: &str) {
+    owner_deleted(state, workspace, remove_workspaces).await;
+}
+
+async fn owner_deleted(state: &AppState, id: &str, remove: fn(&Path, &HashSet<String>) -> usize) {
     let root = root(state).await;
-    let ids = HashSet::from([session.to_lowercase()]);
-    let removed = tokio::task::spawn_blocking(move || remove_sessions(&root, &ids)).await;
-    if let Err(err) = removed.map_err(std::io::Error::other).flatten() {
-        tracing::error!(%err, session_id = session, "Traces of a deleted session not removed yet");
+    let ids = HashSet::from([id.to_lowercase()]);
+    if let Err(err) = tokio::task::spawn_blocking(move || remove(&root, &ids)).await {
+        tracing::error!(%err, id, "Traces of a deleted session or workspace not removed yet");
     }
 }
 
@@ -536,39 +562,50 @@ async fn root(state: &AppState) -> PathBuf {
     crate::agent_host::install_root(&crate::agent_host::AgentSettings::read(state).await.root)
 }
 
-/// The daily pass over the traces: remove the days past the retention and
-/// what a crash left, gzip the finished days, remove the traces of deleted
-/// sessions, and let workspaces with room again be traced.
-///
-/// # Errors
-/// The database or file system error.
-pub(crate) async fn sweep(state: &AppState, now: DateTime<Utc>) -> Result<(), AnyError> {
-    let db = state.db().map_err(|e| format!("{e:?}"))?;
-    let settings = Settings::read(state).await;
-    let (dir_root, days) = (root(state).await, settings.retention_days);
-    let r = dir_root.clone();
-    let sessions = tokio::task::spawn_blocking(move || tidy(&r, now.date_naive(), days)).await??;
-    let ids: Vec<String> = sessions
+/// Which of `ids` are not in `table`; one that is no UUID is left alone.
+async fn missing(
+    db: &PgPool,
+    table: &'static str,
+    ids: impl IntoIterator<Item = String>,
+) -> Result<HashSet<String>, sqlx::Error> {
+    let ids: Vec<String> = ids
         .into_iter()
         .filter(|s| crate::pipeline::workspace::is_uuid(s))
         .collect();
-    let gone: Vec<String> = sqlx::query_scalar(
+    let gone: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT id FROM unnest($1::text[]) AS t(id)
-         WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = t.id::uuid)",
-    )
+         WHERE NOT EXISTS (SELECT 1 FROM {table} x WHERE x.id = t.id::uuid)"
+    )))
     .bind(&ids)
     .fetch_all(db)
     .await?;
-    let used = tokio::task::spawn_blocking(move || {
-        remove_sessions(&dir_root, &gone.into_iter().collect())?;
-        let traces = dir(&dir_root);
-        let mut held = hold();
-        let usage = measure(&traces)?;
-        let bytes = usage.bytes.clone();
-        held.get_or_insert_with(HashMap::new).insert(traces, usage);
-        Ok::<_, std::io::Error>(bytes)
+    Ok(gone.into_iter().collect())
+}
+
+/// The daily pass over the traces: remove the days past the retention and
+/// what a crash left, gzip the finished days, remove the traces of deleted
+/// sessions and workspaces, and let workspaces with room again be traced.
+///
+/// # Errors
+/// The database error.
+pub(crate) async fn sweep(state: &AppState, now: DateTime<Utc>) -> Result<(), AnyError> {
+    let db = state.db().map_err(|e| format!("{e:?}"))?;
+    let settings = Settings::read(state).await;
+    let (root, days) = (root(state).await, settings.retention_days);
+    let r = root.clone();
+    let sessions = tokio::task::spawn_blocking(move || tidy(&r, now.date_naive(), days)).await?;
+    let gone = missing(db, "sessions", sessions).await?;
+    let (r, traces) = (root.clone(), dir(&root));
+    let mut used = tokio::task::spawn_blocking(move || {
+        remove_sessions(&r, &gone);
+        measure(&traces).bytes
     })
-    .await??;
+    .await?;
+    let gone = missing(db, "workspaces", used.keys().cloned()).await?;
+    used.retain(|ws, _| !gone.contains(ws));
+    if !gone.is_empty() {
+        tokio::task::spawn_blocking(move || remove_workspaces(&root, &gone)).await?;
+    }
     // A tenth free, so a full workspace is not resumed and paused every day.
     let full: Vec<String> = used
         .into_iter()
@@ -586,34 +623,23 @@ pub(crate) async fn sweep(state: &AppState, now: DateTime<Utc>) -> Result<(), An
 }
 
 /// Returns the sessions that still have traces.
-fn tidy(root: &Path, today: NaiveDate, keep_days: i64) -> std::io::Result<HashSet<String>> {
+fn tidy(root: &Path, today: NaiveDate, keep_days: i64) -> HashSet<String> {
     let _held = hold();
     let oldest = chrono::Duration::try_days(keep_days).and_then(|d| today.checked_sub_signed(d));
     let mut sessions = HashSet::new();
-    for (date, day) in days(&dir(root))? {
+    for (date, day) in days(&dir(root)) {
         if oldest.is_some_and(|o| date < o) {
-            std::fs::remove_dir_all(&day)?;
+            or_skip(&day, std::fs::remove_dir_all(&day));
             continue;
         }
-        for path in files(&day)? {
+        for path in entries(&day) {
             if name(&path).starts_with(PARTIAL) {
-                let old = std::fs::metadata(&path)?
-                    .modified()
-                    .ok()
-                    .and_then(|t| SystemTime::now().duration_since(t).ok())
-                    .is_some_and(|age| age > USAGE_FRESH);
-                if old {
-                    std::fs::remove_file(&path)?;
-                }
+                or_skip(&path, remove_stale(&path));
                 continue;
             }
             sessions.insert(session_of(&path).to_owned());
             if date < today && has_extension(&path, "jsonl") {
-                let mut enc =
-                    flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-                enc.write_all(&std::fs::read(&path)?)?;
-                write_private(&gz(&path), &enc.finish()?)?;
-                std::fs::remove_file(&path)?;
+                or_skip(&path, compress(&path));
             }
         }
         if date < today {
@@ -621,8 +647,28 @@ fn tidy(root: &Path, today: NaiveDate, keep_days: i64) -> std::io::Result<HashSe
             let _ = std::fs::remove_dir(&day);
         }
     }
-    Ok(sessions)
+    sessions
 }
+
+/// Remove what a crash left; a younger file may still be being written.
+fn remove_stale(partial: &Path) -> std::io::Result<()> {
+    let age = SystemTime::now().duration_since(std::fs::metadata(partial)?.modified()?);
+    if age.is_ok_and(|age| age > USAGE_FRESH) {
+        std::fs::remove_file(partial)?;
+    }
+    Ok(())
+}
+
+fn compress(path: &Path) -> std::io::Result<()> {
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(&std::fs::read(path)?)?;
+    write_private(&gz(path), &enc.finish()?)?;
+    std::fs::remove_file(path)
+}
+
+#[cfg(test)]
+#[path = "trace_store_pg_tests.rs"]
+mod pg_tests;
 
 #[cfg(test)]
 mod tests {
@@ -643,27 +689,6 @@ mod tests {
     }
 
     #[test]
-    fn the_parts_of_a_secret_are_masked_too() {
-        let key = "-----BEGIN KEY-----\nMIIBVgIBADANBgkq\nshort\n";
-        let n = needles([key.to_owned(), "p\"w".to_owned()]);
-        let mask = |s: &str| mask_credentials(s, &n);
-        assert_eq!(
-            mask("  MIIBVgIBADANBgkq\n  short"),
-            "  [REDACTED_CREDENTIAL]\n  short"
-        );
-        assert_eq!(mask(key), "[REDACTED_CREDENTIAL]");
-        let n = needles([r#"{"type": "bearer", "t": ["refresh-token-1"]}"#.to_owned()]);
-        assert_eq!(
-            mask_credentials("bearer refresh-token-1", &n),
-            "bearer [REDACTED_CREDENTIAL]"
-        );
-        assert_eq!(
-            mask("a p\"w b p\\\"w"),
-            "a [REDACTED_CREDENTIAL] b [REDACTED_CREDENTIAL]"
-        );
-    }
-
-    #[test]
     fn a_second_run_of_an_agent_gets_its_own_file_and_the_cap_holds() {
         let dir = tempfile::tempdir().unwrap();
         let (turn, at) = (turn(dir.path()), Utc::now());
@@ -679,8 +704,7 @@ mod tests {
         );
         assert_eq!(put(1000, 1000), None);
         let names = || {
-            let mut n: Vec<String> = files(&super::dir(dir.path()).join(day.to_string()))
-                .unwrap()
+            let mut n: Vec<String> = entries(&super::dir(dir.path()).join(day.to_string()))
                 .iter()
                 .map(|p| name(p).to_owned())
                 .collect();
@@ -716,8 +740,14 @@ mod tests {
             .set_modified(SystemTime::now() - Duration::from_hours(2))
             .unwrap();
         std::fs::write(&fresh, "half").unwrap();
-        let sessions = tidy(dir.path(), now.date_naive(), 5).unwrap();
-        assert_eq!(sessions, HashSet::from(["s1".to_owned()]));
+        // Strays that cannot be read as what their name says stop nothing.
+        let traces = super::dir(dir.path());
+        std::fs::write(traces.join("2000-01-01"), "no directory").unwrap();
+        std::fs::write(traces.join("notes.txt"), "stray").unwrap();
+        std::fs::create_dir(day(1).join("0.jsonl")).unwrap();
+        std::fs::create_dir(day(1).join(".partial-3")).unwrap();
+        let sessions = tidy(dir.path(), now.date_naive(), 5);
+        assert_eq!(sessions, HashSet::from(["s1".to_owned(), "0".to_owned()]));
         assert!(!day(6).exists() && !stale.exists() && fresh.exists());
         assert!(day(0).join("s1.a.jsonl").exists());
         let zipped = day(1).join("s1.a.jsonl.gz");
@@ -737,12 +767,9 @@ mod tests {
             1 << 20,
         );
         assert!(late.unwrap().unwrap().ends_with("s1.a.1.jsonl"));
+        assert_eq!(remove_sessions(dir.path(), &HashSet::from(["s".into()])), 0);
         assert_eq!(
-            remove_sessions(dir.path(), &HashSet::from(["s".into()])).unwrap(),
-            0
-        );
-        assert_eq!(
-            remove_sessions(dir.path(), &HashSet::from(["s1".into()])).unwrap(),
+            remove_sessions(dir.path(), &HashSet::from(["s1".into()])),
             3
         );
     }

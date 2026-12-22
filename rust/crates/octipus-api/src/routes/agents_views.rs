@@ -1568,6 +1568,38 @@ pub(crate) async fn vault_values(
     user: &str,
     ws: Option<&str>,
 ) -> Result<Vec<String>, Failure> {
+    read_vault_values(state, user, ws, true).await
+}
+
+/// The values of [`vault_values`], read without an audit row or access count:
+/// a full trace reads them twice per turn, which would bury the real accesses.
+/// They cannot be taken out again; all a caller gets is a function that hides
+/// them ([`MaskOnly::mask`]). Whoever needs a value uses the vault.
+pub(crate) struct MaskOnly(Vec<String>);
+
+impl MaskOnly {
+    /// What `user` could have seen in workspace `ws`.
+    pub(crate) async fn read(state: &AppState, user: &str, ws: &str) -> Result<Self, Failure> {
+        read_vault_values(state, user, Some(ws), false)
+            .await
+            .map(Self)
+    }
+
+    /// Replaces the values of all `reads`, and their secret parts, in a text.
+    pub(crate) fn mask(reads: &[&Self]) -> impl Fn(&str) -> String + use<> {
+        use octipus_tools::credential_redaction as redaction;
+        let values = reads.iter().flat_map(|r| r.0.iter().cloned());
+        let needles = redaction::credential_variants(&redaction::with_secret_parts(values));
+        move |text| redaction::mask_credentials(text, &needles)
+    }
+}
+
+async fn read_vault_values(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    audited: bool,
+) -> Result<Vec<String>, Failure> {
     use base64::Engine as _;
     let native = state
         .native
@@ -1601,7 +1633,8 @@ pub(crate) async fn vault_values(
             active,
         ) in found
         {
-            if active
+            if audited
+                && active
                 && !(owner == "system" && name == "federation.identity")
                 && let Some(value) =
                     super::vault::get_by_name_scoped(&native.db, &keys, owner, ws, &name).await?

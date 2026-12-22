@@ -17,8 +17,9 @@ labels reflect blast radius, not contract guarantees.
   `trajectories.fullTrace` and the owner of a personal workspace opts in
   (`PATCH /api/me/workspaces/:id` with `{"fullTrace": true}`), each agent run
   is stored as a masked JSONL file under `trajectories/traces/`, with a
-  retention time and a size limit per workspace. See
-  [Full traces](docs/OBSERVABILITY.md#full-traces).
+  retention time and a size limit per workspace. An admin impersonating the
+  owner cannot opt in for them, and deleting the session or workspace deletes
+  its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
 
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
