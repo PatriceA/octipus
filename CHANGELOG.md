@@ -46,6 +46,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Rust port
 
+- **Pipeline stage roles:** Run each stage as the role its recipe step names in
+  `topic`. The Rust backend read a `role` field that recipes do not have, so
+  every stage, including those of the shipped presets, ran as `general`. A
+  read-only role no longer pauses a stage that changes files unless the stage
+  itself is `readOnly`, so the `qa` Testing stage can write tests. Runs created
+  before this fix keep the role stored on their stages; start a new run.
 - **Rust CLI shell guard:** Reject empty or whitespace-only hook commands
   before launching guarded Claude Code or Codex CLI runs.
 - **Rust CLI session compatibility:** Use the legacy clear marker when the
