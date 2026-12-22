@@ -1042,7 +1042,8 @@ fn differences(ops: &[Value], want: &Value, got: &Value) -> Vec<String> {
 /// The fixture home page removes `#gone` ("vanishing") and adds `#later`
 /// ("late") 300 ms after it loads. The page-state snapshot taken right after
 /// `open` lands on either side of that timer depending on load, in Node as
-/// in Rust, so those two lines of a page-state `text` are not compared.
+/// in Rust, so those two lines of a page-state `text` are not compared, nor
+/// the blank line that sets the added one off at the end.
 fn untimed(v: &Value) -> Value {
     match v {
         Value::Array(a) => Value::Array(a.iter().map(untimed).collect()),
@@ -1058,6 +1059,7 @@ fn untimed(v: &Value) -> Value {
                                     .filter(|l| *l != "vanishing" && *l != "late")
                                     .collect::<Vec<_>>()
                                     .join("\n")
+                                    .trim_end()
                             ),
                         ),
                         _ => (k.clone(), untimed(x)),
@@ -1075,6 +1077,21 @@ fn page_state_text_ignores_only_the_timed_lines() {
         |t: &str| json!([{ "decided": [{ "state": { "url": "u", "title": "t", "text": t } }] }]);
     let ops = [json!({ "tool": "#log" })];
     assert!(differences(&ops, &state("a\nvanishing\nb"), &state("a\nb\nlate")).is_empty());
+    // As Chromium gives it: the appended paragraph brings a blank line.
+    let (early, late) = (
+        "dst\nvanishing\nto page 2\n\nbottom",
+        "dst\nto page 2\n\nbottom\n\nlate",
+    );
+    assert!(differences(&ops, &state(early), &state(late)).is_empty());
+    assert_eq!(
+        differences(
+            &ops,
+            &state(early),
+            &state("dst\nto page 2\nbottom\n\nlate")
+        )
+        .len(),
+        1
+    );
     assert_eq!(
         differences(&ops, &state("a\nvanishing"), &state("b")).len(),
         1
