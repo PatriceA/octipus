@@ -2175,11 +2175,32 @@ pub(crate) async fn inspect_session(
 /// `POST /companion/goals/{id}/sessions`: a new pinned chat and its queued
 /// `start_session` action.
 pub(crate) async fn start_session(
+    state: State<Arc<AppState>>,
+    p: Extension<Principal>,
+    id: Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    start_session_as(state, p, id, headers, bytes, &Stamp::default()).await
+}
+
+/// What an agent's queued action records in its own insert: the owner's
+/// quoted basis (JSON) and the supervisor authority it was queued under.
+#[derive(Default)]
+pub(crate) struct Stamp {
+    pub(crate) basis: Option<String>,
+    pub(crate) settings_id: Option<String>,
+    pub(crate) revision: Option<i64>,
+}
+
+/// [`start_session`] recording `stamp` on the action.
+pub(crate) async fn start_session_as(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     headers: HeaderMap,
     bytes: Bytes,
+    stamp: &Stamp,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
     let b = node_body(&headers, &bytes);
@@ -2277,8 +2298,8 @@ pub(crate) async fn start_session(
         .await?;
         let t: String = sqlx::query_scalar(
             "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, basis, attachments,
-               protection_level, flow_label, message)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, 'start_session', NULL, $4::jsonb, $5, $6::jsonb, $7)
+               protection_level, flow_label, message, authority_settings_id, authority_revision)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, 'start_session', $8::jsonb, $4::jsonb, $5, $6::jsonb, $7, $9::uuid, $10::bigint)
              RETURNING to_jsonb(companion_actions)::text",
         )
         .bind(&id)
@@ -2288,6 +2309,9 @@ pub(crate) async fn start_session(
         .bind(level)
         .bind(&labels)
         .bind(start_message(&g))
+        .bind(&stamp.basis)
+        .bind(&stamp.settings_id)
+        .bind(stamp.revision)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
@@ -2339,18 +2363,36 @@ async fn owner_files(
 /// `POST /companion/goals/{id}/messages` (`queueMessage` by the owner): a
 /// queued `steer_session` action for an owned whole session.
 pub(crate) async fn message(
+    state: State<Arc<AppState>>,
+    p: Extension<Principal>,
+    id: Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    message_as(state, p, id, headers, bytes, &Stamp::default()).await
+}
+
+/// [`message`] recording `stamp` on the action.
+pub(crate) async fn message_as(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     headers: HeaderMap,
     bytes: Bytes,
+    stamp: &Stamp,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
     let b = node_body(&headers, &bytes);
-    done(queue_message(&state, &p, &id, b.as_ref()).await)
+    done(queue_message(&state, &p, &id, b.as_ref(), stamp).await)
 }
 
-async fn queue_message(state: &AppState, p: &Principal, id: &str, b: Option<&Value>) -> R<Value> {
+async fn queue_message(
+    state: &AppState,
+    p: &Principal,
+    id: &str,
+    b: Option<&Value>,
+    stamp: &Stamp,
+) -> R<Value> {
     let s = scope(p, true)?;
     let data = message_schema(b).map_err(|i| zod(&i))?;
     no_templates(&data)?;
@@ -2559,8 +2601,8 @@ async fn queue_message(state: &AppState, p: &Principal, id: &str, b: Option<&Val
     let (repair_incident, strategy) = repair.unzip();
     let t: String = sqlx::query_scalar(
         "INSERT INTO companion_actions (goal_id, session_id, request_key, incident_id, strategy_index, basis,
-           kind, message, protection_level, flow_label, generation)
-         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, NULL, 'steer_session', $6, $7, $8::jsonb, $9)
+           kind, message, protection_level, flow_label, generation, authority_settings_id, authority_revision)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $10::jsonb, 'steer_session', $6, $7, $8::jsonb, $9, $11::uuid, $12::bigint)
          RETURNING to_jsonb(companion_actions)::text",
     )
     .bind(id)
@@ -2572,6 +2614,9 @@ async fn queue_message(state: &AppState, p: &Principal, id: &str, b: Option<&Val
     .bind(level)
     .bind(&labels)
     .bind(&conv)
+    .bind(&stamp.basis)
+    .bind(&stamp.settings_id)
+    .bind(stamp.revision)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;

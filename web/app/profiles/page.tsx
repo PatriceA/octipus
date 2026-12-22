@@ -18,7 +18,6 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 import { Portal } from '@/components/ui/portal';
 import { cn } from '@/lib/utils';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 // --- Types ---
 
@@ -752,7 +751,6 @@ function EmptyState({
 // --- Main Page ---
 
 export default function ProfilesPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const [searchQuery, setSearchQuery] = useState('');
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [showCreatePerson, setShowCreatePerson] = useState(false);
@@ -789,8 +787,7 @@ export default function ProfilesPage() {
     <div className="space-y-6">
       {/* Header */}
       <div>
-        {desktop ? <h1 className="text-2xl font-semibold tracking-tight">People profiles</h1>
-          : <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/profiles</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
+        <h1 className="text-2xl font-semibold tracking-tight">People profiles</h1>
         <p className="text-on-surface-variant mt-2">
           Profiles describe people, organizations, and relationships; they are optional context for your assistant. Your own profile is automatically shared with agents for personalized responses.
         </p>

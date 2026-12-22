@@ -3,13 +3,12 @@
 import type { LaneState } from '../../../../src/shared/pipeline-lanes';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft, Activity, Loader2, Pause, Play, Square, Trash2,
+  ArrowLeft, Loader2, Pause, Play, Square, Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { useDesktopPanes } from '@/components/desktop/panes';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { AgentTimeline } from '@/components/agent-timeline';
 import { StatusBadge, type StatusVariant } from '@/components/ui/status-badge';
 import { type PipelineBudget, PipelineView } from '@/components/pipeline-view';
@@ -72,7 +71,6 @@ interface PipelineDetail {
 
 export default function AgentDetailPage() {
   const workspaceId = useWorkspaceId();
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const panes = useDesktopPanes();
   const router = useRouter();
   const agentId = useSearchParams().get('id') ?? '';
@@ -195,21 +193,7 @@ export default function AgentDetailPage() {
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          {desktop ? <h1 className="text-2xl font-semibold">Agent details</h1> : <>
-          <button
-            onClick={() => router.push('/agents')}
-            className="flex items-center gap-2 text-sm text-on-surface-variant hover:text-on-surface mb-2"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Agents
-          </button>
-          <h1 className="text-base font-semibold lowercase font-mono animate-enter">
-            <span className="text-outline font-semibold">octi:</span>
-            <span className="text-on-surface">~/agents/{agentId.slice(0, 8)}</span>
-            <span className="text-primary font-bold"> $</span>
-            <span aria-hidden className="term-caret" />
-          </h1>
-          </>}
+          <h1 className="text-2xl font-semibold">Agent details</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-[12px] font-mono">
             <span>
               <span className="text-on-surface-variant">model </span>
@@ -265,14 +249,14 @@ export default function AgentDetailPage() {
         )}
       </div>
 
-      {desktop && <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <DesktopPageNav label="Agent inspection" links={[
           { label: 'Mission control', href: '/agents' },
           { label: 'Run history', href: '/agents/history' },
           { label: 'Run trace', href: traceHref },
         ]} />
         {panes?.canOpen(traceHref) && <button type="button" className="px-3 py-2 text-sm text-primary underline" onClick={() => panes.open(traceHref)}>Open trace beside</button>}
-      </div>}
+      </div>
 
       <RunInsight agentId={agentId} />
 
@@ -322,14 +306,7 @@ export default function AgentDetailPage() {
                 Resume
               </button>
             )}
-            {!desktop && <button
-              onClick={() => router.push(traceHref)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-full hover:bg-surface-variant/40 cursor-pointer"
-            >
-              <Activity className="w-4 h-4" />
-              Trace
-            </button>}
-            {desktop && <Link className="text-primary underline" href={`/pipelines?pipeline=${encodeURIComponent(pipelineData.pipeline.id)}`}>Pipeline run</Link>}
+            <Link className="text-primary underline" href={`/pipelines?pipeline=${encodeURIComponent(pipelineData.pipeline.id)}`}>Pipeline run</Link>
           </div>
         </div>
       )}

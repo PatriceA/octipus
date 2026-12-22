@@ -15,6 +15,9 @@ test('companion follows the live turn and only waits for this session’s reques
   await input.fill('Research an idea for our next team project');
   await input.press('Enter');
   await expect.poll(() => gateway.sent.some(m => m.type === 'chat.send')).toBe(true);
+  const status = page.getByRole('region', { name: 'Chat activity' }).getByRole('status');
+  await expect(status).toHaveText('Working');
+  gateway.event('chat.delta', { agentId: 'root', delta: 'Checking the brief', iteration: 0 }, 'sess-1');
   const activity = page.getByTestId('companion-activity');
   const avatar = activity.locator('.octi-companion');
   await expect(activity).toContainText('Sparkle');
@@ -24,14 +27,14 @@ test('companion follows the live turn and only waits for this session’s reques
   await expect(avatar).toHaveAttribute('data-state', 'working');
   gateway.event('permission.request', { ...request, requestId: 'here' }, 'sess-1');
   await expect(avatar).toHaveAttribute('data-state', 'waiting');
-  await expect(activity).toContainText('Waiting for your input');
+  await expect(status).toHaveText('Waiting for approval');
   gateway.event('permission.resolved', { requestId: 'here', status: 'approved' }, 'sess-1');
   await expect(avatar).toHaveAttribute('data-state', 'working');
   gateway.event('permission.resolved', { requestId: 'other', status: 'approved' }, 'sess-2');
   await page.screenshot({ path: '/tmp/octipus-companion-chat-working.png' });
   gateway.event('chat.response', { response: { response: 'Here are three directions we can explore.' } }, 'sess-1');
-  await expect(avatar).toHaveAttribute('data-state', 'idle');
-  await expect(activity).toContainText('Ready for your next idea.');
+  await expect(activity).toHaveCount(0);
+  await expect(status).toHaveText('Ready');
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'Here are three directions' });
   await expect(reply).toContainText('Sparkle');
   await expect(reply.locator('.octi-companion')).toHaveAttribute('data-state', 'done');
@@ -51,13 +54,15 @@ test('disconnection stops working motion without claiming completion', async ({ 
   const input = page.getByPlaceholder(/send a message/i).first();
   await input.fill('Continue the investigation');
   await input.press('Enter');
+  await expect.poll(() => gateway.sent.some(message => message.type === 'chat.send')).toBe(true);
+  gateway.event('chat.delta', { agentId: 'root', delta: 'Investigating', iteration: 0 }, 'sess-1');
   const activity = page.getByTestId('companion-activity');
   await expect(activity.locator('.octi-companion')).toHaveAttribute('data-state', 'working');
   refuse = true;
   await gateway.sockets[0].close({ code: 1011, reason: 'Test connection loss' });
   await expect(activity.locator('.octi-companion')).toHaveAttribute('data-state', 'interrupted');
   await expect(activity.locator('.octi-companion')).toHaveAttribute('data-motion', 'off');
-  await expect(activity).toContainText('activity may be out of date');
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status')).toHaveText('Reconnecting');
 });
 
 test('pending snapshots, pause, and reduced motion work at mobile chat size', async ({ authenticatedPage: page }) => {
@@ -67,6 +72,13 @@ test('pending snapshots, pause, and reduced motion work at mobile chat size', as
   await page.goto('/chat');
   await page.getByRole('button', { name: /Switch conversation/ }).click();
   await page.getByRole('dialog', { name: 'Conversations' }).locator('[data-session-id="sess-1"]').click();
+  const status = page.getByRole('region', { name: 'Chat activity' }).getByRole('status');
+  await expect(status).toHaveText('Waiting for your input');
+  const composer = page.getByPlaceholder(/send a message/i).first();
+  await composer.fill('Check the proposal');
+  await composer.press('Enter');
+  await expect.poll(() => gateway.sent.some(message => message.type === 'chat.send')).toBe(true);
+  gateway.event('chat.delta', { agentId: 'root', delta: 'Checking the proposal', iteration: 0 }, 'sess-1');
   const avatar = page.getByTestId('companion-activity').locator('.octi-companion');
   await expect(avatar).toHaveAttribute('data-state', 'waiting');
   await page.getByRole('button', { name: 'Pause companion motion' }).click();
@@ -76,7 +88,7 @@ test('pending snapshots, pause, and reduced motion work at mobile chat size', as
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => avatar.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
   await expect(page.getByRole('button', { name: 'Pause companion motion' })).toBeHidden();
-  await expect(page.getByTestId('companion-activity')).toContainText('Waiting for your input');
+  await expect(status).toHaveText('Waiting for your input');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/octipus-companion-chat-mobile.png' });
 });

@@ -6,6 +6,7 @@ export interface Destination {
   title: string;
   href: string;
   aliases?: string;
+  alternatePath?: string;
   admin?: boolean;
   module?: string;
   adminWhenOff?: boolean;
@@ -32,7 +33,7 @@ export const destinationGroups: DestinationGroup[] = [
     { id: 'activity', title: 'Activity', href: '/notifications', aliases: 'notifications approvals inbox failures alerts waiting needs me' },
   ] },
   { title: 'Messages & calendar', description: 'Mail, calendar and rooms', entries: [
-    { id: 'mail', title: 'Mail', href: '/email', aliases: 'email inbox mailboxes', space: 'personal' },
+    { id: 'mail', title: 'Mail', href: '/mail', aliases: 'email inbox mailboxes', space: 'local' },
     { id: 'calendar', title: 'Calendar', href: '/calendar', aliases: 'appointments events', space: 'personal' },
     { id: 'rooms', title: 'Rooms', href: '/rooms', aliases: 'shared remote messages', space: 'rooms' },
   ] },
@@ -114,9 +115,8 @@ export function destinationForLocation(entries: readonly Destination[], href: st
   let specificity = -1;
   for (const entry of entries) {
     const candidate = new URL(entry.href, base);
-    const compatibleMail = entry.id === 'mail' && ['/email', '/mail'].includes(url.pathname);
     const installedPage = candidate.pathname.startsWith('/plugins/') && url.pathname.startsWith(`${candidate.pathname}/`);
-    if (candidate.pathname !== url.pathname && !compatibleMail && !installedPage) continue;
+    if (candidate.pathname !== url.pathname && entry.alternatePath !== url.pathname && !installedPage) continue;
     // The Settings index must not act as a fallback for a hidden or unknown tab.
     if (candidate.pathname === '/settings' && url.searchParams.has('tab') && !candidate.searchParams.has('tab')) continue;
     const params = [...candidate.searchParams];

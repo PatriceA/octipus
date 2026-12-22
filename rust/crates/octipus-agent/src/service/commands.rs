@@ -67,10 +67,11 @@ pub const COMMANDS: [(&str, &str); 15] = [
 
 /// `handleCommand` for a session without an active multi-step command:
 /// the reply to a slash message, `None` for any other message.
-// ponytail: no multi-step command state (`context.activeCommand`), so
-// `/intake` (the questionnaire, src/core/commands/plan.ts) stays unported and
-// answers "not available"; port it with a per-session state the service reads
-// before the lock, as `port_command` does.
+// ponytail: `/intake` (the questionnaire, src/core/commands/plan.ts) and its
+// `context.activeCommand` state live in the `CommandPort` (octipus-api
+// `gateway/handlers/intake.rs`); without a port it answers "not available".
+// Only `intake` is multi-step: a second one would need the port to name its
+// handlers instead of `intake::step` being called directly.
 #[must_use]
 pub fn answer(content: &str) -> Option<String> {
     if !content.starts_with('/') {

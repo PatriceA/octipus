@@ -230,7 +230,6 @@ test('triage on an IMAP mailbox names the mailbox, offers only what works there,
 
 test('desktop Mail aliases offer both mailbox types and a narrow reader can return to the list', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 650, height: 900 });
-  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
   await stubAllDefaults(page);
   await stub(page, [imapRow('m1')], { gmail: [gmailRow('g1')] });
 

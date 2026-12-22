@@ -14,7 +14,7 @@ test('workspace banner follows the saved companion appearance after a change', a
     appearance = route.request().postDataJSON();
     return json(route, 200, { appearance });
   });
-  await page.goto('/');
+  await page.goto('/?view=project');
   const portrait = page.locator('.desk-companion-strip img');
   await expect(portrait).toHaveAttribute('src', '/companions/ink-lavender.webp');
   expect(await portrait.evaluate(el => (el as HTMLImageElement).decode().then(() => (el as HTMLImageElement).naturalWidth))).toBe(512);
@@ -23,7 +23,7 @@ test('workspace banner follows the saved companion appearance after a change', a
   await page.getByRole('radio', { name: 'Ocean blue', exact: true }).check();
   await page.getByRole('button', { name: 'Save appearance', exact: true }).click();
   await expect(page.getByText('Appearance saved.', { exact: true })).toBeVisible();
-  await page.goto('/');
+  await page.goto('/?view=project');
   await expect(portrait).toHaveAttribute('src', '/companions/ribbon-blue.webp');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -38,23 +38,23 @@ test.beforeEach(async ({ authenticatedPage: page }) => {
   await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, supervisorSessionId: 'companion-saved', modelName: 'configured' }));
 });
 test('desk shows state, evidence and plan changes without percentages; drafts survive selection/filtering', async ({ authenticatedPage: page }) => {
-  await page.goto('/');
+  await page.goto('/?view=project');
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: 'Selected session' }).getByText('Phone acceptance added after review')).toBeVisible();
   await page.screenshot({ path: '/tmp/octipus-project-desk-desktop.png', fullPage: true });
-  await page.getByLabel('Message Companion', { exact: true }).fill('Keep this thought');
+  await page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true }).fill('Keep this thought');
   await page.getByRole('button', { name: 'Inspect Solar Map' }).click();
   await expect(page.getByRole('complementary', { name: 'Selected session' }).getByRole('heading', { name: 'Solar Map', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Needs you/ }).click();
   await expect(page.getByRole('button', { name: 'Inspect Life2' })).toHaveCount(0);
-  await expect(page.getByLabel('Message Companion', { exact: true })).toHaveValue('Keep this thought');
+  await expect(page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true })).toHaveValue('Keep this thought');
   await expect(page.getByRole('button', { name: /^Needs you/ })).toBeFocused();
 });
 test('Companion message uses its saved session and shared gateway', async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page);
-  await page.goto('/');
-  await page.getByLabel('Message Companion', { exact: true }).fill('What needs me?');
+  await page.goto('/?view=project');
+  await page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true }).fill('What needs me?');
   await expect(page.getByRole('button', { name: 'Send to Companion', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Send to Companion', exact: true }).click();
   await expect.poll(() => gateway.sent.find(message => message.type === 'chat.send')).toMatchObject({ sessionId: 'companion-saved', content: 'What needs me?' });
@@ -62,15 +62,15 @@ test('Companion message uses its saved session and shared gateway', async ({ aut
 });
 test('idea save failure preserves draft and reports the error', async ({ authenticatedPage: page }) => {
   await page.route('**/api/tasks', route => route.request().method() === 'POST' ? json(route, 500, { error: 'Could not save idea' }) : json(route, 200, { tasks: [] }));
-  await page.goto('/');
-  await page.getByLabel('Message Companion', { exact: true }).fill('Remember this');
+  await page.goto('/?view=project');
+  await page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true }).fill('Remember this');
   await page.getByRole('button', { name: 'Save idea', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Could not save idea');
-  await expect(page.getByLabel('Message Companion', { exact: true })).toHaveValue('Remember this');
+  await expect(page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true })).toHaveValue('Remember this');
 });
 test('mobile session inspector traps focus and closes back to the selected session', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
+  await page.goto('/?view=project');
   await page.getByRole('button', { name: 'Inspect Life2' }).click();
   const dialog = page.getByRole('dialog', { name: 'Life2 details' });
   await expect(dialog).toBeVisible();
@@ -84,33 +84,22 @@ test('mobile session inspector traps focus and closes back to the selected sessi
 test('settings search finds the canonical CLI destination and back navigation restores overview', async ({ authenticatedPage: page }) => {
   await page.goto('/settings');
   await page.getByRole('searchbox', { name: 'Find a setting' }).fill('gh');
-  await page.getByRole('button', { name: 'Environments & Access', exact: true }).click();
+  await page.getByRole('link', { name: /Environments/ }).filter({ hasNotText: 'CLI tools' }).click();
   await expect(page).toHaveURL(/tab=environments/);
   await page.goBack();
-  await expect(page.getByRole('searchbox', { name: 'Find a setting' })).toBeVisible();
-  await page.getByRole('button', { name: 'Environments & Access', exact: true }).click();
-  await page.getByRole('button', { name: 'All settings', exact: true }).click();
-  await expect(page.locator('.settings-group')).toHaveCount(6);
   await expect(page.getByRole('searchbox', { name: 'Find a setting' })).toHaveValue('');
-});
-test('navigation groups and width stay as the user set them across page changes and reload', async ({ authenticatedPage: page }) => {
-  await page.goto('/');
-  const library = page.locator('aside summary').filter({ hasText: /^Library$/ });
-  await library.click();
-  await page.getByRole('link', { name: 'documents', exact: true }).click();
-  await expect(library.locator('..')).toHaveAttribute('open', '');
-  await page.getByRole('link', { name: 'Workspace', exact: true }).click();
-  await expect(library.locator('..')).toHaveAttribute('open', '');
-  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  await page.reload();
-  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: /^Access / }).click();
+  await page.getByRole('link', { name: /^Environments/ }).click();
+  await page.getByRole('link', { name: 'Access', exact: true }).click();
+  await page.getByRole('link', { name: 'All settings', exact: true }).click();
+  await expect(page.getByRole('searchbox', { name: 'Find a setting' })).toHaveValue('');
 });
 test('slow idea saving protects the submitted draft from edits', async ({ authenticatedPage: page }) => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/api/tasks', async route => { if (route.request().method() === 'POST') { await gate; return json(route, 200, { id: 'idea' }); } return json(route, 200, { tasks: [] }); });
-  await page.goto('/');
-  const input = page.getByLabel('Message Companion', { exact: true });
+  await page.goto('/?view=project');
+  const input = page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true });
   await input.fill('Keep my idea');
   await page.getByRole('button', { name: 'Save idea', exact: true }).click();
   await expect(input).toBeDisabled();
@@ -119,15 +108,17 @@ test('slow idea saving protects the submitted draft from edits', async ({ authen
 });
 test('mobile Settings selection closes the menu overlay', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.goto('/?view=project');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('all settings');
+  await launcher.getByRole('link', { name: 'All settings', exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
-  await expect(page.locator('aside.app-sidebar')).not.toBeVisible();
+  await expect(launcher).toBeHidden();
   await expect(page.getByRole('searchbox', { name: 'Find a setting' })).toBeVisible();
 });
 test('new work opens the session setup rather than continuing the last conversation', async ({ authenticatedPage: page }) => {
-  await page.goto('/');
+  await page.goto('/?view=project');
   await page.getByRole('link', { name: 'New session', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'New Session', exact: true })).toBeVisible();
 });
@@ -136,7 +127,7 @@ test('long evolving plans keep the inspector compact and retain the full-plan li
   const data = structuredClone(snapshot);
   data.sessions[0].plan!.changes = [{ at, summary: 'New findings. '.repeat(100) }, { at, summary: 'An older revision' }];
   await page.route('**/api/sessions/desk', route => json(route, 200, data));
-  await page.goto('/');
+  await page.goto('/?view=project');
   const inspector = page.getByRole('complementary', { name: 'Selected session' });
   await expect(inspector.locator('.desk-plan-change')).toHaveCount(1);
   expect(await inspector.locator('.desk-plan-change').evaluate(element => element.getBoundingClientRect().height)).toBeLessThan(80);
@@ -144,18 +135,18 @@ test('long evolving plans keep the inspector compact and retain the full-plan li
 });
 test('dark desk keeps session states and plan information readable', async ({ authenticatedPage: page }) => {
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto('/?view=project');
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await expect(page.getByRole('complementary', { name: 'Selected session' }).getByText('Phone acceptance added after review')).toBeVisible();
   await page.screenshot({ path: '/tmp/octipus-project-desk-dark.png', fullPage: true });
   const audit = await new AxeBuilder({ page }).include('main').withRules(['color-contrast']).analyze();
   expect(audit.violations, JSON.stringify(audit.violations.map(v => v.nodes))).toEqual([]);
-  await page.getByLabel('Message Companion', { exact: true }).fill('Keep this thought');
+  await page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true }).fill('Keep this thought');
   await page.getByRole('button', { name: 'Inspect Solar Map' }).click();
   await expect(page.getByRole('complementary', { name: 'Selected session' }).getByRole('heading', { name: 'Solar Map', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^Needs you/ }).click();
   await expect(page.getByRole('button', { name: 'Inspect Life2' })).toHaveCount(0);
-  await expect(page.getByLabel('Message Companion', { exact: true })).toHaveValue('Keep this thought');
+  await expect(page.getByRole('main').getByRole('textbox', { name: 'Message Companion', exact: true })).toHaveValue('Keep this thought');
   await expect(page.getByRole('button', { name: /^Needs you/ })).toBeFocused();
 });

@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { usePageOn } from '@/lib/modules';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { cn } from '@/lib/utils';
 
 interface PageLink {
@@ -14,10 +13,9 @@ export function DesktopPageNav({ label, links, className }: {
   links: readonly PageLink[];
   className?: string;
 }) {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const pageOn = usePageOn();
   const visible = links.filter(link => link.active || pageOn(link.href));
-  if (!desktop || !visible.length) return null;
+  if (!visible.length) return null;
 
   return <nav aria-label={label} className={cn('flex flex-wrap items-center gap-1 text-sm', className)}>
     {visible.map(link => <Link key={link.href} href={link.href} aria-current={link.active ? 'page' : undefined}

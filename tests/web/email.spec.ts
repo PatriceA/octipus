@@ -45,7 +45,7 @@ test('the mail window is on screen before the list arrives, then shows conversat
   });
   await page.goto('/email');
   // The frame does not wait for mail.
-  await expect(page.getByRole('heading', { name: 'Email', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Mail', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Folders' }).getByRole('button', { name: /Inbox/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Compose' })).toBeVisible();
   await expect(page.getByText('Subject a2')).toHaveCount(0);
@@ -280,7 +280,7 @@ test('mailbox settings say what the local index keeps, and turning it off delete
       : { enabled, mailboxes: [] });
   });
   await page.goto('/email');
-  await page.getByRole('button', { name: 'Manage mailboxes' }).click();
+  await page.getByRole('link', { name: 'Mailbox settings' }).click();
   const setting = page.getByRole('region', { name: 'Local mail index' });
   await expect(setting).toContainText('Never the body or attachments');
   await expect(setting).toContainText('Gmail: up to date · 1234 messages');

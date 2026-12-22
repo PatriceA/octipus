@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { openQuickAddTodo } from '@/components/todos/quick-add-dialog';
 import { useAuth } from '@/lib/auth-context';
+import { useRooms } from '@/lib/rooms';
 import { overlayOpen } from '@/lib/shortcut-guard';
 import { useWorkspace } from '@/lib/workspace-context';
 import { destinationForLocation, type Destination } from './destinations';
@@ -55,6 +56,10 @@ export function WorkspaceDock() {
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState('');
   const entries = groups.flatMap(item => item.entries);
+  const roomSpaceId = activeWorkspace?.kind === 'shared' && entries.some(entry => entry.id === 'rooms') ? activeWorkspace.id : null;
+  const rooms = useRooms(roomSpaceId);
+  const unreadRooms = (rooms.data ?? []).reduce((count, room) => count + (room.muted ? 0 : room.unreadCount), 0);
+  const roomDescription = unreadRooms > 0 ? `${unreadRooms} unread room messages` : undefined;
   const currentGroup = groups.find(item => item.title === group);
   const workspaceKey = user && activeWorkspace
     ? JSON.stringify([user.id, activeWorkspace.kind, activeWorkspace.id])
@@ -156,8 +161,12 @@ export function WorkspaceDock() {
     const full = !isPinned && preferences.pins.length >= MAX_LAUNCHER_PINS;
     const label = `${isPinned ? 'Unpin' : 'Pin'} ${entry.title}`;
     return <div key={entry.id} className="flex items-center gap-1">
-      <Link href={entry.href} onClick={event => openLink(event, entry)} className={`${row} min-w-0 flex-1`}>
-        <span className="min-w-0 flex-1 truncate">{entry.title}</span><ChevronRight size={16} aria-hidden />
+      <Link href={entry.href} onClick={event => openLink(event, entry)} className={`${row} min-w-0 flex-1`}
+        aria-description={entry.id === 'rooms' ? roomDescription : undefined}>
+        <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+        {entry.id === 'rooms' && unreadRooms > 0 && <span aria-hidden data-testid="nav-unread-rooms"
+          className="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-on-primary">{unreadRooms}</span>}
+        <ChevronRight size={16} aria-hidden />
       </Link>
       {desktop?.canOpen(entry.href) && <button type="button" className="launcher-action" title={`Open ${entry.title} beside`}
         aria-label={`Open ${entry.title} beside`} onClick={() => { close(); desktop.open(entry.href); }}>
@@ -181,7 +190,12 @@ export function WorkspaceDock() {
       {pinned.slice(0, 3).map(entry => {
         const Icon = shortcutIcons.get(entry.id) ?? Pin;
         return <Link key={entry.id} href={entry.href} onClick={event => openLink(event, entry)} aria-label={entry.title} title={entry.title}
-          aria-current={hereId === entry.id ? 'page' : undefined}><Icon size={18} aria-hidden /></Link>;
+          aria-description={entry.id === 'rooms' ? roomDescription : undefined}
+          aria-current={hereId === entry.id ? 'page' : undefined} className="relative">
+          <Icon size={18} aria-hidden />
+          {entry.id === 'rooms' && unreadRooms > 0 && <span aria-hidden
+            className="absolute right-0 top-0 rounded-full bg-primary px-1 text-[10px] font-medium text-on-primary">{unreadRooms > 99 ? '99+' : unreadRooms}</span>}
+        </Link>;
       })}
       <BackgroundWork />
     </nav>

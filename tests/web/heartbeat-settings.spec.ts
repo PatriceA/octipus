@@ -32,8 +32,9 @@ test.describe('heartbeat settings', () => {
   });
 
   test('turns the heartbeat on, checks every 15 minutes and watches the inbox', async ({ authenticatedPage: page }) => {
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'Heartbeat' }).click();
+    await page.goto('/agents/triggers');
+    await page.getByRole('navigation', { name: 'Trigger views' }).getByRole('link', { name: 'Periodic checks' }).click();
+    await expect(page).toHaveURL(/\/settings\?tab=heartbeat$/);
     const card = page.getByTestId('heartbeat-settings');
     await expect(card).toContainText('without a chat or AI call');
     // Controlled by the server's answer: click, then wait for the saved state.
@@ -78,8 +79,7 @@ test.describe('heartbeat settings', () => {
       mailbox: null,
       recentEmail: [{ provider: 'google', messageId: 'm1', outcome: 'drafted', note: 'Answered the invoice question', taskId: null, handledAt: '2026-10-22T09:00:00Z' }],
     });
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'Heartbeat' }).click();
+    await page.goto('/settings?tab=heartbeat');
     const card = page.getByTestId('heartbeat-settings');
     await expect(card).toContainText('switched off on this server');
     await expect(card.getByLabel('Watch my inbox')).toBeDisabled();

@@ -8,8 +8,7 @@ test.describe('error handling', () => {
     );
     await page.goto('/models');
     await page.waitForLoadState('networkidle');
-    // Shell chrome still renders — the sidebar's Octipus logo is present.
-    await expect(page.getByRole('img', { name: 'Octipus' }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open Octipus launcher' })).toBeVisible();
   });
 
   test('503 on KB shows readiness banner', async ({ authenticatedPage: page }) => {
@@ -38,5 +37,5 @@ test('a missing lazy page shows recovery and reload keeps the requested URL', as
   await page.getByRole('button', { name: 'Reload page' }).click();
   await expect(page).toHaveURL(/\/settings\?section=general$/);
   await expect(page.getByRole('heading', { name: 'This page could not be loaded' })).toHaveCount(0);
-  await expect(page.getByRole('img', { name: 'Octipus' }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 });

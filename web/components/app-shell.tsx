@@ -8,14 +8,11 @@ import { loginPathReturningTo } from '../../src/shared/return-to';
 import { useAuth } from '@/lib/auth-context';
 import { isPublicPath } from '@/lib/public-routes';
 import { cn } from '@/lib/utils';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { GlobalPermissionBanner } from './global-permission-banner';
 import { Header } from './header';
-import { WorkNavigation } from './work-navigation';
 import { ImpersonationBanner } from './impersonation-banner';
 import { ModuleGate } from './module-gate';
 import { SpendBudgetBanner } from './spend-budget-banner';
-import { Sidebar } from './sidebar';
 import { WorkspaceBanner } from './workspace-banner';
 import { QuickAddTodo } from './todos/quick-add-dialog';
 import { TimezoneSync } from './todos/timezone-sync';
@@ -34,7 +31,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const desktopHome = pathname === '/' && params.get('view') !== 'project' && hash !== '#budgets';
   const { isAuthenticated, isLoading, user } = useAuth();
   const isPublicRoute = isPublicPath(pathname);
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated && !isPublicRoute) {
@@ -62,8 +58,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Full-bleed pages manage their own layout/scroll edge-to-edge (no page
   // padding, no entrance wrapper) — chat, rooms, email, the notes workspace, the to-dos and Today.
-  if (desktop && (pathname === '/onboarding' || pathname === '/link-account')) return <>{children}</>;
-  const fullBleed = (desktop && desktopHome) || isFullBleedPage(pathname);
+  if (pathname === '/onboarding' || pathname === '/link-account') return <>{children}</>;
+  const fullBleed = desktopHome || isFullBleedPage(pathname);
 
   const page = (
     <main
@@ -71,8 +67,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       aria-label="Page content"
       className={cn(
         'flex-1 overflow-hidden bg-background',
-        fullBleed ? 'p-0' : desktop ? 'overflow-y-auto p-3 sm:p-5' : 'overflow-y-auto p-6',
-        desktop && desktopHome && 'overflow-y-auto'
+        fullBleed ? 'p-0' : 'overflow-y-auto p-3 sm:p-5',
+        desktopHome && 'overflow-y-auto'
       )}
     >
       {fullBleed ? (
@@ -91,28 +87,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const shell = (
-    <div className={cn("flex flex-col bg-background text-on-surface overflow-hidden font-sans", desktop ? "h-dvh" : "h-screen")}>
+    <div className="flex h-dvh flex-col overflow-hidden bg-background font-sans text-on-surface">
       <ImpersonationBanner />
       <SpendBudgetBanner />
       <WorkspaceBanner />
       <div className="flex flex-1 min-h-0">
-        {!desktop && <Sidebar />}
         <div className="flex flex-col flex-1 min-w-0 bg-background">
-          <Header desktop={desktop} />
-          {!desktop && <WorkNavigation />}
-          {desktop ? <DesktopPaneGrid>{page}</DesktopPaneGrid> : page}
+          <Header />
+          <DesktopPaneGrid>{page}</DesktopPaneGrid>
         </div>
         {/* Full-bleed pages (chat, notes) render their own UI edge-to-edge;
             the floating permission banner would leave a gap, so skip it. */}
         {!fullBleed && <GlobalPermissionBanner />}
       </div>
-      {desktop && <><WorkspaceDock /><DesktopCompanion /></>}
+      <WorkspaceDock />
+      <DesktopCompanion />
       {/* Q opens quick capture from any page. */}
       <QuickAddTodo />
       <TimezoneSync />
     </div>
   );
   return <ChatMemoryProvider key={user?.id}>
-    {desktop ? <DesktopPanesProvider>{shell}</DesktopPanesProvider> : shell}
+    <DesktopPanesProvider>{shell}</DesktopPanesProvider>
   </ChatMemoryProvider>;
 }

@@ -309,7 +309,8 @@ test.describe('declarative views in the chat', () => {
     await block.getByLabel('Your name').fill('Ada');
     await block.getByRole('button', { name: 'Continue' }).click();
     await expect(block.getByTestId('inline-ui-view-status')).toContainText('Answer sent');
-    gateway.send({ type: 'error', code: 'INVALID_MESSAGE', message: 'The interactive answer was not sent: component "go" has no event "x"' });
+    const sent = gateway.sent.find(frame => frame.type === 'chat.send');
+    gateway.send({ type: 'error', sessionId: 'sess-1', turnId: sent?.turnId, code: 'INVALID_MESSAGE', message: 'The interactive answer was not sent: component "go" has no event "x"' });
     await expect(block.getByTestId('inline-ui-view-error')).toContainText('component "go" has no event "x"');
     await expect(block.getByRole('button', { name: 'Continue' })).toBeEnabled();
   });
@@ -503,7 +504,8 @@ test.describe('declarative views in the chat', () => {
     await expect(block.getByTestId('inline-ui-view-status')).toContainText('Answer sent');
     // A turn of the session is streaming: its delta comes before the refusal.
     gateway.event('chat.delta', { agentId: 'root-1', iteration: 0, delta: 'Working on it' }, 'sess-1');
-    gateway.send({ type: 'error', code: 'INVALID_MESSAGE', message: 'The interactive answer was not sent: the view changed' });
+    const sent = gateway.sent.find(frame => frame.type === 'chat.send');
+    gateway.send({ type: 'error', sessionId: 'sess-1', turnId: sent?.turnId, code: 'INVALID_MESSAGE', message: 'The interactive answer was not sent: the view changed' });
     await expect(block.getByTestId('inline-ui-view-error')).toContainText('the view changed');
     await expect(block.getByRole('button', { name: 'Continue' })).toBeEnabled();
   });
@@ -516,8 +518,9 @@ test.describe('declarative views in the chat', () => {
     await block.getByLabel('Your name').fill('Ada');
     await block.getByRole('button', { name: 'Continue' }).click();
     await expect(block.getByTestId('inline-ui-view-status')).toContainText('Answer sent');
-    gateway.send({ type: 'chat.delivery', sessionId: 'sess-1', mode: 'auto', outcome: 'queued', ahead: 0 });
-    gateway.send({ type: 'error', code: 'INVALID_MESSAGE', message: 'some other frame' });
+    const sent = gateway.sent.find(frame => frame.type === 'chat.send');
+    gateway.send({ type: 'chat.delivery', sessionId: 'sess-1', turnId: sent?.turnId, mode: 'auto', outcome: 'queued', ahead: 0 });
+    gateway.send({ type: 'error', sessionId: 'sess-1', turnId: sent?.turnId, code: 'INVALID_MESSAGE', message: 'some other frame' });
     await page.waitForTimeout(300);
     await expect(block.getByTestId('inline-ui-view-status')).toContainText('Answer sent');
     await expect(page.getByText('Message not sent: some other frame')).toHaveCount(0);

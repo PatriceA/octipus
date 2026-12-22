@@ -537,7 +537,7 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
               onClick={() => void toggleMute()}
               aria-pressed={room.muted === true}
               aria-label={room.muted ? 'Unmute this room' : 'Mute this room'}
-              title={room.muted ? 'Muted: no notifications or phone pushes, no unread badge in the sidebar' : 'Mute this room: no notifications or phone pushes for its messages and mentions'}
+              title={room.muted ? 'Muted: no notifications or phone pushes, no unread badge in the launcher' : 'Mute this room: no notifications or phone pushes for its messages and mentions'}
               className="p-1.5 rounded-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer"
             >
               {room.muted ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
