@@ -9,7 +9,7 @@
 //! `unittest.py` or a changed build file has no effect. It is not a sandbox:
 //! the sources themselves run as the user of the harness.
 
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -28,6 +28,14 @@ const OUTPUT_KEPT: usize = 4000;
 const DEFAULT_COMMAND_SECONDS: u64 = 60;
 /// How often a running turn is checked for an open approval.
 const POLL: Duration = Duration::from_secs(2);
+/// Lies in `eval-runs/`, above the copies, so that the agent's file tool takes
+/// them for a project: it writes a file that is in none to the session's folder
+/// instead of the path the agent named. This one of the names it knows
+/// (`PROJECT_MARKERS`) means nothing to a program that runs in a folder below:
+/// Gradle looks for `settings.gradle` there.
+const MARKER: &str = "build.gradle";
+const MARKER_TEXT: &str =
+    "// Put here by `octipus eval`, which removes it at its end. It is no part of a task.\n";
 
 /// Where a run's copies live and how long a turn may take.
 pub(super) struct Workspaces {
@@ -220,6 +228,16 @@ fn in_place(folder: &Path) -> bool {
     folder.canonicalize().is_ok_and(|real| real == folder)
 }
 
+/// A new marker in `runs`, whatever an agent made of the last one.
+fn mark(runs: &Path) -> io::Result<()> {
+    let marker = runs.join(MARKER);
+    match std::fs::remove_file(&marker) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    std::fs::File::create_new(marker)?.write_all(MARKER_TEXT.as_bytes())
+}
+
 /// Replace `path` in `work` by the agent's version of it, or by nothing when
 /// the agent has none. A symlink on the way counts as none, the agent's own
 /// folder included.
@@ -353,7 +371,8 @@ impl Workspaces {
         std::fs::create_dir_all(&self.host)
             .and_then(|()| {
                 // An agent of an earlier attempt may have moved the folder.
-                if in_place(&self.host) {
+                if let (true, Some(runs)) = (in_place(&self.host), self.host.parent()) {
+                    mark(runs)?;
                     copy_tree(&from, &copy.folder.0, true)
                 } else {
                     Err(io::Error::other("a symlink leads out of the workspace"))
@@ -509,10 +528,16 @@ impl Workspaces {
 
 impl Drop for Workspaces {
     fn drop(&mut self) {
-        // The copies are gone by now; these two are empty, or not ours to remove.
+        // The copies are gone by now. What an agent left beside them stays.
+        let Some(runs) = self.host.parent().filter(|r| in_place(r)) else {
+            return;
+        };
         let _ = std::fs::remove_dir(&self.host);
-        if let Some(parent) = self.host.parent() {
-            let _ = std::fs::remove_dir(parent);
+        let only_marker = std::fs::read_dir(runs)
+            .is_ok_and(|mut d| d.all(|e| e.is_ok_and(|e| e.file_name() == MARKER)));
+        if only_marker {
+            let _ = std::fs::remove_file(runs.join(MARKER));
+            let _ = std::fs::remove_dir(runs);
         }
     }
 }
@@ -837,6 +862,12 @@ mod tests {
         let test = json!({ "id": "x/..", "context": { "fixture": "t/repo" } });
         let copy = w.copy(&test, "2").unwrap();
         assert_eq!(copy.agent_path, "/agent/eval-runs/r1/x----2");
+        let marker = dir.path().join("ws/eval-runs").join(MARKER);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), MARKER_TEXT);
+        // An agent links it to a file of its own: that file stays as it is.
+        std::fs::remove_file(&marker).unwrap();
+        write(&dir.path().join("own"), "x");
+        std::os::unix::fs::symlink(dir.path().join("own"), &marker).unwrap();
         let host = dir.path().join("ws/eval-runs/r1/x----2");
         assert_eq!(std::fs::read_to_string(host.join("pkg/a.py")).unwrap(), "a");
         assert!(!host.join("__pycache__").exists());
@@ -847,10 +878,65 @@ mod tests {
         let kept = dir.path().join("kept/r1/x----2/pkg/a.py");
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "changed");
         let again = w.copy(&test, "2").unwrap();
+        assert!(!marker.is_symlink());
+        let own = std::fs::read_to_string(dir.path().join("own")).unwrap();
+        assert_eq!(own, "x");
         assert_eq!(std::fs::read_to_string(host.join("pkg/a.py")).unwrap(), "a");
         drop(again);
         drop(w);
         assert!(!dir.path().join("ws/eval-runs").exists());
+    }
+
+    /// What the agent writes with Octipus's own file tool is what is judged.
+    #[tokio::test]
+    async fn the_file_tool_writes_into_the_copy() {
+        use octipus_tools::{ToolContext, ToolGroup, filesystem::Filesystem};
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().canonicalize().unwrap();
+        let user = "3b0f1c1e-4b0e-4a53-9d5e-2f5f0a1b2c3d";
+        let files = data.join(format!("users/{user}/workspaces/default/files"));
+        write(&data.join("fixtures/t/repo/old.txt"), "wrong\n");
+        let run = files.join("eval-runs/r1");
+        let mut w = workspaces(&data.join("fixtures"), dir.path());
+        w.agent = run.to_str().unwrap().into();
+        w.host = run;
+        let test = json!({ "id": "t", "context": { "fixture": "t/repo" }, "assertions": [{
+            "type": "command_passes", "sources": ["old.txt", "pkg"],
+            "command": "grep -q right old.txt && grep -q new pkg/new.txt && grep -q rel pkg/rel.txt",
+        }] });
+        let tool = Filesystem::new(octipus_tools::WorkspaceConfig {
+            root_path: data.to_str().unwrap().into(),
+            additional_paths: vec![],
+            session_folders: true,
+        });
+        let agent = ToolContext {
+            user_id: user.into(),
+            session_id: "11111111-2222-4333-8444-555555555555".into(),
+            ..ToolContext::default()
+        };
+        let put = |path: &str, text: &str| {
+            let args = json!({ "path": path, "content": text });
+            let done = tool.run("write_file", args.as_object().unwrap(), &agent);
+            done.map(|r| r["redirected"] == true)
+        };
+        let copy = w.copy(&test, "1").unwrap();
+        let at = copy.agent_path.clone();
+        assert!(!put(&format!("{at}/old.txt"), "right\n").unwrap());
+        assert!(!put(&format!("{at}/pkg/new.txt"), "new\n").unwrap());
+        assert!(!put("eval-runs/r1/t-1/pkg/rel.txt", "rel\n").unwrap());
+        let v = w.checks(&test, &copy).await.unwrap();
+        assert_eq!(v[0]["passed"], true, "{v}");
+        // The marker opens nothing: outside stays outside, and a path in no
+        // folder still goes to the session's one.
+        assert!(put(&format!("{}/x", data.display()), "x").is_err());
+        assert!(put("eval-runs/../../x", "x").is_err());
+        assert!(put("x.txt", "x").unwrap());
+        // Without it nothing the agent writes would be judged.
+        std::fs::remove_file(files.join("eval-runs").join(MARKER)).unwrap();
+        assert!(put(&format!("{at}/old.txt"), "right\n").unwrap());
+        drop(copy);
+        drop(w);
+        assert!(!files.join("eval-runs").exists());
     }
 
     #[test]
