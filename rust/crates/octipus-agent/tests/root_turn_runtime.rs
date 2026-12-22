@@ -12,12 +12,11 @@
 //! cleanup.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
+#[path = "../../octipus-models/tests/common/fake_provider.rs"]
+mod fake_provider;
+use fake_provider::FakeProvider;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -28,12 +27,8 @@ use octipus_agent::root_turn::{
 };
 use octipus_agent::swarm::{LevelDefaults, NodeBudget};
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool};
-use octipus_models::{
-    ClassifiedError, Completion, Dialect, Provider, Request, ToolCall, ToolSpec, Usage,
-};
+use octipus_models::{ClassifiedError, Completion, Request, ToolCall, ToolSpec, Usage};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::{Child, Command};
 
 fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -44,65 +39,6 @@ fn fixture() -> Value {
         &std::fs::read_to_string(manifest().join("tests/fixtures/root-turn-node.json")).unwrap(),
     )
     .unwrap()
-}
-
-/// The conformance fake provider (conformance/src/fake-provider.ts), as
-/// `tests/agent_loop.rs` runs it; killed when dropped.
-struct Fake {
-    child: Child,
-    url: String,
-}
-
-impl Fake {
-    async fn start(script: Value) -> Self {
-        let dir = manifest();
-        let root = node_reference();
-        let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(in_node_reference(
-                &dir.join("../octipus-models/tests/fake-provider-peer.ts"),
-            ))
-            .arg(script.to_string())
-            .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("the repository's node_modules (tsx) is required");
-        let mut first = String::new();
-        BufReader::new(child.stdout.as_mut().unwrap())
-            .read_line(&mut first)
-            .await
-            .unwrap();
-        Self {
-            url: first.trim().to_owned(),
-            child,
-        }
-    }
-
-    fn provider(&self) -> Provider {
-        Provider::new(
-            "openai",
-            Dialect::OpenAi,
-            format!("{}/v1", self.url),
-            Some("k".into()),
-        )
-        .unwrap()
-    }
-
-    async fn finish(mut self) {
-        drop(self.child.stdin.take());
-        let mut out = String::new();
-        self.child
-            .stdout
-            .as_mut()
-            .unwrap()
-            .read_to_string(&mut out)
-            .await
-            .unwrap();
-        assert!(self.child.wait().await.unwrap().success());
-        let report: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
-        assert_eq!(report["unmatched"], json!([]));
-    }
 }
 
 /// A model answering from a script, in order.
@@ -298,7 +234,7 @@ async fn replays_the_node_recorded_root_turn() {
     .unwrap();
     // Twice, each on a fresh hub and registry: the replay is deterministic.
     for run in 0..2 {
-        let fake = Fake::start(script.clone()).await;
+        let fake = FakeProvider::start(script.clone()).await;
         let rig = Rig::new(4);
         let turn = Rig::turn(recorded["message"].as_str().unwrap());
         let agent = Agent::new(fake.provider(), config(0), "You are Octipus.", Vec::new());
@@ -316,7 +252,7 @@ async fn replays_the_node_recorded_root_turn() {
         for (i, (g, w)) in got.iter().zip(&want).enumerate() {
             assert_eq!(g, w, "run {run}: event {i} differs from Node's");
         }
-        fake.finish().await;
+        fake.finish();
     }
 }
 

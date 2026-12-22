@@ -142,6 +142,13 @@ impl ContributionBinder for Binder {
     }
 }
 
+/// A sample package of `tests/fixtures`.
+fn sample(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
 async fn migrated(url: &str) -> PgPool {
     let pool = PgPool::connect(url).await.unwrap();
     let migrations =
@@ -547,7 +554,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let vault = MemVault::default();
-    let echo = common::node_reference().join("src/plugins/packages/fixtures/echo-plugin");
+    let echo = sample("echo-plugin");
 
     // plugins.sandbox off: a local package runs unwrapped, and is said to.
     let reg = registry(None, None);
@@ -716,8 +723,8 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
     let dir = ws.path().join("plugin-packages/echo-plugin");
     // Within the call check's TTL, changed live files still cannot change
     // what runs: the server runs from the copy verified at start.
-    let original = std::fs::read(dir.join("server.mjs")).unwrap();
-    std::fs::write(dir.join("server.mjs"), "process.exit(3);\n").unwrap();
+    let original = std::fs::read(dir.join("server.py")).unwrap();
+    std::fs::write(dir.join("server.py"), "raise SystemExit(3)\n").unwrap();
     let ran = reg
         .call(
             &svc,
@@ -729,7 +736,7 @@ async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
         .await
         .unwrap();
     assert_ne!(ran["isError"], json!(true), "{ran}");
-    std::fs::write(dir.join("server.mjs"), original).unwrap();
+    std::fs::write(dir.join("server.py"), original).unwrap();
     std::fs::write(dir.join("planted.mjs"), "// not approved").unwrap();
     // The service's change signal invalidates the call check before the owner
     // refreshes the tool list.
@@ -826,7 +833,7 @@ async fn an_in_process_package_never_gets_a_server() {
         registry_host(&reg),
         &vault,
     );
-    let inproc = common::node_reference().join("src/plugins/packages/fixtures/inproc-plugin");
+    let inproc = sample("inproc-plugin");
     svc.install_from_directory(&inproc, ACTOR, &InstallOptions::default())
         .await
         .unwrap();
@@ -871,7 +878,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
         registry_host(&reg),
         &vault,
     );
-    let contrib = common::node_reference().join("src/plugins/packages/fixtures/contrib-plugin");
+    let contrib = sample("contrib-plugin");
     svc.install_from_directory(&contrib, ACTOR, &InstallOptions::default())
         .await
         .unwrap();
@@ -1050,7 +1057,7 @@ async fn roles_bind_only_while_the_installer_is_an_active_admin() {
         registry_host(&reg),
         &vault,
     );
-    let fixture = common::node_reference().join("src/plugins/packages/fixtures/role-plugin");
+    let fixture = sample("role-plugin");
     let (row, _) = svc
         .install_from_directory(&fixture, ACTOR, &InstallOptions::default())
         .await
@@ -1319,7 +1326,7 @@ mod remote_suite {
     }
 
     fn echo_dir() -> PathBuf {
-        common::node_reference().join("src/plugins/packages/fixtures/echo-plugin")
+        sample("echo-plugin")
     }
 
     /// A copy of the fixture at `version`, signed with `key` when given.
@@ -2224,9 +2231,9 @@ mod remote_suite {
             (Value::Null, Value::Null)
         );
 
-        let script = svc.package_dir(NAME).join("server.mjs");
+        let script = svc.package_dir(NAME).join("server.py");
         let mut text = std::fs::read_to_string(&script).unwrap();
-        text.push_str("\n// edited while disabled\n");
+        text.push_str("\n# edited while disabled\n");
         std::fs::write(&script, text).unwrap();
         let view = svc.package_view(NAME).await.unwrap();
         assert!(
@@ -2692,7 +2699,7 @@ mod in_process_suite {
 
         // A sandboxed package takes no in-process approval.
         let svc = service(&pool, policy(false, vec![]), &reg, &vault);
-        let echo = common::node_reference().join("src/plugins/packages/fixtures/echo-plugin");
+        let echo = sample("echo-plugin");
         let (row, _) = svc
             .install_from_directory(&echo, ACTOR, &InstallOptions::default())
             .await

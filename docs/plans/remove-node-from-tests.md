@@ -1,6 +1,6 @@
 # Remove Node from the backend tests
 
-Status: steps 0 and 1 are done (2026-12-22). Steps 2 to 4 are not started.
+Status: steps 0 to 2 are done (2026-12-22). Steps 3 and 4 are not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -12,7 +12,7 @@ with Node tools and are not the backend.
 ## Where Node is used today
 
 Before step 1, about 320 of 3,600 Rust tests, in 101 test binaries, called Node.
-Now about 262 do (groups B1, B2, C, E and one test from D). The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
+After step 2 about 222 do (groups B1 and B2, one test from D, one from E). The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
 run without Node: no test was missed, and up to 9 of 49 were false alarms.
 
 | Group | Tests | What replaces Node |
@@ -20,9 +20,9 @@ run without Node: no test was missed, and up to 9 of 49 were false alarms.
 | A. Live copy of a test that already checks saved answers | 40, now 0 | Nothing: delete the live copy |
 | B1. Live comparison, in a file that can already record answers | 141 | Save the answers, check against them |
 | B2. Live comparison, no recorder yet | 79 | Add a recorder, then as B1 |
-| C. Uses the TypeScript fake model server | 26 | A fake model server in Rust |
+| C. Uses the TypeScript fake model server | 26, now 0 | A fake model server in Rust |
 | D. Runs Node beside Rust on one database | 19, now 1 | Mostly keep the Rust half (see step 1) |
-| E. Loads sample plugins from the old source tree | 15 | Copy the samples into `rust/` |
+| E. Loads sample plugins from the old source tree | 15, now 1 | Copy the samples into `rust/`, servers rewritten (see step 2) |
 
 Outside the Rust tests:
 
@@ -97,16 +97,27 @@ several workers never do the same job twice, or that Rust writes the right rows.
 The 16 Node scripts that nothing starts any more are deleted. The workspace went
 from 3,614 to 3,573 tests: 42 fewer, and one new for the shell options.
 
-### Step 2. Replace the helpers (C, E)
+### Step 2. Replace the helpers (C, E) (done 2026-12-22)
 
-- **C:** port `conformance/src/fake-provider.ts` (395 lines) to one shared Rust
-  test helper. Several Rust tests already have a small one of their own; start
-  from those. The ported server must first pass the same tests as the original.
-- **E:** copy the sample plugins used by `octipus-plugins` into its fixtures.
+**C:** `octipus-models/tests/common/fake_provider.rs` replaces the TypeScript
+server for `octipus-models`, `octipus-agent` and `octipus-tools`. Before it was
+written, the old server's answers to 169 requests were recorded twice; the new one
+gives the same bytes, log and unmatched requests (`fake_provider_server.rs`).
+Embedding numbers are compared by value. `embed_parity` uses it too, but still
+compares live with Node (step 3).
+
+**E:** four sample plugins are now in `octipus-plugins/tests/fixtures/`. Copying was
+not enough: three of them started `node server.mjs`. Their servers are now small
+Python scripts, like the other stand-in servers in the tests. `inproc-plugin` keeps
+its `.mjs` file, because the tests check that it never loads.
+
+One test counted under E moved to step 3:
+`the_reader_runs_through_the_registry_and_answers_as_nodes`. It compares the Rust
+Reader live with the Node Reader in `plugins/reader`.
 
 ### Step 3. Save the remaining answers (B1, B2)
 
-Largest step: 221 tests. Split by crate: tools, then agent and api, then the rest.
+Largest step: about 222 tests. Split by crate: tools, then agent and api, then the rest.
 For each test:
 
 1. Give it fixed inputs. A random or time-based case needs a fixed seed or clock.

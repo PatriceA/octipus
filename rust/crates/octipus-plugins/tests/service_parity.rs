@@ -74,6 +74,13 @@ impl PluginVault for &Recorded {
     }
 }
 
+/// A sample package of `tests/fixtures`.
+fn sample(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
 async fn migrated(url: &str) -> PgPool {
     let pool = PgPool::connect(url).await.unwrap();
     let migrations =
@@ -192,7 +199,7 @@ fn config(workspace: &Path) -> PluginConfig {
 }
 
 fn echo_dir() -> PathBuf {
-    common::node_reference().join("src/plugins/packages/fixtures/echo-plugin")
+    sample("echo-plugin")
 }
 
 async fn rust_side(pool: PgPool, workspace: &Path) -> Value {
@@ -544,7 +551,7 @@ async fn service_matches_node_on_postgres() {
         NoHost,
         &inproc_vault,
     );
-    let inproc = common::node_reference().join("src/plugins/packages/fixtures/inproc-plugin");
+    let inproc = sample("inproc-plugin");
     let installed: Result<(PackageRow, Vec<String>), _> = svc
         .install_from_directory(&inproc, ACTOR, &InstallOptions::default())
         .await;
@@ -598,11 +605,7 @@ async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
     let svc = PluginPackages::new(pool.clone(), cfg, Connected, &vault);
     svc.install_bundled("reader", ACTOR, false).await.unwrap();
     let (row, _) = svc
-        .install_from_directory(
-            &common::node_reference().join("src/plugins/packages/fixtures/inproc-plugin"),
-            ACTOR,
-            &InstallOptions::default(),
-        )
+        .install_from_directory(&sample("inproc-plugin"), ACTOR, &InstallOptions::default())
         .await
         .unwrap();
     let before = svc.list_packages().await.unwrap();

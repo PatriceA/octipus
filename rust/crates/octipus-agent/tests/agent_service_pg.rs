@@ -20,9 +20,11 @@
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-models/tests/common/fake_provider.rs"]
+mod fake_provider;
+use fake_provider::FakeProvider;
 
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -38,8 +40,6 @@ use octipus_agent::{DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::{Dialect, Provider};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::Command;
 
 const U: &str = "6f1d3a52-6a35-4a8c-9a59-0c3b0c7a9e11";
 const W: &str = "7a2e4b63-7b46-4b9d-8a6a-1d4c1d8b0f22";
@@ -253,27 +253,10 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     .await
     .unwrap();
 
-    // The conformance fake provider with its default script.
-    let root = common::node_reference();
-    let mut fake = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(common::in_node_reference(
-            &manifest().join("../octipus-models/tests/fake-provider-peer.ts"),
-        ))
-        .arg(
-            std::fs::read_to_string(repo_root().join("conformance/scenarios/default.json"))
-                .unwrap(),
-        )
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("the repository's node_modules (tsx) is required");
-    let mut url = String::new();
-    BufReader::new(fake.stdout.as_mut().unwrap())
-        .read_line(&mut url)
-        .await
-        .unwrap();
+    // The scripted provider with the conformance runs' default script.
+    let script = repo_root().join("conformance/scenarios/default.json");
+    let script = std::fs::read_to_string(script).unwrap();
+    let fake = FakeProvider::start(serde_json::from_str(&script).unwrap()).await;
 
     let hub = Hub::new(500);
     let manager = AgentManager::new(4);
@@ -292,7 +275,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
         "{work}/workspace/users/{U}/workspaces/default/files"
     ));
     std::fs::create_dir_all(&files).unwrap();
-    let url = url.trim().to_owned();
+    let url = fake.url.clone();
     let factory = ComposingFactory::new(
         move |_| fake_model(&url),
         move |_| files.clone(),
@@ -315,15 +298,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
             &|v| replies.lock().unwrap().push(v),
         )
         .await;
-    drop(fake.stdin.take());
-    let mut report = String::new();
-    fake.stdout
-        .as_mut()
-        .unwrap()
-        .read_to_string(&mut report)
-        .await
-        .unwrap();
-    assert!(fake.wait().await.unwrap().success());
+    fake.finish();
     persistence.flush().await;
     let agent: String = sqlx::query_scalar("SELECT id FROM swarm_nodes")
         .fetch_one(&pool)
