@@ -93,6 +93,19 @@ impl PipelineEffects for Rx {
     async fn network_probe(&self) -> bool {
         self.online.load(Ordering::SeqCst)
     }
+    /// A stage's model is its `system_prompt`, which these stages do not
+    /// otherwise use; empty resolves nothing.
+    async fn stage_model(&self, run: &StageRun) -> serde_json::Map<String, Value> {
+        let mut out = serde_json::Map::new();
+        if !run.spec.system_prompt.is_empty() {
+            out.insert("model".into(), json!(run.spec.system_prompt));
+            out.insert(
+                "modelName".into(),
+                json!(format!("Model {}", run.spec.system_prompt)),
+            );
+        }
+        out
+    }
 }
 
 pub(super) async fn rwalk(
@@ -881,6 +894,70 @@ async fn budget_reports_classes_cost_and_coordinator_spend_issue19() {
             assert!((r["run"]["cost"].as_f64().unwrap() - 1.0).abs() < 1e-9);
             assert_eq!(r["coordinatorSession"]["input"], 5000, "{label}: {r}");
             assert!((r["coordinatorSession"]["cost"].as_f64().unwrap() - 2.5).abs() < 1e-6);
+        }
+    }
+}
+
+/// The first reviewer or QA stage on a builder's model posts one notice per
+/// run, on both paths and for any number of items; other models post none.
+#[tokio::test]
+async fn a_review_on_the_builders_model_is_announced_once() {
+    // Implement, Review and QA models, and the stage the notice names.
+    let cases = [
+        (["a", "a", "a"], Some("Review")),
+        (["a", "b", "a"], Some("QA")),
+        (["a", "b", "b"], None),
+        (["", "", ""], None),
+    ];
+    for parallel in [1, 2] {
+        for (models, named) in cases {
+            let (_pg, pool) = migrated().await;
+            let mut stages = specs(&["Implement", "Review", "QA"]);
+            for (s, model) in stages[1..].iter_mut().zip(models) {
+                s.system_prompt = model.into();
+            }
+            stages[1].produces_artifacts = true;
+            stages[2].role = "review".into();
+            let (_m, id, _dir) = rwalk_specs(
+                &pool,
+                vec![item("A", lane(&["a"])), item("B", lane(&["b"]))],
+                json!({ "maxParallelItems": parallel }),
+                &stages,
+                Arc::default(),
+                Box::new(|run, _| {
+                    // The verdict must name the stage that wrote the work.
+                    (run.name == "QA").then(|| {
+                        reply(
+                            json!({ "passed": true, "issues": [], "feedback": "Implement is ok",
+                                    "whatIDidNotCheck": ["load"], "confidence": "high" })
+                            .to_string(),
+                        )
+                    })
+                }),
+            )
+            .await;
+            let o = outcome(&pool, &id).await;
+            assert_eq!(
+                o.status, "completed",
+                "parallel {parallel} {models:?}: {}",
+                o.summary
+            );
+            let posted = events(&pool, &id, "qa_same_model").await;
+            let Some(named) = named else {
+                assert!(
+                    posted.is_empty(),
+                    "parallel {parallel} {models:?}: {posted:?}"
+                );
+                continue;
+            };
+            assert_eq!(
+                posted.len(),
+                1,
+                "parallel {parallel} {models:?}: {posted:?}"
+            );
+            let text = &posted[0].0;
+            assert!(text.starts_with(&format!("**{named}** ")), "{text}");
+            assert!(text.contains("(Model a)"), "{text}");
         }
     }
 }

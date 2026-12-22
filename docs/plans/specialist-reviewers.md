@@ -53,7 +53,8 @@ Three things on `main` get in the way:
    to `build` and `review` to `verify`. A security reviewer that used its
    role's topic would share the model that wrote the code.
 2. **The same-model notice is gone.** `docs/plans/gauntlet-loop.md` describes
-   a `qa_same_model` notice. The Rust code has none.
+   a `qa_same_model` notice. The Rust code had none; it was restored on
+   2026-12-22, and covers Code Review as well as QA.
 3. **Custom recipes cannot declare review stages.** `step_config`
    (`octipus-api/src/routes/pipelines.rs`) refuses unknown fields, and its
    list has no `readOnly`, `runsCommands` or `verifyCommand`.

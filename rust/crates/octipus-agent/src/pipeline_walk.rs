@@ -148,6 +148,12 @@ impl StageSpec {
     fn is_qa(&self) -> bool {
         self.stage.stage_type.as_deref() == Some("qa_validation")
     }
+
+    /// The stage judges work that other stages wrote: a QA stage, or one
+    /// that runs as the reviewer.
+    fn reviews(&self) -> bool {
+        !self.produces_artifacts && (self.is_qa() || self.role == "review")
+    }
 }
 
 /// `QAValidationResult` as the walker routes on it and checkpoints it.
@@ -3685,6 +3691,9 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .bind(Value::Object(provider).to_string())
             .execute(db)
             .await?;
+            if spec.reviews() {
+                self.warn_same_model(run, node).await;
+            }
             let result = match self.take_retained(&run.id, cur, item_id).await? {
                 Some(retained) => retained,
                 None => self.effects.run_stage(stage.clone()).await,
