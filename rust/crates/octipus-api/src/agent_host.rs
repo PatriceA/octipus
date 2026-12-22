@@ -4,9 +4,10 @@
 //!
 //! - Root turns (`POST /api/chat`) run through [`AgentService`] over a
 //!   [`ComposingFactory`] whose model is chosen per turn from the model
-//!   registry (`selectForRootAgent`: the message's lane, else the install
-//!   default) with the prompt tier, capabilities and enabled modules of the
-//!   install at that moment.
+//!   registry (`selectForRootAgent`: the model the request names, else the
+//!   session's `/model`, else the message's lane, else the install default)
+//!   with the prompt tier, capabilities and enabled modules of the install at
+//!   that moment.
 //! - Workers spawned by `POST /api/agents` run here too (`agentManager.spawn`,
 //!   then `AgentWorker.run`): the routed model, the body's system prompt and the
 //!   worker's global tools.
@@ -777,6 +778,65 @@ fn finish_root_turn(
     })
 }
 
+/// The root's row (`selectForRootAgent`): the model the request names
+/// (`asked`), else the session's `/model`, else the session's bound Companion
+/// model, else the message's lane for the requester, else the install default.
+/// The first two are resolved again here with the requester's visibility: a
+/// named model that is gone by now fails the turn, a `/model` choice that is
+/// gone stops applying (Node).
+// ponytail: no warm-model keep and no reasoner/no-tools swap
+// (`validateRootModel`): an unsuited `/model` choice runs as chosen.
+#[allow(clippy::too_many_arguments)] // what the choice depends on
+async fn root_row(
+    state: &AppState,
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    user: &str,
+    session_id: &str,
+    lane: &str,
+    asked: Option<&str>,
+    bound: Option<&str>,
+) -> Result<ModelConfigRow, String> {
+    if let Some(name) = asked {
+        return named_row(registry, who, user, name)
+            .await?
+            .ok_or_else(|| format!("Model `{name}` is not available"));
+    }
+    if let Some(name) = state
+        .gateway_handler()
+        .and_then(|d| d.session_model(session_id, user))
+    {
+        if let Some(row) = named_row(registry, who, user, &name).await? {
+            return Ok(row);
+        }
+        tracing::warn!(
+            session_id,
+            name,
+            "Session model override is no longer available; using the configured routing"
+        );
+    }
+    if let Some(name) = bound.filter(|n| !n.is_empty()) {
+        return named_row(registry, who, user, name)
+            .await?
+            .ok_or_else(|| format!("Model '{name}' is not available to you"));
+    }
+    resolve_by_topic(registry, &|_| false, who, lane, false, true)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
+}
+
+async fn named_row(
+    registry: &ModelRegistry,
+    who: Requester<'_>,
+    user: &str,
+    name: &str,
+) -> Result<Option<ModelConfigRow>, String> {
+    resolve_by_name(registry, &|_| false, who, user, name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// What `runRootAgent` knows of a Companion turn besides the message: the
 /// supervisor session, the model it is bound to, the trigger and the
 /// background-turn options.
@@ -870,11 +930,7 @@ async fn supervisor_settings(
     })
 }
 
-/// `selectForRootAgent`'s lane path: the message's lane for the requester,
-/// else the install default.
-// ponytail: no session override (`/model`, Node's memory), no warm-model
-// keep, no reasoner/no-tools swap (`validateRootModel`); add them with the
-// gateway cutover (c9764a53) that owns `/model`.
+/// The factory's setup of one root turn.
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)] // the turn's plan, as the factory reads it
 async fn root_setup(
@@ -892,6 +948,7 @@ async fn root_setup(
     channel: Option<String>,
     generation: Option<String>,
     read_only: bool,
+    asked: Option<String>,
     monitor_generation: Option<&str>,
     companion: CompanionTurn,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
@@ -956,13 +1013,15 @@ async fn root_setup(
     // The supervisor, its briefings and maintenance run on the fixed bound
     // model, never a topic lane (`fixedBinding`).
     let fixed = supervisor.is_some() || briefing || companion.maintenance;
-    let row = match &companion.bound_model {
-        Some(name) if fixed || !name.is_empty() => {
-            let row = resolve_by_name(&registry, &|_| false, who, &user, name)
-                .await
-                .map_err(|e| e.to_string())?
+    if fixed && asked.is_some() {
+        return Err("A Companion session runs on its bound model; `model` does not apply".into());
+    }
+    let chosen = match companion.bound_model.as_deref().filter(|n| !n.is_empty()) {
+        Some(name) if fixed => {
+            let row = named_row(&registry, who, &user, name)
+                .await?
                 .ok_or_else(|| format!("Model '{name}' is not available to you"))?;
-            if fixed && row.provider == "cli" {
+            if row.provider == "cli" {
                 return Err(if companion.maintenance {
                     "Maintenance requires a scoped API or local worker".into()
                 } else {
@@ -970,26 +1029,43 @@ async fn root_setup(
                 });
             }
             // `isCompanionControllerModel`.
-            if fixed && !crate::gateway::handlers::compaction::serves_tools(&row) {
+            if !crate::gateway::handlers::compaction::serves_tools(&row) {
                 return Err(
                     "The fixed supervisor model must be an eligible API/local text model".into(),
                 );
             }
             row
         }
-        _ if fixed => {
+        None if fixed => {
             return Err("A configured API/local text model is required for Companion turns".into());
         }
-        _ => resolve_by_topic(&registry, &|_| false, who, lane, false, true)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or(NO_DEFAULT_MODEL)?,
+        bound => {
+            root_row(
+                &state,
+                &registry,
+                who,
+                &user,
+                &session_id,
+                lane,
+                asked.as_deref(),
+                bound,
+            )
+            .await?
+        }
     };
     // Protected session content stays on local models (root-runner.ts:371).
     let row = {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
-        let bound = row.id.clone();
-        let row = local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?;
+        let (bound, name) = (chosen.id.clone(), chosen.name.clone());
+        let row = local_row_instead(&state, &sp, chosen, &session_id, true, Some(&user)).await?;
+        // The one place a root's model is swapped (its calls are retried on
+        // the same row, never on a backup): not for a model the request
+        // names, whose answer would be taken for that model's.
+        if asked.is_some() && row.id != bound {
+            return Err(format!(
+                "Model `{name}` cannot run this conversation: its protected content stays on local models"
+            ));
+        }
         if fixed && row.id != bound {
             return Err(if companion.maintenance {
                 "Maintenance requires a scoped API or local worker; the bound model cannot handle this protection level".into()
@@ -1679,6 +1755,7 @@ impl AgentHost {
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);
             let read_only = plan.read_only;
+            let asked = plan.model.map(str::to_owned);
             let monitor_generation = plan.monitor_generation.map(str::to_owned);
             let companion = CompanionTurn::of(plan);
             Box::pin(async move {
@@ -1698,6 +1775,7 @@ impl AgentHost {
                     channel,
                     generation,
                     read_only,
+                    asked,
                     monitor_generation.as_deref(),
                     companion,
                 ))

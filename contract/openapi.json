@@ -12016,6 +12016,10 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "model": {
+                    "description": "The model (registry name or model id) this turn's root agent runs on; 400 `model_unavailable` when the caller cannot use it",
+                    "type": "string"
+                  },
                   "oneShot": {
                     "type": "boolean"
                   },
@@ -12053,6 +12057,10 @@
                     "type": "boolean"
                   },
                   "toolsUsed": {
+                    "type": "boolean"
+                  },
+                  "usage": {
+                    "description": "Report the turn's token, model call and tool call counts, child agents included",
                     "type": "boolean"
                   }
                 },

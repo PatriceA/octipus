@@ -488,11 +488,15 @@ async fn failed_and_unknown_tools_publish_errors_and_persist_transcripts_before_
     assert_eq!(
         *transcript.lock().unwrap(),
         [
-            ("failed".into(), "failing".into(), "invalid input".into()),
+            (
+                "failed".into(),
+                "failing".into(),
+                Err("invalid input".into())
+            ),
             (
                 "unknown".into(),
                 "missing".into(),
-                "Tool not found: missing".into()
+                Err("Tool not found: missing".into())
             ),
         ]
     );
