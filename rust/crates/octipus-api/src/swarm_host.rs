@@ -24,8 +24,8 @@ use chrono::Utc;
 use octipus_agent::agent_manager::{AgentHandle, SpawnOptions};
 use octipus_agent::service::ToolExecutor;
 use octipus_agent::service::compose::{
-    CatalogTool, catalog_tool, measure_agent_prompt, registered_root_tools, without_off_modules,
-    worker_global_tools,
+    CatalogTool, catalog_tool, direct_tools, measure_agent_prompt, registered_root_tools,
+    without_off_modules, worker_global_tools,
 };
 use octipus_agent::swarm::{
     Attempt, AttemptOutcome, CallGraphs, ChildError, ChildKind, ChildResult, DetachedChildren,
@@ -1003,7 +1003,7 @@ async fn run_child(
     if can_spawn {
         globals.extend(role.meta.iter().cloned());
     }
-    let specs: Vec<ToolSpec> = scoped_tools(globals, None, scope)
+    let mut specs: Vec<ToolSpec> = scoped_tools(globals, None, scope)
         .iter()
         .map(CatalogTool::spec)
         .collect();
@@ -1025,6 +1025,9 @@ async fn run_child(
         .iter()
         .map(|t| t.tool_id.clone().unwrap_or_else(|| t.name.clone()))
         .collect();
+    if crate::agent_host::on_own_hardware(&row) {
+        specs.extend(direct_tools(&registered).iter().map(CatalogTool::spec));
+    }
     let registered: Vec<String> = registered.into_iter().map(|t| t.name).collect();
     let available: Vec<String> = names.iter().chain(&registered).cloned().collect();
     // A plan whose every named tool is unavailable cannot run: the parent

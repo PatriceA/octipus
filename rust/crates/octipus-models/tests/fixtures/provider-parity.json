@@ -2272,7 +2272,8 @@
    "kind": "body",
    "rustDeviation": {
     "issue": 93,
-    "systemMessages": "merged"
+    "systemMessages": "merged",
+    "thinking": "returned"
    },
    "provider": "custom-openai",
    "options": {
@@ -2304,7 +2305,8 @@
    "kind": "body",
    "rustDeviation": {
     "issue": 93,
-    "systemMessages": "merged"
+    "systemMessages": "merged",
+    "thinking": "returned"
    },
    "provider": "custom-openai",
    "options": {
@@ -2343,7 +2345,8 @@
    "kind": "body",
    "rustDeviation": {
     "issue": 93,
-    "systemMessages": "merged"
+    "systemMessages": "merged",
+    "thinking": "returned"
    },
    "provider": "custom-openai",
    "options": {

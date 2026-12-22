@@ -135,6 +135,9 @@ pub enum AgentError {
 }
 
 const MAX_TRANSIENT_RETRIES: u32 = 3;
+/// How full the window may get before old thinking is forgotten: below the
+/// 80% at which the history is summarised.
+const THINKING_FILL: f64 = 0.7;
 const NO_RESPONSE: &str = "I was unable to generate a response.";
 
 fn is_context_overflow(e: &ClassifiedError) -> bool {
@@ -703,8 +706,40 @@ impl<M: ChatModel> Agent<M> {
         }
     }
 
-    /// Tool-output truncation, then proactive and regular compaction.
+    /// Whether the request with its thinking nears the window: a server that
+    /// gets the thinking back counts it, and the other estimates do not.
+    fn thinking_fills_window(&self) -> bool {
+        let thinking: usize = self
+            .messages
+            .iter()
+            .filter_map(|m| m.reasoning_content.as_deref())
+            .map(estimate_tokens)
+            .sum();
+        thinking > 0
+            && self.request_tokens() + thinking
+                > fraction(self.config.context_window, THINKING_FILL)
+    }
+
+    /// Blanks the thinking of all but the newest step. Blank, not gone: some
+    /// providers refuse a tool call without the field.
+    fn forget_old_thinking(&mut self) {
+        let newest = self
+            .messages
+            .iter()
+            .rposition(|m| m.role == Role::Assistant);
+        for (i, m) in self.messages.iter_mut().enumerate() {
+            if Some(i) != newest && m.reasoning_content.is_some() {
+                m.reasoning_content = Some(" ".into());
+            }
+        }
+    }
+
+    /// Old thinking, tool-output truncation, then proactive and regular
+    /// compaction.
     async fn make_room(&mut self) {
+        if self.thinking_fills_window() {
+            self.forget_old_thinking();
+        }
         let window = self.config.context_window;
         if should_compact_tool_outputs(self.request_tokens(), window) {
             let cut =
@@ -750,6 +785,7 @@ impl<M: ChatModel> Agent<M> {
             Err(e) if is_fatal_connection(&e) => Err(e.into()),
             Err(e) if is_context_overflow(&e) => {
                 tracing::warn!("Context window exceeded, compacting aggressively and retrying");
+                self.forget_old_thinking();
                 truncate_tool_outputs_for_overflow(&mut self.messages);
                 self.compact(fraction(self.config.context_window, 0.5), 6)
                     .await;

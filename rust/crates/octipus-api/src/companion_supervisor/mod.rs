@@ -47,6 +47,7 @@ mod tests {
             output_forced: false,
             spoken: false,
             lite: false,
+            local: true,
             model: "m",
             context_window: None,
             session_context: &serde_json::json!({}),

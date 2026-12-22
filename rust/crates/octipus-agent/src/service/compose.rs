@@ -607,6 +607,29 @@ pub fn advertised_root_tools(
         .collect()
 }
 
+/// What an edit-and-check task needs on every step.
+const DIRECT_TOOLS: [&str; 6] = [
+    "filesystem__read_file",
+    "filesystem__list_directory",
+    "filesystem__search_files",
+    "filesystem__edit_file",
+    "filesystem__write_file",
+    "shell__run",
+];
+
+/// The file and shell tools among `registered` that a model on the user's own
+/// hardware is shown next to codemode. Finding them first costs such a model
+/// several calls per task, their schemas about 1000 tokens that its server
+/// keeps in the prompt cache.
+#[must_use]
+pub fn direct_tools(registered: &[CatalogTool]) -> Vec<CatalogTool> {
+    DIRECT_TOOLS
+        .iter()
+        .filter_map(|name| registered.iter().find(|t| t.name == *name))
+        .cloned()
+        .collect()
+}
+
 // ── the turn's decisions ──────────────────────────────────────────────────
 
 /// `CORE_TOOL_FLOOR`.
@@ -847,6 +870,7 @@ pub fn workspace_listing(root: &Path) -> String {
 
 /// What the root's prompt and tools are composed from.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // independent facts of the turn, no state machine
 pub struct ComposeInput<'a> {
     pub message: &'a str,
     pub classification: &'a Classification,
@@ -857,6 +881,8 @@ pub struct ComposeInput<'a> {
     pub spoken: bool,
     /// The lite prompt tier (`resolvePromptTier`).
     pub lite: bool,
+    /// The model runs on the user's own hardware: [`direct_tools`] are shown.
+    pub local: bool,
     /// The model id and its context window.
     pub model: &'a str,
     pub context_window: Option<u64>,
@@ -961,7 +987,11 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             .cloned()
             .collect()
     } else {
-        advertised_root_tools(&registered, input.capabilities)
+        let mut shown = advertised_root_tools(&registered, input.capabilities);
+        if input.local {
+            shown.extend(direct_tools(&registered));
+        }
+        shown
     };
     let tools: Vec<ToolSpec> = shown.iter().map(CatalogTool::spec).collect();
 
@@ -1410,6 +1440,8 @@ pub struct RootModel<M> {
     pub provider: String,
     /// The lite prompt tier (`resolvePromptTier`).
     pub lite: bool,
+    /// [`ComposeInput::local`].
+    pub local: bool,
     pub context_window: Option<u64>,
 }
 
@@ -1616,6 +1648,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             output_forced: plan.output_forced,
             spoken: plan.spoken,
             lite: m.lite,
+            local: m.local,
             model: &m.model,
             context_window: m.context_window,
             session_context: &plan.session.context,
@@ -1760,6 +1793,22 @@ mod tests {
         let with_embedding =
             advertised_root_tools(&registered_root_tools(true, &[]), &["embedding"]);
         assert!(with_embedding.iter().any(|t| t.name == "remember_this"));
+    }
+
+    #[test]
+    fn a_local_model_is_shown_the_file_and_shell_tools() {
+        let registered = registered_root_tools(false, &[]);
+        let names: Vec<String> = direct_tools(&registered)
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, ids(&DIRECT_TOOLS), "all of them exist");
+        let hidden = advertised_root_tools(&registered, &[]);
+        assert!(
+            hidden.iter().all(|t| !names.contains(&t.name)),
+            "none twice"
+        );
+        assert!(direct_tools(&[]).is_empty(), "only what is registered");
     }
 
     #[test]

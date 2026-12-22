@@ -223,6 +223,30 @@ of a lane (Everyday, Build, Research, …), or for every text lane with **Assign
 all**. A local model is also what a conversation at protection level 3–4 falls
 back to when its bound model is remote.
 
+### What is different for a model on your own hardware
+
+A local model reads its prompt at a few hundred to a few thousand tokens per
+second, and one request runs at a time. So for `ollama` rows and for
+`custom-openai` rows with a localhost, private or `.local`/`.lan`/`.internal`
+address:
+
+- **The file and shell tools are in the tool list from the start** (read, list,
+  search, edit, write, run a command). Other models find them through
+  `codemode` or `list_tools`, which costs a local model extra calls in every
+  task. The rest of the tools are still found that way.
+
+For every `custom-openai` model other than Claude:
+
+- **The model gets its own thinking back during a task**, when the server reports
+  it as `reasoning_content` (llama.cpp, vLLM). Qwen's chat template expects
+  that. When the context is 70% full, only the newest step's thinking is kept.
+
+The first message to a freshly started server is slow, because the full prompt
+has about 14,000 tokens; the server keeps it in its cache for the next ones. For
+a shorter prompt of about 8,000 tokens set `agent.promptTier` to `lite`: a model
+under 30B gets that anyway. It also limits a task to `agent.liteMaxIterations`
+steps.
+
 ### Several models
 
 One `llama-server` serves one model. For more, start one server per model,
