@@ -63,10 +63,13 @@ test('phone launcher scopes navigation to available destinations and restores fo
   await search.fill('outputs');
   await expect(launcher.getByRole('link', { name: 'To-dos · Assigned to me' })).toHaveAttribute('href', '/my-work');
   await search.fill('');
+  await launcher.getByRole('button', { name: 'Browse all', exact: true }).click();
   await launcher.getByRole('button', { name: /^Apps/ }).click();
   await expect(launcher.getByRole('link', { name: 'Monthly report' })).toHaveAttribute('href', '/plugins/test-plugin/report/monthly');
   await expect(launcher.getByRole('link', { name: 'Plugin overview' })).toHaveAttribute('href', '/dashboards/test-plugin/overview');
-  await launcher.getByRole('button', { name: 'Apps', exact: true }).click();
+  await launcher.getByRole('button', { name: 'Back to launcher' }).click();
+  await expect(launcher.getByRole('button', { name: 'Apps', exact: true })).toBeFocused();
+  await launcher.getByRole('button', { name: 'Back to launcher' }).click();
   await expect(launcher.getByRole('link', { name: 'Today' })).toBeVisible();
 
   await page.keyboard.press('Escape');
@@ -89,6 +92,28 @@ test('launcher creation shortcuts use the existing to-do and note editors', asyn
   await launcher.getByRole('button', { name: 'New note', exact: true }).click();
   await expect(page).toHaveURL(/\/notes$/);
   await expect(page.getByTestId('note-editor').getByRole('textbox')).toBeVisible();
+});
+
+test('the dock adds a window on a phone and switches back to the address-bar page', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/settings?tab=appearance');
+  const dock = page.getByRole('navigation', { name: 'Workspace dock' });
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await dock.getByRole('button', { name: 'Add a window' }).click();
+  await launcher.getByRole('searchbox').fill('notes');
+  await launcher.getByRole('link', { name: 'Notes', exact: true }).click();
+  const notes = page.getByRole('region', { name: 'Notes pane' });
+  await expect(notes).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
+  await dock.getByRole('button', { name: 'Open windows' }).click();
+  await launcher.getByRole('button', { name: 'Appearance', exact: true }).click();
+  await expect(notes).toBeHidden();
+
+  await dock.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await launcher.getByRole('button', { name: 'Settings', exact: true }).click();
+  await launcher.getByRole('button', { name: 'Personal', exact: true }).click();
+  await expect(launcher.getByRole('link', { name: 'Appearance', exact: true }))
+    .toHaveAttribute('href', '/settings?tab=appearance');
 });
 
 test('side panes use live routes, survive reload and remain available on a phone', async ({ authenticatedPage: page }) => {
@@ -116,6 +141,7 @@ test('side panes use live routes, survive reload and remain available on a phone
   await expect(notes.getByRole('navigation', { name: 'Page location' })).toContainText('Graph');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(notes).toBeHidden();
+  await page.getByRole('button', { name: 'Open windows' }).click();
   await page.getByRole('button', { name: 'Notes', exact: true }).click();
   await expect(notes).toBeVisible();
   await notes.getByRole('button', { name: 'Close Notes pane' }).click();
@@ -170,7 +196,7 @@ test('split and free placement work without a secure-context UUID helper', async
   await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
   await layout.selectOption('floating');
   await pane.getByRole('button', { name: 'Snap To-dos' }).click();
-  await pane.getByRole('button', { name: 'Left half' }).click();
+  await page.getByRole('dialog', { name: 'Place To-dos' }).getByRole('button', { name: 'Left half' }).click();
   const left = await pane.evaluate(element => element.getBoundingClientRect().left);
   const move = pane.getByRole('button', { name: 'Move To-dos' });
   await move.press('ArrowRight');
@@ -182,7 +208,7 @@ test('split and free placement work without a secure-context UUID helper', async
   await expect.poll(() => pane.evaluate(element => element.getBoundingClientRect().left)).toBeCloseTo(moved, 0);
 });
 
-test('three floating windows keep their positions and Settings can snap and close', async ({ authenticatedPage: page }) => {
+test('three windows share the desk, can be rearranged, and keep their free position', async ({ authenticatedPage: page }) => {
   test.skip(!!FULLSTACK, 'Uses launcher fixtures for two existing sessions');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
@@ -197,9 +223,6 @@ test('three floating windows keep their positions and Settings can snap and clos
   await layout.selectOption('floating');
   const first = page.getByRole('region', { name: 'First chat pane' });
   const second = page.getByRole('region', { name: 'Second chat pane' });
-  await expect(first).toHaveAttribute('data-floating', 'true');
-  await expect(second).toHaveAttribute('data-floating', 'true');
-  const sessionBounds = [await first.boundingBox(), await second.boundingBox()];
 
   await openLauncher.click();
   await launcher.getByRole('searchbox').fill('all settings');
@@ -208,43 +231,65 @@ test('three floating windows keep their positions and Settings can snap and clos
   const settings = page.getByRole('region', { name: 'All settings pane' });
   await expect(settings.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   await expect(settings).toHaveAttribute('data-floating', 'true');
-  await expect(settings.getByRole('button', { name: 'Close All settings pane' })).toBeVisible();
+
+  const frames = () => Promise.all([first, second, settings].map(pane => pane.boundingBox()));
+  const disjoint = async () => {
+    const rects = await frames();
+    return rects.every((left, index) => left && rects.slice(index + 1).every(right => right && (
+      left.x + left.width <= right.x || right.x + right.width <= left.x
+      || left.y + left.height <= right.y || right.y + right.height <= left.y
+    )));
+  };
+  await expect.poll(disjoint).toBe(true);
+  const [main, upper, lower] = await frames();
+  expect(main!.x + main!.width).toBeLessThan(upper!.x);
+  expect(upper!.y + upper!.height).toBeLessThan(lower!.y);
 
   const snap = settings.getByRole('button', { name: 'Snap All settings' });
   const preview = page.getByTestId('desktop-snap-preview');
   await snap.click();
-  const left = settings.getByRole('button', { name: 'Left half' });
+  const chooser = page.getByRole('dialog', { name: 'Place All settings' });
+  await expect(chooser.getByRole('group', { name: 'Thirds' })).toBeVisible();
+  const left = chooser.getByRole('group', { name: 'Stack on the left' }).getByRole('button', { name: 'Upper left' });
   await left.hover();
   await expect(preview).toBeVisible();
   const leftPreview = await preview.boundingBox();
   await left.click();
+  await expect(chooser).toBeHidden();
   await expect(preview).toBeHidden();
   expect(await settings.boundingBox()).toEqual(leftPreview);
+  await expect(layout).toHaveValue('floating');
+  await expect.poll(disjoint).toBe(true);
 
   const move = settings.getByRole('button', { name: 'Move All settings' });
+  await move.press('ArrowRight');
+  await expect(layout).toHaveValue('floating');
+  const floatingBounds = await frames();
+  expect(floatingBounds[2]!.x).toBeGreaterThan(leftPreview!.x);
+  await layout.selectOption('tiles');
+  expect(await settings.boundingBox()).toEqual(leftPreview);
+  await layout.selectOption('floating');
+  expect(await frames()).toEqual(floatingBounds);
+  await page.reload();
+  await expect(layout).toHaveValue('floating');
+  await expect.poll(frames).toEqual(floatingBounds);
+
   const handle = (await move.boundingBox())!;
   const desk = (await page.locator('.desktop-pane-grid').boundingBox())!;
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
-  await page.mouse.move(desk.x + desk.width - 4, desk.y + desk.height / 2, { steps: 10 });
+  await page.mouse.move(desk.x + desk.width - 4, desk.y + desk.height * 0.75, { steps: 10 });
   await expect(preview).toBeVisible();
   const rightPreview = await preview.boundingBox();
   await page.mouse.up();
   await expect(preview).toBeHidden();
   expect(await settings.boundingBox()).toEqual(rightPreview);
-  const floatingBounds = [await first.boundingBox(), await second.boundingBox(), await settings.boundingBox()];
-  expect(floatingBounds.slice(0, 2)).toEqual(sessionBounds);
-
+  await expect(layout).toHaveValue('floating');
+  await expect.poll(disjoint).toBe(true);
   await layout.selectOption('tiles');
-  for (const pane of [first, second, settings]) {
-    await expect(pane).toBeVisible();
-    await expect(pane).not.toHaveAttribute('data-floating', 'true');
-  }
-  const tiles = await Promise.all([first, second, settings].map(pane => pane.boundingBox()));
-  expect(tiles[0]!.x + tiles[0]!.width).toBeLessThan(tiles[1]!.x);
-  expect(tiles[1]!.x + tiles[1]!.width).toBeLessThan(tiles[2]!.x);
   await layout.selectOption('floating');
-  expect(await Promise.all([first, second, settings].map(pane => pane.boundingBox()))).toEqual(floatingBounds);
+  expect(await settings.boundingBox()).toEqual(rightPreview);
+
   await settings.getByRole('button', { name: 'Close All settings pane' }).click();
   await expect(settings).toHaveCount(0);
   await expect(first).toBeVisible();
@@ -252,7 +297,7 @@ test('three floating windows keep their positions and Settings can snap and clos
 
   await openLauncher.click();
   await launcher.getByRole('searchbox').fill('all settings');
-  await launcher.getByRole('link', { name: 'All settings', exact: true }).click();
+  await launcher.getByRole('button', { name: 'Open All settings beside', exact: true }).click();
   await settings.getByRole('button', { name: 'Open All settings as full page' }).click();
   const fullPage = page.locator('[data-desktop-pane="primary"]');
   await expect(page).toHaveURL(/\/settings$/);
@@ -321,10 +366,13 @@ test('off-screen Notes cannot run a desktop keyboard command', async ({ authenti
   await expect(notes.getByRole('heading', { name: 'Notes', exact: true })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(notes).toBeVisible();
+  await notes.getByRole('button', { name: 'Show current page' }).click();
   await expect(notes).toBeHidden();
   await page.getByRole('main', { name: 'Page content' }).focus();
   await page.keyboard.press('t');
   expect(dailyPosts).toBe(0);
+  await page.getByRole('button', { name: 'Open windows' }).click();
   await page.getByRole('button', { name: 'Notes', exact: true }).click();
   await expect(notes).toBeVisible();
   await notes.getByRole('button', { name: 'Show current page' }).focus();
@@ -377,7 +425,8 @@ test('two sessions open in independent windows and remain available on a phone',
   await expect(composer(first)).toHaveValue('First draft');
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await first.getByRole('button', { name: 'Restore split view' }).click();
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
   await expect(composer(second)).toHaveValue('Second draft');
   await first.getByRole('button', { name: 'Send message', exact: true }).click();
   await second.getByRole('button', { name: 'Send message', exact: true }).click();

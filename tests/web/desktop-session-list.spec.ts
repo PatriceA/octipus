@@ -2,7 +2,7 @@ import { expect, FULLSTACK, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 
-test('Browse sessions is available without a dock pin and includes completed conversations', async ({ authenticatedPage: page }) => {
+test('Browse sessions stays available after unpinning the shortcut and includes completed conversations', async ({ authenticatedPage: page }) => {
   test.skip(!!FULLSTACK, 'Supplies a completed mobile conversation through the browser fixture');
   await page.setViewportSize({ width: 390, height: 844 });
   const updatedAt = new Date().toISOString();
@@ -16,14 +16,16 @@ test('Browse sessions is available without a dock pin and includes completed con
   const dock = page.getByRole('navigation', { name: 'Workspace dock' });
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
   await dock.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await launcher.getByRole('button', { name: 'Manage shortcuts' }).click();
+  await launcher.getByRole('button', { name: 'More actions for Sessions', exact: true }).click();
   await launcher.getByRole('button', { name: 'Unpin Sessions' }).click();
-  await expect(dock.getByRole('link', { name: 'Sessions', exact: true })).toHaveCount(0);
+  await launcher.getByRole('button', { name: 'Back to launcher' }).click();
   const row = launcher.getByRole('button', { name: /Open conversation Release notes from mobile/ });
   await launcher.getByRole('button', { name: 'Browse sessions' }).click();
   await expect(row).toBeVisible();
   await launcher.getByRole('button', { name: 'Close launcher' }).click();
 
-  await page.getByRole('region', { name: 'Desktop' }).getByRole('button', { name: 'Browse sessions' }).click();
+  await dock.getByRole('link', { name: 'Sessions', exact: true }).click();
   await launcher.getByRole('searchbox', { name: 'Search sessions' }).fill('telegram');
   await row.click();
   await expect(page.getByRole('region', { name: 'Release notes from mobile pane' }).getByTestId('chat-timeline')).toContainText('Draft the release notes');

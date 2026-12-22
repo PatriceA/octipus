@@ -190,7 +190,7 @@ export function MyModelsTab() {
         onSubmit={(e) => { e.preventDefault(); if (canCreate) create.mutate(); }}
       >
         <h3 className="font-medium text-on-surface text-sm">Add a model</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-3">
           <label className="text-xs text-on-surface-variant space-y-1">
             <span>Short name</span>
             <input
@@ -228,7 +228,7 @@ export function MyModelsTab() {
             />
           </label>
           {isCustom && (
-            <label className="text-xs text-on-surface-variant space-y-1 md:col-span-2">
+            <label className="text-xs text-on-surface-variant space-y-1 @3xl:col-span-2">
               <span>Endpoint</span>
               <input
                 value={endpoint}
@@ -238,7 +238,7 @@ export function MyModelsTab() {
               />
             </label>
           )}
-          <label className="text-xs text-on-surface-variant space-y-1 md:col-span-2">
+          <label className="text-xs text-on-surface-variant space-y-1 @3xl:col-span-2">
             <span>{chosenProvider === 'cli' ? 'CLI token' : 'API key'}</span>
             <input
               type="password"

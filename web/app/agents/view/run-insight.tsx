@@ -88,7 +88,7 @@ export function RunInsight({ agentId }: { agentId: string }) {
     </section>
 
     <section aria-label="Prompt" className="space-y-3 rounded-lg border border-outline-variant/60 bg-surface-container p-4">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-[11px] font-semibold uppercase tracking-wider text-on-surface-variant">Prompt</h2>
         {prompt && <span className="font-mono text-xs">~{compact(used)}{prompt.contextWindow ? ` of ${compact(prompt.contextWindow)}` : ' tokens'}</span>}
       </div>

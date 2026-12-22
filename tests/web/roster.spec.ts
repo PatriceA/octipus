@@ -64,3 +64,25 @@ test('an enabled personal heartbeat reports the server pause clearly', async ({ 
   await expect(page.getByRole('button', { name: /^O Octipus/ })).toContainText('heartbeat on · server paused');
   await expect(page.getByRole('link', { name: 'Open heartbeat settings' })).toBeVisible();
 });
+
+test('a narrow roster switches profiles without scrolling past every role', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const narrowRoster = structuredClone(roster);
+  narrowRoster.roles[2].known = false;
+  await page.route('**/api/agents/roster', route => json(route, 200, narrowRoster));
+  await page.goto('/agents/roster');
+  const roles = page.getByRole('combobox', { name: 'Agent role' });
+  await roles.selectOption('writing');
+  await expect(page).toHaveURL(/role=writing/);
+  const profile = page.getByRole('complementary', { name: 'writing profile' });
+  await expect(profile.getByRole('link', { name: 'Open run' })).toHaveAttribute('href', '/agents/view?id=w2');
+  await expect(profile).toContainText('working · 1 run');
+  await page.reload();
+  await expect(roles).toHaveValue('writing');
+  await expect(profile).toBeVisible();
+  expect(await profile.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await roles.selectOption('research');
+  const unknown = page.getByRole('complementary', { name: 'research profile' });
+  await expect(unknown).toContainText('starts when delegated to');
+  await expect(unknown).toContainText('not in the registry');
+});

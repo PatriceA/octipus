@@ -56,9 +56,9 @@ export { HealthBadge, ProviderBadge };
 export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly = false }: ModelCardProps) {
   return (
     <div
-      className={`bg-surface-container rounded-xs border border-outline-variant/10${model.isEnabled ? '' : ' opacity-60'} p-4 relative group`}
+      className={`bg-surface-container min-w-0 rounded-2xl border border-outline-variant/60${model.isEnabled ? '' : ' opacity-60'} p-4 relative group`}
     >
-      {!readOnly && <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+      {!readOnly && <div className="absolute top-2 right-2 flex gap-1 pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
         <button
           onClick={() => onEdit(model)}
           className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded cursor-pointer"
@@ -86,14 +86,14 @@ export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly =
         </button>
       </div>}
 
-      <div className="mb-3 pr-20">
+      <div className={readOnly ? "mb-3" : "mb-3 pr-24"}>
         <div className="flex items-center gap-2">
           {model.provider === 'cli' ? (
             <Terminal className="w-5 h-5 text-primary" />
           ) : (
             <Cpu className="w-5 h-5 text-primary" />
           )}
-          <h3 className="font-semibold text-on-surface">{model.name}</h3>
+          <h3 className="font-semibold text-on-surface wrap-anywhere">{model.name}</h3>
 
         </div>
       </div>
@@ -105,7 +105,7 @@ export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly =
         </div>
         <div className="flex justify-between">
           <span className="text-on-surface-variant">Model ID</span>
-          <span className="text-on-surface font-mono text-xs">{model.modelId}</span>
+          <span className="text-on-surface font-mono text-xs text-right wrap-anywhere ml-2">{model.modelId}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-on-surface-variant">Context</span>

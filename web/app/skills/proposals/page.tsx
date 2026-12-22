@@ -24,8 +24,8 @@ interface ProposalList {
   candidateCount: number;
 }
 
-const BADGE = 'px-1.5 py-0.5 text-[10px] uppercase tracking-wider font-mono leading-none border rounded-xs whitespace-nowrap';
-const SMALL_BUTTON = 'flex items-center gap-1.5 px-2.5 py-1 border rounded-xs text-xs disabled:opacity-50 cursor-pointer disabled:cursor-default';
+const BADGE = 'px-1.5 py-0.5 text-[10px] uppercase tracking-wider font-mono leading-none border rounded-lg whitespace-nowrap';
+const SMALL_BUTTON = 'flex items-center gap-1.5 px-2.5 py-1 border rounded-lg text-xs disabled:opacity-50 cursor-pointer disabled:cursor-default';
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -136,7 +136,7 @@ export default function SkillProposalsPage() {
       <div className="max-w-5xl mx-auto">
         <PageHeader
           title="Skill suggestions"
-          description="Skills and patches drafted from your sessions and from distill_skill. Suggestions on the same topic are merged into one. The → badge shows what approving does; nothing activates until you approve."
+          description="Review suggested skills and patches. The arrow shows what changes when you approve."
         />
 
         <DesktopPageNav label="Skills views" className="mb-4" links={[
@@ -145,13 +145,13 @@ export default function SkillProposalsPage() {
         ]} />
 
         {error && (
-          <div role="alert" className="bg-error-container/40 border border-error/40 text-error rounded-xs p-3 mb-4 text-sm">
+          <div role="alert" className="bg-error-container/40 border border-error/40 text-error rounded-lg p-3 mb-4 text-sm">
             {error}
           </div>
         )}
 
         {report && (
-          <div role="status" className="flex items-start justify-between gap-3 term-frame rounded-xs p-3 mb-4 text-sm text-on-surface-variant">
+          <div role="status" className="flex items-start justify-between gap-3 term-frame rounded-lg p-3 mb-4 text-sm text-on-surface-variant">
             <span>{report}</span>
             <button type="button" aria-label="Dismiss report" onClick={() => setReport(null)} className="text-on-surface-variant hover:text-on-surface cursor-pointer">
               <X className="w-4 h-4" />
@@ -198,7 +198,7 @@ export default function SkillProposalsPage() {
         )}
 
         {!isLoading && proposals.length === 0 && (
-          <div className="text-center py-12 text-on-surface-variant term-frame rounded-xs animate-enter">
+          <div className="text-center py-12 text-on-surface-variant term-frame rounded-lg animate-enter">
             <p aria-hidden className="text-2xl text-outline-variant mb-3">[ ]</p>
             <div>no pending proposals. one appears when the same lesson shows up in a second session, or when you correct the agent.</div>
           </div>
@@ -214,11 +214,11 @@ export default function SkillProposalsPage() {
                 key={p.id}
                 aria-label={p.name}
                 className={cn(
-                  'term-frame rounded-xs p-4 border-l-2 border-l-accent/50',
+                  'term-frame rounded-lg p-4 border-l-2 border-l-accent/50',
                   busy === p.id && 'glow-accent border-primary/40',
                 )}
               >
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
                   <input
                     type="checkbox"
                     aria-label={`Select ${p.name}`}
@@ -256,12 +256,12 @@ export default function SkillProposalsPage() {
                       {p.sourceRef && <span className="break-all" title="Where this proposal was first drafted from; later sightings are counted in seen N×">first drafted from: {p.sourceRef}</span>}
                     </div>
                   </div>
-                  <div className="flex gap-2 shrink-0">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => approve(p)}
                       disabled={busy === p.id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-tertiary-container/60 hover:bg-tertiary-container border border-tertiary/40 text-tertiary rounded-xs text-sm disabled:opacity-50 cursor-pointer"
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-tertiary-container/60 hover:bg-tertiary-container border border-tertiary/40 text-tertiary rounded-lg text-sm disabled:opacity-50 cursor-pointer"
                     >
                       <Check className="w-4 h-4" /> Approve
                     </button>
@@ -269,7 +269,7 @@ export default function SkillProposalsPage() {
                       type="button"
                       onClick={() => reject(p)}
                       disabled={busy === p.id}
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-error-container/40 hover:bg-error-container border border-error/40 text-error rounded-xs text-sm disabled:opacity-50 cursor-pointer"
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-error-container/40 hover:bg-error-container border border-error/40 text-error rounded-lg text-sm disabled:opacity-50 cursor-pointer"
                     >
                       <X className="w-4 h-4" /> Reject
                     </button>
@@ -303,7 +303,7 @@ export default function SkillProposalsPage() {
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                   <details>
                     <summary className="text-xs text-on-surface-variant cursor-pointer hover:text-on-surface">{p.kind === 'patch' ? 'Skill after the patch' : 'Draft prompt template'}</summary>
-                    <pre className="mt-2 p-2 bg-surface-container-low rounded-xs text-xs text-on-surface-variant whitespace-pre-wrap overflow-x-auto">
+                    <pre className="mt-2 p-2 bg-surface-container-low rounded-lg text-xs text-on-surface-variant whitespace-pre-wrap overflow-x-auto">
                       {p.draftPromptTemplate}
                     </pre>
                   </details>
@@ -314,7 +314,7 @@ export default function SkillProposalsPage() {
                         value={target}
                         onChange={(e) => setMergeTargets((prev) => ({ ...prev, [p.id]: e.target.value }))}
                         disabled={busy === p.id}
-                        className="max-w-56 px-2 py-1 bg-surface-container border border-outline-variant/30 rounded-xs text-xs text-on-surface"
+                        className="max-w-56 px-2 py-1 bg-surface-container border border-outline-variant/30 rounded-lg text-xs text-on-surface"
                       >
                         <option value="">Merge into…</option>
                         {others.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -337,7 +337,7 @@ export default function SkillProposalsPage() {
 
         {(candidateCount > 0 || candidatesOpen) && (
           <details
-            className="mt-6 term-frame rounded-xs p-4"
+            className="mt-6 term-frame rounded-lg p-4"
             open={candidatesOpen}
             onToggle={(e) => setCandidatesOpen(e.currentTarget.open)}
           >
@@ -356,7 +356,7 @@ export default function SkillProposalsPage() {
             {candidates.data?.length === 0 && <div className="mt-3 text-xs text-on-surface-variant">no candidates.</div>}
             <ul className="mt-3 divide-y divide-outline-variant/20">
               {candidates.data?.map((c) => (
-                <li key={c.id} className="flex items-start justify-between gap-4 py-2">
+                <li key={c.id} className="flex flex-wrap items-start justify-between gap-4 py-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium break-words">{c.name}</span>
@@ -367,7 +367,7 @@ export default function SkillProposalsPage() {
                     <div className="text-xs text-on-surface-variant">{c.description}</div>
                     <div className="text-xs text-on-surface-variant">last seen {new Date(c.lastExemplarAt).toLocaleDateString()}</div>
                   </div>
-                  <div className="flex gap-2 shrink-0">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
                       onClick={() => surface(c)}

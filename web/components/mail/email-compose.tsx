@@ -281,13 +281,13 @@ export function EmailCompose({ draft, mailbox, senders, ai = true, onMailbox, on
       onDragOver={(e) => { if (!imap && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
       onDrop={(e) => { if (!imap) onDrop(e); }}
-      className={`absolute bottom-0 right-0 z-20 flex max-h-[85%] w-full flex-col rounded-t-xl border bg-surface shadow-2xl sm:right-4 sm:w-[36rem] ${dragging ? 'border-primary ring-2 ring-primary/40' : 'border-outline-variant'}`}
+      className={`mail-compose absolute bottom-0 z-20 flex max-h-[85%] flex-col rounded-t-xl border bg-surface shadow-2xl ${dragging ? 'border-primary ring-2 ring-primary/40' : 'border-outline-variant'}`}
     >
       <div className="flex items-center justify-between rounded-t-xl bg-surface-container-high px-3 py-2">
         <h2 className="text-sm font-medium text-on-surface">{TITLE[draft.mode]}</h2>
         <button type="button" onClick={onClose} aria-label="Discard" className={btnGhost}><X className="h-4 w-4" /></button>
       </div>
-      <fieldset disabled={busy === 'send' || busy === 'save'} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+      <fieldset disabled={busy === 'send' || busy === 'save'} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
         {error && <p role="alert" className="rounded-md bg-error/10 px-2.5 py-1.5 text-sm text-error">{error}</p>}
         {draft.source?.sendError && draft.mode === 'draft' && <p className="rounded-md bg-error/10 px-2.5 py-1.5 text-sm text-error">The last send failed: {draft.source.sendError}</p>}
         {senders && senders.length > 1 && !draft.saved && (

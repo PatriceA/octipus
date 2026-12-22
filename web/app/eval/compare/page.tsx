@@ -134,7 +134,7 @@ export default function ComparePage() {
 
         <div className="flex items-center gap-3">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Compare results</h1>
+            <h1 className="workspace-page-title text-2xl font-semibold tracking-tight">Compare results</h1>
             <p className="text-sm text-on-surface-variant">
               Select 2-5 eval runs to compare side by side
             </p>
@@ -219,12 +219,12 @@ export default function ComparePage() {
 
       {/* Comparison matrix */}
       {compareData && !loading && (
-        <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 overflow-hidden">
+        <div className="bg-surface-container rounded-2xl border border-outline-variant/60 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-outline-variant/10">
-                  <th className="px-4 py-3 text-left text-sm font-medium text-on-surface-variant sticky left-0 bg-surface-container z-10 min-w-[200px]">
+                  <th className="px-4 py-3 text-left text-sm font-medium text-on-surface-variant sticky left-0 bg-surface-container z-10 min-w-28 @2xl:min-w-[200px]">
                     Test ID
                   </th>
                   {evalRuns.map((run, i) => (
@@ -247,7 +247,7 @@ export default function ComparePage() {
                     key={testId}
                     className="border-b border-outline-variant/10 hover:bg-surface-container/30"
                   >
-                    <td className="px-4 py-2.5 text-sm font-mono text-on-surface sticky left-0 bg-surface-container z-10">
+                    <td className="px-4 py-2.5 text-sm wrap-anywhere text-on-surface sticky left-0 bg-surface-container z-10">
                       {testId}
                     </td>
                     {evalRuns.map(run => {

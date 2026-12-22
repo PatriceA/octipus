@@ -5,3 +5,26 @@
 .natural-companion.animated[data-state=listening] { animation:companion-attention 3s ease-in-out infinite; }
 @keyframes companion-attention { 50% { box-shadow:0 0 0 3px color-mix(in srgb,var(--color-secondary,#b7a6e8) 45%,transparent); } }
 @media(prefers-reduced-motion:reduce) { .natural-companion { animation:none!important; } }
+.studio-companion { object-fit:contain; border-radius:0; }
+.studio-character-option {
+  position: relative;
+  display: grid;
+  min-height: 5.4rem;
+  grid-template-rows: 2.75rem auto;
+  align-content: center;
+  justify-items: center;
+  gap: 0.25rem;
+  padding: 0.5rem;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 0.7rem;
+  color: var(--color-on-surface-variant);
+  cursor: pointer;
+  text-align: center;
+  font-size: 0.72rem;
+}
+.studio-character-option:hover, .studio-character-option:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-container);
+  color: var(--color-on-surface);
+}
+.studio-character-option > input { position: absolute; inset: 0.38rem auto auto 0.38rem; }

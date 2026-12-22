@@ -12,6 +12,7 @@
  */
 'use client';
 
+import { EntryPanel } from '@/components/ui/entry-panel';
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 
@@ -42,25 +43,25 @@ export default function SetupRedirectPage() {
   if (status?.setupComplete) return <Navigate to="/chat" replace />;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-xl flex-col items-center justify-center gap-4 p-8 text-center font-sans animate-enter">
-      <img src="/companion-mark.svg" alt="" width={80} height={80} />
-      <h1 className="text-2xl font-semibold">Make yourself at home.</h1>
-      <p className="text-[13px] text-on-surface-variant">
-        Set up your workspace from the command line. Run{' '}
-        <code className="font-mono rounded-md bg-surface-container-high px-1.5 py-0.5 text-on-surface">octi setup</code> on the
-        host, then refresh this page or open{' '}
-        <a className="text-primary hover:underline" href="/chat">
-          /chat
-        </a>{' '}
-        once it finishes.
-      </p>
-      <p className="text-[12px] text-on-surface-variant">
-        Configure providers, channels, and workspace settings from{' '}
-        <a className="text-primary hover:underline" href="/secrets">
-          /secrets
-        </a>{' '}
-        after you log in.
-      </p>
-    </main>
+    <EntryPanel title="Make yourself at home.">
+      <div className="space-y-3 text-center">
+        <p className="text-[13px] text-on-surface-variant">
+          Set up your workspace from the command line. Run{' '}
+          <code className="font-mono rounded-md bg-surface-container-high px-1.5 py-0.5 text-on-surface">octi setup</code> on the
+          host, then refresh this page or open{' '}
+          <a className="text-primary hover:underline" href="/chat">
+            /chat
+          </a>{' '}
+          once it finishes.
+        </p>
+        <p className="text-[12px] text-on-surface-variant">
+          Configure providers, channels, and workspace settings from{' '}
+          <a className="text-primary hover:underline" href="/secrets">
+            /secrets
+          </a>{' '}
+          after you log in.
+        </p>
+      </div>
+    </EntryPanel>
   );
 }

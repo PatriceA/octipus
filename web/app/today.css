@@ -55,7 +55,11 @@
 .today-jot input { flex: 1; min-width: 0; height: 36px; background: transparent; font-size: 14px; color: var(--color-on-surface); }
 .today-jot input:focus { outline: none; }
 
+.today-switch { display: none; }
 @container today-window (max-width: 950px) {
+  .today-switch { display: flex; gap: 0.375rem; margin-bottom: 1rem; }
+  .today-grid[data-view="agenda"] .today-note-col,
+  .today-grid[data-view="note"] .today-col:first-child { display: none; }
   .today-grid { grid-template-columns: minmax(0, 1fr); }
   .today-note-col { position: static; }
   .today-note-frame { height: min(70vh, 500px); min-height: 320px; }

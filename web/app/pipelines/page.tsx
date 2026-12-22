@@ -131,11 +131,11 @@ function PipelineTemplates() {
     <div className="space-y-6">
       <PageHeader
         title="pipelines"
-        description="multi-stage agent workflows — chain specialists in sequence with approval gates and automatic qa retries"
+        description="Arrange specialist agents in steps with approvals and automatic QA retries."
         actions={
           <button
             onClick={handleCreate}
-            className="flex items-center gap-2 px-4 py-2 bg-linear-to-r from-primary to-primary-container text-on-primary cursor-pointer rounded-full hover:opacity-90 text-sm font-medium"
+            className="flex items-center gap-2 px-4 py-2 bg-primary text-on-primary cursor-pointer rounded-full hover:opacity-90 text-sm font-medium"
           >
             <Plus className="w-4 h-4" />
             New Template
@@ -145,22 +145,13 @@ function PipelineTemplates() {
 
       {/* Template list */}
       {templates.length === 0 ? (
-        <div className="text-center py-16 bg-surface-container rounded-xs border border-outline-variant/10 font-mono">
-          <span aria-hidden className="block text-lg text-outline mb-3">[--]</span>
-          <h3 className="text-sm text-on-surface mb-2 lowercase">no pipeline templates</h3>
-          <p className="text-[12px] text-on-surface-variant mb-4">
-            create a template to chain specialist agents in sequence — each step gets its own role, prompt, and approval gate
-          </p>
-          <button
-            onClick={handleCreate}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-linear-to-r from-primary to-primary-container text-on-primary cursor-pointer rounded-full hover:opacity-90 text-sm font-medium"
-          >
-            <Plus className="w-4 h-4" />
-            Create Template
-          </button>
+        <div className="rounded-2xl bg-surface-container px-5 py-12 text-center">
+          <GitBranch className="mx-auto mb-3 size-6 text-primary" aria-hidden />
+          <h2 className="font-medium">No pipeline templates</h2>
+          <p className="mt-1 text-sm text-on-surface-variant">Start a new template to give each step a role and a prompt.</p>
         </div>
       ) : (
-        <div className="grid gap-4 stagger">
+        <div className="grid gap-3">
           {templates.map(template => (
             <TemplateCard
               key={template.id}
@@ -198,10 +189,10 @@ function TemplateCard({
   const cardLoops = describePlanLoops(template.steps);
 
   return (
-    <div className="bg-surface-container rounded-xs border border-outline-variant/10 p-4">
-      <div className="flex items-start justify-between">
-        <div className="flex-1">
-          <div className="flex items-center gap-2">
+    <div className="bg-surface-container rounded-2xl border border-outline-variant/60 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-[1_1_16rem] wrap-anywhere">
+          <div className="flex flex-wrap items-center gap-2">
             <GitBranch className="w-5 h-5 text-primary" />
             <h3 className="font-medium text-on-surface">{template.name}</h3>
             <span className="text-xs bg-surface-container-high text-on-surface-variant px-2 py-0.5 rounded">
@@ -775,7 +766,7 @@ function TemplateEditor({
           <button
             onClick={handleSubmit}
             disabled={!name.trim()}
-            className="px-4 py-2 text-sm bg-linear-to-r from-primary to-primary-container text-on-primary cursor-pointer rounded-full hover:opacity-90 disabled:opacity-50 font-medium"
+            className="px-4 py-2 text-sm bg-primary text-on-primary cursor-pointer rounded-full hover:opacity-90 disabled:opacity-50 font-medium"
           >
             {template ? 'Save Changes' : 'Create Template'}
           </button>

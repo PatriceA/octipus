@@ -19,23 +19,21 @@ test.describe('knowledge page', () => {
   test('search with no results shows empty state', async ({ authenticatedPage: page }) => {
     await stubAllDefaults(page);
     await page.goto('/knowledge');
-    const searchBox = page.getByRole('textbox').first();
-    if (await searchBox.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await searchBox.fill('nomatch');
-      await page.keyboard.press('Enter');
-      await expect(page.locator('body')).toContainText(/no results|empty|nothing found|no match/i, { timeout: 8_000 }).catch(() => {
-        /* The empty-state copy may differ; don't fail hard — the search just completed. */
-      });
-    }
+    const searchBox = page.getByRole('textbox', { name: 'Search knowledge base' });
+    await searchBox.fill('nomatch');
+    await searchBox.press('Enter');
+    await expect(page.getByText('no results found', { exact: true })).toBeVisible();
   });
 
-  test('search input accepts and retains query', async ({ authenticatedPage: page }) => {
+  test('search and filters fit a narrow window', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 390, height: 840 });
     await page.goto('/knowledge');
-    await page.waitForLoadState('networkidle');
-    const searchBox = page.getByRole('textbox').first();
-    if (await searchBox.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await searchBox.fill('hello');
-      await expect(searchBox).toHaveValue('hello');
-    }
+    const search = page.getByRole('textbox', { name: 'Search knowledge base' });
+    await search.fill('hello');
+    await page.getByRole('combobox', { name: 'Source type' }).selectOption('code');
+    await expect(search).toHaveValue('hello');
+    expect((await search.boundingBox())!.width).toBeGreaterThan(180);
+    const pane = page.getByRole('main', { name: 'Page content' });
+    expect(await pane.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   });
 });

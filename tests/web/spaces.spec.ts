@@ -122,6 +122,7 @@ test.describe('space settings', () => {
   }
 
   test('an owner creates an invite link, copies and revokes it, and manages members', async ({ authenticatedPage: page, consoleErrors }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     const calls = await settingsStubs(page, 'owner');
     await page.goto(`/spaces/${SPACE_ID}/settings`);
@@ -136,6 +137,7 @@ test.describe('space settings', () => {
     await expect.poll(() => calls.find((c) => c.path === 'invites')?.body).toEqual({ role: 'viewer', expiresInHours: 24, maxUses: 1 });
     const link = page.getByLabel('Invite link');
     await expect(link).toHaveValue(new RegExp(`/join/${TOKEN}$`));
+    expect(await page.getByRole('main', { name: 'Page content' }).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.getByRole('button', { name: 'copy link' }).click();
     await expect(page.getByRole('button', { name: 'copied' })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(new RegExp(`/join/${TOKEN}$`));

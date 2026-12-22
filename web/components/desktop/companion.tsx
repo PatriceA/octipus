@@ -1,68 +1,22 @@
 import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { useEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
-import { workspaceDeskSchema } from '../../../src/shared/workspace-desk';
+import type { WorkspaceRun } from '../../../src/shared/workspace-desk';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
 import { SessionLink } from './session-link';
+import { CompanionAvatar } from '@/components/companion/companion-avatar';
+import { type CompanionPosition, useDesktopCompanion } from '@/components/companion/desktop-presence-store';
+import type { CompanionAppearance } from '../../../src/shared/companion';
+import './companion-presence.css';
 
-export const characters = ['pebble', 'inky', 'pip'] as const;
-type Character = typeof characters[number];
-type Position = { x: number; y: number };
-const defaultPosition = { x: 1, y: 1 };
-interface CompanionPresence {
-  shown: boolean;
-  motion: boolean;
-  updates: boolean;
-  disabledWorkspaces: Record<string, boolean>;
-  setMotion: (enabled: boolean) => void;
-  setUpdates: (enabled: boolean) => void;
-  setWorkspaceDisabled: (key: string, disabled: boolean) => void;
-  character: Character;
-  position: Position;
-  setShown: (shown: boolean) => void;
-  setCharacter: (character: Character) => void;
-  setPosition: (position: Position) => void;
-  resetPosition: () => void;
-}
-export const useDesktopCompanion = create<CompanionPresence>()(
-  persist(set => ({
-    shown: true,
-    motion: true,
-    updates: true,
-    disabledWorkspaces: {},
-    setMotion: motion => set({ motion }),
-    setUpdates: updates => set({ updates }),
-    setWorkspaceDisabled: (key, disabled) => set(state => ({
-      disabledWorkspaces: { ...state.disabledWorkspaces, [key]: disabled },
-    })),
-    character: 'pebble',
-    position: defaultPosition,
-    setShown: shown => set({ shown }),
-    setCharacter: character => set({ character }),
-    setPosition: position => set({ position }),
-    resetPosition: () => set({ position: defaultPosition }),
-  }), { name: 'octipus-desktop-companion' }),
-);
+export { characters, useDesktopCompanion } from '@/components/companion/desktop-presence-store';
 
-const motionQuery = '(prefers-reduced-motion: reduce)';
-const subscribeMotion = (notify: () => void) => {
-  const match = matchMedia(motionQuery);
-  match.addEventListener('change', notify);
-  document.addEventListener('visibilitychange', notify);
-  return () => {
-    match.removeEventListener('change', notify);
-    document.removeEventListener('visibilitychange', notify);
-  };
-};
-const motionAllowed = () => !document.hidden && !matchMedia(motionQuery).matches;
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
 export function DesktopCompanion() {
@@ -74,13 +28,15 @@ export function DesktopCompanion() {
 }
 
 function Companion({ workspaceId }: { workspaceId: string }) {
-  const { character, position, setPosition, motion: animate, updates } = useDesktopCompanion();
-  const deviceAllowsMotion = useSyncExternalStore(subscribeMotion, motionAllowed, () => false);
-  const canAnimate = animate && deviceAllowsMotion;
+  const { position, setPosition, motion: animate, updates } = useDesktopCompanion();
+  const { data: persona } = useQuery({
+    queryKey: ['persona', 'me'],
+    queryFn: () => api.get<{ name: string; appearance?: CompanionAppearance }>('/persona'),
+  });
   const railRef = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const drag = useRef<{ pointer: number; x: number; y: number; start: Position; moved: boolean } | null>(null);
-  const [offset, setOffset] = useState<Position | null>(null);
+  const drag = useRef<{ pointer: number; x: number; y: number; start: CompanionPosition; moved: boolean } | null>(null);
+  const [offset, setOffset] = useState<CompanionPosition | null>(null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,13 +44,10 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   const settings = useCompanionChat();
   const connection = useGatewayStatus();
   const id = settings.data?.supervisorSessionId;
-  const snapshot = useQuery({
-    queryKey: ['workspace-desk', workspaceId],
-    queryFn: async () => workspaceDeskSchema.parse(await api.get('/sessions/desk')),
-    enabled: open && updates,
-    retry: false,
-    refetchInterval: open && updates ? 15000 : false,
-    staleTime: 10000,
+  // Background Work owns the fetches for this workspace. The companion only reads its cache.
+  const snapshot = useQuery<{ sessions: WorkspaceRun[] }>({
+    queryKey: ['workspace-live-work', workspaceId],
+    enabled: false,
   });
   const conversation = useQuery({
     queryKey: ['desktop-companion-messages', workspaceId, id],
@@ -122,10 +75,9 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   }
 
   const sessions = updates ? snapshot.data?.sessions ?? [] : [];
-  const blockers = sessions.filter(session => session.state === 'needs_you' || session.state === 'blocked');
-  const working = sessions.filter(session => session.state === 'working');
-  const motion = blockers.length ? 'attention' : busy ? 'working' : open ? 'listening' : working.length ? 'working' : 'idle';
-  const characterPath = `/desktop-companion/${characters.includes(character) ? character : 'pebble'}`;
+  const blockers = sessions.filter(session => session.needsInput);
+  const working = sessions.filter(session => !session.needsInput && (session.running || session.pipeline?.status === 'running'));
+  const motion = blockers.length ? 'waiting' : busy ? 'working' : open ? 'listening' : working.length ? 'working' : 'idle';
   const current = offset ?? position;
 
   useEffect(() => {
@@ -133,7 +85,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     else if (!open && dialog.current?.open) dialog.current.close();
   }, [open]);
 
-  function relative(dx: number, dy: number, start: Position) {
+  function relative(dx: number, dy: number, start: CompanionPosition) {
     const rect = railRef.current?.getBoundingClientRect();
     return { x: clamp(start.x + dx / Math.max(1, rect?.width ?? 1)), y: clamp(start.y + dy / Math.max(1, rect?.height ?? 1)) };
   }
@@ -141,7 +93,8 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   return <>
     <div ref={railRef} className="desktop-companion-rail">
       <button type="button" className="desktop-companion-bubble" style={{ left: `${current.x * 100}%`, top: `${current.y * 100}%` }}
-        aria-label="Open Octipus companion" aria-haspopup="dialog" title="Octipus companion"
+        aria-label="Open Octipus companion" aria-haspopup="dialog" aria-expanded={open} title={persona?.name || 'Octipus companion'}
+        aria-description={blockers.length ? `${blockers.length} ${blockers.length === 1 ? 'session needs' : 'sessions need'} attention` : undefined}
         onClick={() => { if (!drag.current?.moved) setOpen(true); drag.current = null; }}
         onKeyDown={event => {
           const moves: Record<string, [number, number]> = { ArrowRight: [16, 0], ArrowLeft: [-16, 0], ArrowDown: [0, 16], ArrowUp: [0, -16] };
@@ -167,14 +120,21 @@ function Companion({ workspaceId }: { workspaceId: string }) {
           setOffset(null);
         }}
         onPointerCancel={() => { drag.current = null; setOffset(null); }}>
-        <img src={`${characterPath}/${canAnimate ? `${motion}.webp` : 'still.png'}`} alt="" draggable={false} width="56" height="56" />
+        <CompanionAvatar appearance={persona?.appearance} own state={motion} animated={animate} size={48} />
+        {blockers.length > 0 && <span className="desktop-companion-count" aria-hidden>{blockers.length}</span>}
       </button>
     </div>
     <dialog ref={dialog} onClose={() => setOpen(false)} aria-labelledby="desktop-companion-title" className="desktop-companion-dialog"
       onClick={event => { if (event.target === event.currentTarget) setOpen(false); }}>
       <div className="space-y-4 p-4">
         <div className="flex items-center justify-between gap-2">
-          <h2 id="desktop-companion-title" className="font-semibold">Octipus companion</h2>
+          <div className="desktop-companion-title">
+            <CompanionAvatar appearance={persona?.appearance} own state={motion} size={36} />
+            <div>
+              <h2 id="desktop-companion-title" className="font-semibold">Octipus companion</h2>
+              {persona?.name && persona.name !== 'Octipus' && <p className="text-xs text-on-surface-variant">{persona.name}</p>}
+            </div>
+          </div>
           <button type="button" aria-label="Close companion" className="rounded-lg p-2 hover:bg-surface-container-high" onClick={() => setOpen(false)}><X size={18} aria-hidden /></button>
         </div>
         {updates && snapshot.isError && <p role="status" className="text-sm text-on-surface-variant">Session overview could not refresh.</p>}
@@ -183,7 +143,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
           {blockers.slice(0, 4).map(session => <SessionLink key={session.id}
             className="block rounded-lg px-2 py-1 text-sm hover:bg-surface-container-high"
             href={`/chat?session=${encodeURIComponent(session.id)}`} onClick={() => setOpen(false)}>
-            {session.title}<span className="block text-xs text-on-surface-variant">{session.activity}</span>
+            {session.title}
           </SessionLink>)}
         </section>}
         {working.length > 0 && <Link href="/agents" onClick={() => setOpen(false)} className="block text-sm text-primary">

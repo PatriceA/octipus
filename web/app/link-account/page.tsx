@@ -81,13 +81,13 @@ export default function LinkAccountPage() {
   if (isLoading) return <div className="p-8 text-on-surface-variant font-mono">loading…</div>;
   if (!isAuthenticated) {
     return (
-      <div className="max-w-xl mx-auto p-8 space-y-3 font-mono">
+      <div className="max-w-xl mx-auto p-4 space-y-3">
         <PageHeader
-          title="link-account"
+          title="Link account"
           description="sign in first, then return to this page to enter the code from your channel."
         />
         <a href="/login" className="inline-block px-4 py-2 bg-primary text-on-primary rounded-xs text-[13px] hover:bg-primary-dim">
-          ❯ go to sign in
+          Go to sign in
         </a>
       </div>
     );
@@ -100,14 +100,14 @@ export default function LinkAccountPage() {
   };
 
   return (
-    <div className="max-w-xl mx-auto p-8 space-y-6 font-mono">
+    <div className="max-w-xl mx-auto p-4 sm:p-8 space-y-6">
       <PageHeader
         title="Link account"
         description="connect a telegram chat, slack dm, whatsapp number, or teams account to this user."
         actions={<Link className="text-sm text-primary hover:underline" href="/">Return to Desktop</Link>}
       />
 
-      <div className="term-frame rounded-xs p-5 space-y-4">
+      <div className="bg-surface-container rounded-2xl p-5 space-y-4">
         <h2 className="section-label">enter the code from your channel</h2>
         <p className="text-xs text-on-surface-variant">
           The channel sent you a 6-character code along with this page. Codes expire after 15 minutes.
@@ -142,7 +142,7 @@ export default function LinkAccountPage() {
       </div>
 
       {data && data.bindings.length > 0 && (
-        <div className="term-frame rounded-xs p-5 space-y-3">
+        <div className="bg-surface-container rounded-2xl p-5 space-y-3">
           <h2 className="section-label">linked channels</h2>
           <div className="space-y-2 stagger">
             {data.bindings.map((b) => (

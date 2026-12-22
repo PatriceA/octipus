@@ -34,9 +34,39 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByRole('heading', { name: 'Users', exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await expect.poll(() => page.locator('tbody tr').last().evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+    const table = admin.getByRole('table', { name: 'Users', exact: true });
+    const alex = table.getByRole('row', { name: /Alex/ });
+    await expect(alex.getByRole('button', { name: 'Grant admin', exact: true })).toBeVisible();
+    await expect(alex.getByRole('button', { name: 'Act as', exact: true })).toBeVisible();
+    expect(await table.evaluate(el => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+    await admin.getByRole('button', { name: 'New user', exact: true }).click();
+    await expect(admin.getByRole('textbox', { name: 'Username', exact: true })).toBeVisible();
+    await admin.getByRole('button', { name: 'Cancel', exact: true }).click();
     await page.screenshot({ path: `/tmp/octipus-admin-users-mobile-${theme}.png`, fullPage: true });
   });
 }
+
+test('the narrow audit log keeps filters and long entry details within the record', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const context = 'record-'.repeat(35);
+  await page.route('**/api/admin/audit?**', route => {
+    const action = new URL(route.request().url()).searchParams.get('action');
+    return json(route, 200, { entries: action === 'permission_granted' ? [] : [{
+      id: 'audit-1', action: 'user_created', userId: STUB_USER.id, resourceType: 'user',
+      resourceId: 'target-user', details: { context }, ipAddress: null, createdAt: '2026-11-01T12:00:00Z',
+    }] });
+  });
+  await page.goto('/admin/audit');
+  const log = page.getByRole('table', { name: 'Audit log', exact: true });
+  const row = log.getByRole('row', { name: /user_created/ });
+  await expect(row.getByText('View details')).toBeVisible();
+  await row.getByText('View details').click();
+  await expect(row.getByText(context, { exact: false })).toBeVisible();
+  expect(await log.evaluate(el => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+  await page.getByRole('textbox', { name: 'Action', exact: true }).fill('permission_granted');
+  await expect(log.getByText('No matching entries')).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
 
 test('Administration search finds nested sections and retains the parent group', async ({ authenticatedPage: page }) => {
   await page.goto('/admin');

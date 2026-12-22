@@ -218,11 +218,11 @@ export function Header() {
   };
 
   return (
-    <header className="workspace-desktop-header sticky top-0 z-40 flex h-12 shrink-0 items-center gap-3 border-b border-outline-variant/40 bg-surface-container-lowest/95 px-3 font-sans backdrop-blur-sm">
+    <header className="workspace-desktop-header relative z-40 flex shrink-0 items-center justify-between gap-2">
       {/* Search within workspace content. */}
-      <div className="min-w-0 flex-1 max-w-xl" ref={searchRef}>
+      <div className="workspace-search min-w-0" ref={searchRef}>
         <div className="relative">
-          <Search aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-on-surface-variant" />
+          <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-on-surface-variant" />
           <input
             ref={searchInputRef}
             type="text"
@@ -313,7 +313,7 @@ export function Header() {
       </div>
 
       {/* Right side — who else is in the space, workspace picker, notifications, profile. */}
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="workspace-account ml-auto flex items-center gap-1">
         <SpacePresence />
         <WorkspacePicker />
         <button type="button" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Switch to light mode' : 'Switch to dark mode'} className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high cursor-pointer" onClick={() => {
@@ -405,6 +405,7 @@ export function Header() {
 
         <div className="relative" ref={dropdownRef}>
           <button
+            aria-label={user?.username || 'Guest account'}
             onClick={() => setIsProfileOpen(!isProfileOpen)}
             className="flex items-center gap-2 px-2 py-1.5 text-on-surface-variant hover:text-on-surface rounded-lg hover:bg-surface-container cursor-pointer transition-colors"
           >
@@ -414,9 +415,6 @@ export function Header() {
             />
             <div className="text-left hidden sm:block leading-tight">
               <p className="text-[12px] text-on-surface">{user?.username || 'guest'}</p>
-              <p className="text-[10px] text-outline-variant uppercase tracking-wider">
-                {user?.isAdmin ? 'root' : 'user'}
-              </p>
             </div>
           </button>
 

@@ -68,6 +68,7 @@ export default function UpdatesPage() {
   const revoked = revocations.data ?? [];
   return (
     <div className="space-y-6" data-testid="admin-plugin-updates">
+      <h1 className="workspace-page-title text-2xl font-semibold">Plugin updates</h1>
       <section className="space-y-2" aria-labelledby="updates-title">
         <h2 id="updates-title" className="section-label">updates</h2>
         <p className="text-xs text-on-surface-variant">Newer versions from the source each package was installed from. Upgrades are never automatic.</p>
@@ -76,7 +77,7 @@ export default function UpdatesPage() {
         {updates.isLoading ? <p className="text-xs text-on-surface-variant">Loading…</p> : list.length === 0 ? (
           <p className="rounded-xs border border-dashed border-outline-variant/40 p-4 text-center text-xs text-on-surface-variant">Everything installed from a registry is up to date.</p>
         ) : (
-          <ul className="term-frame divide-y divide-outline-variant/10 rounded-xs">
+          <ul className="bg-surface-container divide-y divide-outline-variant/60 rounded-2xl">
             {list.map((u) => (
               <li key={u.name} className="space-y-1 px-4 py-3 text-sm" data-testid="plugin-update" data-name={u.name}>
                 <div className="flex flex-wrap items-center gap-3">
@@ -114,7 +115,7 @@ export default function UpdatesPage() {
         </p>
         {revocations.error && <p role="alert" className="text-xs text-error">! {problemsOf(revocations.error)}</p>}
         {revoked.length === 0 ? <p className="text-xs text-on-surface-variant">None.</p> : (
-          <ul className="term-frame divide-y divide-outline-variant/10 rounded-xs">
+          <ul className="bg-surface-container divide-y divide-outline-variant/60 rounded-2xl">
             {revoked.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2 text-xs" data-testid="plugin-revocation" data-id={r.id} data-enforced={r.enforced}>
                 <ShieldOff className={cn('h-3.5 w-3.5', r.enforced ? 'text-error' : 'text-on-surface-variant')} aria-hidden />

@@ -56,7 +56,7 @@ test.describe('desktop page structure', () => {
     await expect(page.getByLabel('Summary')).toHaveValue(matter.summary);
     await page.reload();
     await expect(page.getByLabel('Summary')).toHaveValue(matter.summary);
-    await page.getByRole('button', { name: 'Close case' }).click();
+    await page.getByRole('button', { name: 'Close case', exact: true }).click();
     await expect(page.getByLabel('Summary')).toHaveCount(0);
   });
 

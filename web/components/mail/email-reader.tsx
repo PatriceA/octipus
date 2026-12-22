@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Archive, ArrowLeft, Forward, ListPlus, Loader2, MailOpen, Paperclip, PenSquare, Reply, ReplyAll, Sparkles, Star, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { useWorkspaceId } from '@/lib/workspace-context';
 import type { EmailBatchAction } from '../../../src/shared/email';
 import type { ComposeMode } from './email-compose';
 import { SnoozeButton } from './email-snooze';
@@ -32,7 +33,8 @@ interface Props {
 
 /** The read pane: one conversation, its newest message open, the earlier ones folded. */
 export function EmailReader({ conversation, mailbox, ai, categories, folder, onBack, onAction, onCompose, onLabel, onNotice, onDeleted, onSnooze }: Props) {
-  const thread = useQuery({ queryKey: ['email-thread', mailbox.key, conversation.key], queryFn: () => loadConversation(mailbox, conversation.latest), staleTime: 30_000 });
+  const workspaceId = useWorkspaceId();
+  const thread = useQuery({ queryKey: ['email-thread', workspaceId, mailbox.key, conversation.key], queryFn: () => loadConversation(mailbox, conversation.latest), staleTime: 30_000 });
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showImages, setShowImages] = useState(false);
   const [summary, setSummary] = useState('');
@@ -92,8 +94,8 @@ export function EmailReader({ conversation, mailbox, ai, categories, folder, onB
 
   return (
     <article aria-label={`Conversation: ${conversation.latest.subject}`} className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-1 border-b border-outline-variant/40 px-3 py-2">
-        <button onClick={onBack} aria-label="Back to the list" className={`${btnGhost} mail-reader-back lg:hidden`}><ArrowLeft className="h-4 w-4" /></button>
+      <div className="mail-reader-actions relative flex flex-wrap items-center gap-1 border-b border-outline-variant/40 px-3 py-2">
+        <button onClick={onBack} className={`${btnGhost} mail-reader-back`}><ArrowLeft className="h-4 w-4" aria-hidden />Back to the list</button>
         {editable && mailbox.canSend && <button className={btn} disabled={!last} onClick={() => last && onCompose('draft', last)}><PenSquare className="h-4 w-4" /> Edit draft</button>}
         {editable && mailbox.canWrite && <button className={btnGhost} disabled={!last || busy === 'delete'} onClick={deleteDraft}><Trash2 className="h-4 w-4" /> Delete draft</button>}
         {canReply && <button className={btn} disabled={!last} onClick={() => last && onCompose('reply', last)}><Reply className="h-4 w-4" /> Reply</button>}
@@ -112,8 +114,8 @@ export function EmailReader({ conversation, mailbox, ai, categories, folder, onB
         {ai && received && <button className={btnGhost} disabled={!last || busy === 'task'} onClick={toTask}>{busy === 'task' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ListPlus className="h-4 w-4" />} To-do</button>}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
-        <h2 className="text-lg font-semibold text-on-surface">{conversation.latest.subject || '(no subject)'}</h2>
+      <div className="mail-reading-scroll min-h-0 flex-1 space-y-3 overflow-y-auto">
+        <h2 className="mail-subject text-on-surface">{conversation.latest.subject || '(no subject)'}</h2>
 
         {ai && received && <TriageLine triage={triage} categories={categories} disabled={!last} onLabel={(label) => (last ? onLabel(last, label) : Promise.resolve())} />}
         {last?.sendError && <p role="alert" className="rounded-md bg-error/10 px-3 py-2 text-sm text-error">The last send failed: {last.sendError}</p>}
@@ -148,7 +150,7 @@ export function EmailReader({ conversation, mailbox, ai, categories, folder, onB
                 aria-expanded={open}
                 onClick={() => setExpanded((s) => { const next = new Set(s); if (next.has(message.id)) next.delete(message.id); else next.add(message.id); return next; })}
               >
-                <span className="text-sm font-medium text-on-surface">{who(message.from)}</span>
+                <span className="max-w-[45%] truncate text-sm font-medium text-on-surface">{who(message.from)}</span>
                 {open
                   ? <span className="min-w-0 flex-1 truncate text-xs text-on-surface-variant">{message.from.name ? `<${message.from.email}> ` : ''}to {addressList(message.to) || 'me'}{message.cc?.length ? `, cc ${addressList(message.cc)}` : ''}</span>
                   : <span className="min-w-0 flex-1 truncate text-xs text-on-surface-variant">{message.snippet}</span>}
@@ -165,7 +167,7 @@ export function EmailReader({ conversation, mailbox, ai, categories, folder, onB
                         <li key={attachment.id}>
                           <button className={btn} disabled={busy === `att:${attachment.id}`} onClick={() => download(message, attachment)} title={`Download ${attachment.name}`}>
                             {busy === `att:${attachment.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
-                            <span className="max-w-48 truncate">{attachment.name}</span>
+                            <span className="max-w-48 min-w-0 truncate">{attachment.name}</span>
                             <span className="text-xs text-on-surface-variant">{size(attachment.size)}</span>
                           </button>
                         </li>

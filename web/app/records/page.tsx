@@ -50,10 +50,10 @@ export default function RecordsPage() {
   const type = types.data?.find((t) => t.id === (record.data?.typeId ?? typeId)) ?? types.data?.[0] ?? null;
 
   return (
-    <div className="p-6 max-w-6xl mx-auto">
+    <div className="max-w-6xl mx-auto">
       <PageHeader
         title="Records & forms"
-        description="Structured data with fields you define. Link records to cases; publish a form so people outside can submit one."
+        description="Define fields, link records to cases or publish a form for submissions."
         actions={canWrite ? <button type="button" className={PRIMARY} onClick={() => setEditingType('new')}><Plus className="w-4 h-4" />New record type</button> : undefined}
       />
       {types.error && <ErrorText error={problemsOf(types.error)} />}
@@ -150,16 +150,16 @@ function TypeEditor({ initial, onClose, onSaved }: { initial: RecordTypeView | n
       <div className="space-y-2">
         <div className={LABEL}>Fields</div>
         {fields.map((f, i) => (
-          <div key={i} className="grid gap-2 grid-cols-[1fr_1fr_auto_auto_auto] items-center">
-            <input className={INPUT} aria-label={`Field ${i + 1} label`} placeholder="Label" value={f.label} onChange={(e) => update(i, { label: e.target.value })} />
-            <input className={INPUT} aria-label={`Field ${i + 1} key`} placeholder="key" value={f.key} onChange={(e) => update(i, { key: e.target.value })} />
+          <div key={i} className="grid gap-2 grid-cols-[minmax(0,1fr)_auto_auto] @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto_auto] items-center rounded-xl bg-surface-container-low p-2">
+            <input className={cn(INPUT, 'col-span-full @2xl:col-span-1')} aria-label={`Field ${i + 1} label`} placeholder="Label" value={f.label} onChange={(e) => update(i, { label: e.target.value })} />
+            <input className={cn(INPUT, 'col-span-full @2xl:col-span-1')} aria-label={`Field ${i + 1} key`} placeholder="key" value={f.key} onChange={(e) => update(i, { key: e.target.value })} />
             <select className={cn(INPUT, 'w-auto')} aria-label={`Field ${i + 1} type`} value={f.type} onChange={(e) => update(i, { type: e.target.value as FieldType })}>
               {FIELD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
             <label className="flex items-center gap-1 text-xs text-on-surface-variant"><input type="checkbox" checked={f.required === true} onChange={(e) => update(i, { required: e.target.checked })} />required</label>
             <button type="button" aria-label={`Remove field ${f.label || i + 1}`} className="text-on-surface-variant hover:text-error cursor-pointer" onClick={() => setFields(fields.filter((_, j) => j !== i))}><X className="w-4 h-4" /></button>
             {f.type === 'select' && (
-              <input className={cn(INPUT, 'col-span-5')} aria-label={`Field ${i + 1} options`} placeholder="Options, comma separated" value={f.optionsText} onChange={(e) => update(i, { optionsText: e.target.value })} />
+              <input className={cn(INPUT, 'col-span-full')} aria-label={`Field ${i + 1} options`} placeholder="Options, comma separated" value={f.optionsText} onChange={(e) => update(i, { optionsText: e.target.value })} />
             )}
           </div>
         ))}

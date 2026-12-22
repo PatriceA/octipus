@@ -14,6 +14,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
 import { type Space, type SpaceRole, useWorkspace } from '@/lib/workspace-context';
+import '../space-pages.css';
 
 interface Member {
   userId: string;
@@ -190,10 +191,10 @@ export default function SpaceSettingsPage() {
   const activity = activityQ.data?.pages.flatMap((p) => p.activity) ?? [];
 
   return (
-    <div className="space-y-8 max-w-4xl font-mono">
+    <div className="space-studio mx-auto max-w-4xl space-y-5">
       <PageHeader
-        title={`spaces/${space.slug}`}
-        description={`a shared space · ${space.memberCount} ${space.memberCount === 1 ? 'member' : 'members'} · ${fundingSummary(space, sponsorName)}`}
+        title={space.name}
+        description={`${space.memberCount} ${space.memberCount === 1 ? 'member' : 'members'} · ${fundingSummary(space, sponsorName)}`}
         badge={<RoleBadge role={space.role} />}
       />
 
@@ -220,7 +221,7 @@ export default function SpaceSettingsPage() {
             const self = m.userId === user?.id;
             return (
               <div key={m.userId} data-testid="space-member">
-              <div className="flex items-center gap-3 px-3 py-2">
+              <div className="space-member-line flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                 <span
                   className="text-[13px] text-on-surface flex-1 min-w-0 truncate"
                   title={m.instanceId ? `${m.username} — from another install: ${m.instanceId}` : undefined}
@@ -327,8 +328,8 @@ export default function SpaceSettingsPage() {
             <p className="px-3 py-3 text-[12px] text-on-surface-variant">nothing yet</p>
           )}
           {activity.map((a) => (
-            <div key={a.id} className="flex items-baseline gap-3 px-3 py-1.5 text-[12px]">
-              <span className="text-on-surface-variant shrink-0 w-40">{new Date(a.createdAt).toLocaleString()}</span>
+            <div key={a.id} className="space-activity-line flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2 text-xs">
+              <time dateTime={a.createdAt} className="text-on-surface-variant">{new Date(a.createdAt).toLocaleString()}</time>
               <span className="text-on-surface">{a.username ?? 'someone'}</span>
               <span className="text-on-surface-variant">{activityLabel(a.action)}</span>
               {typeof a.details?.role === 'string' && <span className="text-primary">{a.details.role}</span>}
@@ -394,14 +395,14 @@ function RenameForm({ name, saving, onSave }: { name: string; saving: boolean; o
   const [draft, setDraft] = useState(name);
   const trimmed = draft.trim();
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <input
         aria-label="Space name"
         value={draft}
         maxLength={120}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && trimmed && trimmed !== name && onSave(trimmed)}
-        className={`${inputClass} w-72`}
+        className={`${inputClass} w-72 max-w-full`}
       />
       <button type="button" disabled={saving || !trimmed || trimmed === name} onClick={() => onSave(trimmed)} className={primaryClass}>
         <Check className="w-3.5 h-3.5" /> rename
@@ -484,7 +485,7 @@ function InviteForm({ spaceId, onCreated, onError }: { spaceId: string; onCreate
             {federated && ' people on another Octipus install can paste it into their own to join from there.'}
           </p>
           <div className="flex items-center gap-2">
-            <input readOnly value={link} aria-label="Invite link" onFocus={(e) => e.target.select()} className={`${inputClass} flex-1 text-[12px]`} />
+            <input readOnly value={link} aria-label="Invite link" onFocus={(e) => e.target.select()} className={`${inputClass} min-w-0 flex-1 text-[12px]`} />
             <button type="button" onClick={copy} className={buttonClass}>
               {copied ? <Check className="w-3.5 h-3.5 text-primary" /> : <Copy className="w-3.5 h-3.5" />} {copied ? 'copied' : 'copy link'}
             </button>
@@ -507,7 +508,7 @@ function InviteRow({ spaceId, invite, onRevoked, onError }: { spaceId: string; i
   const usedUp = invite.useCount >= invite.maxUses;
   const state = invite.revokedAt ? 'revoked' : expired ? 'expired' : usedUp ? 'used up' : 'active';
   return (
-    <div className="flex items-center gap-3 px-3 py-2 text-[12px]" data-testid="space-invite">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-[12px]" data-testid="space-invite">
       <RoleBadge role={invite.role} />
       <span className="text-on-surface-variant">
         {invite.useCount}/{invite.maxUses} used · expires {new Date(invite.expiresAt).toLocaleString()}
@@ -546,7 +547,7 @@ function GuestScopeFields({ spaceId, value, onChange }: { spaceId: string; value
   const toggleRoom = (roomId: string, on: boolean) =>
     onChange({ ...value, rooms: on ? [...value.rooms, roomId] : value.rooms.filter((r) => r !== roomId) });
   return (
-    <div className="grid gap-3 sm:grid-cols-2" data-testid="guest-scope">
+    <div className="grid gap-3 @xl:grid-cols-2" data-testid="guest-scope">
       <fieldset className="space-y-1">
         <legend className="text-[10px] uppercase tracking-wider text-outline-variant mb-1">rooms the guest enters</legend>
         {(rooms.data ?? []).length === 0 ? (

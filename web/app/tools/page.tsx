@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { PageHeader } from '@/components/ui/page-header';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -513,39 +514,27 @@ export default function ToolsPage() {
   ) + mcpTools.length;
 
   if (!isAdmin) {
-    return (
-      <div className="space-y-6">
-        <h1 className="text-2xl font-semibold tracking-tight">Tool inventory</h1>
-        <p className="text-sm text-on-surface-variant">The tool inventory is visible to administrators only.</p>
-      </div>
-    );
+    return <PageHeader title="Tool inventory" description="The tool inventory is visible to administrators only." />;
   }
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start gap-3">
-        <div className="flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Tool inventory</h1>
-          <p className="text-on-surface-variant">
-            Executable capabilities available to agents — filesystem, shell, git, browser, email, and more. Each tool has configurable permissions.
-          </p>
-          <p className="text-sm text-on-surface-variant mt-1">
-            {toolModules.length} tool modules, {totalCapabilities} capabilities
-            {userPermissions.length > 0 && ` · ${userPermissions.length} custom overrides`}
-            {reloadMessage && <span className="ml-2 text-primary">{reloadMessage}</span>}
-          </p>
-        </div>
-        <button
-          onClick={handleReload}
-          disabled={reloading}
-          className="flex items-center gap-2 px-3 py-2 text-sm bg-surface-container border border-outline-variant/10 text-on-surface/80 rounded-lg hover:bg-surface-container-high disabled:opacity-50 cursor-pointer"
-          title="Re-discover extensions from ~/.octipus/extensions and .octipus/extensions"
-        >
-          {reloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
-          Reload extensions
-        </button>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Tool inventory"
+        description={`${toolModules.length} tool modules, ${totalCapabilities} capabilities${userPermissions.length ? ` · ${userPermissions.length} custom overrides` : ''}`}
+        actions={
+          <button
+            onClick={handleReload}
+            disabled={reloading}
+            className="flex items-center gap-2 px-3 py-2 text-sm bg-surface-container border border-outline-variant/10 text-on-surface/80 rounded-lg hover:bg-surface-container-high disabled:opacity-50 cursor-pointer"
+            title="Re-discover extensions from ~/.octipus/extensions and .octipus/extensions"
+          >
+            {reloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
+            Reload extensions
+          </button>
+        }
+      />
+      {reloadMessage && <p role="status" className="text-sm text-primary">{reloadMessage}</p>}
 
       <DesktopPageNav label="Tool configuration" links={[
         { label: 'MCP servers', href: '/mcp' },
@@ -553,21 +542,23 @@ export default function ToolsPage() {
         { label: 'Permissions', href: '/permissions' },
       ]} />
 
-      {/* Permission legend */}
-      <div className="flex gap-4 text-xs text-on-surface-variant">
-        <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center justify-center w-5 h-5 rounded-xs bg-tertiary text-on-tertiary"><Check className="w-3 h-3" /></span>
-          <span>Allow — executes without confirmation</span>
+      <details className="text-sm text-on-surface-variant">
+        <summary className="cursor-pointer">How permissions work</summary>
+        <div className="flex flex-wrap gap-4 pt-3 text-xs text-on-surface-variant">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center justify-center w-5 h-5 rounded-xs bg-tertiary text-on-tertiary"><Check className="w-3 h-3" /></span>
+            <span>Allow — executes without confirmation</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-warning text-on-surface"><HelpCircle className="w-3 h-3" /></span>
+            <span>Ask — requires your confirmation</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex items-center justify-center w-5 h-5 rounded-xs border border-error/50 bg-error-container text-error"><X className="w-3 h-3" /></span>
+            <span>Deny — blocked</span>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center justify-center w-5 h-5 rounded bg-warning text-on-surface"><HelpCircle className="w-3 h-3" /></span>
-          <span>Ask — requires your confirmation</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center justify-center w-5 h-5 rounded-xs border border-error/50 bg-error-container text-error"><X className="w-3 h-3" /></span>
-          <span>Deny — blocked</span>
-        </div>
-      </div>
+      </details>
 
       {/* Search */}
       <div className="relative">

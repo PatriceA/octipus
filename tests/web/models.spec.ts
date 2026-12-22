@@ -11,6 +11,17 @@ test.describe('models page', () => {
     await expect(page.locator('body')).toContainText(/gpt-4o|claude-3-5-sonnet/, { timeout: 10_000 });
   });
 
+  test('filter by provider and clear a search with no matches', async ({ authenticatedPage: page }) => {
+    await page.goto('/models');
+    const filter = page.getByRole('searchbox', { name: 'Filter models' });
+    await filter.fill('Anthropic');
+    await expect(page.getByRole('heading', { name: 'claude-3-5-sonnet' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'gpt-4o' })).toHaveCount(0);
+    await filter.fill('unknown-provider');
+    await page.getByRole('button', { name: 'Clear filter' }).click();
+    await expect(page.getByRole('heading', { name: 'gpt-4o' })).toBeVisible();
+  });
+
   test('default badge appears for the default model', async ({ authenticatedPage: page }) => {
     await page.goto('/models');
     await expect(page.locator('body')).toContainText(/default|Default/i, { timeout: 10_000 });

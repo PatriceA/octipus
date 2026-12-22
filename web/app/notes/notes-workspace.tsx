@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, ChevronLeft, ChevronRight, PanelRight, RotateCcw } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { localDay } from '@/components/todos/model';
 import { useUndoToast } from '@/components/ui/undo-toast';
 import { api, ApiError } from '@/lib/api';
@@ -23,14 +23,6 @@ import type { NoteDetail, NoteFilter, NoteIndexEntry, NoteListResponse, NoteRow,
 import { hasLink, useNoteDraft } from './use-note-draft';
 import { useNoteTodos } from './use-note-todos';
 import { useWorkspace, useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
-
-/** Phone width: one pane at a time (the list, or the open note). */
-const PHONE = '(max-width: 767px)';
-const watchPhone = (notify: () => void) => {
-  const query = window.matchMedia(PHONE);
-  query.addEventListener('change', notify);
-  return () => query.removeEventListener('change', notify);
-};
 
 const NO_NOTES: NoteRow[] = [];
 const NO_TAGS: TagCount[] = [];
@@ -94,12 +86,22 @@ export function NotesWorkspace() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { navWidth, ctxWidth, ctxCollapsed, sort, setSort, setNavWidth, setCtxWidth, toggleCtx, setCtxCollapsed } = useNotesUiStore();
-  const phone = useSyncExternalStore(watchPhone, () => window.matchMedia(PHONE).matches, () => false);
+  const [phone, setPhone] = useState(false);
   // On a phone the context panel is a full-screen sheet, closed until asked for.
   const [phoneCtxOpen, setPhoneCtxOpen] = useState(false);
   const { show: showUndo, toast: undoToast } = useUndoToast();
   const searchRef = useRef<HTMLInputElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const page = pageRef.current;
+    if (!page) return;
+    const observer = new ResizeObserver(([entry]) => {
+      // A stashed window has no width. Keep its editor mounted until it returns.
+      if (entry.contentRect.width > 0) setPhone(entry.contentRect.width < 768);
+    });
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, []);
 
   // The open note and the view live in the address bar.
   const view: 'list' | 'graph' = searchParams.get('view') === 'graph' ? 'graph' : 'list';

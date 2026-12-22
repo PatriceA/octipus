@@ -56,7 +56,7 @@ export function PresenceSettings({ name }: { name: string }) {
 
       {presence && (
         <div className="my-4 flex items-center gap-3 rounded-lg bg-companion-paper text-on-companion-paper p-3" data-testid="presence-now">
-          <CompanionAvatar appearance={presence.appearance} size={44} state={presence.state} />
+          <CompanionAvatar own appearance={presence.appearance} size={44} state={presence.state} />
           <span role="status" className="text-sm">{presence.label}</span>
         </div>
       )}

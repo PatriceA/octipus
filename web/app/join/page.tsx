@@ -1,5 +1,6 @@
 'use client';
 
+import { EntryPanel } from '@/components/ui/entry-panel';
 import { useQuery } from '@tanstack/react-query';
 import { Loader2, UsersRound } from 'lucide-react';
 import { useRouter } from 'next/navigation';
@@ -77,135 +78,123 @@ export default function JoinPage() {
   const hostFingerprint = /(?:^#|&)octipus=([a-z2-7]{26})(?:&|$)/.exec(typeof window === 'undefined' ? '' : window.location.hash)?.[1] ?? null;
 
   return (
-    <div className="relative min-h-screen bg-background flex items-center justify-center p-4 font-mono overflow-hidden">
-      <div aria-hidden className="absolute inset-0 neural-grid" />
-      <div aria-hidden className="absolute inset-0 crt-scanlines" />
-      <div className="relative w-full max-w-md animate-enter">
-        <div className="mb-6 text-[13px]">
-          <span className="text-outline font-semibold">octi:</span>
-          <span className="text-on-surface">~/join</span>
-          <span className="text-primary font-bold"> $</span>
-          <span className="ml-2 text-on-surface-variant">shared space invite</span>
-          <span aria-hidden className="term-caret" />
-        </div>
-
-        <div className="term-frame glow-accent p-4 space-y-4">
-          {preview.isLoading ? (
-            <p className="text-[12px] text-on-surface-variant flex items-center gap-2">
-              <Loader2 className="w-4 h-4 animate-spin" /> reading the invite…
+    <EntryPanel title="Shared space invite">
+      <div className="space-y-4 wrap-anywhere">
+        {preview.isLoading ? (
+          <p className="text-[12px] text-on-surface-variant flex items-center gap-2">
+            <Loader2 className="w-4 h-4 animate-spin" /> reading the invite…
+          </p>
+        ) : notFound ? (
+          <div className="space-y-2" data-testid="invite-invalid">
+            <p className="text-[13px] text-on-surface">This invite link is not valid any more.</p>
+            <p className="text-[12px] text-on-surface-variant">
+              It may have expired, been used up or revoked, or its space was archived. Ask whoever sent it for a new link.
             </p>
-          ) : notFound ? (
-            <div className="space-y-2" data-testid="invite-invalid">
-              <p className="text-[13px] text-on-surface">This invite link is not valid any more.</p>
+          </div>
+        ) : preview.error ? (
+          <p className="text-[12px] text-error">! {(preview.error as Error).message}</p>
+        ) : preview.data ? (
+          <>
+            <div className="space-y-1.5" data-testid="invite-preview">
               <p className="text-[12px] text-on-surface-variant">
-                It may have expired, been used up or revoked, or its space was archived. Ask whoever sent it for a new link.
+                {preview.data.inviterName ? <><span className="text-on-surface">{preview.data.inviterName}</span> invites you to</> : 'You are invited to'}
+              </p>
+              <p className="text-lg text-on-surface flex items-center gap-2">
+                <UsersRound className="w-5 h-5 text-primary" /> {preview.data.spaceName}
+              </p>
+              <p className="text-[12px] text-on-surface-variant">
+                as <span className="text-primary">{preview.data.role}</span> — {ROLE_MEANING[preview.data.role]}.
+              </p>
+              <p className="text-[11px] text-outline-variant">
+                link expires {new Date(preview.data.expiresAt).toLocaleString()}
               </p>
             </div>
-          ) : preview.error ? (
-            <p className="text-[12px] text-error">! {(preview.error as Error).message}</p>
-          ) : preview.data ? (
-            <>
-              <div className="space-y-1.5" data-testid="invite-preview">
-                <p className="text-[12px] text-on-surface-variant">
-                  {preview.data.inviterName ? <><span className="text-on-surface">{preview.data.inviterName}</span> invites you to</> : 'You are invited to'}
-                </p>
-                <p className="text-lg text-on-surface flex items-center gap-2">
-                  <UsersRound className="w-5 h-5 text-primary" /> {preview.data.spaceName}
-                </p>
-                <p className="text-[12px] text-on-surface-variant">
-                  as <span className="text-primary">{preview.data.role}</span> — {ROLE_MEANING[preview.data.role]}.
-                </p>
-                <p className="text-[11px] text-outline-variant">
-                  link expires {new Date(preview.data.expiresAt).toLocaleString()}
-                </p>
+
+            {joinError && (
+              <div className="px-2 py-1.5 border border-error/60 bg-error-container/40 rounded-lg text-[12px] text-error">
+                ! {joinError}
               </div>
+            )}
 
-              {joinError && (
-                <div className="px-2 py-1.5 border border-error/60 bg-error-container/40 rounded-xs text-[12px] text-error">
-                  ! {joinError}
-                </div>
-              )}
+            {authLoading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-on-surface-variant" />
+            ) : isAuthenticated ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={join}
+                  disabled={joining}
+                  className="w-full py-2 bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-50 flex items-center justify-center gap-2 text-[13px] cursor-pointer"
+                >
+                  {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : `❯ join ${preview.data.spaceName}`}
+                </button>
+                <p className="text-[11px] text-on-surface-variant text-center">signed in as {user?.username}</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <RouterLink
+                  to="/login"
+                  state={signInState}
+                  className="py-2 text-center bg-primary text-on-primary rounded-lg hover:bg-primary-dim text-[13px]"
+                >
+                  sign in to join
+                </RouterLink>
+                <RouterLink
+                  to="/login?mode=register"
+                  state={registerState}
+                  className="py-2 text-center border border-outline-variant/60 text-on-surface rounded-lg hover:bg-surface-container-high text-[13px]"
+                >
+                  register
+                </RouterLink>
+              </div>
+            )}
 
-              {authLoading ? (
-                <Loader2 className="w-4 h-4 animate-spin text-on-surface-variant" />
-              ) : isAuthenticated ? (
-                <div className="space-y-2">
-                  <button
-                    type="button"
-                    onClick={join}
-                    disabled={joining}
-                    className="w-full py-2 bg-primary text-on-primary rounded-xs hover:bg-primary-dim disabled:opacity-50 flex items-center justify-center gap-2 text-[13px] cursor-pointer"
-                  >
-                    {joining ? <Loader2 className="w-4 h-4 animate-spin" /> : `❯ join ${preview.data.spaceName}`}
+            {hostFingerprint && (
+              <div className="border-t border-outline-variant/40 pt-3 space-y-1.5" data-testid="join-from-own-install">
+                <p className="text-[12px] text-on-surface">Join from your own Octipus</p>
+                <p className="text-[11px] text-on-surface-variant">
+                  Have an Octipus of your own? Copy this whole link (with the part after #) and paste it into
+                  your install under spaces → join a space on another install. Your install checks that this one
+                  is the install below before it connects; your agent then works here on your own models.
+                </p>
+                <p className="text-[11px] text-outline-variant break-all">
+                  host fingerprint: {[hostFingerprint.slice(0, 7), hostFingerprint.slice(7, 14), hostFingerprint.slice(14, 20), hostFingerprint.slice(20)].join('-')}
+                </p>
+                {/* Opens the visitor's own install on its join screen with this
+                    link in the fragment: it never reaches a server log there,
+                    and that install still shows the fingerprint and asks. */}
+                <form
+                  className="flex items-center gap-1.5 pt-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const raw = ownInstall.trim();
+                    if (!raw) return;
+                    let base: URL;
+                    try {
+                      base = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+                    } catch {
+                      setJoinError('That is not an address');
+                      return;
+                    }
+                    window.location.assign(`${base.origin}/spaces/join-remote#link=${encodeURIComponent(window.location.href)}`);
+                  }}
+                >
+                  <input
+                    value={ownInstall}
+                    onChange={(e) => setOwnInstall(e.target.value)}
+                    placeholder="your Octipus address"
+                    aria-label="Your Octipus address"
+                    className="flex-1 min-w-0 px-2 py-1 bg-surface-container-low border border-outline-variant/60 rounded-lg text-[12px] text-on-surface placeholder-outline-variant focus:outline-none focus:border-primary"
+                  />
+                  <button type="submit" disabled={!ownInstall.trim()} className="px-2 py-1 text-[11px] border border-outline-variant/60 rounded-lg text-on-surface hover:bg-surface-container-high disabled:opacity-50 cursor-pointer">
+                    open there
                   </button>
-                  <p className="text-[11px] text-on-surface-variant text-center">signed in as {user?.username}</p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <RouterLink
-                    to="/login"
-                    state={signInState}
-                    className="py-2 text-center bg-primary text-on-primary rounded-xs hover:bg-primary-dim text-[13px]"
-                  >
-                    sign in to join
-                  </RouterLink>
-                  <RouterLink
-                    to="/login?mode=register"
-                    state={registerState}
-                    className="py-2 text-center border border-outline-variant/60 text-on-surface rounded-xs hover:bg-surface-container-high text-[13px]"
-                  >
-                    register
-                  </RouterLink>
-                </div>
-              )}
-
-              {hostFingerprint && (
-                <div className="border-t border-outline-variant/40 pt-3 space-y-1.5" data-testid="join-from-own-install">
-                  <p className="text-[12px] text-on-surface">Join from your own Octipus</p>
-                  <p className="text-[11px] text-on-surface-variant">
-                    Have an Octipus of your own? Copy this whole link (with the part after #) and paste it into
-                    your install under spaces → join a space on another install. Your install checks that this one
-                    is the install below before it connects; your agent then works here on your own models.
-                  </p>
-                  <p className="text-[11px] text-outline-variant break-all">
-                    host fingerprint: {[hostFingerprint.slice(0, 7), hostFingerprint.slice(7, 14), hostFingerprint.slice(14, 20), hostFingerprint.slice(20)].join('-')}
-                  </p>
-                  {/* Opens the visitor's own install on its join screen with this
-                      link in the fragment: it never reaches a server log there,
-                      and that install still shows the fingerprint and asks. */}
-                  <form
-                    className="flex items-center gap-1.5 pt-1"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const raw = ownInstall.trim();
-                      if (!raw) return;
-                      let base: URL;
-                      try {
-                        base = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-                      } catch {
-                        setJoinError('That is not an address');
-                        return;
-                      }
-                      window.location.assign(`${base.origin}/spaces/join-remote#link=${encodeURIComponent(window.location.href)}`);
-                    }}
-                  >
-                    <input
-                      value={ownInstall}
-                      onChange={(e) => setOwnInstall(e.target.value)}
-                      placeholder="your Octipus address"
-                      aria-label="Your Octipus address"
-                      className="flex-1 min-w-0 px-2 py-1 bg-surface-container-low border border-outline-variant/60 rounded-xs text-[12px] text-on-surface placeholder-outline-variant focus:outline-none focus:border-primary"
-                    />
-                    <button type="submit" disabled={!ownInstall.trim()} className="px-2 py-1 text-[11px] border border-outline-variant/60 rounded-xs text-on-surface hover:bg-surface-container-high disabled:opacity-50 cursor-pointer">
-                      open there
-                    </button>
-                  </form>
-                </div>
-              )}
-            </>
-          ) : null}
-        </div>
+                </form>
+              </div>
+            )}
+          </>
+        ) : null}
       </div>
-    </div>
+    </EntryPanel>
   );
 }

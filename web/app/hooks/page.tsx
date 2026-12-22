@@ -1,5 +1,7 @@
 'use client';
 
+import '@/components/ui/responsive-table.css';
+
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Eye, Globe, History, Lightbulb, Loader2, Pencil, Plus, Save, ToggleLeft, ToggleRight, Trash2, Webhook, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -245,7 +247,6 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
   if (executions.length === 0) {
     return (
       <div className="text-center py-8 text-on-surface-variant">
-        <p aria-hidden className="text-2xl text-outline-variant mb-2">[ ]</p>
         <p>no executions yet</p>
       </div>
     );
@@ -613,7 +614,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
   return (
     <Portal>
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-surface-container rounded-xs shadow-xl w-full max-w-lg mx-4 p-6 max-h-[90vh] overflow-y-auto">
+      <div className="bg-surface-container rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-extrabold tracking-tighter text-on-surface">New Automation</h2>
           <button onClick={onClose} className="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
@@ -1053,7 +1054,7 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
   return (
     <Portal>
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={onClose}>
-      <div className="bg-surface-container rounded-xs shadow-xl w-full max-w-lg mx-4 p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+      <div className="bg-surface-container rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-extrabold tracking-tighter text-on-surface">Edit Hook</h2>
           <button onClick={onClose} className="p-1 text-on-surface-variant hover:text-on-surface cursor-pointer">
@@ -1372,7 +1373,7 @@ export default function HooksPage() {
     <div className="space-y-6">
       <PageHeader
         title="Schedules & hooks"
-        description="Event-driven automation. Create hooks that trigger on messages, agent events, schedules, or incoming webhooks."
+        description="Run actions on a schedule or in response to messages, agent events and webhooks."
         actions={
           <button
             onClick={() => setShowCreate(true)}
@@ -1389,16 +1390,16 @@ export default function HooksPage() {
         { label: 'Schedules & hooks', href: '/hooks', active: true },
         { label: 'Periodic checks', href: '/settings?tab=heartbeat' },
       ]} />
-      <div aria-label="Schedule and hook views" role="group" className="flex gap-1 overflow-x-auto border-b border-outline-variant/10">
+      <div aria-label="Schedule and hook views" role="group" className="flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1">
         {(['hooks', 'tasks', 'calendar', 'executions'] as const).map((tab) => (
           <button
             key={tab}
             aria-pressed={activeTab === tab}
             onClick={() => setActiveTab(tab)}
             className={cn(
-              'shrink-0 whitespace-nowrap px-4 py-2 text-sm font-medium border-b-2 -mb-px cursor-pointer',
+              'rounded-lg px-3 py-2 text-sm font-medium cursor-pointer',
               activeTab === tab
-                ? 'border-primary text-primary'
+                ? 'bg-primary-container text-on-primary-container'
                 : 'border-transparent text-on-surface-variant hover:text-on-surface'
             )}
           >
@@ -1412,7 +1413,7 @@ export default function HooksPage() {
       </div>
 
       {activeTab === 'executions' && (
-        <div className="bg-surface-container rounded-xs p-4">
+        <div className="bg-surface-container rounded-2xl p-4">
           <h2 className="section-label mb-3">
             {viewingExecutions ? 'hook executions' : 'all recent executions'}
             {viewingExecutions && (
@@ -1514,7 +1515,7 @@ export default function HooksPage() {
             </div>
 
             {/* Week grid */}
-            <div className="grid grid-cols-7 gap-1">
+            <div className="grid grid-cols-1 @lg:grid-cols-2 @5xl:grid-cols-7 gap-2">
               {weekDays.map((day, i) => {
                 const dayHooks = getHooksForDay(day);
                 const today = isToday(day);
@@ -1522,7 +1523,7 @@ export default function HooksPage() {
                   <div
                     key={i}
                     className={cn(
-                      'rounded-lg p-2 min-h-[140px] border',
+                      'min-w-0 wrap-anywhere rounded-xl p-2 @5xl:min-h-[140px] border',
                       today
                         ? 'border-primary/30 bg-primary/5'
                         : 'border-outline-variant/10 bg-surface-container',
@@ -1614,7 +1615,7 @@ export default function HooksPage() {
                 {categoryOrder.filter(cat => grouped[cat]?.length).map(cat => (
                   <div key={cat}>
                     <h3 className="section-label mb-2 px-1">{categoryLabels[cat] || cat}</h3>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
                       {grouped[cat].map((s) => (
                         <div key={s.id} className="bg-surface-container rounded-lg p-3 border border-outline-variant/10 hover:border-primary/20 transition-colors">
                           <div className="flex items-start justify-between gap-2">
@@ -1649,19 +1650,18 @@ export default function HooksPage() {
             </div>
           )}
 
-          <div className="bg-surface-container rounded-xs">
+          <div className="bg-surface-container rounded-2xl">
             {isLoading ? (
               <div className="p-8 text-center text-on-surface-variant">
                 <Loader2 className="w-5 h-5 animate-spin inline mr-2" />Loading...
               </div>
             ) : hooks.filter(h => h.trigger === 'schedule').length === 0 ? (
               <div className="p-8 text-center text-on-surface-variant">
-                <p aria-hidden className="text-2xl text-outline-variant mb-2">[--]</p>
                 <p>no scheduled tasks</p>
                 <p className="text-sm mt-1">Create a hook with &quot;Schedule&quot; trigger to add a recurring task</p>
               </div>
             ) : (
-              <table className="w-full text-sm">
+              <table className="workspace-table w-full text-sm">
                 <thead className="bg-surface-container-low">
                   <tr>
                     <th className="text-left px-4 py-2 font-bold text-on-surface-variant uppercase">Name</th>
@@ -1683,7 +1683,7 @@ export default function HooksPage() {
                         {hook.lastError && <div className="text-xs text-error mt-0.5">{hook.lastError}</div>}
                         <InvalidTargetsBadge targets={hook.invalidTargets} />
                       </td>
-                      <td className="px-4 py-3 text-xs text-on-surface-variant">
+                      <td data-label="Schedule" className="px-4 py-3 text-xs text-on-surface-variant">
                         {hook.triggerConfig?.scheduledAt ? (
                           <>
                             <div>Once at {new Date(hook.triggerConfig.scheduledAt as string).toLocaleString()}</div>
@@ -1696,19 +1696,19 @@ export default function HooksPage() {
                           </>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Action" className="px-4 py-3">
                         <span className="px-2 py-0.5 bg-tertiary-container/60 text-tertiary text-xs rounded">
                           {hook.action}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-xs text-on-surface-variant">
+                      <td data-label="Last Run" className="px-4 py-3 text-xs text-on-surface-variant">
                         {hook.lastExecutedAt ? new Date(hook.lastExecutedAt).toLocaleString() : '—'}
                       </td>
-                      <td className="px-4 py-3 text-xs text-on-surface-variant">
+                      <td data-label="Next Run" className="px-4 py-3 text-xs text-on-surface-variant">
                         {hook.nextRunAt ? new Date(hook.nextRunAt).toLocaleString() : '—'}
                       </td>
-                      <td className="px-4 py-3 text-xs text-on-surface-variant">{hook.executionCount}</td>
-                      <td className="px-4 py-3">
+                      <td data-label="Runs" className="px-4 py-3 text-xs text-on-surface-variant">{hook.executionCount}</td>
+                      <td data-label="Status" className="px-4 py-3">
                         <span className={cn(
                           'inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium',
                           hook.isEnabled && !hook.lastError ? 'bg-tertiary-container/60 text-tertiary' :
@@ -1764,9 +1764,9 @@ export default function HooksPage() {
       )}
 
       {activeTab === 'hooks' && <>
-      <div className="bg-surface-container rounded-xs">
+      <div className="bg-surface-container rounded-2xl">
         <div className="overflow-x-auto">
-          <table className="w-full">
+          <table className="workspace-table w-full">
             <thead>
               <tr className="border-b border-outline-variant/10">
                 <th className="px-4 py-3 text-left text-sm font-bold text-on-surface-variant uppercase">Name</th>
@@ -1789,7 +1789,6 @@ export default function HooksPage() {
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-on-surface-variant">
                     <div className="flex flex-col items-center gap-2">
-                      <p aria-hidden className="text-2xl text-outline-variant">[ ]</p>
                       <p>no event hooks configured</p>
                       <p className="text-sm">Create a hook to automate actions based on events</p>
                     </div>
@@ -1807,10 +1806,10 @@ export default function HooksPage() {
                         <InvalidTargetsBadge targets={hook.invalidTargets} />
                       </div>
                     </td>
-                    <td className="px-4 py-3">
+                    <td data-label="Trigger" className="px-4 py-3">
                       <span className="px-2 py-1 bg-primary/10 text-primary text-xs rounded">{hook.trigger}</span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td data-label="Action" className="px-4 py-3">
                       <span className="px-2 py-1 bg-tertiary-container/60 text-tertiary text-xs rounded">
                         {hook.action}
                         {Boolean(hook.actionConfig?.orchestrated) && (
@@ -1818,9 +1817,10 @@ export default function HooksPage() {
                         )}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-sm">{hook.executionCount}</td>
-                    <td className="px-4 py-3">
+                    <td data-label="Executions" className="px-4 py-3 text-sm">{hook.executionCount}</td>
+                    <td data-label="Status" className="px-4 py-3">
                       <button
+                        aria-label={`${hook.isEnabled ? "Pause" : "Resume"} ${hook.name}`}
                         onClick={() => handleToggle(hook.id, hook.isEnabled)}
                         className="text-on-surface-variant hover:text-on-surface cursor-pointer"
                       >

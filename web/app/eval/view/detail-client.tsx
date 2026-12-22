@@ -146,7 +146,7 @@ export default function EvalDetailPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div>
-              <h1 className="text-2xl font-semibold tracking-tight">Evaluation result</h1>
+              <h1 className="workspace-page-title text-2xl font-semibold tracking-tight">Evaluation result</h1>
               <p className="text-sm text-on-surface-variant" suppressHydrationWarning>
                 {formatDate(data.timestamp)}
               </p>
@@ -163,7 +163,7 @@ export default function EvalDetailPage() {
       </div>
 
       {/* Summary bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 @4xl:grid-cols-5 gap-4">
         <Card>
           <CardContent className="py-3 text-center">
             <p className="text-2xl font-bold text-on-surface">{data.summary.totalTests}</p>
@@ -203,7 +203,7 @@ export default function EvalDetailPage() {
       {/* Charts */}
       {currentSuite && (
         <Suspense fallback={null}>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 @3xl:grid-cols-3 gap-4">
             <PassRateDonut passed={currentSuite.passed} failed={currentSuite.failed} />
             <AssertionBreakdown results={allResults} />
             <LatencyHistogram results={allResults} />

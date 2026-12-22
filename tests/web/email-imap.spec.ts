@@ -244,6 +244,61 @@ test('desktop Mail aliases offer both mailbox types and a narrow reader can retu
     await expect(messages).toBeHidden();
     await page.getByRole('button', { name: 'Back to the list' }).click();
     await expect(messages).toBeVisible();
+    const folders = page.getByRole('button', { name: /^Folders:/ });
+    await expect(folders).toHaveAttribute('aria-expanded', 'false');
+    await folders.click();
+    const navigation = page.getByRole('navigation', { name: 'Folders' });
+    await navigation.getByRole('button', { name: 'Sent' }).click();
+    await expect(folders).toHaveText('Sent');
+    await expect(navigation).toBeHidden();
     await expect(page.getByRole('link', { name: 'Mailbox settings' })).toHaveAttribute('href', '/settings?tab=mailboxes');
   }
+});
+
+test('Mail in a narrow desktop window keeps its composer and reader inside the window', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubAllDefaults(page);
+  await stub(page, [imapRow('m1')]);
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('mail');
+  await launcher.getByRole('button', { name: 'Open Mail beside', exact: true }).click();
+
+  const pane = page.getByRole('region', { name: 'Mail pane' });
+  await expect(pane).toBeVisible();
+  const messages = pane.getByRole('region', { name: 'Messages' });
+  await messages.getByRole('button', { name: /Court letter m1/ }).click();
+  await expect(pane.getByRole('article', { name: 'Conversation: Court letter m1' })).toBeVisible();
+  await expect(messages).toBeHidden();
+  await pane.getByRole('button', { name: 'Back to the list' }).click();
+  await expect(messages).toBeVisible();
+  await pane.getByRole('button', { name: 'Compose', exact: true }).click();
+  const compose = pane.getByRole('form', { name: 'New message' });
+  await expect(compose.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  const frame = await pane.boundingBox();
+  const composer = await compose.boundingBox();
+  expect(composer!.x).toBeGreaterThanOrEqual(frame!.x);
+  expect(composer!.x + composer!.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+});
+
+test('a removed mailbox returns to an available Inbox instead of keeping an unsupported folder', async ({ authenticatedPage: page }) => {
+  await stubAllDefaults(page);
+  await stub(page, [imapRow('m1')], { gmail: [gmailRow('g1')] });
+  let removed = false;
+  await page.route('**/api/mail/accounts', route => json(route, 200, removed ? [] : [account()]));
+  await page.route(`**/api/mail/accounts/${ACCOUNT}/sync`, route => {
+    removed = true;
+    return json(route, 200, { stored: 0 });
+  });
+  await page.goto('/email');
+  const mailbox = page.getByRole('combobox', { name: 'Mailbox', exact: true });
+  await mailbox.selectOption(ACCOUNT);
+  const folders = page.getByRole('navigation', { name: 'Folders' });
+  await folders.getByRole('button', { name: 'Failed sends' }).click();
+  await expect(folders.getByRole('button', { name: 'Failed sends' })).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(mailbox).toHaveValue('google');
+  await expect(folders.getByRole('button', { name: /Inbox/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('region', { name: 'Messages' }).getByRole('button', { name: /Gmail g1/ })).toBeVisible();
 });

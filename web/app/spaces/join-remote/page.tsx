@@ -1,12 +1,14 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { Link2, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { type JoinPreview, type RemoteSpace, remoteSpacesKey } from '@/lib/remote-spaces';
 import { useWorkspace } from '@/lib/workspace-context';
+import '../space-pages.css';
 
 /** A link handed over in the fragment (`#link=…`, from another install's /join page): never sent to a server. */
 function linkFromFragment(): string {
@@ -66,9 +68,9 @@ export default function JoinRemoteSpacePage() {
   };
 
   return (
-    <div className="max-w-2xl space-y-5 font-mono" data-testid="join-remote">
+    <div className="space-studio mx-auto max-w-2xl space-y-5" data-testid="join-remote">
       <div>
-        <h1 className="text-[15px] text-on-surface flex items-center gap-2"><Link2 className="w-4 h-4" /> join a space on another install</h1>
+        <PageHeader title="Join a space on another install" />
         <p className="mt-1 text-[12px] text-on-surface-variant leading-relaxed">
           Paste the invite link the space&apos;s owner sent you — the whole link, with the part after <code>#octipus=</code>.
           The space stays on its host: you read and post there through this install, and your own agent works in it
@@ -101,7 +103,7 @@ export default function JoinRemoteSpacePage() {
       {preview && (
         <div className="term-frame rounded-xs p-3 space-y-2" data-testid="join-remote-preview">
           <p className="text-[12px] text-on-surface flex items-center gap-1.5"><ShieldCheck className="w-4 h-4 text-primary" /> the host</p>
-          <dl className="text-[12px] grid grid-cols-[8rem_1fr] gap-y-1">
+          <dl className="space-host-details grid grid-cols-[minmax(4rem,8rem)_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs">
             <dt className="text-on-surface-variant">address</dt><dd className="break-all">{preview.origin}</dd>
             <dt className="text-on-surface-variant">fingerprint</dt><dd className="break-all text-primary" data-testid="host-fingerprint">{preview.fingerprint}</dd>
             <dt className="text-on-surface-variant">badge</dt><dd>{preview.badge}</dd>

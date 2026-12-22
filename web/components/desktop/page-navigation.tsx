@@ -15,7 +15,7 @@ export function DesktopPageNav({ label, links, className }: {
 }) {
   const pageOn = usePageOn();
   const visible = links.filter(link => link.active || pageOn(link.href));
-  if (!visible.length) return null;
+  if (!visible.length || (visible.length === 1 && visible[0].active)) return null;
 
   return <nav aria-label={label} className={cn('flex flex-wrap items-center gap-1 text-sm', className)}>
     {visible.map(link => <Link key={link.href} href={link.href} aria-current={link.active ? 'page' : undefined}

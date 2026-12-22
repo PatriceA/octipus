@@ -38,12 +38,12 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   const group = desktopAdminGroups.find(group => group.entries.some(entry => entry.href === pathname));
   return <div className="admin-workspace">
-    {pathname === '/admin' ? <PageHeader title="Administration" /> : <div className="mb-5 flex flex-wrap items-center justify-between gap-3 text-sm">
+    {pathname === '/admin' ? <PageHeader title="Administration" /> : <nav aria-label="Administration section" className="admin-breadcrumb">
       <Link href={group ? `/admin?group=${group.id}` : '/admin'} className="inline-flex items-center gap-2 text-primary hover:underline">
         <ArrowLeft size={16} aria-hidden />{group?.name ?? 'All administration'}
       </Link>
       <span className="text-xs text-on-surface-variant">Installation</span>
-    </div>}
+    </nav>}
     <div className="admin-content">{children}</div>
   </div>;
 }

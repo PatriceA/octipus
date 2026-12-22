@@ -741,10 +741,7 @@ export default function DocumentsPage() {
       ]} />
       <div className="flex items-center gap-3">
         <div className="flex-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Documents</h1>
-          <p className="text-on-surface-variant">
-            Upload and manage documents. Files are processed with OCR, categorized by AI, and indexed into the knowledge base for retrieval.
-          </p>
+          <h1 className="workspace-page-title text-2xl font-semibold tracking-tight text-on-surface">Documents</h1>
           <p className="text-sm text-on-surface-variant mt-1">
             {documents.length} document{documents.length !== 1 ? 's' : ''}
           </p>

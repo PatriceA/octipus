@@ -53,9 +53,9 @@ export default function PublicFormPage() {
   };
 
   return (
-    <main className="min-h-screen flex justify-center p-6 font-sans">
-      <div className={`${CARD} w-full max-w-lg p-6 h-fit`}>
-        <h1 className="text-xl font-semibold text-on-surface">{f.title}</h1>
+    <main className="min-h-dvh flex justify-center bg-surface-container-low px-3 py-6 sm:p-8 font-sans">
+      <div className={`${CARD} w-full min-w-0 max-w-lg p-4 sm:p-6 h-fit wrap-anywhere`}>
+        <h1 className="text-3xl font-serif text-on-surface">{f.title}</h1>
         {f.intro && <p className="text-sm text-on-surface-variant mt-2 whitespace-pre-line">{f.intro}</p>}
         {done ? (
           <p className="flex items-center gap-2 text-sm text-on-surface mt-6"><CheckCircle2 className="w-5 h-5 text-tertiary" />Thank you — your answers have been sent.</p>

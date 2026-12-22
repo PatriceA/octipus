@@ -579,10 +579,10 @@ function UsagePanel({ pkg }: { pkg: PluginPackageView }) {
   });
   const u = usage.data;
   return (
-    <div className="mt-2 space-y-2 rounded-xs border border-outline-variant/40 p-3 text-xs" role="group" aria-label={`Usage of ${pkg.name}`} data-testid="plugin-usage">
+    <div className="mt-2 space-y-2 overflow-x-auto rounded-xl border border-outline-variant/40 p-3 text-xs" role="group" aria-label={`Usage of ${pkg.name}`} data-testid="plugin-usage">
       {usage.error && <p role="alert" className="text-error">! {problemsOf(usage.error)}</p>}
       {u && (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 @2xl:grid-cols-4">
           <div><dt className="text-on-surface-variant">tokens (30 days)</dt><dd className="text-on-surface" data-testid="plugin-usage-tokens">{(u.inputTokens + u.outputTokens).toLocaleString()}</dd></div>
           <div><dt className="text-on-surface-variant">cost</dt><dd className="text-on-surface" data-testid="plugin-usage-cost">${u.cost.toFixed(2)}</dd></div>
           <div><dt className="text-on-surface-variant">model calls</dt><dd className="text-on-surface">{u.modelCalls}</dd></div>
@@ -676,11 +676,11 @@ function PackageRow({ pkg }: { pkg: PluginPackageView }) {
   const inProcess = pkg.runtime === 'in-process';
   const running = inProcess ? 'loaded' : 'running';
   return (
-    <li className="px-4 py-3 text-sm" data-testid="plugin-package" data-name={pkg.name}>
+    <li className="px-4 py-4 text-sm wrap-anywhere" data-testid="plugin-package" data-name={pkg.name}>
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-on-surface font-medium">{pkg.name}</span>
         <span className="text-xs text-on-surface-variant">{pkg.version}</span>
-        <span className="text-xs text-on-surface-variant flex-1 min-w-0 truncate" title={pkg.manifest.description}>{pkg.manifest.title}</span>
+        <span className="text-xs text-on-surface-variant flex-[1_1_12rem] min-w-0" title={pkg.manifest.description}>{pkg.manifest.title}</span>
         {inProcess && (
           <span className="text-xs text-warning" title="Runs in the server process, not in a sandbox" data-testid="plugin-runtime">
             in-process{pkg.inProcess?.approved ? '' : ' · not approved'}
@@ -691,6 +691,8 @@ function PackageRow({ pkg }: { pkg: PluginPackageView }) {
         </span>
         <SignatureState signature={pkg.signature} />
         <NetworkState network={pkg.network} />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
         <button type="button" onClick={() => setConsenting(true)} className="rounded-lg border border-primary/40 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/5">Set up / check</button>
         <button
           type="button"
@@ -816,7 +818,7 @@ function InstallForm() {
         placeholder="/opt/plugins/finapi or https://…/finapi-1.0.0.tar.gz"
         value={source}
         onChange={(e) => setSource(e.target.value)}
-        className="flex-1 min-w-64 bg-surface-container-high border border-outline-variant rounded-md py-1 px-2 text-on-surface text-sm"
+        className="flex-[1_1_16rem] min-w-0 bg-surface-container-high border border-outline-variant rounded-md py-1 px-2 text-on-surface text-sm"
       />
       <button type="submit" disabled={consent !== null || !source.trim()} className="px-2 py-1 rounded-xs bg-primary text-on-primary text-xs cursor-pointer disabled:opacity-50">
         Install
@@ -860,7 +862,7 @@ function BundledPlugins() {
         Plugins that ship with Octipus. They install like any package: you agree to what each declares, and it is
         pinned to its content.
       </p>
-      <ul className="term-frame rounded-xs divide-y divide-outline-variant/10">
+      <ul className="bg-surface-container rounded-2xl divide-y divide-outline-variant/60">
         {bundled.map((b) => {
           const upgrade = b.installed !== null && b.installed !== b.version;
           return (
@@ -944,17 +946,11 @@ export default function AdminPluginPackagesPage() {
   const packages = data ?? [];
   return (
     <div className="space-y-4" data-testid="admin-plugin-packages">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="flex-1 min-w-0">
-          <h2 className="section-label">plugin packages</h2>
-          <p className="mt-1 text-xs text-on-surface-variant">
-            Connections to other systems, each its own process with only its declared tools and hosts. Installing or
-            enabling one shows what it declares, item by item, and runs only once you agree to each, for its exact content.
-            One whose files changed since then does not start until its new content is approved. A package from a URL
-            must be signed by a publisher in <code>plugins.trustedPublishers</code>.
-          </p>
-        </div>
-      </div>
+      <h1 className="workspace-page-title text-2xl font-semibold first-letter:uppercase">plugin packages</h1>
+      <p className="max-w-prose text-sm text-on-surface-variant">
+        Review permissions before enabling a package. Changed files need fresh approval.
+        Packages from URLs require a signature from a publisher in <code>plugins.trustedPublishers</code>.
+      </p>
       <SandboxState />
       <InstallForm />
       {error && <p role="alert" className="text-xs text-error">! {(error as Error).message}</p>}
@@ -962,11 +958,10 @@ export default function AdminPluginPackagesPage() {
         <div className="p-8 text-center text-on-surface-variant">Loading…</div>
       ) : packages.length === 0 ? (
         <div className="p-8 text-center text-on-surface-variant border border-outline-variant/40 rounded-xs border-dashed">
-          <p aria-hidden className="text-[16px] text-outline mb-1">[ ]</p>
           <p className="text-[12px]">no plugin packages installed</p>
         </div>
       ) : (
-        <ul className="term-frame rounded-xs divide-y divide-outline-variant/10">
+        <ul className="bg-surface-container rounded-2xl divide-y divide-outline-variant/60">
           {packages.map((p) => <PackageRow key={p.name} pkg={p} />)}
         </ul>
       )}
