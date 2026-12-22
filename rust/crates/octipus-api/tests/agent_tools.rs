@@ -163,8 +163,11 @@ impl Fake {
             .route(
                 "/api/chat",
                 axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
-                    DECIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+                    // Only decision questions: other tests share this static.
+                    if user.contains("QUESTION: Passage ") {
+                        DECIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
                     let state = user
                         .strip_prefix("STATE:\n")
                         .and_then(|s| s.split("\n\nQUESTION: Passage ").next())

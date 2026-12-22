@@ -1221,7 +1221,12 @@ pub(crate) async fn executor_with_mode(
                 return Some((None, name.to_owned()));
             }
             let (id, handler) = name.split_once("__")?;
-            let group = tools.groups.iter().find(|g| g.id() == id)?;
+            // Only a handler the group registers: a partly ported group
+            // (companion) leaves its other names to the not-available stub.
+            let group = tools
+                .groups
+                .iter()
+                .find(|g| g.id() == id && g.handlers().iter().any(|h| h.name == handler))?;
             Some((Some(Arc::clone(group)), handler.to_owned()))
         };
         // `normalizeToolCallNames`: a near-miss name goes to its canonical
