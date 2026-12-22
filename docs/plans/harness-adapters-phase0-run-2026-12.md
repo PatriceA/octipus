@@ -178,7 +178,7 @@ set -euo pipefail
 . ~/fit.env; cd ~/.octipus/app
 which=$1; shift
 case $which in base) port=8081; adapters=0 ;; super) port=8082; adapters=1 ;; *) exit 2 ;; esac
-served=$(curl -sS --fail "http://127.0.0.1:$port/lora-adapters") || { echo "nothing answers on port $port: start serve.sh $which"; exit 1; }
+served=$(curl -sS --fail "http://127.0.0.1:$port/lora-adapters") || { echo "port $port is not ready: start serve.sh $which, or wait until it has loaded the model"; exit 1; }
 n=$(python3 -c 'import json,sys; print(sum(a["scale"]==1 for a in json.loads(sys.argv[1])))' "$served")
 [ "$n" = "$adapters" ] || { echo "port $port serves $n adapters, expected $adapters"; exit 1; }
 model=qwen3.8-27b-$which
@@ -207,6 +207,7 @@ Look at the first lines: a line for each task, and no `SETUP ERROR`. Then:
 |---|---|
 | a setup error | fix what it names, repeat the pilot |
 | `TURN FAILED` | look at the terminal of `llama-server`, repeat |
+| many answers in the results file read `I was unable to generate a response` | the model ended its turn without text and without a tool call. Those attempts count as failed. A few are fine; if it is a third or more, find out why before the long runs |
 | 19 or 20 of 20 passed | stop: the tasks are too easy to show a gain. Keep the log |
 | 0 to 2 of 20 passed | stop: too hard for this model, or something is wrong, for example a model that never finds the shell tool. Keep the log and the results file |
 | 3 to 18 passed, and six times its duration is fine | go on |
