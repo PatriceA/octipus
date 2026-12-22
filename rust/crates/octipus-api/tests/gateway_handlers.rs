@@ -1038,6 +1038,19 @@ fn git(dir: &std::path::Path, args: &[&str]) {
     assert!(out.status.success(), "git {args:?}: {out:?}");
 }
 
+/// Neither backend orders the `/skills` list, so `PostgreSQL` may return the
+/// rows each step inserts again at another place. Everything else stays exact.
+fn skill_rows_sorted(mut reply: Value) -> Value {
+    if reply["name"] == "skills"
+        && let Some((help, rows)) = result(&reply).split_once("\n\n")
+    {
+        let mut rows: Vec<&str> = rows.split('\n').collect();
+        rows.sort_unstable();
+        reply["result"] = json!(format!("{help}\n\n{}", rows.join("\n")));
+    }
+    reply
+}
+
 /// `/skills`, `/proposals` and `/changes` change and read real state: each
 /// step starts both backends from the same rows, and the reply and the rows
 /// afterwards must equal the live Node peer's.
@@ -1109,10 +1122,10 @@ async fn stateful_commands_match_live_node_peer() {
     .into();
     for frame in steps {
         reset_command_state(&pool).await;
-        let want = command(&mut reference, frame.clone()).await;
+        let want = skill_rows_sorted(command(&mut reference, frame.clone()).await);
         let want_state = command_state(&pool).await;
         reset_command_state(&pool).await;
-        let actual = command(&mut rust, frame.clone()).await;
+        let actual = skill_rows_sorted(command(&mut rust, frame.clone()).await);
         assert_eq!(actual, want, "reply to {frame}");
         assert_eq!(
             command_state(&pool).await,
