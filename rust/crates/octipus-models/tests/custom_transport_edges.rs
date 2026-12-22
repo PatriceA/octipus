@@ -181,6 +181,77 @@ async fn custom_auth_and_override_reach_whole_and_stream_http_requests() {
     }
 }
 
+/// The endpoint as `llama-server` and `vLLM` print it, with `/v1`, and without.
+#[tokio::test]
+async fn an_endpoint_with_or_without_v1_reaches_the_same_path() {
+    for (suffix, custom, expected) in [
+        ("", json!({}), "/v1/chat/completions"),
+        ("/v1", json!({}), "/v1/chat/completions"),
+        ("/v1/", json!({}), "/v1/chat/completions"),
+        ("/api/v1", json!({}), "/api/v1/chat/completions"),
+        (
+            "/v1",
+            json!({"pathOverride": "/x/chat/completions"}),
+            "/v1/x/chat/completions",
+        ),
+    ] {
+        let mut server = Server::start(Dialect::OpenAi, false).await;
+        let provider = Provider::new(
+            "custom-openai",
+            Dialect::OpenAi,
+            format!("{}{suffix}", server.url),
+            None,
+        )
+        .unwrap()
+        .with_custom(CustomEndpoint::from_metadata(&custom));
+        provider.complete(&request()).await.unwrap();
+        let (path, ..) = (&mut server.request).await.unwrap();
+        assert_eq!(path, expected, "{suffix} {custom}");
+    }
+}
+
+/// Chat templates such as Qwen's take one system message, at the front.
+#[test]
+fn a_custom_model_gets_one_system_message_at_the_front() {
+    let sent = |provider: &str, model: &str, messages: Vec<Message>| {
+        let req = Request {
+            model: model.into(),
+            messages,
+            ..Request::default()
+        };
+        Provider::new(provider, Dialect::OpenAi, "http://x/v1", None)
+            .unwrap()
+            .prepare(&req, false)
+            .unwrap()
+            .body["messages"]
+            .clone()
+    };
+    let turn = || {
+        vec![
+            Message::system("shared"),
+            Message::system("own"),
+            Message::user("hi"),
+            Message::system("summary"),
+            Message::user("go on"),
+        ]
+    };
+    assert_eq!(
+        sent("custom-openai", "qwen3.8-27b", turn()),
+        json!([
+            {"role": "system", "content": "shared\n\nown\n\nsummary"},
+            {"role": "user", "content": "hi"},
+            {"role": "user", "content": "go on"},
+        ])
+    );
+    let plain = sent("custom-openai", "m", vec![Message::user("hi")]);
+    assert_eq!(plain, json!([{"role": "user", "content": "hi"}]));
+    // Claude's cache breakpoints need the messages as they are.
+    for (provider, model) in [("custom-openai", "claude-x"), ("litellm", "qwen3.8-27b")] {
+        let messages = sent(provider, model, turn());
+        assert_eq!(messages.as_array().unwrap().len(), 5, "{provider} {model}");
+    }
+}
+
 #[test]
 fn benchmark_custom_request_preparation() {
     let started = Instant::now();

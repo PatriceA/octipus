@@ -89,6 +89,20 @@ labels reflect blast radius, not contract guarantees.
   session (completed, archived or deleted) or a server restart. An embedding or
   media model, or one bound to no text topic, is refused.
 
+- **Qwen and other models with a strict chat template work on llama.cpp and
+  vLLM.** Such a model accepts one system message, at the front; Octipus sent two
+  or more, and every turn failed with "System message must be at the beginning".
+  Custom (OpenAI-compatible) models now get one.
+
+- **Long replies of local models are no longer cut off after two minutes.** An
+  agent asked again and again for a reply that needed longer, as thinking models
+  on one GPU do. The limit is now 30 minutes for custom (OpenAI-compatible) models
+  and 5 for Ollama.
+
+- **A custom endpoint may end in `/v1`.** Added on the Models page as
+  [the guide](docs/CUSTOM-PROVIDERS.md#running-your-own-models-with-llamacpp)
+  says (`http://localhost:8080/v1`), it answered 404, because `/v1` was sent twice.
+
 - **`uses_tool` and `not_uses_tool` see the tools the backend reports.**
   `octipus eval` looked for `tasks` or `tasks/...`, but the names are
   `tasks__list_tasks`. So `uses_tool: tasks` failed always, and

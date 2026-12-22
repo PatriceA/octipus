@@ -5,68 +5,72 @@ This guide compares a base model with its adapted version inside Octipus. It is
 Phase 0 of
 [the plan](../plans/harness-adapters-local-models-2026-12.md).
 
-**State:** nobody has run this with a real model yet. The harness, the 20 tasks
+**To run it, follow [the run plan](../plans/harness-adapters-phase0-run-2026-12.md):**
+every command in order, for one Linux machine with a GPU. This page has the
+reasons and the other ways to set it up.
+
+**State:** nobody has run this with the 27B model yet. The harness, the 20 tasks
 and the comparison are tested with a real Octipus backend, a scripted model
-server and the reference solutions.
-Steps marked **(not tried)** are written from the documentation of the tools they
-name; correct them here when you run them.
+server and the reference solutions. Steps marked **(not tried)** are written from
+the documentation of the tools they name; correct them here when you run them.
 
 You need:
 
-- about 16-20 GB of VRAM for **one** 27B model at 4 bits, plus its context;
+- a GPU with 24 GB or more: a 27B model at 4 bits, the adapter and 64K tokens of
+  context need about 21 GB by their sizes;
 - `python3`, version 3.8 or newer, on the machine that runs `octipus eval`, and
   for the agent's shell. The tasks were checked with 3.8 to 3.13;
 - a backend that answers `usage` on `/api/chat`.
 
-## 1. Serve the models (not tried)
+## 1. Serve the models
 
-Pick one server. Both models need the same quantization, context size, sampling
-settings and **thinking on or off**: any of these changes the results more than an
-adapter may. Write them down. With 16-20 GB, serve one model, do its run, then
-serve the other; both at once need twice the memory, except in vLLM.
+Both models need the same quantization, context size, sampling settings and
+**thinking on or off**: any of these changes the results more than an adapter may.
+Write them down. The authors advise thinking **on** for the super-adapter, and
+measured at temperature 0.8. Octipus sends no temperature to a custom model unless
+its settings name one, so the server's default counts. With one GPU, serve one
+model, do its run, then serve the other.
 
-**Ollama.** One `Modelfile` for the adapted model:
-
-```
-FROM qwen3.8:27b
-ADAPTER ./super-adapter
-```
-
-```bash
-ollama create qwen3.8-27b-super -f Modelfile
-```
-
-Ollama takes Safetensors adapters for some architectures only. If it refuses this
-one, convert it with `convert_lora_to_gguf.py` from llama.cpp and name the GGUF
-file in `ADAPTER`. Set the context size as [OLLAMA.md](../OLLAMA.md) says: the
-default of 4096 is too small for agents. Start the server with
-`OLLAMA_MAX_LOADED_MODELS=1`, so that it never holds both. For agents, Octipus
-leaves thinking on with Ollama whatever the model's settings say.
-
-**llama.cpp.** The first line for the base run, then the second one instead:
+**llama.cpp** (advised). The adapter is released as a GGUF file that is loaded on
+top of the base model's
+([card](https://huggingface.co/harness-hub/Qwen3.8-27B-super-adapter-GGUF)). The
+card advises a `Q8_0` base, and says that `Q4_K_M` drifts further from what the
+adapter learned. The scores on it were not measured with llama.cpp.
 
 ```bash
-llama-server -m qwen3.8-27b-q4_k_m.gguf --jinja -c 32768 --port 8080
-llama-server -m qwen3.8-27b-q4_k_m.gguf --lora super-adapter.gguf --jinja -c 32768 --port 8080
+llama-server -m base.gguf --jinja -c 65536 -np 1 --port 8081 --alias qwen3.8-27b-base
+llama-server -m base.gguf --jinja -c 65536 -np 1 --port 8082 --alias qwen3.8-27b-super \
+  --lora Qwen3.8-27B-super-adapter-lora-F16.gguf
 ```
 
-**vLLM.** One server for both: the adapter shares the weights of the base. The
-weights in full precision (16 bits) take about 54 GB; for less, name a 4-bit
-checkpoint of the same model instead of `Qwen/Qwen3.8-27B`. The super-adapter has
-rank 96, and 128 is the next value vLLM accepts:
+`llama-server` answers whatever model name a request has. Give each model its own
+port, and check with `GET /lora-adapters` what is loaded: `[]` for the base, one
+entry with `"scale": 1.0` for the adapter.
+
+**vLLM (not tried).** One server for both: the adapter shares the weights of the
+base. In full precision (16 bits) they take about 54 GB. The super-adapter has rank
+96, and 128 is the next value vLLM accepts. The parsers are those of the
+[adapter's card](https://huggingface.co/harness-hub/Qwen3.8-27B-super-adapter):
 
 ```bash
 vllm serve Qwen/Qwen3.8-27B --served-model-name qwen3.8-27b-base \
-  --enable-lora --max-lora-rank 128 --lora-modules qwen3.8-27b-super=./super-adapter \
-  --enable-auto-tool-choice --tool-call-parser hermes
+  --enable-lora --max-lora-rank 128 \
+  --lora-modules qwen3.8-27b-super=harness-hub/Qwen3.8-27B-super-adapter \
+  --language-model-only --enable-auto-tool-choice --tool-call-parser qwen3_xml \
+  --reasoning-parser qwen3 --max-model-len 65536
 ```
 
-## 2. Register them (not tried)
+**Ollama (not tried).** The adapter's cards do not mention it. A `Modelfile` with
+`FROM qwen3.8:27b` and `ADAPTER ./Qwen3.8-27B-super-adapter-lora-F16.gguf` may
+work. Set the context size as [OLLAMA.md](../OLLAMA.md) says (the default of 4096 is
+too small for agents) and start the server with `OLLAMA_MAX_LOADED_MODELS=1`.
+
+## 2. Register them
 
 Add both on the **Models** page as `qwen3.8-27b-base` and `qwen3.8-27b-super`:
 provider `ollama`, or **Custom (OpenAI-compatible)** with the server's `/v1`
 address ([CUSTOM-PROVIDERS.md](../CUSTOM-PROVIDERS.md)). Enter as **Context
-window** what the server really gives, 32768 for the llama.cpp lines above. Left
+window** what the server really gives, 65536 for the lines above. Left
 empty it counts as 128000, and long turns then fail at the server instead of being
 compacted. Check each (`$URL` is the backend, `$TOKEN` an admin's API token):
 

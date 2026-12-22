@@ -206,7 +206,7 @@ Models page → **Add model** → **Manual / Direct**:
 | Field | Value |
 |-------|-------|
 | Provider | **Custom (OpenAI-compatible)** |
-| Endpoint URL | `http://localhost:8080/v1`. From Docker: `http://host.docker.internal:8080/v1`. Another machine: its LAN address, e.g. `http://192.168.1.20:8080/v1`. |
+| Endpoint URL | `http://localhost:8080/v1` (or without `/v1`). From Docker: `http://host.docker.internal:8080/v1`. Another machine: its LAN address, e.g. `http://192.168.1.20:8080/v1`. |
 | Model ID | Press **Fetch models** and pick it, or type the name `/v1/models` lists. |
 | API Key Reference | Leave blank without `--api-key`. With one, save the key under Settings → Secrets and enter that name here (or `env:VAR_NAME`). |
 | Context window | The `-c` you started it with. |
