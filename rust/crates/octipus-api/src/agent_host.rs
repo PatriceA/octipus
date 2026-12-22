@@ -892,8 +892,10 @@ async fn root_setup(
     channel: Option<String>,
     generation: Option<String>,
     read_only: bool,
+    monitor_generation: Option<&str>,
     companion: CompanionTurn,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
+    let monitor_delivery = monitor_generation.is_some();
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
@@ -1015,6 +1017,9 @@ async fn root_setup(
     if group && row.provider == "cli" {
         return Err("A public group turn needs an API or local model".into());
     }
+    if monitor_delivery && row.provider == "cli" {
+        return Err("An unattended monitor wake needs an API or local model".into());
+    }
     // A vendor CLI may run its own tools without asking, which Octipus could
     // not refuse (agent-manager.ts).
     if read_only && row.provider == "cli" {
@@ -1090,7 +1095,7 @@ async fn root_setup(
         .await
         .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
         .ok();
-        Some(if email {
+        Some(if email || monitor_delivery {
             executor.unwrap_or_else(|| Arc::new(|_, _| None))
         } else {
             crate::swarm_host::executor(executor, caller)
@@ -1103,7 +1108,7 @@ async fn root_setup(
         .with_read_only_mark(ro_session.as_deref().map(ReadOnlyMark::begin))
         .with_cli_turn(executor.clone(), true)
         .with_cli_scope(None, lane, "general")
-        .with_cli_attended(email.then_some(false));
+        .with_cli_attended((email || monitor_delivery).then_some(false));
     // Unattended Companion turns stay bounded (`companionControllerLimits`).
     let (mut max_iterations, mut budget) = (
         if lite {
@@ -1674,12 +1679,27 @@ impl AgentHost {
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);
             let read_only = plan.read_only;
+            let monitor_generation = plan.monitor_generation.map(str::to_owned);
             let companion = CompanionTurn::of(plan);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 Box::pin(root_setup(
-                    state, db, user, session_id, workspace, lane, files, message, remote?, email,
-                    group, channel, generation, read_only, companion,
+                    state,
+                    db,
+                    user,
+                    session_id,
+                    workspace,
+                    lane,
+                    files,
+                    message,
+                    remote?,
+                    email,
+                    group,
+                    channel,
+                    generation,
+                    read_only,
+                    monitor_generation.as_deref(),
+                    companion,
                 ))
                 .await
             })

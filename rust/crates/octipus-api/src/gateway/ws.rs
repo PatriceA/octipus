@@ -238,6 +238,27 @@ fn close(tx: &UnboundedSender<Outbound>, code: u16, reason: &str) {
     let _ = tx.send(Outbound::Close(code, reason.to_owned()));
 }
 
+fn forward_bridge_result(
+    bridge: &super::BrowserBridge,
+    tools: &octipus_tools::browser_ext::BrowserBridge,
+    socket_id: u64,
+    frame: &Value,
+) {
+    bridge.result(
+        socket_id,
+        &frame["id"],
+        frame.get("result"),
+        frame.get("error"),
+        || {
+            tools.handle_result(
+                frame["id"].as_str().unwrap_or_default(),
+                frame.get("result").cloned().unwrap_or(Value::Null),
+                frame["error"].as_str(),
+            );
+        },
+    );
+}
+
 async fn run_bridge(
     gw: Arc<Gateway>,
     bridge: Arc<super::BrowserBridge>,
@@ -289,6 +310,7 @@ async fn run_bridge(
     }
     .await;
     if let Some(user) = authed {
+        let mut registered = false;
         loop {
             let frame = tokio::select! {
                 _ = &mut writer => {
@@ -311,21 +333,16 @@ async fn run_bridge(
                 }
             };
             match parsed["type"].as_str() {
-                Some("connect") => {
+                Some("connect") if !registered => {
                     let info = super::bridge::connect_info(&parsed, user.as_deref());
-                    tools.register_connection(text_frames(tx.clone()), info.clone());
-                    bridge.register(socket_id, tx.clone(), info);
+                    bridge.register(socket_id, tx.clone(), info.clone(), || {
+                        tools.register_connection(text_frames(tx.clone()), info);
+                    });
+                    registered = true;
                     let _ = tx.send(Outbound::Text(json!({ "type": "connected" }).to_string()));
                 }
-                Some("result") => {
-                    tools.handle_result(
-                        parsed["id"].as_str().unwrap_or_default(),
-                        parsed.get("result").cloned().unwrap_or(Value::Null),
-                        parsed["error"].as_str(),
-                    );
-                    bridge.result(&parsed["id"], parsed.get("result"), parsed.get("error"));
-                }
-                Some("tab_update") => bridge.tab_update(parsed.get("tab")),
+                Some("result") => forward_bridge_result(&bridge, &tools, socket_id, &parsed),
+                Some("tab_update") => bridge.tab_update(socket_id, parsed.get("tab")),
                 Some("ping") => {
                     let _ = tx.send(Outbound::Text(json!({ "type": "pong" }).to_string()));
                 }
@@ -333,8 +350,7 @@ async fn run_bridge(
             }
         }
         bridge.untrack(socket_id);
-        bridge.disconnect();
-        tools.handle_disconnect();
+        bridge.disconnect(socket_id, || tools.handle_disconnect());
     }
     drop(tx);
     if !writer_done {

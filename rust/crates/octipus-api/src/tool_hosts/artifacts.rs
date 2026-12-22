@@ -61,7 +61,7 @@ impl ArtifactsHost for ApiArtifacts {
     }
 
     async fn refresh_source(&self, source_id: &str) -> Result<Value, String> {
-        routes::tasks::refresh_source_now(&self.state()?, source_id).await
+        Box::pin(routes::tasks::refresh_source_now(&self.state()?, source_id)).await
     }
 
     fn schedule_refresh(&self, source_id: &str) {

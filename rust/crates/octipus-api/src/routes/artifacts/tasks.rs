@@ -323,7 +323,7 @@ pub async fn handle_refresh(state: &Arc<AppState>, task: &Value) -> Res<()> {
     } else if last_view.is_none_or(|v| now - v > idle_ms) {
         tracing::debug!(source_id, artifact_id, "artifact.scheduler.skip_idle");
     } else {
-        refresh_source_now(state, source_id).await?;
+        Box::pin(refresh_source_now(state, source_id)).await?;
     }
     schedule_refresh(&db, &artifact_id, source_id, every_ms).await
 }
