@@ -4,14 +4,14 @@
 //! record (`basis`, authority settings and revision), around the same
 //! `/api/companion` handlers the owner's page calls.
 //!
-//! ponytail: the handlers run in their own transaction, so a supervisor's
-//! authority is checked just before the call and stamped on the action just
-//! after (Node asserts and inserts in one transaction). A settings change in
-//! that gap, or a dispatcher claim before the stamp, runs one action under the
-//! older authority; move `basis`/authority into the handlers' inserts to close
-//! it. The turn's `companionAuthorityRevision` (stale-authority refusal)
-//! is set by no Rust supervisor turn, so it is checked as Node does when
-//! it is absent: against the settings read now.
+//! The basis and authority go into the action's own insert (the handlers take
+//! a [`routes::Stamp`]), so the dispatcher never sees a supervisor action
+//! without them. The supervisor's authority is still checked just before the
+//! call, not inside the handler's transaction.
+//!
+//! ponytail: the turn's `companionAuthorityRevision` (stale-authority
+//! refusal) is set by no Rust supervisor turn, so it is checked as Node does
+//! when it is absent: against the settings read now.
 
 use std::sync::Arc;
 
@@ -50,9 +50,14 @@ fn uuid_prop(description: &str) -> Value {
     json!({ "type": "string", "format": "uuid", "description": description })
 }
 
-/// The group's handlers beyond the four reads.
-#[allow(clippy::too_many_lines)] // one entry per tool
+/// The group's handlers beyond the four reads, built once (their texts are leaked once).
 pub(super) fn handlers() -> Vec<Handler> {
+    static HANDLERS: std::sync::LazyLock<Vec<Handler>> = std::sync::LazyLock::new(build);
+    HANDLERS.clone()
+}
+
+#[allow(clippy::too_many_lines)] // one entry per tool
+fn build() -> Vec<Handler> {
     let h = |name, description: String, props: Value, required: &[&str], action| Handler {
         name,
         description: Box::leak(description.into_boxed_str()),
@@ -327,8 +332,10 @@ impl Companion {
             }
             if let Some(id) = goal {
                 let paused: Option<String> =
-                    sqlx::query_scalar("SELECT state FROM companion_goals WHERE id = $1::uuid")
+                    sqlx::query_scalar("SELECT state FROM companion_goals WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid")
                         .bind(id)
+                        .bind(&ctx.user_id)
+                        .bind(ctx.workspace_id.as_deref())
                         .fetch_optional(self.pool()?)
                         .await
                         .map_err(|e| failed(e.to_string()))?;
@@ -383,31 +390,36 @@ impl Companion {
         })
     }
 
-    /// Records on an action the route just queued why it was queued and
-    /// under which authority (a retry that returns an earlier row keeps its own).
-    async fn stamp(
-        &self,
-        action: &Value,
-        basis: Option<&BasisRecord>,
-        auth: Option<&Authority>,
-    ) -> Result<(), ToolError> {
-        let (Some(id), true) = (action["id"].as_str(), basis.is_some() || auth.is_some()) else {
+    /// What the route records on the action it queues: why (the owner's
+    /// quoted basis) and under which supervisor authority.
+    fn stamp(basis: Option<&BasisRecord>, auth: Option<&Authority>) -> routes::Stamp {
+        routes::Stamp {
+            basis: basis.and_then(|b| serde_json::to_string(b).ok()),
+            settings_id: auth.map(|a| a.settings_id.clone()),
+            revision: auth.map(|a| a.revision),
+        }
+    }
+
+    /// `persistCompanionSource` for the calling session: pending level
+    /// writes land before a route reads `protection_level`, and the caller
+    /// must be a personal chat (labels are stored as they are observed).
+    async fn prepare(&self, ctx: &ToolContext) -> Result<(), ToolError> {
+        self.levels.settle().await;
+        if !is_uuid(&ctx.session_id) {
             return Ok(());
-        };
-        let basis = basis.map(|b| serde_json::to_string(b).unwrap_or_default());
-        sqlx::query(
-            "UPDATE companion_actions SET basis = coalesce($2::jsonb, basis),
-               authority_settings_id = $3::uuid, authority_revision = $4
-             WHERE id = $1::uuid AND basis IS NULL AND authority_revision IS NULL",
+        }
+        let own: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM sessions WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid
+               AND kind = 'chat' AND group_channel_id IS NULL",
         )
-        .bind(id)
-        .bind(basis)
-        .bind(auth.map(|a| a.settings_id.as_str()))
-        .bind(auth.map(|a| a.revision))
-        .execute(self.pool()?)
+        .bind(&ctx.session_id)
+        .bind(&ctx.user_id)
+        .bind(ctx.workspace_id.as_deref())
+        .fetch_optional(self.pool()?)
         .await
         .map_err(|e| failed(e.to_string()))?;
-        Ok(())
+        own.map(|_| ())
+            .ok_or_else(|| failed("Companion source is not your personal session"))
     }
 
     /// `carrySession`: a personal chat's level and flow label join the
@@ -647,6 +659,7 @@ impl Companion {
         }
         let offset = usize::try_from(int_arg(args, "offset", 0, i64::MAX, 0)?).unwrap_or_default();
         let limit = usize::try_from(int_arg(args, "limit", 1, 8000, 6000)?).unwrap_or(6000);
+        self.prepare(ctx).await?;
         if let Err(e) = self.read_goal(&id, ctx).await? {
             return Ok(e);
         }
@@ -723,10 +736,12 @@ impl Companion {
         ctx: &ToolContext,
         p: Principal,
     ) -> Result<Value, ToolError> {
+        self.prepare(ctx).await?;
         self.mutation(ctx, &p, None, true).await?;
         let basis = self.basis(ctx, args.get("basis"), None, true).await?;
         let mut body = args.clone();
         body.remove("basis");
+        body.remove("sourceSessionId");
         if is_uuid(&ctx.session_id) {
             body.insert("sourceSessionId".into(), json!(ctx.session_id));
         }
@@ -771,15 +786,23 @@ impl Companion {
 
     /// A background coordinator's incident, when one is unresolved for the
     /// target session (`queueMessage`'s selection under authority).
-    async fn open_incident(&self, goal: &str, session: &str) -> Result<Option<String>, ToolError> {
+    async fn open_incident(
+        &self,
+        goal: &str,
+        session: &str,
+        ctx: &ToolContext,
+    ) -> Result<Option<String>, ToolError> {
         sqlx::query_scalar(
             "SELECT coalesce(s.context->'companionMaintenance'->>'incidentId',
-                (SELECT i.id::text FROM companion_incidents i WHERE i.goal_id = $1::uuid AND i.session_id = $2::uuid
+                (SELECT i.id::text FROM companion_incidents i JOIN companion_goals g ON g.id = i.goal_id
+                   WHERE i.goal_id = $1::uuid AND i.session_id = $2::uuid AND g.user_id = $3::uuid AND g.workspace_id = $4::uuid
                    AND i.state <> 'resolved' ORDER BY i.created_at DESC, i.id DESC LIMIT 1))
-             FROM sessions s WHERE s.id = $2::uuid",
+             FROM sessions s WHERE s.id = $2::uuid AND s.user_id = $3::uuid AND s.workspace_id = $4::uuid",
         )
         .bind(goal)
         .bind(session)
+        .bind(&ctx.user_id)
+        .bind(ctx.workspace_id.as_deref())
         .fetch_optional(self.pool()?)
         .await
         .map(Option::flatten)
@@ -795,6 +818,7 @@ impl Companion {
         p: Principal,
     ) -> Result<Value, ToolError> {
         let id = Self::uuid(args, "id")?;
+        self.prepare(ctx).await?;
         let auth = self.mutation(ctx, &p, Some(&id), false).await?;
         let detail = match self.read_goal(&id, ctx).await? {
             Ok(d) => d,
@@ -835,6 +859,7 @@ impl Companion {
                     .await?,
             );
         }
+        input.remove("sourceSessionId");
         if is_uuid(&ctx.session_id) && matches!(name, "start_session" | "message_session") {
             input.insert("sourceSessionId".into(), json!(ctx.session_id));
         }
@@ -885,7 +910,7 @@ impl Companion {
                 .and_then(Value::as_str)
                 .filter(|s| is_uuid(s));
             if let Some(i) = match target {
-                Some(t) => self.open_incident(&id, t).await?,
+                Some(t) => self.open_incident(&id, t, ctx).await?,
                 None => None,
             } {
                 input.insert("incidentId".into(), json!(i));
@@ -893,20 +918,19 @@ impl Companion {
         }
         let state = || State(Arc::clone(&self.front.state));
         let (h, b) = json_body(input);
+        let stamp = Self::stamp(basis.as_ref(), auth.as_ref());
         let reply = match name {
             "update" => routes::update_goal(state(), Extension(p), Path(id.clone()), h, b).await,
             "adopt" => routes::adopt(state(), Extension(p), Path(id.clone()), h, b).await,
             "start_session" => {
-                routes::start_session(state(), Extension(p), Path(id.clone()), h, b).await
+                routes::start_session_as(state(), Extension(p), Path(id.clone()), h, b, &stamp)
+                    .await
             }
-            _ => routes::message(state(), Extension(p), Path(id.clone()), h, b).await,
+            _ => routes::message_as(state(), Extension(p), Path(id.clone()), h, b, &stamp).await,
         };
         let mut out = value(reply)?;
         if out.get("error").is_some() {
             return Ok(out);
-        }
-        if matches!(name, "start_session" | "message_session") {
-            self.stamp(&out, basis.as_ref(), auth.as_ref()).await?;
         }
         if let Err(e) = self.read_goal(&id, ctx).await? {
             return Ok(e);

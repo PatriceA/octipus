@@ -137,7 +137,7 @@ impl Companion {
 
     fn uuid(args: &Map<String, Value>, key: &str) -> Result<String, ToolError> {
         match args.get(key) {
-            Some(Value::String(s)) if is_uuid(s) => Ok(s.clone()),
+            Some(Value::String(s)) if is_uuid(s) => Ok(s.to_ascii_lowercase()),
             _ => Err(failed(format!("{key}: Invalid UUID"))),
         }
     }

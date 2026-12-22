@@ -355,7 +355,12 @@ async fn supervisor_turns_pass_the_mutation_checks_and_stamp_their_authority() {
     )
     .await
     .unwrap();
-    assert!(sent["deliveryNote"].as_str().unwrap().contains("not proof"));
+    assert!(
+        sent["deliveryNote"]
+            .as_str()
+            .is_some_and(|n| n.contains("not proof")),
+        "{sent}"
+    );
     let (rev, basis, settings): (Option<i64>, Option<String>, Option<String>) = sqlx::query_as(
         "SELECT authority_revision::int8, basis->>'source', authority_settings_id::text FROM companion_actions WHERE id = $1::uuid",
     )
