@@ -76,7 +76,7 @@ pub(crate) fn serves_text(row: &ModelConfigRow) -> bool {
 }
 
 /// `serves(row, 'tools')`: a text row that calls tools and is no reasoner.
-fn serves_tools(row: &ModelConfigRow) -> bool {
+pub(crate) fn serves_tools(row: &ModelConfigRow) -> bool {
     serves_text(row)
         && row.supports_tools
         && !row.model_id.contains("reasoner")

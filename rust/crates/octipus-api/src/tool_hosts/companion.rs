@@ -10,16 +10,11 @@
 //! supervisor checks, `verifyCompanionBasis`, and the basis and authority the
 //! action rows record).
 //!
-//! Not ported, so not advertised: the incident tools (`detect_incident`,
-//! `advance_incident`, `reopen_incident`, `verify_incident`), the maintenance
-//! tools (`start_maintenance`, `maintenance_run`, `maintenance_inspect`,
-//! `maintenance_check`, `maintenance_review`, `activate`,
-//! `reconcile_activation`), `request_briefing`, `report` and
-//! `heartbeat_status`. They belong to the controller side (incident state
-//! machine, maintenance runtime, briefings, background check-ins and their
-//! report gate, `listRoleAgents`), which Rust does not run yet; see the
-//! ponytail in `companion_dispatch`. An agent gets no weaker check by their
-//! absence, only no tool.
+//! The controller side is served too: the incident tools (`incident`), the
+//! maintenance and activation tools (`maintenance`), `request_briefing`,
+//! `report` and `heartbeat_status` (`report`), run by the supervisor runtime
+//! in `companion_supervisor`. All 29 tools are served; which of them a turn
+//! sees is the session's toolbox (`controller_tools`, the maintenance list).
 
 use std::sync::Arc;
 
@@ -34,7 +29,10 @@ use super::route::{Front, block, failed, schema, string_of, value};
 use crate::pipeline::workspace::is_uuid;
 use crate::routes::companion as routes;
 
+mod incident;
+mod maintenance;
 mod ops;
+mod report;
 
 const ID: &str = "companion";
 
@@ -117,6 +115,9 @@ impl Companion {
             ),
         ];
         handlers.extend(ops::handlers());
+        handlers.extend(incident::handlers());
+        handlers.extend(maintenance::handlers());
+        handlers.extend(report::handlers());
         Self {
             front,
             levels,
@@ -328,7 +329,18 @@ impl Companion {
                 .await?;
                 Ok(out)
             }
-            _ => self.act(name, args, ctx, p).await,
+            _ => {
+                if let Some(r) = self.incident(name, args, ctx, &p).await {
+                    return r;
+                }
+                if let Some(r) = self.maintenance(name, args, ctx, &p).await {
+                    return r;
+                }
+                if let Some(r) = self.report(name, args, ctx, &p).await {
+                    return r;
+                }
+                self.act(name, args, ctx, p).await
+            }
         }
     }
 }

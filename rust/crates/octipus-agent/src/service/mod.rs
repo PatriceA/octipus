@@ -202,6 +202,10 @@ pub struct TurnPlan<'a> {
     /// The `model_config.name` the caller asked for, over the session's
     /// `/model` and the lane's binding. The factory runs it or fails.
     pub model: Option<&'a str>,
+    /// `AgentTrigger` of the turn (`user`, `monitor`, `room`).
+    pub trigger: &'static str,
+    /// Companion's own turn, see [`MessageOptions::internal`].
+    pub internal: &'a InternalTurn,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -309,6 +313,8 @@ pub struct MessageResult {
     pub spoken: bool,
     /// The turn's run id: its media (`takeTurnMedia`) are filed under it.
     pub run_id: Option<String>,
+    /// An observation or briefing turn: never learned from.
+    pub internal: bool,
 }
 
 impl MessageResult {
@@ -328,6 +334,7 @@ impl MessageResult {
             not_started: false,
             spoken: false,
             run_id: None,
+            internal: false,
         }
     }
 
@@ -390,6 +397,58 @@ pub struct MessageOptions {
     pub read_only: bool,
     /// The model this turn's root agent must run on: see [`TurnPlan::model`].
     pub model: Option<String>,
+    /// Companion's own background turns (`handleMessage`'s `internal`).
+    pub internal: InternalTurn,
+}
+
+/// Runs after the turn's admission and before it starts; an `Err` ends the
+/// turn unstarted (`handleMessage`'s `beforeStart`).
+pub type BeforeStart = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
+/// A read-only session briefing: the model it runs on (`settings.modelName`,
+/// never a topic lane) and its token budget (`settings.turnTokenBudget`).
+#[derive(Debug, Clone)]
+pub struct Briefing {
+    pub model: String,
+    pub budget: u64,
+}
+
+/// `handleMessage`'s `internal`: what marks a turn as Companion's own. Such a
+/// turn is never `user`-triggered and its rows stay out of the chat.
+#[derive(Clone, Default)]
+pub struct InternalTurn {
+    /// `companionObservation`: a supervisor check-in; its rows are private.
+    pub observation: bool,
+    /// `companionBriefing*`: a read-only briefing turn; its rows are private.
+    pub briefing: Option<Briefing>,
+    /// The settings revision the turn was claimed under; a supervisor tool
+    /// call under another one is refused as stale. `None`: read at turn start.
+    pub authority_revision: Option<i64>,
+    /// The turn's token cap (`companionTokenCap`); a briefing also keeps to
+    /// its own budget. `None`: the supervisor's `turnTokenBudget`.
+    pub token_budget: Option<u64>,
+    /// `beforeStart`: the last authority check, after admission.
+    pub before_start: Option<BeforeStart>,
+}
+
+impl std::fmt::Debug for InternalTurn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InternalTurn")
+            .field("observation", &self.observation)
+            .field("briefing", &self.briefing)
+            .field("authority_revision", &self.authority_revision)
+            .field("token_budget", &self.token_budget)
+            .field("before_start", &self.before_start.is_some())
+            .finish()
+    }
+}
+
+impl InternalTurn {
+    /// Its rows are internal (`withMessageVisibility`).
+    #[must_use]
+    pub fn hidden(&self) -> bool {
+        self.observation || self.briefing.is_some()
+    }
 }
 
 /// `SteerAttempt`.
@@ -473,6 +532,7 @@ pub struct AgentService<F> {
     /// The between-turn checkpoint pass (`maybeCompactSession`).
     compactor: Option<Arc<crate::session_compaction::SessionCompactor>>,
     config: ServiceConfig,
+    session_budget_default: Option<SessionBudgetDefault>,
     interjects: Mutex<HashMap<String, Vec<Instant>>>,
     /// `recordContextFill`: the last composed prompt's tokens and the model's
     /// window per session, for `session.stats`.
@@ -485,6 +545,9 @@ pub struct AgentService<F> {
 
 /// What [`AgentService::with_finished`] is told: the session and the result.
 pub type TurnFinished = Arc<dyn Fn(&str, &MessageResult) + Send + Sync>;
+
+/// Read the installation's current cumulative chat limit before starting a turn.
+type SessionBudgetDefault = Arc<dyn Fn() -> BoxFuture<'static, u64> + Send + Sync>;
 
 /// The trajectory recorder's database and workspace root.
 #[derive(Clone)]
@@ -528,6 +591,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             commands: None,
             compactor: None,
             config: ServiceConfig::default(),
+            session_budget_default: None,
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
             trajectories: None,
@@ -649,6 +713,13 @@ impl<F: RootAgentFactory> AgentService<F> {
         self
     }
 
+    /// Resolve the default from the host at the start of each turn.
+    #[must_use]
+    pub fn with_session_budget_default(mut self, budget: SessionBudgetDefault) -> Self {
+        self.session_budget_default = Some(budget);
+        self
+    }
+
     fn publish(
         &self,
         kind: &str,
@@ -704,6 +775,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             )
             .await?;
         result.spoken = spoken;
+        result.internal = opts.internal.hidden();
         if let Some(finished) = &self.finished {
             finished(session_id, &result);
         }
@@ -720,6 +792,19 @@ impl<F: RootAgentFactory> AgentService<F> {
         message: &str,
         opts: &MessageOptions,
     ) -> MessageResult {
+        // Admitted: the caller's last check, before anything is read or stored.
+        if let Some(check) = &opts.internal.before_start
+            && let Err(why) = check().await
+        {
+            let mut r = MessageResult::plain(
+                format!("Turn not started: {why}"),
+                Some(session_id),
+                Classification::fixed("casual", 0.0),
+            )
+            .failed();
+            r.not_started = true;
+            return r;
+        }
         // A command outside the conversation lock: `/compact` takes it itself.
         if let Some(done) = self.port_command(session_id, user_id, message, opts).await {
             return done;
@@ -789,12 +874,19 @@ impl<F: RootAgentFactory> AgentService<F> {
                         session_id,
                         message,
                         false,
+                        opts.internal.hidden(),
                     )
                     .await;
             }
             Err(e) => {
                 return self
-                    .turn_failed(TurnError::Failed(e), session_id, message, false)
+                    .turn_failed(
+                        TurnError::Failed(e),
+                        session_id,
+                        message,
+                        false,
+                        opts.internal.hidden(),
+                    )
                     .await;
             }
         };
@@ -845,7 +937,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                     trajectories::Outcome::Failure,
                     Some(e.message()),
                 );
-                self.turn_failed(e, &session.id, typed, saved).await
+                self.turn_failed(e, &session.id, typed, saved, opts.internal.hidden())
+                    .await
             }
         }
     }
@@ -885,7 +978,11 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
 
         // The session's cumulative token budget.
-        let (cap, explicit) = session_token_budget(&session.context, self.config.max_token_budget);
+        let (mut cap, explicit) =
+            session_token_budget(&session.context, self.config.max_token_budget);
+        if !explicit && let Some(budget) = &self.session_budget_default {
+            cap = budget().await;
+        }
         let used = u64::try_from(session.token_count).unwrap_or(0);
         if cap > 0 {
             if used >= cap {
@@ -967,6 +1064,15 @@ impl<F: RootAgentFactory> AgentService<F> {
             .map(|s| s.generation())
             .unwrap_or_default();
 
+        let channel = opts.channel.as_deref().unwrap_or("api");
+        // An internal turn is never the owner's, whatever channel it names.
+        let internal = opts.internal.hidden() || opts.internal.before_start.is_some();
+        let trigger = match (opts.group_context.is_some(), channel) {
+            (true, _) => "room",
+            (false, "monitor") => "monitor",
+            (false, _) if internal => "monitor",
+            (false, _) => "user",
+        };
         let last_status = Arc::new(Mutex::new(None));
         let built = self
             .factory
@@ -985,6 +1091,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
                 model: opts.model.as_deref(),
+                trigger,
+                internal: &opts.internal,
             })
             .await
             .map_err(fail)?;
@@ -1026,12 +1134,6 @@ impl<F: RootAgentFactory> AgentService<F> {
             budget: NodeBudget::root(&self.config.levels),
             spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
         };
-        let channel = opts.channel.as_deref().unwrap_or("api");
-        let trigger = match (opts.group_context.is_some(), channel) {
-            (true, _) => "room",
-            (false, "monitor") => "monitor",
-            (false, _) => "user",
-        };
         let extras = TurnExtras {
             model_name: built.model_name.clone(),
             run_id: Some(format!("run_{}", uuid::Uuid::new_v4())),
@@ -1043,6 +1145,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             )),
             last_status,
             topic: built.composed.as_ref().map(|c| c.lane.to_owned()),
+            companion_briefing: opts.internal.briefing.is_some(),
         };
         let handle = self
             .runner
@@ -1065,7 +1168,9 @@ impl<F: RootAgentFactory> AgentService<F> {
             .iter()
             .map(crate::session_compaction::native_message)
             .collect();
+        let hidden = opts.internal.hidden();
         let mut user_meta = json!({"trigger": trigger});
+        hide(&mut user_meta, hidden);
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {
@@ -1108,6 +1213,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 .clone()
                 .unwrap_or_else(|| built.model.clone()),
             provider: built.provider.clone(),
+            hidden,
         };
         let sink_store = Arc::clone(store);
         let tools_sink = tool_sink(Arc::clone(store), usage.clone());
@@ -1171,7 +1277,13 @@ impl<F: RootAgentFactory> AgentService<F> {
         }
         let stored = store
             .create_message(
-                row(sid, "assistant", &answer, Some(&ran.agent_id), json!({})),
+                row(
+                    sid,
+                    "assistant",
+                    &answer,
+                    Some(&ran.agent_id),
+                    hidden_meta(hidden),
+                ),
                 Some(&generation),
             )
             .await
@@ -1280,6 +1392,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             not_started: false,
             spoken: false,
             run_id: extras.run_id.clone(),
+            internal: false,
         })
     }
 
@@ -1291,6 +1404,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         session_id: &str,
         message: &str,
         saved: bool,
+        hidden: bool,
     ) -> MessageResult {
         let fixed = Classification::fixed("casual", 0.0);
         let (text, code) = match error {
@@ -1323,15 +1437,11 @@ impl<F: RootAgentFactory> AgentService<F> {
         let limit = json!({"code": code});
         let mut rows = Vec::new();
         if !saved {
-            rows.push(row(session_id, "user", message, None, json!({})));
+            rows.push(row(session_id, "user", message, None, hidden_meta(hidden)));
         }
-        rows.push(row(
-            session_id,
-            "assistant",
-            &text,
-            None,
-            json!({"limit": limit}),
-        ));
+        let mut meta = json!({"limit": limit});
+        hide(&mut meta, hidden);
+        rows.push(row(session_id, "assistant", &text, None, meta));
         for r in rows {
             if let Err(err) = self.store.create_message(r, None).await {
                 tracing::warn!(%err, session_id, "Could not persist the limit refusal");
@@ -1579,6 +1689,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             group_context: None,
             read_only: false,
             model: None,
+            internal: InternalTurn::default(),
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {
@@ -1687,6 +1798,19 @@ impl<F: RootAgentFactory> AgentService<F> {
             payload,
         );
     }
+}
+
+/// `withMessageVisibility`: a private turn's row stays out of the chat.
+fn hide(metadata: &mut Value, hidden: bool) {
+    if hidden {
+        metadata["visibility"] = json!("internal");
+    }
+}
+
+fn hidden_meta(hidden: bool) -> Value {
+    let mut m = json!({});
+    hide(&mut m, hidden);
+    m
 }
 
 fn row(

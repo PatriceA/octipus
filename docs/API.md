@@ -283,7 +283,8 @@ keep the model of their role. Unknown, disabled, not yours to use, an embedding
 or media model, or bound to no text topic: `400 { error, code: "model_unavailable" }`, and no
 session is created. The turn never moves to another model: if the conversation's
 protection level or the channel rules the named model out, the reply is that
-error. After the turn the session is compacted to fit the model that ran it, so
+error; the same goes for a Companion supervisor or maintenance session, which
+stays on its bound model. After the turn the session is compacted to fit the model that ran it, so
 one turn on a model with a small context window can summarize a long
 conversation for good. Compare models in fresh sessions (no `sessionId`).
 

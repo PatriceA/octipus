@@ -493,6 +493,149 @@ async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     .unwrap();
 }
 
+type GatewaySocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn gateway_frame(ws: &mut GatewaySocket, matches: impl Fn(&Value) -> bool) -> Value {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while let Some(message) = ws.next().await {
+            if let Message::Text(text) = message.unwrap() {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                assert_ne!(value["type"], "error", "{value}");
+                if matches(&value) {
+                    return value;
+                }
+            }
+        }
+        panic!("Gateway closed before the expected frame");
+    })
+    .await
+    .expect("Gateway frame within 10 seconds")
+}
+
+async fn gateway_turn(ws: &mut GatewaySocket, message: &str) -> Value {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    ws.send(Message::Text(
+        json!({"type": "chat.send", "sessionId": CHAT, "content": message, "turnId": message})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let response = gateway_frame(ws, |v| {
+        v["event"]["type"] == "chat.response" && v["event"]["payload"]["turnId"] == message
+    })
+    .await;
+    assert_eq!(response["event"]["sessionId"], CHAT, "{response}");
+    response["event"]["payload"]["response"].clone()
+}
+
+#[tokio::test]
+async fn gateway_chat_honors_a_live_zero_session_token_budget() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "budget-model", "cloud", true).await;
+    setting(&pool, "agent.maxTokenBudget", "10000000", "number").await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET token_count = 10000001 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let app = app(&pool, &["agents", "chat", "gateway", "settings"]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    ws.send(Message::Text(json!({"type": "auth", "method": "session_token", "credentials": {"token": "alice"}, "clientType": "webchat"}).to_string().into())).await.unwrap();
+    gateway_frame(&mut ws, |v| v["type"] == "auth_ok").await;
+    ws.send(Message::Text(
+        json!({"type": "subscribe", "patterns": ["*"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+
+    let refused = gateway_turn(&mut ws, "finite-cap").await;
+    assert_eq!(refused["outcome"], "failed", "{refused}");
+    assert!(
+        refused["response"]
+            .as_str()
+            .unwrap()
+            .contains("10,000,001 / 10,000,000"),
+        "{refused}"
+    );
+    assert!(fake.calls().is_empty());
+
+    // Use the administrator's normal setting route while the same socket and
+    // agent service are still up. No host restart or new conversation.
+    let (status, saved) = send(
+        &app,
+        "PUT",
+        "/api/settings/agent.maxTokenBudget",
+        "admin",
+        json!({"value": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["success"], true, "{saved}");
+    let persisted: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'agent.maxTokenBudget'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(persisted, "0");
+
+    let answer = gateway_turn(&mut ws, "unlimited-default").await;
+    assert_eq!(answer["outcome"], "success", "{answer}");
+    assert!(
+        answer["response"].as_str().unwrap().starts_with("reply-"),
+        "{answer}"
+    );
+    let calls = fake.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|request| sent_text(request).contains("unlimited-default"))
+    );
+
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET context = coalesce(context, '{{}}'::jsonb) || '{{\"tokenBudget\":2000000}}'::jsonb WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let refused = gateway_turn(&mut ws, "explicit-cap").await;
+    assert_eq!(refused["outcome"], "failed", "{refused}");
+    let message = refused["response"].as_str().unwrap();
+    assert!(
+        message.contains("/ 2,000,000 tokens") && message.contains("explicit tokenBudget override"),
+        "{refused}"
+    );
+    assert_eq!(fake.calls().len(), calls.len());
+
+    ws.close(None).await.unwrap();
+    server.abort();
+}
+
 /// Every message text the provider was sent on call `i`.
 fn sent_text(call: &Value) -> String {
     call["messages"]
@@ -1341,6 +1484,54 @@ async fn a_named_model_is_never_swapped_for_the_local_one() {
     assert!(
         !ran.is_empty() && ran.iter().all(|m| m == "local-model"),
         "{ran:?}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A Companion supervisor session stays on its bound model: neither `/model`
+/// nor the request's own `model` moves it, and the latter is refused.
+#[tokio::test]
+async fn a_supervisor_session_keeps_its_bound_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    for (name, default) in [
+        ("first-model", true),
+        ("bound-model", false),
+        ("other-model", false),
+    ] {
+        model_row(&pool, &fake, name, "cloud", default).await;
+    }
+    sqlx::query("UPDATE sessions SET context = $2 WHERE id = $1::uuid")
+        .bind(CHAT)
+        .bind(json!({"companionSupervisor": {"modelName": "bound-model"}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+    let say = |message: &str| json!({"message": message, "sessionId": CHAT});
+
+    turn(&app, say("hello there")).await;
+    turn(&app, say("/model other-model")).await;
+    turn(&app, say("and again")).await;
+    let ran = models_from(&fake, 0);
+    assert!(
+        ran.len() >= 2 && ran.iter().all(|m| m == "bound-model"),
+        "{ran:?}"
+    );
+
+    let mut named = say("this one elsewhere");
+    named["model"] = json!("other-model");
+    let reply = turn(&app, named).await;
+    assert_eq!(fake.calls().len(), ran.len(), "{reply}");
+    assert!(
+        reply["response"]
+            .as_str()
+            .unwrap()
+            .contains("runs on its bound model"),
+        "{reply}"
     );
     drop(fake);
     pool.close().await;

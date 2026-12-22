@@ -265,6 +265,7 @@ async fn chat_turn(
                 group_context: None,
                 read_only: false,
                 model,
+                internal: octipus_agent::service::InternalTurn::default(),
             },
         )
         .await;

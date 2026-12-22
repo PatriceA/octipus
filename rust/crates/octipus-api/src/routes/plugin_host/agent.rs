@@ -567,6 +567,7 @@ async fn work(
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
             trigger: "user".into(),
+            companion_revision: None,
         },
     )
     .await;
@@ -582,6 +583,7 @@ async fn work(
     });
     let tools = executed_tools(&specs, executor.as_ref());
     let usage = UsageContext {
+        hidden: false,
         user_id: job.user_id.clone(),
         session_id: job.session_id.clone(),
         agent_id: id.clone(),

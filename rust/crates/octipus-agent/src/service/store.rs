@@ -80,6 +80,8 @@ pub struct UsageContext {
     /// `model_config.name` (`cost_log.model_name`).
     pub model_name: String,
     pub provider: String,
+    /// A private turn (Companion's): its rows stay out of the chat.
+    pub hidden: bool,
 }
 
 /// A store call failed.
@@ -364,10 +366,14 @@ impl ChatStore for PgChatStore {
         result: Result<String, String>,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            let (content, metadata) = match result {
-                Ok(text) => (text, "{}"),
-                Err(e) => (e, r#"{"isError":true}"#),
-            };
+            let mut metadata = serde_json::json!({});
+            if ctx.hidden {
+                metadata["visibility"] = "internal".into();
+            }
+            let content = result.unwrap_or_else(|e| {
+                metadata["isError"] = true.into();
+                e
+            });
             sqlx::query(
                 "INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, agent_id, metadata)
                  VALUES ($1::uuid, 'tool', $2, $3, $4, $5, $6::jsonb)",
@@ -377,7 +383,7 @@ impl ChatStore for PgChatStore {
             .bind(tool_call_id)
             .bind(tool_name)
             .bind(&ctx.agent_id)
-            .bind(metadata)
+            .bind(metadata.to_string())
             .execute(&self.0)
             .await
             .map(drop)

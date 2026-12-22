@@ -8,6 +8,7 @@
 pub mod agent_manager;
 pub mod classifier;
 mod compaction;
+pub mod companion_prompt;
 pub mod companion_stage;
 mod envelope;
 mod guards;
