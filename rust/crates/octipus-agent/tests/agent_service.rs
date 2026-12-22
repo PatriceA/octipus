@@ -61,12 +61,29 @@ fn fixture() -> Value {
 /// `tests/agent_service_node_turns.json`, recorded from Node by
 /// `tests/agent-service-record-peer.ts` (re-record with
 /// `RECORD_AGENT_SERVICE_NODE_FIXTURE=1`, see `node_turns_fixture`).
+///
+/// Differs from Node on purpose: `run_skill_script` refuses JavaScript (D14),
+/// so its description is shorter and every context count is
+/// `PYTHON_ONLY_TOKENS` lower.
 fn node_turns() -> Value {
-    serde_json::from_str(
+    let mut fx: Value = serde_json::from_str(
         &std::fs::read_to_string(manifest().join("tests/agent_service_node_turns.json")).unwrap(),
     )
-    .unwrap()
+    .unwrap();
+    for turn in ["chat", "steered"] {
+        let mut lowered = 0;
+        for frame in fx[turn]["in"].as_array_mut().unwrap() {
+            if let Some(n) = frame.pointer_mut("/event/payload/contextTokens") {
+                *n = json!(n.as_i64().unwrap() - PYTHON_ONLY_TOKENS);
+                lowered += 1;
+            }
+        }
+        assert_eq!(lowered, 1, "{turn}: one session.stats frame");
+    }
+    fx
 }
+
+const PYTHON_ONLY_TOKENS: i64 = 6;
 
 // ── the conformance fake provider (as tests/root_turn_runtime.rs runs it) ──
 
@@ -657,7 +674,7 @@ async fn replays_the_node_recorded_chat_send_turn() {
             (rows[0].0.as_str(), &user["trigger"]),
             ("user", &json!("user"))
         );
-        assert_eq!(user["promptComposition"]["totals"]["tokens"], 6976);
+        assert_eq!(user["promptComposition"]["totals"]["tokens"], 6970);
         assert!(
             user["promptContext"]
                 .as_str()
@@ -738,7 +755,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
             .collect();
         assert_eq!(
             rig.store.rows()[0].2["promptComposition"]["totals"]["tokens"],
-            6937,
+            6931,
             "run {run}"
         );
         assert_eq!(Value::Array(rows), fx["steered"]["rows"], "run {run}");

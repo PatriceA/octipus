@@ -8104,7 +8104,7 @@
   },
   {
    "name": "run_skill_script",
-   "description": "Run a packaged Node.js/Python script from a skill assigned to your role. Offline, credential-free sandbox; writes only to this session workspace. Requires Linux bubblewrap. Not available in plan mode. Check exitCode and stderr; a nonzero exit is failure.",
+   "description": "Run a packaged Python script from a skill assigned to your role. Offline, credential-free sandbox; writes only to this session workspace. Requires Linux bubblewrap. Not available in plan mode. Check exitCode and stderr; a nonzero exit is failure.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -8113,7 +8113,7 @@
      },
      "script": {
       "type": "string",
-      "description": "Relative packaged .mjs/.js/.cjs/.py entry point. No inline code."
+      "description": "Relative packaged .py entry point. No inline code."
      },
      "args": {
       "type": "array",

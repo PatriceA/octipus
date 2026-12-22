@@ -48,6 +48,18 @@ async fn tail(mut r: impl AsyncRead + Unpin) -> String {
     String::from_utf8_lossy(&buf[start..]).into_owned()
 }
 
+/// Python only. Node ran JavaScript here too; the backend never starts Node (D14).
+fn interpreter(entry: &Path) -> Result<&'static str, String> {
+    match entry.extension().and_then(|e| e.to_str()) {
+        Some("py") => Ok("python3"),
+        Some("mjs" | "cjs" | "js") => Err(
+            "JavaScript skill scripts are not supported. Only packaged Python (.py) scripts can run."
+                .into(),
+        ),
+        _ => Err("Only packaged Python (.py) scripts are supported.".into()),
+    }
+}
+
 fn signal_name(n: i32) -> String {
     match n {
         1 => "SIGHUP".into(),
@@ -207,11 +219,7 @@ pub(crate) async fn run(c: &Caller, state: &Arc<AppState>, args: &Value) -> Resu
     if !entry.is_file() {
         return Err("Skill script must be a file.".into());
     }
-    let interpreter = match entry.extension().and_then(|e| e.to_str()) {
-        Some("mjs" | "cjs" | "js") => "node",
-        Some("py") => "python3",
-        _ => return Err("Only packaged Node.js and Python scripts are supported.".into()),
-    };
+    let interpreter = interpreter(&entry)?;
     let runtime = which(interpreter)
         .ok_or_else(|| format!("Skill runtime {interpreter} is not installed."))?;
     let session = crate::routes::sessions::find_any(&c.db, &c.session_id)
@@ -349,8 +357,8 @@ mod tests {
             "/ws",
             Path::new("/skills/x"),
             "/ws/d",
-            Path::new("/usr/bin/node"),
-            Path::new("/skills/x/run.mjs"),
+            Path::new("/usr/bin/python3"),
+            Path::new("/skills/x/run.py"),
             &["a".into()],
         );
         let at = |flag: &str| a.iter().position(|x| x == flag);
@@ -367,8 +375,20 @@ mod tests {
         );
         assert_eq!(
             &a[a.len() - 4..],
-            ["--", "/usr/bin/node", "/skills/x/run.mjs", "a"]
+            ["--", "/usr/bin/python3", "/skills/x/run.py", "a"]
         );
+    }
+
+    #[test]
+    fn only_python_scripts_have_an_interpreter() {
+        assert_eq!(interpreter(Path::new("/s/run.py")), Ok("python3"));
+        for name in ["run.js", "run.mjs", "run.cjs"] {
+            let e = interpreter(&Path::new("/s").join(name)).unwrap_err();
+            assert!(e.starts_with("JavaScript skill scripts are not"), "{name}");
+        }
+        for name in ["run.sh", "run"] {
+            assert!(interpreter(&Path::new("/s").join(name)).is_err(), "{name}");
+        }
     }
 
     #[test]
@@ -384,8 +404,8 @@ mod tests {
             "/ws",
             Path::new("/b"),
             "/ws",
-            Path::new("/usr/bin/node"),
-            Path::new("/b/x.js"),
+            Path::new("/usr/bin/python3"),
+            Path::new("/b/x.py"),
             &[],
         );
         assert!(a.windows(3).any(|w| w == ["--bind", "/ws", "/ws"]));
