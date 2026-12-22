@@ -113,7 +113,7 @@ pub(crate) async fn list_pending(db: &PgPool, user: &str) -> Result<Vec<Proposal
 }
 
 /// `normalizeSkillName`.
-fn normalize_skill_name(name: &str) -> String {
+pub(crate) fn normalize_skill_name(name: &str) -> String {
     let lower = crate::pipeline::js_trim(name).to_lowercase();
     let mut out = String::new();
     for c in lower.chars() {

@@ -90,8 +90,9 @@ impl Install {
 
     /// The row's provider with its install key (`resolveModelKey`, then the
     /// provider's env or vault key).
-    // ponytail: this standalone run has no settings store: litellm and a bare
-    // ollama row read `LITELLM_URL` / `OLLAMA_URL` from the environment, and
+    // ponytail: litellm reads its URL from the `litellm.proxyUrl` setting, else
+    // `LITELLM_URL`; its key (a vault secret) is `LITELLM_API_KEY` only, and a
+    // bare ollama row reads `OLLAMA_URL` from the environment, and
     // vertex (a service account in the server's vault) is refused; run those
     // through `/api/evaluations/eval/run`.
     async fn provider(&self, row: &ModelConfigRow) -> Result<Provider, String> {
@@ -104,7 +105,15 @@ impl Install {
             _ => None,
         };
         if row.provider == "litellm" {
-            let base = env("LITELLM_URL").ok_or("LITELLM_URL is not set")?;
+            let stored: Option<String> = sqlx::query_scalar(
+                "SELECT value FROM settings WHERE key = 'litellm.proxyUrl' AND value <> ''",
+            )
+            .fetch_optional(&self.db)
+            .await
+            .map_err(|e| e.to_string())?;
+            let base = stored
+                .or_else(|| env("LITELLM_URL"))
+                .ok_or("litellm.proxyUrl is not set (setting or LITELLM_URL)")?;
             let base = base.trim_end_matches('/');
             let base = if base.ends_with("/v1") {
                 base.into()

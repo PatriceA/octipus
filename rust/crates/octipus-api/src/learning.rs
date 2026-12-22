@@ -790,6 +790,19 @@ async fn file_lesson(
         .map_err(|e| err(&e))?,
         None => None,
     };
+    // The original stays: the update is appended, not overwritten.
+    let body = match &extended {
+        Some(id) => {
+            let old: Option<String> =
+                sqlx::query_scalar("SELECT body FROM notes WHERE id::text = $1")
+                    .bind(id)
+                    .fetch_optional(db)
+                    .await
+                    .map_err(|e| err(&e))?;
+            format!("{}\n\nUpdate:\n{body}", old.unwrap_or_default().trim_end())
+        }
+        None => body,
+    };
     let saved = save(
         db,
         scope,
@@ -874,6 +887,7 @@ async fn count_sighting(db: &PgPool, note: &str, session: &str, job: &str) -> Re
 
 /// `learning.*` caps, then the proposal row of a learned skill
 /// (`insertProposal`); an existing proposal of the same name is a duplicate.
+#[allow(clippy::too_many_lines)] // Node's insertProposal path, one flow
 async fn file_skill(
     state: &AppState,
     db: &PgPool,
@@ -886,7 +900,10 @@ async fn file_skill(
     let fingerprint = skill_fingerprint(user, &name);
     let existing: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM skill_proposals WHERE user_id = $1::uuid AND fingerprint = $2
-           AND kind::text <> 'patch' ORDER BY created_at DESC LIMIT 1",
+           AND kind::text <> 'patch'
+           AND (status::text IN ('pending', 'candidate')
+                OR (status::text = 'rejected' AND rejected_until > now()))
+         ORDER BY created_at DESC LIMIT 1",
     )
     .bind(user)
     .bind(&fingerprint)
@@ -900,6 +917,28 @@ async fn file_skill(
             Some(&id),
             Some("A proposal of this name already exists"),
         ));
+    }
+    let normalized = crate::routes::skill_proposals::normalize_skill_name(&name);
+    if !normalized.is_empty() {
+        let live: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM skills
+              WHERE (user_id::text = $1 OR is_system) AND archived_at IS NULL
+                AND trim(both '-' from lower(regexp_replace(name, '[^a-zA-Z0-9]+', '-', 'g'))) = $2
+              LIMIT 1",
+        )
+        .bind(user)
+        .bind(&normalized)
+        .fetch_optional(db)
+        .await
+        .map_err(e)?;
+        if let Some(id) = live {
+            return Ok(output(
+                "skill",
+                "duplicate",
+                Some(&id),
+                Some("A live skill of this name already exists"),
+            ));
+        }
     }
     let recurrence = cfg(state, "recurrenceSessions", 2.0).await;
     let mut status = if item.signal == "correction" || recurrence <= 1.0 {
@@ -962,8 +1001,6 @@ async fn file_skill(
 }
 
 /// `canWrite`: automatic learning cannot approve a permission request.
-// ponytail: refused on a stored DENY only; Node also refuses a stored ASK
-// (its `defaultLevel: 'ALLOW'` option has no Rust counterpart).
 async fn can_write(
     state: &AppState,
     db: &PgPool,
@@ -973,7 +1010,7 @@ async fn can_write(
     tool: &str,
     action: &str,
 ) -> Result<(), String> {
-    use octipus_tools::permissions::{self, Level, Rules, Scope};
+    use octipus_tools::permissions::{self, Level, Permission, Rules, Scope};
     let snap = match &state.native {
         Some(n) => n.settings().current().await,
         None => None,
@@ -985,11 +1022,31 @@ async fn can_write(
         workspace_id: Some(workspace.into()),
         ..Scope::default()
     };
-    let check =
-        permissions::check(db, &rules, &scope, tool, action, &Map::new(), None, false).await?;
-    if check.level == Level::Deny {
+    let manifest = Permission {
+        action: "",
+        description: "",
+        default_level: Level::Allow,
+        dangerous: false,
+    };
+    let check = permissions::check(
+        db,
+        &rules,
+        &scope,
+        tool,
+        action,
+        &Map::new(),
+        Some(&manifest),
+        false,
+    )
+    .await?;
+    if check.level != Level::Allow {
         return Err(format!(
-            "{tool}.{action} requires DENY; automatic learning cannot approve it"
+            "{tool}.{action} requires {}; automatic learning cannot approve it",
+            if check.level == Level::Deny {
+                "DENY"
+            } else {
+                "ASK"
+            }
         ));
     }
     Ok(())

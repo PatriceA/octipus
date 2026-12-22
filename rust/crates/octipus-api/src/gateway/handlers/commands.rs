@@ -319,6 +319,16 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
                 return None;
             }
             let db = state.db().ok()?.clone();
+            // A shared channel only runs the session controls: the rest answer
+            // with the member's own account data.
+            if !octipus_agent::service::is_session_control_message(input)
+                && matches!(
+                    crate::learning::session_audience(&db, session_id).await,
+                    Ok(crate::learning::Audience::Group | crate::learning::Audience::RemoteSpace)
+                )
+            {
+                return Some("That command is not available in a shared channel, because its answer would be visible to everyone. Send it to me in a direct message.".into());
+            }
             if name == "models" {
                 return Some(models_table(&db, user_id).await);
             }
