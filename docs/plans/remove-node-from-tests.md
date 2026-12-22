@@ -116,11 +116,10 @@ check fails if a Rust test starts Node again.
 - **A lost check is silent.** Compare the list of test names before and after each
   step, and explain every one that is gone.
 
-## Decisions for the owner
+## Decisions
 
-1. **Whole-backend comparison:** delete `conformance/` in step 4? It is the only
-   check of all HTTP routes against the old backend, but it is manual and needs
-   Node. Recommended: run it one last time, record the result, then delete it.
+1. **Whole-backend comparison:** decided 2026-12-22. Run `conformance/` one last
+   time, record the result, then delete it in step 4.
 2. **Image job:** may it run only on relevant pull requests, or on all of them
    with caching? Recommended: caching first, then decide.
 
