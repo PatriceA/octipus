@@ -61,6 +61,7 @@ fn turn(session: &str, trigger: &str) -> Turn {
         model_name: None,
         funding: Some("own".into()),
         trigger: trigger.into(),
+        companion_revision: None,
     }
 }
 
@@ -429,6 +430,28 @@ async fn supervisor_turns_pass_the_mutation_checks_and_stamp_their_authority() {
     )
     .await;
     assert!(again.expect_err("observe").contains("observation mode"));
+
+    // A turn that started under another settings revision is stale, before
+    // any other check; one under the current revision is judged as usual.
+    let current: i32 = sqlx::query_scalar("SELECT revision FROM companion_settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (revision, expected) in [
+        (i64::from(current) + 1, "stale authority"),
+        (i64::from(current), "observation mode"),
+    ] {
+        let mut t = turn(
+            &controller(&pool, 7 + u8::from(revision == i64::from(current))).await,
+            "schedule",
+        );
+        t.companion_revision = Some(revision);
+        let tool = executor(&state, t).await.unwrap();
+        let out = tool("companion__message_session", message(&k(7)))
+            .expect("served")
+            .await;
+        assert!(out.expect_err("refused").contains(expected));
+    }
 
     pool.close().await;
     drop(pg);

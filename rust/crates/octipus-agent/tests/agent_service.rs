@@ -36,9 +36,9 @@ use octipus_agent::hub::{GatewayEvent, Hub};
 use octipus_agent::narration::{NarrationPersona, NarrationSource, install_narration_bridge};
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events, humanize_provider_error};
 use octipus_agent::service::{
-    AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, MessageCursor,
-    MessageOptions, ModelSideQuestion, NewMessage, RootAgent, RootAgentFactory, RootModel,
-    SessionRow, SessionStats, StoreError, TurnOptions, TurnPlan, UsageContext,
+    AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, InternalTurn,
+    MessageCursor, MessageOptions, ModelSideQuestion, NewMessage, RootAgent, RootAgentFactory,
+    RootModel, SessionRow, SessionStats, StoreError, TurnOptions, TurnPlan, UsageContext,
 };
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, ModelCall};
 use octipus_models::{ClassifiedError, Completion, Dialect, Provider, Request, Role, Usage};
@@ -1805,4 +1805,64 @@ async fn an_active_command_takes_plain_messages_and_go_runs_the_brief() {
         2,
         "plain messages reach the port only while armed"
     );
+}
+
+fn internal(
+    observation: bool,
+    before_start: Option<octipus_agent::service::BeforeStart>,
+) -> MessageOptions {
+    MessageOptions {
+        channel: Some("monitor".into()),
+        internal: InternalTurn {
+            observation,
+            before_start,
+            ..InternalTurn::default()
+        },
+        ..MessageOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn an_internal_turn_whose_before_start_fails_never_starts() {
+    let model = Scripted::default(); // any model call panics
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    let check: octipus_agent::service::BeforeStart =
+        Arc::new(|| Box::pin(async { Err("authority revoked".to_owned()) }));
+    let r = rig
+        .service
+        .handle_message(SESSION, USER, "check in", internal(true, Some(check)))
+        .await
+        .unwrap();
+    assert!(r.not_started);
+    assert_eq!(
+        r.outcome,
+        Some(octipus_agent::root_turn::TurnOutcome::Failed)
+    );
+    assert!(r.response.contains("authority revoked"));
+    assert!(r.agent_id.is_none());
+    assert!(model.seen.lock().unwrap().is_empty());
+    assert!(rig.store.rows().is_empty());
+}
+
+#[tokio::test]
+async fn an_observation_turn_is_monitor_triggered_and_its_rows_are_private() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["quiet".to_owned()]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model), 4);
+    let check: octipus_agent::service::BeforeStart = Arc::new(|| Box::pin(async { Ok(()) }));
+    // No channel named: an internal turn is still never the owner's.
+    let mut opts = internal(true, Some(check));
+    opts.channel = None;
+    rig.service
+        .handle_message(SESSION, USER, "check in", opts)
+        .await
+        .unwrap();
+    let rows = rig.store.rows();
+    assert_eq!(rows.len(), 2);
+    for (_, _, meta) in &rows {
+        assert_eq!(meta["visibility"], "internal");
+    }
+    assert_eq!(rows[0].2["trigger"], "monitor");
 }

@@ -21,6 +21,8 @@ pub mod boot_workers;
 mod cli_host;
 pub mod collab_host;
 pub mod companion_dispatch;
+mod companion_repo;
+mod companion_supervisor;
 mod context_turns;
 pub mod cron;
 pub mod data_host;

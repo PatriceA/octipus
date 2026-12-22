@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
 
 use crate::AppState;
+use crate::companion_repo::incidents;
 use crate::host_schema::{self as z, Field, Issue, Parsed, S};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
@@ -563,7 +564,7 @@ fn camel(key: &str) -> String {
 
 /// A `to_jsonb` row as Drizzle returns it: camelCase keys, timestamps as
 /// `Date.toISOString` (milliseconds, truncated).
-fn drizzle(v: Value) -> Value {
+pub(crate) fn drizzle(v: Value) -> Value {
     let Value::Object(m) = v else { return v };
     m.into_iter()
         .map(|(k, v)| {
@@ -768,6 +769,9 @@ async fn read_settings(tx: &mut Tx<'_>, s: &Scope) -> R<Value> {
 }
 
 /// `startSession`'s project instruction.
+/// What a maintenance session's first message opens with.
+const MAINTENANCE_NOTE: &str = "MAINTENANCE SESSION: Inspect the linked incident and existing work before repair. Use maintenance_run for the explicitly configured maintenance runtime. Preserve unrelated edits. For source changes run focused tests, independent code review and build. Verify the affected project runtime before resolution. Do not restart without activation policy.\n\n";
+
 fn start_message(goal: &Value) -> String {
     let criteria: Vec<String> = goal
         .get("acceptanceCriteria")
@@ -842,6 +846,18 @@ pub(crate) async fn put_settings(
             data["modelName"] = name.into();
         }
         no_templates(&data)?;
+        // A maintenance directory holding the activation receipts could forge them.
+        if enabled
+            && st(&data, "autonomy") == "repair"
+            && crate::companion_supervisor::maintenance::Host::read(&state)
+                .await
+                .is_some_and(|h| h.roots_hold_state_dir())
+        {
+            return Err(fail(
+                "conflict",
+                crate::companion_supervisor::maintenance::STATE_DIR_REFUSED,
+            ));
+        }
         if !super::rooms::known_time_zone(db, st(&data, "timezone")).await? {
             return Err(fail("conflict", "Choose a valid timezone"));
         }
@@ -978,6 +994,22 @@ async fn controller_model(db: &sqlx::PgPool, user: &str, name: &str) -> R<String
             "Choose an API or local text model with tools for the supervisor. Project sessions use your topic routing.",
         )),
     }
+}
+
+/// [`controller_model`] for a tool: the row name, or Node's message.
+pub(crate) async fn companion_model(
+    db: &sqlx::PgPool,
+    user: &str,
+    name: &str,
+) -> Result<String, String> {
+    controller_model(db, user, name)
+        .await
+        .map_err(|Stop(reply)| {
+            reply.body()["error"]
+                .as_str()
+                .unwrap_or("Companion model is unavailable")
+                .to_owned()
+        })
 }
 
 // ASCII-only `/i`, as JS without `u` folds.
@@ -1866,81 +1898,23 @@ pub(crate) async fn incident_decision(
         .ok_or_else(invalid)?
         .to_owned();
     let expected = revision(&b, "expectedRevision")?;
-    done(async {
-        let s = scope(&p, true)?;
-        let mut tx = begin(&state, &s).await?;
-        let g = goal(&mut tx, &s, &id, true).await?;
-        if terminal(&g) || st(&g, "state") == "paused" {
-            return Err(fail("conflict", "Supervision is not active"));
+    done(
+        async {
+            let s = scope(&p, true)?;
+            let db = state.db().map_err(|_| internal("no database"))?;
+            let who = crate::companion_supervisor::Scope {
+                user_id: s.user.clone(),
+                workspace_id: s.ws.clone(),
+            };
+            incidents::reopen(db, &who, &id, &incident_id, expected, None, None)
+                .await
+                .map_err(|e| match e {
+                    incidents::Error::Refused(code, message) => fail(code, &message),
+                    incidents::Error::Db(e) => e.into(),
+                })
         }
-        let found: Option<String> = sqlx::query_scalar(
-            "SELECT to_jsonb(i)::text FROM companion_incidents i WHERE i.id = $1::uuid AND i.goal_id = $2::uuid FOR UPDATE",
-        )
-        .bind(&incident_id)
-        .bind(&id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let incident = found.as_deref().map(row).transpose()?;
-        let Some(incident) = incident.filter(|i| {
-            int_of(i, "revision") == expected
-                && st(i, "state") == "escalated"
-                && int_of(i, "attemptAllowance") < 1000
-        }) else {
-            return Err(fail(
-                "conflict",
-                "Incident changed or is not ready for another strategy",
-            ));
-        };
-        let source = session(&mut tx, &s, st(&incident, "sessionId")).await?;
-        if st(&source, "status") != "active" {
-            return Err(fail(
-                "conflict",
-                "Explicitly continue the paused execution first",
-            ));
-        }
-        let owner: Option<i32> = sqlx::query_scalar(
-            "SELECT 1 FROM companion_session_links WHERE goal_id = $1::uuid AND session_id = $2::uuid
-               AND active = true AND ownership = 'owner'",
-        )
-        .bind(&id)
-        .bind(st(&source, "id"))
-        .fetch_optional(&mut *tx)
-        .await?;
-        if owner.is_none() {
-            return Err(fail("conflict", "Recovery ownership has ended"));
-        }
-        let strategies = incident["strategies"].as_array().map_or(0, Vec::len);
-        let mut approvals = incident["attemptApprovals"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        approvals.push(json!({ "userId": s.user, "at": now_iso(), "additionalStrategies": 1 }));
-        let t: String = sqlx::query_scalar(
-            "UPDATE companion_incidents i SET state = 'observed', attempt_limit = $2,
-               attempt_allowance = $3, attempt_approvals = $4::jsonb, revision = $5, updated_at = now()
-             WHERE i.id = $1::uuid RETURNING to_jsonb(i)::text",
-        )
-        .bind(&incident_id)
-        .bind(i64::try_from(strategies).unwrap_or(i64::MAX) + 1)
-        .bind(int_of(&incident, "attemptAllowance") + 1)
-        .bind(Value::Array(approvals).to_string())
-        .bind(int_of(&incident, "revision") + 1)
-        .fetch_one(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE companion_goals SET state = 'active', revision = $4, updated_at = now()
-             WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid",
-        )
-        .bind(&id)
-        .bind(&s.user)
-        .bind(&s.ws)
-        .bind(int_of(&g, "revision") + 1)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        row(&t)
-    }
-    .await)
+        .await,
+    )
 }
 
 /// A goal's newest rows of one table (`incidents`, `actions`).
@@ -2195,12 +2169,36 @@ pub(crate) struct Stamp {
 
 /// [`start_session`] recording `stamp` on the action.
 pub(crate) async fn start_session_as(
+    state: State<Arc<AppState>>,
+    p: Extension<Principal>,
+    id: Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+    stamp: &Stamp,
+) -> Result<Reply, Failure> {
+    start_session_with(state, p, id, headers, bytes, stamp, None).await
+}
+
+/// A maintenance session's binding (the sha256 of the maintenance runtime)
+/// and the Companion model it runs on (`startSession`'s
+/// `maintenanceBinding` and `maintenanceModel`).
+pub(crate) struct Maintenance {
+    pub(crate) binding: String,
+    pub(crate) model: String,
+}
+
+/// [`start_session_as`], or with `maintenance` Node's maintenance session:
+/// bound to the runtime and the repair authority, to the open incident's
+/// next strategy when a supervisor queues it.
+#[allow(clippy::too_many_lines)] // one transaction, Node's checks in Node's order
+pub(crate) async fn start_session_with(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     headers: HeaderMap,
     bytes: Bytes,
     stamp: &Stamp,
+    maintenance: Option<&Maintenance>,
 ) -> Result<Reply, Failure> {
     check_id(&id)?;
     let b = node_body(&headers, &bytes);
@@ -2219,6 +2217,22 @@ pub(crate) async fn start_session_as(
             None => None,
         };
         let mut tx = begin(&state, &s).await?;
+        let repair_revision: Option<i32> = if maintenance.is_some() {
+            let found: Option<(bool, String, i32)> = sqlx::query_as(
+                "SELECT enabled, autonomy, revision FROM companion_settings
+                  WHERE user_id = $1::uuid AND workspace_id = $2::uuid FOR SHARE",
+            )
+            .bind(&s.user)
+            .bind(&s.ws)
+            .fetch_optional(&mut *tx)
+            .await?;
+            match found {
+                Some((true, autonomy, revision)) if autonomy == "repair" => Some(revision),
+                _ => return Err(fail("conflict", "Maintenance authority changed")),
+            }
+        } else {
+            None
+        };
         goal(&mut tx, &s, &id, true).await?;
         let g = protect(&mut tx, &s, &id).await?;
         let key = st(&data, "requestKey");
@@ -2244,6 +2258,7 @@ pub(crate) async fn start_session_as(
             if st(&action, "kind") != "start_session"
                 || context.get("projectPath") != project_path.as_ref()
                 || context.get("companionMaintenance").is_some_and(js::truthy)
+                    != maintenance.is_some()
             {
                 return Err(fail(
                     "conflict",
@@ -2259,6 +2274,53 @@ pub(crate) async fn start_session_as(
         {
             return Err(fail("conflict", "Goal changed or is not ready to start work"));
         }
+        let mut repair: Option<(String, i32)> = None;
+        if maintenance.is_some() {
+            // `startSession(automatic)`: the owner's pause outranks automatic maintenance.
+            let paused: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM sessions s JOIN companion_session_links l ON l.session_id = s.id
+                  WHERE l.goal_id = $1::uuid AND l.active AND l.ownership = 'owner' AND s.status::text = 'paused' LIMIT 1",
+            )
+            .bind(&id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if paused.is_some() {
+                return Err(fail(
+                    "conflict",
+                    "The owner paused existing work; automatic maintenance cannot replace it",
+                ));
+            }
+            if stamp.settings_id.is_some() {
+                let open: Option<(String, String, i32)> = sqlx::query_as(
+                    "SELECT id::text, state, jsonb_array_length(strategies) FROM companion_incidents
+                      WHERE goal_id = $1::uuid AND state <> 'resolved'
+                      ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE",
+                )
+                .bind(&id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let Some((incident, _, strategies)) = open.filter(|o| o.1 == "repairing") else {
+                    return Err(fail(
+                        "conflict",
+                        "Record an available incident strategy before automatic maintenance",
+                    ));
+                };
+                let used: Option<i32> = sqlx::query_scalar(
+                    "SELECT 1 FROM companion_actions WHERE incident_id = $1::uuid AND strategy_index = $2 LIMIT 1",
+                )
+                .bind(&incident)
+                .bind(strategies)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if used.is_some() {
+                    return Err(fail(
+                        "conflict",
+                        "This strategy already dispatched; inspect its outcome",
+                    ));
+                }
+                repair = Some((incident, strategies));
+            }
+        }
         let mut level = int_of(&g, "protectionLevel");
         let mut labels = vec![g["flowLabel"].clone()];
         if let Some(src) = data.get("sourceSessionId").and_then(Value::as_str) {
@@ -2269,6 +2331,14 @@ pub(crate) async fn start_session_as(
         let labels = merged(&labels).to_string();
         let gid = st(&g, "id");
         let mut context = json!({ "companion": { "goalId": gid, "sourceFiles": g["attachments"] } });
+        if let (Some(m), Some(revision)) = (maintenance, repair_revision) {
+            context["companion"]["modelName"] = json!(m.model);
+            context["companionMaintenance"] = json!({ "binding": m.binding, "authorityRevision": revision });
+            if let Some((incident, strategy)) = &repair {
+                context["companionMaintenance"]["incidentId"] = json!(incident);
+                context["companionMaintenance"]["strategyIndex"] = json!(strategy);
+            }
+        }
         if let Some(project_path) = project_path {
             context["projectPath"] = project_path;
             context["devMode"] = json!(true);
@@ -2298,8 +2368,9 @@ pub(crate) async fn start_session_as(
         .await?;
         let t: String = sqlx::query_scalar(
             "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, basis, attachments,
-               protection_level, flow_label, message, authority_settings_id, authority_revision)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, 'start_session', $8::jsonb, $4::jsonb, $5, $6::jsonb, $7, $9::uuid, $10::bigint)
+               protection_level, flow_label, message, authority_settings_id, authority_revision, incident_id, strategy_index)
+             VALUES ($1::uuid, $2::uuid, $3::uuid, 'start_session', $8::jsonb, $4::jsonb, $5, $6::jsonb, $7, $9::uuid, $10::bigint,
+               $11::uuid, $12::int)
              RETURNING to_jsonb(companion_actions)::text",
         )
         .bind(&id)
@@ -2308,10 +2379,16 @@ pub(crate) async fn start_session_as(
         .bind(g["attachments"].to_string())
         .bind(level)
         .bind(&labels)
-        .bind(start_message(&g))
+        .bind(if maintenance.is_some() {
+            format!("{MAINTENANCE_NOTE}{}", start_message(&g))
+        } else {
+            start_message(&g)
+        })
         .bind(&stamp.basis)
         .bind(&stamp.settings_id)
         .bind(stamp.revision)
+        .bind(repair.as_ref().map(|r| r.0.as_str()))
+        .bind(repair.as_ref().map(|r| r.1))
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(

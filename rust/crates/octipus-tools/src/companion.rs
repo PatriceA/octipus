@@ -499,6 +499,31 @@ pub fn maintenance_profile_call(runtime: &MaintenanceRuntime, call: &Call) -> Re
     Ok(normalized)
 }
 
+/// `classifyCompanionBlocker`: a hint for investigation, never proof of a cause.
+#[must_use]
+pub fn classify_blocker(text: &str) -> &'static str {
+    use std::sync::LazyLock;
+    static RULES: LazyLock<Vec<(&str, Option<fancy_regex::Regex>)>> = LazyLock::new(|| {
+        [
+            ("unknown_outcome", r"unknown outcome|receipt.*interrupt|uncertain|suspected_command_outcome"),
+            ("authentication", r"permission denied \(publickey\)|missing or incomplete configuration|unauthorized|authentication"),
+            ("authorization", r"flow.guard|approval|outside.*profile|policy|consent"),
+            ("environment", r"sdk location|read.only file system|no such file|not found|bwrap|device|adb|gradle.*lock"),
+            ("model", r"model.*unavailable|no local model|model.*bound"),
+            ("test", r"test.*fail|assertion|FAIL|expected.*received"),
+        ]
+        .map(|(c, r)| (c, fancy_regex::Regex::new(&format!("(?i){r}")).ok()))
+        .into()
+    });
+    RULES
+        .iter()
+        .find(|(_, re)| {
+            re.as_ref()
+                .is_some_and(|re| re.is_match(text).unwrap_or(false))
+        })
+        .map_or("execution", |(c, _)| c)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,5 +586,28 @@ mod tests {
             ..call
         };
         assert_eq!(execution_call(&other).tool_id, "companion");
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::classify_blocker;
+
+    #[test]
+    fn classifies_in_node_order() {
+        for (text, want) in [
+            (
+                "Execution receipt interrupted; inspect effects",
+                "unknown_outcome",
+            ),
+            ("Permission denied (publickey)", "authentication"),
+            ("blocked by policy", "authorization"),
+            ("No such file or directory", "environment"),
+            ("model is unavailable", "model"),
+            ("2 tests failed", "test"),
+            ("exploded", "execution"),
+        ] {
+            assert_eq!(classify_blocker(text), want, "{text}");
+        }
     }
 }

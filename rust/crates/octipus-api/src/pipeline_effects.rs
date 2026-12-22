@@ -579,6 +579,7 @@ impl NativeEffects {
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                companion_revision: None,
             },
         )
         .await;
@@ -616,6 +617,7 @@ impl NativeEffects {
             retry_backoff: Duration::from_secs(2),
         };
         let usage = octipus_agent::service::UsageContext {
+            hidden: false,
             user_id: o.user.clone(),
             session_id: o.session.clone(),
             agent_id: id.clone(),
@@ -1148,6 +1150,7 @@ impl NativeEffects {
                 model_name: None,
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                companion_revision: None,
             },
         )
         .await

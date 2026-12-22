@@ -11,11 +11,14 @@
 //! lease, renewed every 20 s) and run as `monitor` turns in their session,
 //! re-authorized just before the turn starts.
 //!
-//! ponytail: the controller side is not here (activation, observation,
-//! feedback, briefings, pipeline resumes, live steering of a running turn)
-//! Explicit project budgets and maintenance sessions wait for native token
-//! reservations and maintenance admission. Project actions are serialized
-//! across checkouts until overlapping path claims are implemented.
+//! A claimed action holds the paths it works in (its checkout, or the
+//! maintenance runtime's directories) in `companion_claims` until it ends
+//! and its workers stop ([`crate::companion_supervisor::maintenance`]); a
+//! queued one waits while another session's claim or running work overlaps.
+//!
+//! ponytail: the controller side is the [`crate::companion_supervisor`]
+//! seams; pipeline resumes and live steering of a running turn are not here.
+//! Explicit project budgets wait for native token reservations.
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -81,6 +84,16 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     let Ok(db) = state.db().cloned() else {
         return Ok(());
     };
+    crate::companion_supervisor::maintenance::release_claims(&db).await?;
+    // The controller's steps, in Node's order: feedback and activation run
+    // even while an activation is launched (its reconcile ends the drain);
+    // observation waits for it.
+    if let Err(err) = crate::companion_supervisor::feedback::tick(state).await {
+        tracing::error!(%err, "Companion feedback failed");
+    }
+    if let Err(err) = crate::companion_supervisor::activation::tick(state).await {
+        tracing::error!(%err, "Companion activation failed");
+    }
     let launched: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM companion_activations WHERE status = 'launched' LIMIT 1",
     )
@@ -88,6 +101,9 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     .await?;
     if launched.is_some() {
         return Ok(());
+    }
+    if let Err(err) = crate::companion_supervisor::observation::tick(state).await {
+        tracing::error!(%err, "Companion observation failed");
     }
     stop_paused(state, &db).await?;
     sqlx::query(
@@ -119,7 +135,7 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     }
     let candidates: Vec<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT a.id::text FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
-          WHERE a.status = 'queued' AND a.kind IN ('start_session','message_session') AND {OWNER_SCOPE}
+          WHERE a.status = 'queued' AND a.kind IN ('start_session','message_session','request_briefing') AND {OWNER_SCOPE}
             AND NOT EXISTS (SELECT 1 FROM companion_actions e WHERE e.session_id = a.session_id AND e.id <> a.id
               AND (e.status IN ('running','unknown') OR (e.status = 'queued' AND (e.created_at, e.id) < (a.created_at, a.id))))
           ORDER BY g.priority DESC, a.created_at LIMIT 50"
@@ -130,7 +146,7 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
         if running().len() >= MAX_RUNNING {
             break;
         }
-        let Some(token) = claim(&db, &id).await? else {
+        let Some(token) = claim(state, &db, &id).await? else {
             continue;
         };
         running().insert(id.clone());
@@ -166,11 +182,24 @@ async fn stop_paused(state: &AppState, db: &PgPool) -> Result<(), sqlx::Error> {
 
 /// The claim transaction: still queued, the session not busy, the goal's
 /// prerequisites complete; `Some(lease token)` when claimed.
-async fn claim(db: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
+async fn claim(state: &AppState, db: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT id FROM companion_claim_mutex WHERE id = 'dispatch' FOR UPDATE")
         .fetch_one(&mut *tx)
         .await?;
+    // `prepareCompanionDispatch`: nothing new starts while a controller
+    // activation is launched (the admission mutex orders this against it).
+    sqlx::query("SELECT id FROM companion_admission_mutex WHERE id = 'activation' FOR SHARE")
+        .fetch_one(&mut *tx)
+        .await?;
+    let launched: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM companion_activations WHERE status = 'launched' LIMIT 1",
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if launched.is_some() {
+        return Ok(None);
+    }
     let live: Option<(String, String, Vec<String>)> = sqlx::query_as(
         "SELECT a.status, a.session_id::text, ARRAY(SELECT jsonb_array_elements_text(g.dependencies))
            FROM companion_actions a
@@ -220,7 +249,7 @@ async fn claim(db: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
             return Ok(None);
         }
     }
-    if let Some(reason) = admission_wait(&mut tx, id).await? {
+    if let Some(reason) = admission_wait(state, &mut tx, id).await? {
         sqlx::query(
             "UPDATE companion_actions SET result = $2
               WHERE id = $1::uuid AND result IS DISTINCT FROM $2",
@@ -244,16 +273,16 @@ async fn claim(db: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
     Ok(token)
 }
 
-/// Check admission while the dispatch mutex is held.
+/// Check admission while the dispatch mutex is held: budget and
+/// concurrency in SQL, then the paths the action would work in.
 async fn admission_wait(
+    state: &AppState,
     tx: &mut sqlx::PgTransaction<'_>,
     id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(
+    let waiting: Option<String> = sqlx::query_scalar(
         "SELECT CASE
            WHEN g.token_budget IS NOT NULL THEN 'Waiting: explicit goal token budget needs native reservation'
-           WHEN coalesce(s.context->>'companionMaintenance', 'false') <> 'false'
-             THEN 'Waiting: Companion maintenance admission is unavailable'
            WHEN (SELECT count(*) FROM (
              SELECT a2.session_id FROM companion_actions a2
                JOIN companion_goals g2 ON g2.id = a2.goal_id
@@ -265,18 +294,6 @@ async fn admission_wait(
                    WHERE l.session_id = x.session_id AND l.active AND l.ownership = 'owner')
            ) busy) >= coalesce((c.options->>'maxConcurrent')::int, 2)
              THEN 'Waiting: supervised concurrency limit'
-           WHEN s.context->>'projectPath' IS NOT NULL AND EXISTS (
-             SELECT 1 FROM sessions peer WHERE peer.id <> s.id
-               AND (peer.context->>'projectPath' IS NOT NULL
-                 OR coalesce(peer.context->>'companionMaintenance', 'false') <> 'false')
-               AND (EXISTS (SELECT 1 FROM companion_actions r WHERE r.session_id = peer.id
-                   AND r.status IN ('running','unknown') AND r.kind <> 'steer_session')
-                 OR (EXISTS (SELECT 1 FROM companion_session_links l WHERE l.session_id = peer.id
-                       AND l.active AND l.ownership = 'owner')
-                   AND (EXISTS (SELECT 1 FROM agents x WHERE x.session_id = peer.id AND x.status = 'running')
-                     OR EXISTS (SELECT 1 FROM pipelines p WHERE p.session_id = peer.id
-                       AND p.status IN ('running','awaiting_approval')))))
-           ) THEN 'Waiting: another supervised execution owns a checkout or maintenance runtime'
          END
          FROM companion_actions a
          JOIN companion_goals g ON g.id = a.goal_id
@@ -286,14 +303,23 @@ async fn admission_wait(
     )
     .bind(id)
     .fetch_one(&mut **tx)
-    .await
+    .await?;
+    if waiting.is_some() {
+        return Ok(waiting);
+    }
+    let host = crate::companion_supervisor::maintenance::Host::read(state).await;
+    Ok(
+        crate::companion_supervisor::maintenance::reserve(tx, host.as_ref(), id)
+            .await?
+            .map(str::to_owned),
+    )
 }
 
 /// `run`: re-authorize, carry the goal's protection into the session, run
 /// the turn, then save the receipt under the lease.
 async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
-    let row: Option<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT a.session_id::text, a.message, g.user_id::text
+    let row: Option<(String, String, String, String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT a.session_id::text, a.message, g.user_id::text, a.kind, g.id::text, g.workspace_id::text
            FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
            JOIN sessions s ON s.id = a.session_id
           WHERE a.id = $1::uuid AND a.lease_token = $2::uuid AND a.status = 'running'
@@ -307,7 +333,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     .bind(token)
     .fetch_optional(db)
     .await?;
-    let Some((session, message, user)) = row else {
+    let Some((session, message, user, kind, goal, workspace)) = row else {
         return save(db, id, token, "cancelled", NOT_AUTHORIZED).await;
     };
     sqlx::query(
@@ -322,13 +348,27 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     let Some(host) = state.agents.get() else {
         return save(db, id, token, "unknown", "The agent runtime is not running").await;
     };
-    let text = delegated(&message);
+    let briefing = kind == "request_briefing";
+    let mut internal = octipus_agent::service::InternalTurn::default();
+    if briefing {
+        match briefing_turn(db, &user, &workspace, &goal, id, token).await {
+            Ok(i) => internal = i,
+            Err(reason) => return save(db, id, token, "cancelled", &reason).await,
+        }
+    }
+    // A briefing's request is sent as written; delegated work carries the header.
+    let text = if briefing {
+        message
+    } else {
+        delegated(&message)
+    };
     let turn = host.service.handle_message(
         &session,
         &user,
         &text,
         MessageOptions {
             channel: Some("monitor".into()),
+            internal,
             ..MessageOptions::default()
         },
     );
@@ -354,6 +394,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
         }
     };
     match result {
+        Ok(r) if r.not_started => save(db, id, token, "cancelled", &r.response).await,
         Ok(r) => {
             let ok = r.outcome == Some(octipus_agent::root_turn::TurnOutcome::Success);
             save(
@@ -367,6 +408,73 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
         }
         Err(cancelled) => save(db, id, token, "unknown", &cancelled.reason).await,
     }
+}
+
+/// A briefing turn's `internal` options: the Companion model (an API/local
+/// text model, never a topic lane) and the turn budget from the owner's
+/// settings, with the start check that marks the context it reads. `Err`:
+/// why it must not start.
+async fn briefing_turn(
+    db: &PgPool,
+    user: &str,
+    workspace: &str,
+    goal: &str,
+    id: &str,
+    token: &str,
+) -> Result<octipus_agent::service::InternalTurn, String> {
+    let db_err = |e: sqlx::Error| e.to_string();
+    let settings: Option<(bool, String, Option<i64>)> = sqlx::query_as(
+        "SELECT enabled, model_name, (options->>'turnTokenBudget')::int8 FROM companion_settings
+          WHERE user_id = $1::uuid AND workspace_id = $2::uuid",
+    )
+    .bind(user)
+    .bind(workspace)
+    .fetch_optional(db)
+    .await
+    .map_err(db_err)?;
+    let (enabled, name, budget) = settings.unwrap_or_default();
+    let who = octipus_models::resolve::Requester {
+        user_id: Some(user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    let registry = octipus_models::registry::ModelRegistry::new(db.clone());
+    let row = if enabled && !name.trim().is_empty() {
+        octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, user, &name)
+            .await
+            .map_err(db_err)?
+    } else {
+        None
+    };
+    if row.is_none_or(|r| r.provider == "cli") {
+        return Err(
+            "A configured API/local text model is required for a read-only session briefing".into(),
+        );
+    }
+    let (db, goal, id, token) = (db.clone(), goal.to_owned(), id.to_owned(), token.to_owned());
+    Ok(octipus_agent::service::InternalTurn {
+        briefing: Some(octipus_agent::service::Briefing {
+            model: name,
+            // `turnTokenBudget`'s default (companionSettingsSchema) when unset.
+            budget: budget
+                .and_then(|b| u64::try_from(b).ok())
+                .unwrap_or(1_000_000),
+        }),
+        before_start: Some(Arc::new(move || {
+            let (db, goal, id, token) = (db.clone(), goal.clone(), id.clone(), token.clone());
+            Box::pin(async move {
+                match crate::companion_supervisor::briefing::mark_start(&db, &goal, &id, &token)
+                    .await
+                {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("Briefing is no longer running".to_owned()),
+                    Err(e) => Err(e.to_string()),
+                }
+            })
+        })),
+        ..octipus_agent::service::InternalTurn::default()
+    })
 }
 
 /// The receipt, only while this lease still holds the action.
