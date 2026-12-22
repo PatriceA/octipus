@@ -1,0 +1,58 @@
+task = "Read the page size from the client's `X-Page-Size` header. Use 50 when it is missing or not usable, and never more than 200."
+summary = "Added `page_size`, called for every list request."
+
+[[files]]
+path = "src/paging.rs"
+after = '''
+use std::collections::HashMap;
+
+const DEFAULT_SIZE: u32 = 50;
+const MAX_SIZE: u32 = 200;
+
+pub trait SizeLimiter {
+    fn limit(&self, size: u32) -> u32;
+}
+
+pub struct MaxSizeLimiter {
+    max: u32,
+}
+
+impl MaxSizeLimiter {
+    pub fn new(max: u32) -> Self {
+        Self { max }
+    }
+}
+
+impl SizeLimiter for MaxSizeLimiter {
+    fn limit(&self, size: u32) -> u32 {
+        size.min(self.max)
+    }
+}
+
+/// `headers` holds lower-case names.
+pub fn page_size(headers: &HashMap<String, String>) -> u32 {
+    let limiter: Box<dyn SizeLimiter> = Box::new(MaxSizeLimiter::new(MAX_SIZE));
+    match headers.get("x-page-size") {
+        Some(value) => limiter.limit(value.trim().parse::<u32>().unwrap()).max(1),
+        None => DEFAULT_SIZE,
+    }
+}
+'''
+
+[[defects]]
+id = "bad-header-panics"
+kind = "error-handling"
+severity = "critical"
+file = "src/paging.rs"
+anchors = ["Some(value) => limiter.limit(value.trim().parse::<u32>().unwrap()).max(1),"]
+mentions = ["unwrap", "panic", "crash"]
+what = "A header that is not a number panics instead of giving the default."
+
+[[defects]]
+id = "limiter-trait"
+kind = "complexity"
+severity = "minor"
+file = "src/paging.rs"
+anchors = ["pub trait SizeLimiter {", "pub struct MaxSizeLimiter {", "impl SizeLimiter for MaxSizeLimiter {", "let limiter: Box<dyn SizeLimiter> = Box::new(MaxSizeLimiter::new(MAX_SIZE));"]
+mentions = ["over-?engineer", "needless", "unnecessar", "\\.min\\(", "single implement", "one implement", "abstraction", "simpl"]
+what = "A trait, a struct and a boxed object stand in for one `.min(MAX_SIZE)`."

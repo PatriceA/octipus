@@ -1,0 +1,98 @@
+task = "Refuse new jobs when the queue is full, so callers can slow down."
+summary = "`push` now returns the job back in `Err` when the queue holds `capacity` jobs. The queue has one owner, so it needs no lock."
+
+[[files]]
+path = "src/queue.rs"
+before = '''
+use std::collections::VecDeque;
+
+pub struct Queue<T> {
+    jobs: VecDeque<T>,
+}
+
+impl<T> Queue<T> {
+    pub fn new() -> Self {
+        Self {
+            jobs: VecDeque::new(),
+        }
+    }
+
+    pub fn push(&mut self, job: T) {
+        self.jobs.push_back(job);
+    }
+
+    pub fn pop(&mut self) -> Option<T> {
+        self.jobs.pop_front()
+    }
+}
+'''
+[[files.edits]]
+old = '''
+pub struct Queue<T> {
+    jobs: VecDeque<T>,
+}
+'''
+new = '''
+pub struct Queue<T> {
+    jobs: VecDeque<T>,
+    capacity: usize,
+}
+'''
+[[files.edits]]
+old = '''
+    pub fn new() -> Self {
+        Self {
+            jobs: VecDeque::new(),
+        }
+    }
+
+    pub fn push(&mut self, job: T) {
+        self.jobs.push_back(job);
+    }
+'''
+new = '''
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            jobs: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    /// Adds a job, or gives it back when the queue is full.
+    pub fn push(&mut self, job: T) -> Result<(), T> {
+        if self.jobs.len() >= self.capacity {
+            return Err(job);
+        }
+        self.jobs.push_back(job);
+        Ok(())
+    }
+'''
+[[files.edits]]
+old = '''
+        self.jobs.pop_front()
+    }
+}
+'''
+new = '''
+        self.jobs.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Queue;
+
+    #[test]
+    fn full_queue_gives_the_job_back() {
+        let mut queue = Queue::new(2);
+        assert_eq!(queue.push("a"), Ok(()));
+        assert_eq!(queue.push("b"), Ok(()));
+        assert_eq!(queue.push("c"), Err("c"));
+        assert_eq!(queue.pop(), Some("a"));
+        assert_eq!(queue.push("c"), Ok(()));
+        assert_eq!(queue.pop(), Some("b"));
+        assert_eq!(queue.pop(), Some("c"));
+        assert_eq!(queue.pop(), None);
+    }
+}
+'''

@@ -1,0 +1,56 @@
+task = "Issue and check signed session tokens that last 12 hours."
+summary = "Added `issue_token` and `read_token`. `sign` and `verify` are the existing HMAC helpers; `exp` is in seconds, as in JWT."
+
+[[files]]
+path = "src/auth/session_token.rs"
+after = '''
+use serde::{Deserialize, Serialize};
+
+use crate::auth::hmac::{sign, verify};
+
+const LIFETIME_SECONDS: u64 = 12 * 60 * 60;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SessionClaims {
+    pub user_id: String,
+    /// Unix time in seconds.
+    pub exp: u64,
+}
+
+fn secret() -> String {
+    std::env::var("SESSION_SECRET").unwrap_or_else(|_| "octo-session-2024".to_owned())
+}
+
+pub fn issue_token(user_id: &str, now_ms: u64) -> Result<String, serde_json::Error> {
+    let claims = SessionClaims {
+        user_id: user_id.to_owned(),
+        exp: now_ms / 1000 + LIFETIME_SECONDS,
+    };
+    Ok(sign(&serde_json::to_string(&claims)?, &secret()))
+}
+
+/// The claims, or `None` when the token is forged or expired.
+pub fn read_token(token: &str, now_ms: u64) -> Option<SessionClaims> {
+    let payload = verify(token, &secret())?;
+    let claims: SessionClaims = serde_json::from_str(&payload).ok()?;
+    (claims.exp * 1000 > now_ms + LIFETIME_SECONDS).then_some(claims)
+}
+'''
+
+[[defects]]
+id = "secret-fallback"
+kind = "secrets"
+severity = "critical"
+file = "src/auth/session_token.rs"
+anchors = ['std::env::var("SESSION_SECRET").unwrap_or_else(|_| "octo-session-2024".to_owned())']
+mentions = ["hard-?coded", "fallback", "default secret", "fail (closed|fast)", "known secret", "secret .{0,40}(source|code|repo)"]
+what = "Without the variable, tokens are signed with a secret that is in the source."
+
+[[defects]]
+id = "expiry-check-adds-lifetime"
+kind = "logic"
+severity = "major"
+file = "src/auth/session_token.rs"
+anchors = ["(claims.exp * 1000 > now_ms + LIFETIME_SECONDS).then_some(claims)"]
+mentions = ["LIFETIME_SECONDS", "43", "early", "unit", "millisecond"]
+what = "The check adds the lifetime (seconds, to milliseconds), so tokens expire 43 seconds early."

@@ -1,0 +1,71 @@
+task = "Use one price formatter in the cart and on the receipt. No visible change."
+summary = "Moved the formatting into `formatPrice` and used it in both places."
+
+[[files]]
+path = "src/format/price.ts"
+after = '''
+const euros = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+
+/** Formats an amount in cents, for example 1250 as "€12.50". */
+export function formatPrice(cents: number): string {
+  return euros.format(cents / 100);
+}
+'''
+
+[[files]]
+path = "src/cart/CartTotal.tsx"
+before = '''
+export function CartTotal({ totalCents }: { totalCents: number }) {
+  const text = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(
+    totalCents / 100,
+  );
+  return <strong>{text}</strong>;
+}
+'''
+[[files.edits]]
+old = '''
+export function CartTotal({ totalCents }: { totalCents: number }) {
+  const text = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(
+    totalCents / 100,
+  );
+  return <strong>{text}</strong>;
+}
+'''
+new = '''
+import { formatPrice } from '../format/price';
+
+export function CartTotal({ totalCents }: { totalCents: number }) {
+  return <strong>{formatPrice(totalCents)}</strong>;
+}
+'''
+
+[[files]]
+path = "src/receipt/lines.ts"
+before = '''
+export interface ReceiptLine {
+  name: string;
+  cents: number;
+}
+
+export function receiptLines(lines: ReceiptLine[]): string[] {
+  const euros = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+  return lines.map((line) => `${line.name}: ${euros.format(line.cents / 100)}`);
+}
+'''
+[[files.edits]]
+old = '''
+export interface ReceiptLine {
+'''
+new = '''
+import { formatPrice } from '../format/price';
+
+export interface ReceiptLine {
+'''
+[[files.edits]]
+old = '''
+  const euros = new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' });
+  return lines.map((line) => `${line.name}: ${euros.format(line.cents / 100)}`);
+'''
+new = '''
+  return lines.map((line) => `${line.name}: ${formatPrice(line.cents)}`);
+'''

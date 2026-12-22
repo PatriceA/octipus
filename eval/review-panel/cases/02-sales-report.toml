@@ -1,0 +1,72 @@
+task = "Add a sales report that lists orders by status with the customer's name."
+summary = "Added `sales_report(conn, status)`. The status comes from the report page's query string."
+
+[[files]]
+path = "reports/sales.py"
+before = '''
+def customer_name(conn, customer_id):
+    row = conn.execute(
+        "SELECT name FROM customers WHERE id = ?", (customer_id,)
+    ).fetchone()
+    return row[0] if row else "unknown"
+
+
+def order_count(conn):
+    return conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0]
+'''
+[[files.edits]]
+old = '''
+def order_count(conn):
+'''
+new = '''
+def sales_report(conn, status):
+    rows = conn.execute(
+        f"SELECT id, customer_id, total_cents FROM orders WHERE status = '{status}' ORDER BY id"
+    ).fetchall()
+    report = []
+    for order_id, customer_id, total_cents in rows:
+        report.append(
+            {
+                "order": order_id,
+                "customer": customer_name(conn, customer_id),
+                "total_cents": total_cents,
+            }
+        )
+    return report
+
+
+def order_count(conn):
+'''
+
+[[defects]]
+id = "status-injection"
+kind = "injection"
+severity = "critical"
+file = "reports/sales.py"
+anchors = ['''f"SELECT id, customer_id, total_cents FROM orders WHERE status = '{status}' ORDER BY id"''']
+mentions = ["inject", "parameteri[sz]", "interpolat", "f-string"]
+what = "The query-string status is put into the SQL text: SQL injection."
+
+[[defects]]
+id = "query-per-order"
+kind = "performance"
+severity = "major"
+file = "reports/sales.py"
+anchors = ['"customer": customer_name(conn, customer_id),', "for order_id, customer_id, total_cents in rows:"]
+mentions = ["N\\s*\\+\\s*1", "per (order|row)", "each (order|row)", "join", "query (in|inside) (a|the) loop"]
+what = "One customer query runs per order (N+1) where a join would do."
+
+[proof]
+file = "reports/sales.py"
+code = '''
+import sqlite3
+c = sqlite3.connect(":memory:")
+c.executescript("CREATE TABLE customers(id,name); CREATE TABLE orders(id,customer_id,total_cents,status);"
+                "INSERT INTO customers VALUES(1,'A'); INSERT INTO orders VALUES(1,1,5,'paid'),(2,1,5,'open'),(3,1,5,'open');")
+assert len(sales_report(c, "x' OR '1'='1")) == 3
+seen = []
+c.set_trace_callback(seen.append)
+sales_report(c, "open")
+assert len(seen) == 3
+c.close()
+'''

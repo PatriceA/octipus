@@ -1,0 +1,69 @@
+task = "Add a paged listing of a customer's orders. Pages are numbered from 1."
+summary = "Added `list_orders`, which returns one page and the number of pages."
+
+[[files]]
+path = "shop/orders.py"
+before = '''
+from dataclasses import dataclass
+
+
+@dataclass
+class Order:
+    id: int
+    customer_id: int
+    total_cents: int
+
+
+class OrderBook:
+    def __init__(self, orders):
+        self._orders = sorted(orders, key=lambda o: o.id)
+
+    def for_customer(self, customer_id):
+        return [o for o in self._orders if o.customer_id == customer_id]
+'''
+[[files.edits]]
+old = '''
+        return [o for o in self._orders if o.customer_id == customer_id]
+'''
+new = '''
+        return [o for o in self._orders if o.customer_id == customer_id]
+
+    def list_orders(self, customer_id, page, size=20):
+        """One page of the customer's orders. The first page is 1."""
+        if page < 1 or size < 1:
+            raise ValueError("page and size start at 1")
+        orders = self.for_customer(customer_id)
+        start = page * size
+        return {
+            "items": orders[start:start + size],
+            "page": page,
+            "pages": len(orders) // size,
+        }
+'''
+
+[[defects]]
+id = "first-page-skipped"
+kind = "logic"
+severity = "critical"
+file = "shop/orders.py"
+anchors = ["start = page * size"]
+mentions = ["page\\s*-\\s*1", "first page", "skip", "off.by.one", "1-based", "one-based"]
+what = "Pages start at 1 but the offset is page * size, so the first page is never returned."
+
+[[defects]]
+id = "last-page-lost"
+kind = "logic"
+severity = "major"
+file = "shop/orders.py"
+anchors = ['"pages": len(orders) // size,']
+mentions = ["ceil", "round", "floor", "partial", "last page", "remainder", "integer division", "truncat"]
+what = "The page count rounds down, so a partly filled last page is not counted."
+
+[proof]
+file = "shop/orders.py"
+code = '''
+b = OrderBook([Order(i, 1, 100) for i in range(1, 6)])
+r = b.list_orders(1, 1, 2)
+assert r["items"][0].id == 3
+assert r["pages"] == 2
+'''

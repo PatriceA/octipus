@@ -1,0 +1,25 @@
+# Copy to run.toml (ignored by git) and fill in. Keys stay in the environment.
+
+repeats = 3            # 3 is the least that also gives the "single x3" arm
+parallel = 4
+max_cost_usd = 0.0     # hard limit for the results directory; the run stops before crossing it
+
+# The model for the single reviewer and all three focused reviewers.
+[models.main]
+base_url = "https://example.invalid/v1"   # any OpenAI-compatible /chat/completions
+model = ""
+key_env = "REVIEW_MAIN_KEY"               # name of the variable; leave out for a local server
+input_usd_per_million = 0.0
+output_usd_per_million = 0.0
+max_output_tokens = 8000
+# max_tokens_field = "max_completion_tokens"
+# extra = { reasoning_effort = "medium" }
+
+# Optional: the security reviewer once more, on a second model.
+# [models.second]
+# base_url = "https://example.invalid/v1"
+# model = ""
+# key_env = "REVIEW_SECOND_KEY"
+# input_usd_per_million = 0.0
+# output_usd_per_million = 0.0
+# max_output_tokens = 8000
