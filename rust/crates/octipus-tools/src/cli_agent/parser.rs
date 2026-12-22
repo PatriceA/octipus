@@ -1861,14 +1861,22 @@ mod tests {
     fn only_a_completed_codex_patch_is_confirmed_for_storage() {
         let mut parser = CliOutputParser::new("/w");
         for (status, confirmed) in [("failed", false), ("completed", true)] {
-            parser.parse(&json!({"type": "item.completed", "item": {
-                "id": status, "type": "file_change", "status": status,
-                "changes": [{"path": "a.txt", "kind": "update"}],
-            }}), "Codex CLI");
+            parser.parse(
+                &json!({"type": "item.completed", "item": {
+                    "id": status, "type": "file_change", "status": status,
+                    "changes": [{"path": "a.txt", "kind": "update"}],
+                }}),
+                "Codex CLI",
+            );
             let signals = parser.drain_signals();
             let change = signals.iter().find(|signal| matches!(signal, CliSignal::Emit { data, .. } if data["type"] == "file_change")).unwrap();
-            assert!(matches!(change, CliSignal::Emit { data, .. } if (data["fileChangeApplied"] == true) == confirmed));
-            assert_eq!(change.to_trace()["data"], json!({"type": "file_change", "path": "/w/a.txt", "action": "edit"}));
+            assert!(
+                matches!(change, CliSignal::Emit { data, .. } if (data["fileChangeApplied"] == true) == confirmed)
+            );
+            assert_eq!(
+                change.to_trace()["data"],
+                json!({"type": "file_change", "path": "/w/a.txt", "action": "edit"})
+            );
         }
     }
 

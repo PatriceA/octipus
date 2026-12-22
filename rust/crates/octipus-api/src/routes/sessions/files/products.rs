@@ -185,6 +185,49 @@ async fn git_items(repo: &str, paths: &HashMap<String, i64>, group: &str) -> Opt
     Some(items.into_values().collect())
 }
 
+fn file_item(fs: &WorkspaceFs, path: String, action: &str, evidence_id: i64) -> Item {
+    let display_path = if is_inside(&fs.root, &path) {
+        relative(&fs.root, &path)
+    } else {
+        path.clone()
+    };
+    let group = FsPath::new(&display_path)
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map_or_else(
+            || "Workspace".to_owned(),
+            |dir| dir.to_string_lossy().into(),
+        );
+    Item {
+        path,
+        display_path,
+        group,
+        status: if action == "delete" {
+            "restored"
+        } else {
+            action
+        }
+        .to_owned(),
+        evidence_id: evidence_id.to_string(),
+    }
+}
+
+async fn repository_items(
+    fs: &WorkspaceFs,
+    candidate: &str,
+    paths: Vec<(String, i64)>,
+) -> Option<Vec<Item>> {
+    let repo = checked_repo(fs, candidate).await?;
+    let paths = paths
+        .into_iter()
+        .filter(|(path, _)| path != &repo && is_inside(&repo, path))
+        .map(|(path, recorded)| (relative(&repo, &path), recorded))
+        .collect();
+    let mut items = git_items(&repo, &paths, &label(fs, &repo)).await?;
+    items.retain(|item| fs.resolve(&item.path).is_ok_and(|fresh| fresh == item.path));
+    Some(items)
+}
+
 pub(super) async fn list(
     state: &AppState,
     fs: &WorkspaceFs,
@@ -249,48 +292,13 @@ pub(super) async fn list(
                 .push((path, *evidence_id));
             matching += 1;
         } else if FsPath::new(&path).is_file() {
-            let display_path = if is_inside(&fs.root, &path) {
-                relative(&fs.root, &path)
-            } else {
-                path.clone()
-            };
-            let group = FsPath::new(&display_path)
-                .parent()
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .map_or_else(
-                    || "Workspace".to_owned(),
-                    |dir| dir.to_string_lossy().into(),
-                );
-            items.push(Item {
-                path,
-                display_path,
-                group,
-                status: if action == "delete" {
-                    "restored".into()
-                } else {
-                    action.clone()
-                },
-                evidence_id: evidence_id.to_string(),
-            });
+            items.push(file_item(fs, path, action, *evidence_id));
             matching += 1;
         }
     }
     for (candidate, paths) in repositories {
-        let Some(repo) = checked_repo(fs, &candidate).await else {
-            limited = true;
-            continue;
-        };
-        let paths = paths
-            .into_iter()
-            .filter(|(path, _)| path != &repo && is_inside(&repo, path))
-            .map(|(path, recorded)| (relative(&repo, &path), recorded))
-            .collect();
-        if let Some(changes) = git_items(&repo, &paths, &label(fs, &repo)).await {
-            items.extend(
-                changes
-                    .into_iter()
-                    .filter(|item| fs.resolve(&item.path).is_ok_and(|fresh| fresh == item.path)),
-            );
+        if let Some(changes) = repository_items(fs, &candidate, paths).await {
+            items.extend(changes);
         } else {
             limited = true;
         }

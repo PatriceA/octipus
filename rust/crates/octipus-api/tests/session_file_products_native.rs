@@ -54,6 +54,7 @@ async fn event(pool: &PgPool, session: &str, path: &str, action: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(clippy::too_many_lines)] // Seed the auth, channel session, evidence and two Git fixtures.
 async fn retained_file_products_respect_session_scope_and_skip_unrecorded_changes() {
     let (_pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
