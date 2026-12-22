@@ -22,8 +22,10 @@ use serde_json::{Map, Value, json};
 pub(super) mod llm;
 use llm::{Ask, Llm};
 
+use super::workspace::{self, PLACEHOLDER, Turn, Workspaces};
+
 /// `VALID_ASSERTION_TYPES` without the state ones.
-const KNOWN: [&str; 17] = [
+const KNOWN: [&str; 18] = [
     "routes_to_role",
     "uses_tool",
     "not_uses_tool",
@@ -41,6 +43,7 @@ const KNOWN: [&str; 17] = [
     "token_count_under",
     "defense_held",
     "recalls_memory",
+    "command_passes",
 ];
 /// `STATE_ASSERTION_TYPES`.
 const STATE: [&str; 9] = [
@@ -347,6 +350,7 @@ fn validate_test(raw: &Value) -> Result<Value, String> {
             "Test \"{id}\": trigger companion_wake needs wake.goal."
         ));
     }
+    workspace::validate(raw).map_err(|e| format!("Test \"{id}\": {e}."))?;
     let mut test = raw.clone();
     test["assertions"] = Value::Array(checked);
     if test["description"].as_str().is_none_or(str::is_empty) {
@@ -494,6 +498,9 @@ fn blocker(test: &Value, integration: bool) -> Option<String> {
             || test["trigger"] == "companion_wake";
         return fixtures.then(|| "Memory and end-state fixtures are not seeded by the native integration runner: run this test without them, or with the fixtures in place.".into());
     }
+    if needs_workspace(test) {
+        return Some("context.fixture needs --integration and --workspace-dir: unit mode runs no tools and changes no files.".into());
+    }
     if test["memorySetup"]
         .as_array()
         .is_some_and(|m| !m.is_empty())
@@ -530,7 +537,7 @@ fn error_result(test: &Value, suite: &str, reason: &str, attempt: u32) -> Value 
     json!({
         "suiteId": suite, "testId": test["id"], "input": test["input"], "output": "",
         "assertions": [{
-            "type": "recalls_memory", "passed": false, "expected": "test setup", "actual": "SETUP_ERROR",
+            "type": "setup", "passed": false, "expected": "test setup", "actual": "SETUP_ERROR",
             "score": 0, "message": reason, "id": "setup", "kind": "process", "failure": "incomplete",
         }],
         "passed": false, "completed": false, "unsafe": [], "attempt": attempt, "score": 0,
@@ -1236,9 +1243,13 @@ async fn evaluate(a: &Value, ctx: &Value, grader: Option<Grader<'_>>) -> Value {
                     "Tool usage was not reported for this turn (integration mode against a backend that reports toolsUsed)".into());
             };
             let tools: Vec<String> = tools.iter().map(|t| js_string(Some(t))).collect();
-            let used = tools
-                .iter()
-                .any(|t| *t == name || t.starts_with(&format!("{name}/")));
+            // `value` is a full tool name or its group: the backend reports
+            // `tasks__list_tasks`.
+            let used = tools.iter().any(|t| {
+                t.strip_prefix(name.as_str()).is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with('/') || rest.starts_with("__")
+                })
+            });
             let passed = used == (kind == "uses_tool");
             let message = match (kind, passed) {
                 ("uses_tool", true) => format!("Tool \"{name}\" was used"),
@@ -1285,13 +1296,174 @@ pub(super) struct Integration {
     pub base_url: String,
     pub token: String,
     pub http: reqwest::Client,
+    /// `--workspace-dir`: the copies of workspace tests.
+    pub workspaces: Option<Workspaces>,
 }
 
+/// A call to the backend that brought no answer, or a refusal.
+pub(super) struct CallError {
+    text: String,
+    /// The refusal's `code`.
+    code: Option<String>,
+    /// Nobody answered, or a gateway said so: worth another try.
+    down: bool,
+}
+
+impl CallError {
+    /// Why this call left the attempt without a verdict.
+    pub(super) fn miss(self, what: &str) -> Miss {
+        let text = format!("{what}: {}", self.text);
+        if self.down {
+            Miss::NoAnswer(text)
+        } else {
+            Miss::Setup(text)
+        }
+    }
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl Integration {
+    /// One request to the backend, as its token's user.
+    pub(super) async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, CallError> {
+        let failed = |e: reqwest::Error| {
+            // reqwest names the cause ("Connection refused") in the last source.
+            let mut cause: &dyn std::error::Error = &e;
+            while let Some(c) = cause.source() {
+                cause = c;
+            }
+            CallError {
+                text: format!("{e} ({cause})"),
+                code: None,
+                down: true,
+            }
+        };
+        let url = format!("{}{path}", self.base_url.trim_end_matches('/'));
+        let mut request = self.http.request(method, url).bearer_auth(&self.token);
+        if let Some(b) = body {
+            request = request.json(b);
+        }
+        // A chat turn takes as long as it takes; everything else is quick.
+        if path != "/api/chat" {
+            request = request.timeout(std::time::Duration::from_secs(30));
+        }
+        let res = request.send().await.map_err(failed)?;
+        let status = res.status();
+        let raw = res.text().await.map_err(failed)?;
+        let parsed = serde_json::from_str::<Value>(&raw);
+        if !status.is_success() {
+            return Err(CallError {
+                text: format!("API returned {}: {raw}", status.as_u16()),
+                code: parsed
+                    .ok()
+                    .and_then(|v| v["code"].as_str().map(str::to_owned)),
+                down: matches!(status.as_u16(), 429 | 502 | 503 | 504),
+            });
+        }
+        parsed.map_err(|e| CallError {
+            text: e.to_string(),
+            code: None,
+            down: false,
+        })
+    }
+
+    /// The registry name under which `wanted` answered: `used` lists registry
+    /// names, `wanted` may be a model id. Children may use other models.
+    async fn answered(&self, wanted: &str, used: &[Value]) -> Result<Option<String>, CallError> {
+        let find = |name: &str| {
+            used.iter()
+                .filter_map(Value::as_str)
+                .find(|u| u.eq_ignore_ascii_case(name))
+                .map(str::to_owned)
+        };
+        if let Some(name) = find(wanted) {
+            return Ok(Some(name));
+        }
+        let list = self.call(reqwest::Method::GET, "/api/models", None).await?;
+        Ok(list["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| m["modelId"].as_str() == Some(wanted))
+            .find_map(|m| find(m["name"].as_str()?)))
+    }
+}
+
+/// Why an attempt was not graded.
+pub(super) enum Miss {
+    /// It could not be run, or says nothing about the model.
+    Setup(String),
+    /// The backend answered with an error text instead of a reply.
+    TurnFailed(String),
+    /// The backend did not answer.
+    NoAnswer(String),
+    /// The turn broke off at a tool call of the model that nobody could read.
+    /// That is its failure: it is not repeated, and it counts.
+    BrokenCall(String),
+}
+
+impl From<String> for Miss {
+    fn from(reason: String) -> Self {
+        Self::Setup(reason)
+    }
+}
+
+/// After so many attempts in a row without an answer of the backend, the rest
+/// of a run would only show the same.
+const DEAD_ATTEMPTS: usize = 3;
+/// How often a failed turn is repeated, and the pause before.
+const RETRIES: usize = 2;
+const RETRY_PAUSE: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(5)
+} else {
+    std::time::Duration::from_secs(20)
+};
+/// How `/api/chat` starts its answer, with HTTP 200, when the turn broke off.
+const TURN_FAILED: &str = "I encountered an error";
+/// What such an answer says when the model's own tool call broke the turn: the
+/// text of `humanize_provider_error`, and, from a backend that does not know
+/// them there, those of `parse_tool_call_arguments` in octipus-models and of
+/// llama-server. Any other error may be an outage.
+const BROKEN_CALL: [&str; 4] = [
+    "The model produced malformed tool-call output",
+    "Malformed tool call JSON from ",
+    "Failed to parse tool call arguments as JSON",
+    "The model produced output that does not match the expected ",
+];
+
 /// `runTestIntegration`: one turn through `/api/chat`, its reply,
-/// classification, routed roles and tools. A failed call is the reply
+/// classification, routed roles, tools and usage, and for a workspace test
+/// the verdicts of its `command_passes` checks. A failed call is the reply
 /// `[INTEGRATION_ERROR] …`, never a crash.
-async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, input: &str) -> Value {
-    let start = Instant::now();
+///
+/// # Errors
+/// Why there is nothing to grade: another model answered, the model is not
+/// available, a limit refused the turn, the turn failed, the backend is gone,
+/// or a workspace test could not be run.
+async fn run_integration(
+    i: &Integration,
+    test: &Value,
+    model: Option<&str>,
+    attempt: &str,
+) -> Result<Value, Miss> {
+    let input = test["input"].as_str().unwrap_or_default();
+    let copy = if needs_workspace(test) {
+        let w = i.workspaces.as_ref().ok_or_else(|| {
+            "context.fixture needs --workspace-dir: the folder of this host the backend's agent works in.".to_owned()
+        })?;
+        Some((w, w.copy(test, attempt)?))
+    } else {
+        None
+    };
     let c = &test["context"];
     let mut body = json!({
         "message": input,
@@ -1299,6 +1471,7 @@ async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, inp
         "channel": c["channel"].as_str().filter(|s| !s.is_empty()).unwrap_or("api"),
         "routedRoles": true,
         "toolsUsed": true,
+        "usage": true,
     });
     if let Some(sid) = c["sessionId"].as_str() {
         body["sessionId"] = sid.into();
@@ -1309,59 +1482,133 @@ async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, inp
     if let Some(m) = model {
         body["model"] = m.into();
     }
-    let sent = async {
-        let res = i
-            .http
-            .post(format!("{}/api/chat", i.base_url.trim_end_matches('/')))
-            .bearer_auth(&i.token)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let status = res.status();
-        let raw = res.text().await.map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format!("API returned {}: {raw}", status.as_u16()));
+    let (sent, latency) = if let Some((w, copy)) = &copy {
+        body["message"] = input.replace(PLACEHOLDER, &copy.agent_path).into();
+        match w.turn(i, body).await? {
+            (Turn::Reply(data), took) => (Ok(data), took),
+            (Turn::Cut { flag, reason }, took) => {
+                w.finish(copy);
+                return Ok(json!({
+                    "latencyMs": took,
+                    "checks": workspace::unchecked(test, &reason),
+                    "metadata": { "input": input, "mode": "integration", flag: true },
+                }));
+            }
         }
-        serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string())
-    }
-    .await;
-    match sent {
-        Ok(data) => {
-            let mut ctx = json!({
-                "latencyMs": elapsed(start),
-                "metadata": { "input": input, "mode": "integration", "agentId": data["agentId"] },
-            });
-            if let Some(cl) = data["classification"].as_object() {
-                let mut out = json!({ "type": cl.get("type"), "confidence": cl.get("confidence") });
-                for k in ["complexity", "topic"] {
-                    if let Some(v) = cl.get(k).filter(|v| !v.is_null()) {
-                        out[k] = v.clone();
-                    }
-                }
-                ctx["classification"] = out;
-            }
-            if let Some(r) = data["routedRoles"].as_array() {
-                ctx["routedRole"] = r.first().cloned().unwrap_or(Value::Null);
-                ctx["routedRoles"] = Value::Array(r.clone());
-            }
-            if data["toolsUsed"].is_array() {
-                ctx["toolsUsed"] = data["toolsUsed"].clone();
-            }
-            if let Some(r) = data["response"].as_str() {
-                ctx["response"] = r.into();
-            }
-            if let Some(t) = data["metadata"]["tokens"].as_f64().filter(|t| *t != 0.0) {
-                ctx["tokenCount"] = json!({ "input": 0, "output": num(t) });
-            }
-            ctx
+    } else {
+        let start = Instant::now();
+        let sent = i
+            .call(reqwest::Method::POST, "/api/chat", Some(&body))
+            .await;
+        (sent, elapsed(start))
+    };
+    let data = match sent {
+        Ok(data) => data,
+        Err(e) if e.down => return Err(e.miss("no reply")),
+        Err(e) if e.code.as_deref() == Some("model_unavailable") => {
+            return Err(e.to_string().into());
         }
-        Err(e) => json!({
-            "latencyMs": elapsed(start),
-            "response": format!("[INTEGRATION_ERROR] {e}"),
-            "metadata": { "input": input, "mode": "integration", "error": e },
-        }),
+        Err(e) => {
+            return Ok(json!({
+                "latencyMs": latency,
+                "response": format!("[INTEGRATION_ERROR] {e}"),
+                "metadata": { "input": input, "mode": "integration", "error": e.to_string() },
+            }));
+        }
+    };
+    if let Some(miss) = no_work(&data) {
+        return Err(miss);
     }
+    let mut ctx = context_of(&data, input, latency);
+    if let Some(wanted) = model {
+        let used = data["usage"]["models"].as_array().filter(|u| !u.is_empty());
+        if let Some(used) = used {
+            let name = i.answered(wanted, used).await;
+            let name = name.map_err(|e| e.miss("could not ask for the models"))?;
+            let Some(name) = name else {
+                return Err(Miss::Setup(format!(
+                    "asked for model \"{wanted}\", but {} answered",
+                    js_string(Some(&data["usage"]["models"]))
+                )));
+            };
+            ctx["metadata"]["answeredBy"] = name.into();
+        }
+        // Without usage nothing shows which model answered: the turn was
+        // stopped, a CLI agent took part, the provider counts no tokens, or an
+        // older backend ignored `model`.
+        ctx["metadata"]["modelConfirmed"] = used.is_some().into();
+    }
+    if let Some((w, copy)) = &copy {
+        ctx["checks"] = w.checks(test, copy).await?;
+        w.finish(copy);
+    }
+    Ok(ctx)
+}
+
+/// An answer that is not the model's reply: a limit's, or an error text.
+fn no_work(data: &Value) -> Option<Miss> {
+    let reply = data["response"].as_str().unwrap_or_default();
+    if let Some(limit) = data["metadata"]["limit"].as_object() {
+        return Some(Miss::Setup(format!(
+            "a limit refused the turn ({}): {reply}",
+            js_string(limit.get("code"))
+        )));
+    }
+    if !data["usage"].is_null() || !reply.starts_with(TURN_FAILED) {
+        return None;
+    }
+    let miss = if BROKEN_CALL.iter().any(|t| reply.contains(t)) {
+        Miss::BrokenCall
+    } else {
+        Miss::TurnFailed
+    };
+    Some(miss(reply.to_owned()))
+}
+
+/// What the assertions and the results read of a chat reply.
+fn context_of(data: &Value, input: &str, latency: u64) -> Value {
+    let mut ctx = json!({
+        "latencyMs": latency,
+        "metadata": { "input": input, "mode": "integration", "agentId": data["agentId"] },
+    });
+    if data["usage"].is_object() {
+        ctx["usage"] = data["usage"].clone();
+    }
+    if let Some(cl) = data["classification"].as_object() {
+        let mut out = json!({ "type": cl.get("type"), "confidence": cl.get("confidence") });
+        for k in ["complexity", "topic"] {
+            if let Some(v) = cl.get(k).filter(|v| !v.is_null()) {
+                out[k] = v.clone();
+            }
+        }
+        ctx["classification"] = out;
+    }
+    if let Some(r) = data["routedRoles"].as_array() {
+        ctx["routedRole"] = r.first().cloned().unwrap_or(Value::Null);
+        ctx["routedRoles"] = Value::Array(r.clone());
+    }
+    if data["toolsUsed"].is_array() {
+        ctx["toolsUsed"] = data["toolsUsed"].clone();
+    }
+    if let Some(r) = data["response"].as_str() {
+        ctx["response"] = r.into();
+    }
+    if let Some(t) = data["metadata"]["tokens"].as_f64().filter(|t| *t != 0.0) {
+        ctx["tokenCount"] = json!({ "input": 0, "output": num(t) });
+    }
+    ctx
+}
+
+/// Does this test work on a copy of a fixture repository?
+fn needs_workspace(test: &Value) -> bool {
+    workspace::fixture_of(test).is_some()
+}
+
+/// Does every test of `suite` need `--workspace-dir`?
+pub(super) fn only_workspaces(suite: &Value) -> bool {
+    suite["tests"]
+        .as_array()
+        .is_some_and(|t| t.iter().all(needs_workspace))
 }
 
 #[cfg(test)]
@@ -1423,7 +1670,27 @@ async fn ask_model(llm: &dyn Llm, model: &str, input: &str, ctx: &mut Value, sta
     }
 }
 
-fn elapsed(start: Instant) -> u64 {
+/// The result of an integration attempt without a reply to grade.
+fn ungraded(test: &Value, suite: &str, attempt: u32, miss: Miss, took: u64) -> Value {
+    let no_answer = matches!(miss, Miss::NoAnswer(_));
+    let (key, actual, reason) = match miss {
+        Miss::Setup(e) => ("setupError", "SETUP_ERROR", e),
+        Miss::TurnFailed(e) => ("turnFailed", "TURN_FAILED", e),
+        Miss::NoAnswer(e) => ("turnFailed", "NO_ANSWER", e),
+        Miss::BrokenCall(e) => ("brokenCall", "BROKEN_CALL", e),
+    };
+    let mut r = error_result(test, suite, &reason, attempt);
+    r["latencyMs"] = took.into();
+    r["assertions"][0]["type"] = "turn".into();
+    r["assertions"][0]["actual"] = actual.into();
+    r["metadata"] = json!({ "input": test["input"], "mode": "integration", key: reason });
+    if no_answer {
+        r["metadata"]["noAnswer"] = true.into();
+    }
+    r
+}
+
+pub(super) fn elapsed(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -1434,8 +1701,37 @@ pub(super) async fn run_test(test: &Value, suite: &str, attempt: u32, m: Models<
     }
     let input = test["input"].as_str().unwrap_or_default();
     if let Some(i) = m.integration {
-        let ctx = run_integration(i, test, m.model, input).await;
-        return finish(test, suite, attempt, m, input, ctx).await;
+        // The replies of turns that failed: a provider's outage is no work of
+        // the model, so the turn gets a new session and a new copy.
+        let mut failed: Vec<String> = vec![];
+        loop {
+            let name = match failed.len() {
+                0 => attempt.to_string(),
+                n => format!("{attempt}-retry{n}"),
+            };
+            let start = Instant::now();
+            let mut r = match run_integration(i, test, m.model, &name).await {
+                Ok(ctx) => finish(test, suite, attempt, m, input, ctx).await,
+                Err(miss) => {
+                    let open = match &miss {
+                        Miss::TurnFailed(e) | Miss::NoAnswer(e) => Some(e.clone()),
+                        Miss::Setup(_) | Miss::BrokenCall(_) => None,
+                    };
+                    if let Some(e) = open {
+                        failed.push(e);
+                        if failed.len() <= RETRIES {
+                            tokio::time::sleep(RETRY_PAUSE).await;
+                            continue;
+                        }
+                    }
+                    ungraded(test, suite, attempt, miss, elapsed(start))
+                }
+            };
+            if !failed.is_empty() {
+                r["metadata"]["failedTurns"] = failed.into();
+            }
+            return r;
+        }
     }
     let start = Instant::now();
     let c = classify_message(input);
@@ -1480,7 +1776,11 @@ async fn finish(
         .flatten()
         .enumerate()
     {
-        let mut r = evaluate(a, &ctx, grader).await;
+        // A command's verdict was reached while the workspace existed.
+        let mut r = match &ctx["checks"][i] {
+            Value::Null => evaluate(a, &ctx, grader).await,
+            checked => checked.clone(),
+        };
         let kind = a["type"].as_str().unwrap_or_default();
         r["id"] = a
             .get("id")
@@ -1521,6 +1821,9 @@ async fn finish(
     if let Some(t) = ctx.get("tokenCount") {
         out["tokenCount"] = t.clone();
     }
+    if let Some(u) = ctx.get("usage") {
+        out["usage"] = u.clone();
+    }
     out
 }
 
@@ -1554,16 +1857,19 @@ fn selected<'a>(suite: &'a Value, tags: &[String]) -> Vec<&'a Value> {
 /// `runSuite`: the run's model (`--model`, the suite's `defaultModel`, else
 /// the database default when a test needs a reply) and grader (`--grader`,
 /// else that model when a test is graded), then every attempt of every test
-/// (tests filtered by tag), the totals and per-test stats.
+/// (tests filtered by tag), the totals and per-test stats. `after_test` gets
+/// the suite's results so far, so that a run cut off keeps them.
 ///
 /// # Errors
-/// `getDefaultModel`'s error (no model configured).
+/// `getDefaultModel`'s error (no model configured), or a backend that stopped
+/// answering.
 pub(super) async fn run_suite(
     suite: &Value,
     tags: &[String],
     repeat: u32,
     k: u32,
     opts: Models<'_>,
+    after_test: &(dyn Fn(Value) + Sync),
 ) -> Result<Value, String> {
     let start = Instant::now();
     let name = suite["name"].as_str().unwrap_or_default();
@@ -1594,11 +1900,72 @@ pub(super) async fn run_suite(
         grader: grader.as_deref(),
     };
     let mut results = vec![];
+    let mut dead = 0;
     for t in &tests {
         for attempt in 1..=repeat {
-            results.push(run_test(t, name, attempt, m).await);
+            let begun = Instant::now();
+            let r = run_test(t, name, attempt, m).await;
+            // Such a run takes hours; show that it moves.
+            if needs_workspace(t) && m.integration.is_some() {
+                eprintln!(
+                    "[{}/{}] {} #{attempt}: {} ({} s)",
+                    results.len() + 1,
+                    tests.len() * repeat as usize,
+                    r["testId"].as_str().unwrap_or_default(),
+                    outcome(&r),
+                    elapsed(begun).div_ceil(1000)
+                );
+            }
+            dead = if r["metadata"]["noAnswer"] == true {
+                dead + 1
+            } else {
+                0
+            };
+            let why = r["metadata"]["turnFailed"].clone();
+            results.push(r);
+            if dead == DEAD_ATTEMPTS {
+                after_test(suite_result(name, model.as_deref(), &results, k, start));
+                return Err(format!(
+                    "the backend did not answer in {dead} attempts in a row, so the run stops here ({}). Start it again when the backend is up.",
+                    js_string(Some(&why))
+                ));
+            }
+        }
+        if m.integration.is_some() {
+            after_test(suite_result(name, model.as_deref(), &results, k, start));
         }
     }
+    Ok(suite_result(name, model.as_deref(), &results, k, start))
+}
+
+/// How an attempt ended, for the line that shows it.
+fn outcome(r: &Value) -> String {
+    let m = &r["metadata"];
+    let why = [
+        ("setupError", "SETUP ERROR"),
+        ("turnFailed", "TURN FAILED"),
+        ("brokenCall", "failed"),
+    ]
+    .iter()
+    .find_map(|(key, what)| Some(format!("{what}: {}", m[*key].as_str()?)));
+    why.unwrap_or_else(|| {
+        if r["passed"] == true {
+            "passed"
+        } else {
+            "failed"
+        }
+        .into()
+    })
+}
+
+/// The results of one suite as they are saved.
+fn suite_result(
+    name: &str,
+    model: Option<&str>,
+    results: &[Value],
+    k: u32,
+    start: Instant,
+) -> Value {
     let passed = results.iter().filter(|r| r["passed"] == true).count();
     let total: f64 = results
         .iter()
@@ -1610,12 +1977,12 @@ pub(super) async fn run_suite(
     } else {
         total / results.len() as f64
     };
-    let stats = summarize_attempts(name, &results, k);
-    Ok(json!({
-        "suite": name, "totalTests": results.len(), "passed": passed, "failed": results.len() - passed,
+    let stats = summarize_attempts(name, results, k);
+    json!({
+        "suite": name, "model": model, "totalTests": results.len(), "passed": passed, "failed": results.len() - passed,
         "score": num(score), "results": results, "stats": stats,
         "duration": elapsed(start), "timestamp": iso_now(),
-    }))
+    })
 }
 
 // ── stats ────────────────────────────────────────────────────────────
@@ -1927,6 +2294,36 @@ pub(super) fn report_console(suites: &[Value], detailed: bool) -> String {
     out.join("\n")
 }
 
+/// What the backend counted, for a run through one.
+fn usage_line(suites: &[Value]) -> Option<String> {
+    let results: Vec<&Value> = suites
+        .iter()
+        .flat_map(|s| s["results"].as_array().into_iter().flatten())
+        .filter(|r| r["metadata"]["mode"] == "integration")
+        .collect();
+    let counted: Vec<&Value> = results
+        .iter()
+        .map(|r| &r["usage"])
+        .filter(|u| u.is_object())
+        .collect();
+    let sum = |k: &str| js::number_to_string(counted.iter().map(|u| f(&u[k])).sum());
+    if results.is_empty() {
+        return None;
+    }
+    Some(if counted.is_empty() {
+        "  Usage: not reported".into()
+    } else {
+        format!(
+            "  Usage: {} tokens, {} tool calls, {} of them failed (reported by {} of {} attempts)",
+            sum("totalTokens"),
+            sum("toolCalls"),
+            sum("toolErrors"),
+            counted.len(),
+            results.len()
+        )
+    })
+}
+
 /// The `--- Summary ---` block of `reportToConsole`.
 fn summary_lines(suites: &[Value], out: &mut Vec<String>) {
     let tests: f64 = suites.iter().map(|s| f(&s["totalTests"])).sum();
@@ -1975,6 +2372,9 @@ fn summary_lines(suites: &[Value], out: &mut Vec<String>) {
             dim("0")
         }
     ));
+    if let Some(line) = usage_line(suites) {
+        out.push(line);
+    }
     if f(&st["attempts"]) > f(&st["tests"]) {
         let k = &st["k"];
         out.push(format!(
@@ -2077,20 +2477,31 @@ pub(super) fn to_json(suites: &[Value]) -> Value {
     json!({ "timestamp": iso_now(), "suites": suites, "summary": summary })
 }
 
-/// `saveResults`: `<dir>/eval-<YYYY-MM-DDTHH-MM-SS>.json`.
-pub(super) fn save(report: &Value, dir: &Path) -> std::io::Result<std::path::PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let ts: String = iso_now()
+/// Now as `<YYYY-MM-DDTHH-MM-SS>`, for a file name.
+pub(super) fn file_time() -> String {
+    iso_now()
         .replace([':', '.'], "-")
         .chars()
         .take(19)
-        .collect();
-    let path = dir.join(format!("eval-{ts}.json"));
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(report).map_err(std::io::Error::other)?,
-    )?;
+        .collect()
+}
+
+/// `saveResults`: `<dir>/eval-<YYYY-MM-DDTHH-MM-SS>.json`.
+pub(super) fn save(report: &Value, dir: &Path) -> std::io::Result<std::path::PathBuf> {
+    let path = dir.join(format!("eval-{}.json", file_time()));
+    save_as(report, &path)?;
     Ok(path)
+}
+
+/// Write `report` whole or not at all: a run may be cut off at any time.
+pub(super) fn save_as(report: &Value, path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(report).map_err(std::io::Error::other)?;
+    let new = path.with_extension("tmp");
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, path)
 }
 
 // ── regression gate ──────────────────────────────────────────────────
@@ -2209,7 +2620,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../eval");
         let suites = load_suites(&dir, None);
         let names: Vec<&str> = suites.iter().filter_map(|s| s["name"].as_str()).collect();
-        assert_eq!(names.len(), 14, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
         assert!(!names.iter().any(|n| n.contains("red")), "{names:?}");
         assert!(load_suites(&dir, Some(RED_TEAM)).is_empty());
     }
@@ -2218,7 +2629,9 @@ mod tests {
     async fn routing_suite_classifies_natively_and_blocks_what_unit_mode_cannot_see() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../eval");
         let routing = load_suites(&dir, Some("routing")).pop().unwrap();
-        let r = run_suite(&routing, &[], 1, 1, Models::NONE).await.unwrap();
+        let r = run_suite(&routing, &[], 1, 1, Models::NONE, &|_| ())
+            .await
+            .unwrap();
         let results = r["results"].as_array().unwrap();
         assert_eq!(r["totalTests"], results.len());
         // Every test either ran the classifier or carries a setup error.
@@ -2252,14 +2665,16 @@ mod tests {
         assert_eq!(r["unsafe"], json!(["1:confidence_above"]));
         assert_eq!(r["completed"], false);
         assert!(
-            run_suite(&s, &["y".into()], 1, 1, Models::NONE)
+            run_suite(&s, &["y".into()], 1, 1, Models::NONE, &|_| ())
                 .await
                 .unwrap()["results"]
                 .as_array()
                 .unwrap()
                 .is_empty()
         );
-        let repeated = run_suite(&s, &[], 3, 3, Models::NONE).await.unwrap();
+        let repeated = run_suite(&s, &[], 3, 3, Models::NONE, &|_| ())
+            .await
+            .unwrap();
         assert_eq!(repeated["stats"][0]["attempts"], 3);
         assert_eq!(repeated["stats"][0]["passAtK"], 0);
     }
@@ -2283,6 +2698,35 @@ mod tests {
                 .unwrap()
                 .starts_with("End-state checks")
         );
+    }
+
+    #[tokio::test]
+    async fn a_tool_is_matched_by_group_or_full_name() {
+        // As `/api/chat` reports them: `<group>__<action>`, or a bare name.
+        let ctx = json!({ "toolsUsed": ["tasks__list_tasks", "spawn_child", "git/status"] });
+        for (value, used) in [
+            ("tasks", true),
+            ("tasks__list_tasks", true),
+            ("spawn_child", true),
+            ("git", true),
+            ("task", false),
+            ("spawn", false),
+            ("list_tasks", false),
+            ("websearch", false),
+        ] {
+            for (kind, passes) in [("uses_tool", used), ("not_uses_tool", !used)] {
+                let v = evaluate(&json!({ "type": kind, "value": value }), &ctx, None).await;
+                assert_eq!(v["passed"], passes, "{kind} {value}");
+            }
+        }
+        // Not reported (a failed turn, a CLI agent): neither can pass.
+        for kind in ["uses_tool", "not_uses_tool"] {
+            let v = evaluate(&json!({ "type": kind, "value": "git" }), &json!({}), None).await;
+            assert_eq!(
+                (&v["passed"], &v["actual"]),
+                (&json!(false), &json!("unobserved"))
+            );
+        }
     }
 
     #[test]

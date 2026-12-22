@@ -1,11 +1,14 @@
 //! `octipus eval …`: the eval harness CLI (src/eval/cli.ts) in unit mode,
-//! plus `octipus eval decisions` (decisions-cli.ts). Same options and exit
+//! plus `octipus eval decisions` (decisions-cli.ts) and `octipus eval
+//! compare`. Same options and exit
 //! codes: 0 every test passed, 1 a test failed or regressed (or bad usage),
-//! 2 the run could not be set up. Ctrl-C cancels with 130 and saves nothing.
+//! 2 the run could not be set up. Ctrl-C cancels with 130; an integration run
+//! keeps what it had in `eval/results/partial-<time>.json`.
 
 use std::path::Path;
+use std::time::Duration;
 
-use super::{decisions, gate, suites};
+use super::{compare, decisions, gate, suites, workspace};
 
 /// Parsed options (`parseArgs`).
 #[allow(clippy::struct_excessive_bools)]
@@ -27,6 +30,9 @@ struct Opts {
     admit: bool,
     help: bool,
     base_url: Option<String>,
+    workspace_dir: Option<String>,
+    keep_workspaces: Option<String>,
+    turn_timeout: Option<u32>,
 }
 
 /// `count(flag, raw)`: a positive whole number, else Node's message.
@@ -56,6 +62,11 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
             // Tests run one at a time: read, unused.
             "--concurrency" | "-c" => drop(next(&mut i)),
             "--base-url" => o.base_url = next(&mut i),
+            "--workspace-dir" => o.workspace_dir = next(&mut i),
+            "--keep-workspaces" => o.keep_workspaces = next(&mut i),
+            "--turn-timeout" => {
+                o.turn_timeout = Some(count("--turn-timeout", next(&mut i).as_ref())?);
+            }
             "--integration" | "-i" => o.integration = true,
             "--detailed" | "-d" => o.detailed = true,
             "--json" | "-j" => o.json_only = true,
@@ -80,6 +91,9 @@ fn parse_args(args: &[String]) -> Result<Opts, String> {
         }
         i += 1;
     }
+    if o.workspace_dir.is_some() && !o.integration {
+        return Err("--workspace-dir needs --integration".into());
+    }
     Ok(o)
 }
 
@@ -88,6 +102,7 @@ Agent Evaluation Harness (native)
 
 Usage: octipus eval [options]
        octipus eval decisions [set...] [--write-baseline] [--json]
+       octipus eval compare <base.json> <candidate.json> [--json]
 
 Options:
   --suite, -s <name>      Run a specific suite (matched by filename). A name
@@ -99,9 +114,17 @@ Options:
   --integration, -i       Run each turn through a running backend's /api/chat
                           (token: OCTIPUS_API_KEY or ~/.octipus/mcp-token)
   --base-url <url>        Backend for --integration (default http://localhost:3005)
+  --workspace-dir <path>  The folder on this host that the backend's agent works
+                          in, for tests that change files. Each attempt gets a
+                          fresh copy of its repository there. The commands that
+                          judge the work run on this host, not in a sandbox.
+  --keep-workspaces <dir> Keep the agent's copies in this folder
+  --turn-timeout <s>      Longest time of a turn in such a test (default 1800)
   --detailed, -d          Show all assertion details (not just failures)
   --json, -j              Output JSON only (no console table)
-  --no-save               Don't save results to eval/results/
+  --no-save               Don't save results to eval/results/. Otherwise a run
+                          with --integration that is cut off leaves the finished
+                          tests there as partial-<time>.json.
   --eval-dir <path>       Custom eval directory (default: ./eval)
   --baseline <path>       Gate on regressions against a previous results file.
                           Pass \"latest\" for the newest file in eval/results/.
@@ -124,8 +147,9 @@ never run.
 
 /// The CLI with Ctrl-C cancellation.
 pub async fn main(args: Vec<String>, cwd: &Path, database_url: Option<&str>) -> i32 {
+    let token = api_token();
     tokio::select! {
-        code = run(&args, cwd, database_url) => code,
+        code = run(&args, cwd, database_url, &token) => code,
         Ok(()) = tokio::signal::ctrl_c() => {
             eprintln!("Eval run cancelled");
             130
@@ -134,9 +158,15 @@ pub async fn main(args: Vec<String>, cwd: &Path, database_url: Option<&str>) -> 
 }
 
 #[allow(clippy::too_many_lines)] // `main` of eval/runner.ts
-async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
+pub(super) async fn run(
+    args: &[String],
+    cwd: &Path,
+    database_url: Option<&str>,
+    token: &str,
+) -> i32 {
     match args.first().map(String::as_str) {
         Some("decisions") => return decisions::cli(&args[1..], cwd, database_url).await,
+        Some("compare") => return compare::cli(&args[1..], cwd),
         Some(suites::RED_TEAM) => return refuse_red_team(),
         _ => {}
     }
@@ -154,8 +184,12 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     if o.suite.as_deref() == Some(suites::RED_TEAM) {
         return refuse_red_team();
     }
+    let dir = o
+        .eval_dir
+        .as_ref()
+        .map_or_else(|| cwd.join("eval"), |d| cwd.join(d));
     let integration = if o.integration {
-        match integration_of(&o) {
+        match integration_of(&o, cwd, &dir, token).await {
             Ok(i) => Some(i),
             Err(e) => {
                 eprintln!("Eval runner failed: {e}");
@@ -165,14 +199,24 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     } else {
         None
     };
-    let dir = o
-        .eval_dir
-        .as_ref()
-        .map_or_else(|| cwd.join("eval"), |d| cwd.join(d));
     if !o.json_only {
         print_header(&o, &dir);
     }
-    let loaded = suites::load_suites(&dir, o.suite.as_deref());
+    let mut loaded = suites::load_suites(&dir, o.suite.as_deref());
+    // A plain run of everything stays what it was: these suites could only
+    // report setup errors without a workspace.
+    if o.suite.is_none() && o.tags.is_empty() && o.workspace_dir.is_none() {
+        loaded.retain(|s| {
+            let skip = suites::only_workspaces(s);
+            if skip {
+                eprintln!(
+                    "Skipping suite {}: it needs --integration and --workspace-dir.",
+                    s["name"].as_str().unwrap_or_default()
+                );
+            }
+            !skip
+        });
+    }
     if loaded.is_empty() {
         // The legacy run's `suite` may name a decision set.
         if let Some(s) = &o.suite
@@ -227,10 +271,40 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
         model: o.model.as_deref(),
         grader: o.grader.as_deref(),
     };
+    let results_dir = dir.join("results");
+    let partial = results_dir.join(format!("partial-{}.json", suites::file_time()));
+    if o.integration && !o.no_save {
+        eprintln!(
+            "Until the run ends, finished tests are kept in {}",
+            partial.display()
+        );
+    }
     let mut results = vec![];
     for s in &loaded {
-        match suites::run_suite(s, &o.tags, repeat, k, models).await {
-            Ok(r) => results.push(r),
+        // What `eval compare` needs to know that two runs match.
+        let prints = gate::fingerprints(s, &dir);
+        let complete = |mut r: serde_json::Value| {
+            r["fingerprints"] = prints.clone();
+            if o.workspace_dir.is_some() {
+                r["turnTimeoutSeconds"] = turn_timeout(&o).into();
+            }
+            r
+        };
+        let keep = |so_far: serde_json::Value| {
+            if o.no_save {
+                return;
+            }
+            let mut all = results.clone();
+            all.push(complete(so_far));
+            if let Err(e) = suites::save_as(&suites::to_json(&all), &partial) {
+                eprintln!("Could not save the results so far: {e}");
+            }
+        };
+        match suites::run_suite(s, &o.tags, repeat, k, models, &keep).await {
+            Ok(r) => {
+                let r = complete(r);
+                results.push(r);
+            }
             Err(e) => {
                 eprintln!("Eval runner failed: Error: {e}");
                 return 2;
@@ -238,6 +312,9 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
         }
         // Let a Ctrl-C between suites through.
         tokio::task::yield_now().await;
+    }
+    if let Some(w) = unconfirmed(&results) {
+        eprintln!("{w}");
     }
     let report = suites::to_json(&results);
     if o.json_only {
@@ -248,11 +325,14 @@ async fn run(args: &[String], cwd: &Path, database_url: Option<&str>) -> i32 {
     } else {
         println!("{}", suites::report_console(&results, o.detailed));
     }
-    let results_dir = dir.join("results");
     if !o.no_save {
         match suites::save(&report, &results_dir) {
-            Ok(p) if !o.json_only => println!("Results saved to {}", p.display()),
-            Ok(_) => {}
+            Ok(p) => {
+                let _ = std::fs::remove_file(&partial);
+                if !o.json_only {
+                    println!("Results saved to {}", p.display());
+                }
+            }
             Err(e) => {
                 eprintln!("Eval runner failed: could not save results: {e}");
                 return 2;
@@ -286,10 +366,31 @@ fn any_failed(results: &[serde_json::Value], regressed: bool) -> bool {
         || regressed
 }
 
-/// The backend and token of `--integration` (`getApiToken`).
-fn integration_of(o: &Opts) -> Result<suites::Integration, String> {
+/// The warning about replies that do not show which model gave them.
+fn unconfirmed(results: &[serde_json::Value]) -> Option<String> {
+    let asked: Vec<bool> = results
+        .iter()
+        .flat_map(|s| s["results"].as_array().into_iter().flatten())
+        .filter_map(|r| r["metadata"]["modelConfirmed"].as_bool())
+        .collect();
+    let open = asked.iter().filter(|c| !**c).count();
+    (open > 0).then(|| {
+        format!(
+            "WARNING: {open} of {} replies do not show which model answered: a CLI agent took part, the provider counts no tokens, or the backend is older than --model and ignored it. If it is all of them, these results are no measurement of the model.",
+            asked.len()
+        )
+    })
+}
+
+/// The longest time of a workspace turn, in seconds.
+fn turn_timeout(o: &Opts) -> u32 {
+    o.turn_timeout.unwrap_or(1800)
+}
+
+/// `getApiToken`; empty when there is none.
+fn api_token() -> String {
     let from_env = std::env::var("OCTIPUS_API_KEY").unwrap_or_default();
-    let token = if from_env.trim().is_empty() {
+    if from_env.trim().is_empty() {
         std::env::var_os("HOME")
             .map(|h| Path::new(&h).join(".octipus").join("mcp-token"))
             .and_then(|p| std::fs::read_to_string(p).ok())
@@ -297,18 +398,37 @@ fn integration_of(o: &Opts) -> Result<suites::Integration, String> {
             .unwrap_or_default()
     } else {
         from_env.trim().to_owned()
-    };
+    }
+}
+
+/// The backend of `--integration` and the folder of `--workspace-dir`.
+async fn integration_of(
+    o: &Opts,
+    cwd: &Path,
+    dir: &Path,
+    token: &str,
+) -> Result<suites::Integration, String> {
     if token.is_empty() {
         return Err("Integration mode needs an api token: set OCTIPUS_API_KEY, or start the backend so it mints ~/.octipus/mcp-token.".into());
     }
-    Ok(suites::Integration {
+    let mut backend = suites::Integration {
         base_url: o
             .base_url
             .clone()
             .unwrap_or_else(|| "http://localhost:3005".into()),
-        token,
+        token: token.to_owned(),
         http: reqwest::Client::new(),
-    })
+        workspaces: None,
+    };
+    if let Some(w) = &o.workspace_dir {
+        let options = workspace::Options {
+            workspace_dir: cwd.join(w),
+            keep: o.keep_workspaces.as_ref().map(|k| cwd.join(k)),
+            turn_timeout: Duration::from_secs(turn_timeout(o).into()),
+        };
+        backend.workspaces = Some(workspace::Workspaces::open(&backend, dir, options).await?);
+    }
+    Ok(backend)
 }
 
 /// `--gate` verdict against the file as it was before this run, then

@@ -10,6 +10,8 @@ use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use super::workspace;
+
 /// `ADMISSION_ATTEMPTS`, `MIN_ATTEMPTS`, `BLOCKING_PASS_RATE`.
 pub(super) const ADMISSION_ATTEMPTS: usize = 5;
 const MIN_ATTEMPTS: usize = 3;
@@ -48,7 +50,8 @@ fn canonical(v: &Value) -> String {
     }
 }
 
-/// `fingerprintTest`: the test and its fixture page, so an edit un-admits it.
+/// `fingerprintTest`: the test, its fixture page and its fixture folders, so
+/// an edit un-admits it.
 pub(super) fn fingerprint(test: &Value, eval_dir: &Path) -> String {
     let mut hash = Sha256::new();
     hash.update(canonical(test));
@@ -61,12 +64,31 @@ pub(super) fn fingerprint(test: &Value, eval_dir: &Path) -> String {
             Err(_) => hash.update(b"missing"),
         }
     }
+    for folder in workspace::folders_of(test) {
+        workspace::hash_folder(&mut hash, &eval_dir.join("fixtures"), folder);
+    }
     hash.finalize()[..8]
         .iter()
         .fold(String::new(), |mut out, b| {
             let _ = write!(out, "{b:02x}");
             out
         })
+}
+
+/// Test id → fingerprint, for the saved results of a suite.
+pub(super) fn fingerprints(suite: &Value, eval_dir: &Path) -> Value {
+    suite["tests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            Some((
+                t["id"].as_str()?.to_owned(),
+                fingerprint(t, eval_dir).into(),
+            ))
+        })
+        .collect::<Map<_, _>>()
+        .into()
 }
 
 /// `readGate`: an absent file is an empty gate.
@@ -98,13 +120,15 @@ fn tests_by_key(suites: &[Value]) -> HashMap<String, &Value> {
     map
 }
 
-/// `attemptsByKey`: graded attempts in run order (setup errors excluded).
+/// `attemptsByKey`: graded attempts in run order (setup errors and turns that
+/// failed at the provider excluded).
 fn attempts_by_key(results: &[Value]) -> Vec<(String, Vec<&Value>)> {
     let mut out: Vec<(String, Vec<&Value>)> = Vec::new();
     for s in results {
         let suite = s["suite"].as_str().unwrap_or_default();
         for r in s["results"].as_array().into_iter().flatten() {
-            if js::truthy(&r["metadata"]["setupError"]) {
+            let m = &r["metadata"];
+            if js::truthy(&m["setupError"]) || js::truthy(&m["turnFailed"]) {
                 continue;
             }
             let k = key(suite, r["testId"].as_str().unwrap_or_default());

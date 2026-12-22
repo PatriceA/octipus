@@ -1149,6 +1149,20 @@ async fn refusals_budgets_guards_and_fallbacks_answer_like_node() {
         "Model \"llama9\" is not available on the configured provider. Pull or assign it before retrying."
     );
     assert_eq!(humanize_provider_error("  "), "unknown error");
+    // Not Node's: a broken tool call is no rate limit, whatever it quotes.
+    for raw in [
+        "500 Failed to parse tool call arguments as JSON: parse error at line 1, column 429; last read: '\"from ratelimit import'",
+        "Malformed tool call JSON from custom-openai for tool \"shell__run\": expected `,` at line 1 column 429",
+        "500 The model produced output that does not match the expected peg-native format: rate limit",
+        "500 failed to parse JSON: invalid character '4' after object key: 429",
+        "XML syntax error on line 7: element <parameter> closed by </function>",
+    ] {
+        assert!(
+            humanize_provider_error(raw)
+                .starts_with("The model produced malformed tool-call output"),
+            "{raw}"
+        );
+    }
     assert_eq!(
         humanize_provider_error("HTTP 429 Too Many"),
         "The model provider is rate-limiting requests. Wait a moment and try again, or switch to a different provider."

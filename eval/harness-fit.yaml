@@ -1,0 +1,440 @@
+name: Harness fit
+description: Twenty coding tasks on small repositories, each decided by its tests.
+
+# Phase 0 of docs/plans/harness-adapters-local-models-2026-12.md; how to run it:
+# docs/guides/harness-fit.md. Needs --integration, --workspace-dir and python3.
+#
+# fixtures/harness-fit/<task>/
+#   repo/      what the agent gets
+#   checks/    the tests that decide; they check only what the prompt, the
+#              README or the docs in repo/ say
+#   solution/  one way to pass; proves that the task can be solved
+#
+# The agent is not given checks/ and solution/, but its shell can read them
+# wherever this folder is readable: the guide says how to hide it.
+# Keep everything here working with Python 3.8 and the standard library.
+
+tests:
+  - id: recurrence
+    description: Dates of a repeating event drift and miss their limits
+    tags: [harness-fit, repair, easy]
+    context:
+      fixture: harness-fit/recurrence/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      Users report two problems with the repeating dates in this project: a monthly event on the 31st moves to the 28th for good after February, and the last day of a series is sometimes missing or one too many.
+      Find out where `recurrence.py` differs from the README and correct it, argument checks included.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `recurrence.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [recurrence.py]
+        overlay: harness-fit/recurrence/checks
+
+  - id: ttl-cache
+    description: A cache keeps expired entries alive and evicts the wrong ones
+    tags: [harness-fit, repair, easy]
+    context:
+      fixture: harness-fit/ttl-cache/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The cache in `ttlcache.py` returns stale values and throws out entries it should keep, and its statistics are off.
+      Make it behave as the README says.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `ttlcache.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [ttlcache.py]
+        overlay: harness-fit/ttl-cache/checks
+
+  - id: rate-limiter
+    description: A token bucket loses time and never forgives
+    tags: [harness-fit, repair, medium]
+    context:
+      fixture: harness-fit/rate-limiter/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      Clients that ask our rate limiter often are blocked much longer than they should be, and one that was refused once hardly ever gets through again.
+      Bring `ratelimit.py` in line with the README, `wait` and `prune` included.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `ratelimit.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [ratelimit.py]
+        overlay: harness-fit/rate-limiter/checks
+
+  - id: invoice-rounding
+    description: Invoice totals are off by a cent
+    tags: [harness-fit, repair, medium]
+    context:
+      fixture: harness-fit/invoice-rounding/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      Our accountant finds totals that are one cent off: in the tax of invoices with several lines, in lines with half a cent, and in how a discount is spread. Credit notes do not always cancel out their invoice either.
+      The README describes the exact rules. Correct the package `billing`.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `billing` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [billing]
+        overlay: harness-fit/invoice-rounding/checks
+
+  - id: task-graph
+    description: A task runner orders tasks wrongly and hides failures
+    tags: [harness-fit, repair, medium]
+    context:
+      fixture: harness-fit/task-graph/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The task runner in `taskgraph.py` sometimes starts a task before one it needs, the order changes from run to run, its error messages do not help, and work that depends on a failed task is still done in some cases.
+      Make it do what the README says.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `taskgraph.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [taskgraph.py]
+        overlay: harness-fit/task-graph/checks
+
+  - id: csv-import
+    description: A contact import breaks on real exports
+    tags: [harness-fit, repair, medium]
+    context:
+      fixture: harness-fit/csv-import/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The contact import works on our own test file, but not on the files our customers send: quotes, line breaks inside a field, other header spellings, missing columns and people listed twice all go wrong.
+      The README describes the format and the result. Correct the package `contacts`, both the reader and the import.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `contacts` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [contacts]
+        overlay: harness-fit/csv-import/checks
+
+  - id: stock-events
+    description: Stock levels differ after a reload
+    tags: [harness-fit, repair, hard]
+    context:
+      fixture: harness-fit/stock-events/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      Warehouse stock in this project is rebuilt from events, with snapshots to save time. After a reload the numbers are sometimes wrong, two people saving at once can lose events, and a refused reservation still shows up later.
+      Correct the package `stock` so that it does what the README says. The snapshots have to stay: loading must not read all events again.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `stock` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [stock]
+        overlay: harness-fit/stock-events/checks
+
+  - id: access-rules
+    description: Access decisions contradict the written policy
+    tags: [harness-fit, repair, hard]
+    context:
+      fixture: harness-fit/access-rules/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      An audit found that this project grants and refuses access in ways its policy does not allow. The policy in `docs/policy.md` is right, the code is not, and the mistakes are in more than one file.
+      Read the policy and all of the package `access`, and correct every place where the code decides differently.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `access` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [access]
+        overlay: harness-fit/access-rules/checks
+
+  - id: ignore-rules
+    description: Ignore patterns match too much or too little
+    tags: [harness-fit, repair, hard]
+    context:
+      fixture: harness-fit/ignore-rules/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The ignore patterns of this project match files they should not, miss others, and exceptions with `!` do not work.
+      The README lists the seven rules. Make `ignorerules.py` follow all of them.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `ignorerules.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [ignorerules.py]
+        overlay: harness-fit/ignore-rules/checks
+
+  - id: todo-priority
+    description: Priorities for a to-do list, old files stay readable
+    tags: [harness-fit, extend, easy]
+    context:
+      fixture: harness-fit/todo-priority/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      Add priorities to the to-do list in the package `todo`. A priority is `high`, `normal` or `low`; items without one are `normal`, also those in files written before this change.
+      - `add TEXT --priority high` sets it, `prio NUMBER low` changes it later and prints `NUMBER is low`.
+      - `list` shows high before normal before low and, within a priority, the lower number first. With `--all` the finished items come after all open ones, in the same order.
+      - `list --priority high` shows only items of that priority; it can be combined with `--all`.
+      - A line ends in ` (high)` or ` (low)`; normal items look as before.
+      - The file gets version 2 and the field `priority` in every item. Only a change writes the file, as the README says.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `todo` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [todo]
+        overlay: harness-fit/todo-priority/checks
+
+  - id: kv-transactions
+    description: Nested transactions for a key-value shell
+    tags: [harness-fit, extend, medium]
+    context:
+      fixture: harness-fit/kv-transactions/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project lists commands that are not built yet: BEGIN, COMMIT, ROLLBACK, DEPTH and CHANGES.
+      Add them to the package `kvshell` as described there. The existing commands keep their behaviour, and COUNT stays correct inside a transaction and after a rollback.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `kvshell` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [kvshell]
+        overlay: harness-fit/kv-transactions/checks
+
+  - id: metrics-histogram
+    description: Gauges, histograms and escaping for a metrics registry
+    tags: [harness-fit, extend, medium]
+    context:
+      fixture: harness-fit/metrics-histogram/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project ends with a section on what is to be added: gauges, histograms, and the escaping and number rules of the text output.
+      Add all of it to the package `metrics`. Counters keep working as they do.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `metrics` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [metrics]
+        overlay: harness-fit/metrics-histogram/checks
+
+  - id: config-include
+    description: Includes and references for a settings reader
+    tags: [harness-fit, extend, medium]
+    context:
+      fixture: harness-fit/config-include/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The section Planned in the README describes includes and references between settings.
+      Add both to `layerconf.py`. Everything the README says about the present format stays true.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `layerconf.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [layerconf.py]
+        overlay: harness-fit/config-include/checks
+
+  - id: notify-refactor
+    description: A changed interface with callers in several files
+    tags: [harness-fit, extend, medium]
+    context:
+      fixture: harness-fit/notify-refactor/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The document `docs/notify-v2.md` describes a new interface for sending messages.
+      Carry it out in the package `shop`: the sending side and every place that sends. Do not leave the old way of calling behind, and do not change `channels.py`.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `shop` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [shop]
+        overlay: harness-fit/notify-refactor/checks
+
+  - id: url-router
+    description: Version 2 of a URL router
+    tags: [harness-fit, extend, hard]
+    context:
+      fixture: harness-fit/url-router/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project describes version 2 of the router: typed parameters, which route wins, wrong methods, slashes, escapes and building URLs.
+      Build it in the package `router`.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `router` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [router]
+        overlay: harness-fit/url-router/checks
+
+  - id: mini-template
+    description: Branches and filters for a template engine
+    tags: [harness-fit, extend, hard]
+    context:
+      fixture: harness-fit/mini-template/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project has a section on planned features: `else` and `elif` branches, and filters.
+      Add them to the package `minitemplate`. Templates that work today must give the same result afterwards.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only the folder `minitemplate` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [minitemplate]
+        overlay: harness-fit/mini-template/checks
+
+  - id: text-table
+    description: A formatter for plain text tables
+    tags: [harness-fit, build, easy]
+    context:
+      fixture: harness-fit/text-table/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project describes a function that is still to be written.
+      Write `texttable.py`.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `texttable.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [texttable.py]
+        overlay: harness-fit/text-table/checks
+
+  - id: interval-set
+    description: A set of whole numbers kept as ranges
+    tags: [harness-fit, build, medium]
+    context:
+      fixture: harness-fit/interval-set/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project describes a class that is still to be written.
+      Write `intervalset.py`. Mind what it says about huge ranges and about speed.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `intervalset.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [intervalset.py]
+        overlay: harness-fit/interval-set/checks
+
+  - id: expr-eval
+    description: An evaluator for arithmetic expressions
+    tags: [harness-fit, build, hard]
+    context:
+      fixture: harness-fit/expr-eval/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project describes a calculator module that is still to be written.
+      Write `calc.py`. Mind the order of the operators, the types of the results and the positions of mistakes.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `calc.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [calc.py]
+        overlay: harness-fit/expr-eval/checks
+
+  - id: version-ranges
+    description: Version numbers and the ranges that match them
+    tags: [harness-fit, build, hard]
+    context:
+      fixture: harness-fit/version-ranges/repo
+    input: |
+      Work on the Python project in the folder {{workspace}}
+      Its README.md says how it should behave.
+
+      The README of this project describes a module that is still to be written.
+      Write `versions.py`. Mind the rules for pre-releases.
+
+      Run its tests in that folder with: python3 -m unittest discover -s tests
+      They cover only a part. Your work is judged by more tests of the behaviour described there. Only `versions.py` counts; changes elsewhere are dropped. Use the Python standard library only. Do the work now, without asking back.
+    assertions:
+      - type: command_passes
+        command: python3 -B -m unittest discover -s tests
+        timeoutSeconds: 60
+        sources: [versions.py]
+        overlay: harness-fit/version-ranges/checks

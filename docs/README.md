@@ -118,6 +118,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 | [QA.md](QA.md) | Manual QA / feature-validation walkthroughs. |
 | [OBSERVABILITY.md](OBSERVABILITY.md) | Prometheus metrics, run correlation, and logging. |
 | [guides/channel-adapter.md](guides/channel-adapter.md) | Guide: writing a new channel adapter. |
+| [guides/harness-fit.md](guides/harness-fit.md) | Guide: measuring whether a harness adapter helps a local model in Octipus. |
 | [guides/tui.md](guides/tui.md) | Guide: the TUI client. |
 | [guides/todos-notes-today.md](guides/todos-notes-today.md) | Guide: to-dos, notes and the Today page as a daily driver (note lines made to-dos, linked notes, what agents see). |
 | [guides/small-business.md](guides/small-business.md) | Guide: a small company's inbox, ideas and approvals on autopilot (heartbeat, inbox watch, role agents, pipelines). |

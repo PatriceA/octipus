@@ -56,7 +56,7 @@ async fn model_and_grader_failures_fail_the_test_not_the_run() {
         model: None,
         grader: None,
     };
-    let r = suites::run_suite(&s, &[], 1, 1, m).await.unwrap();
+    let r = suites::run_suite(&s, &[], 1, 1, m, &|_| ()).await.unwrap();
     let t = &r["results"][0];
     assert_eq!(t["output"], "[LLM_ERROR] provider down");
     assert_eq!(t["passed"], false);
@@ -71,7 +71,9 @@ async fn model_and_grader_failures_fail_the_test_not_the_run() {
         ..m
     };
     assert_eq!(
-        suites::run_suite(&s, &[], 1, 1, none).await.unwrap_err(),
+        suites::run_suite(&s, &[], 1, 1, none, &|_| ())
+            .await
+            .unwrap_err(),
         super::suites::llm::NO_MODELS,
         "no model to ask is a setup failure (exit 2), not a failed test"
     );
@@ -130,6 +132,7 @@ async fn integration_runs_feed_admission_and_the_gate() {
         base_url: url.clone(),
         token: "eval-token".into(),
         http: reqwest::Client::new(),
+        workspaces: None,
     };
     let m = Models {
         integration: Some(&live),
@@ -139,7 +142,7 @@ async fn integration_runs_feed_admission_and_the_gate() {
     };
     let run = |m| {
         let s = s.clone();
-        async move { suites::run_suite(&s, &[], 5, 5, m).await.unwrap() }
+        async move { suites::run_suite(&s, &[], 5, 5, m, &|_| ()).await.unwrap() }
     };
     let first = run(m).await;
     let attempts = first["results"].as_array().unwrap();
@@ -228,6 +231,7 @@ async fn integration_runs_feed_admission_and_the_gate() {
         base_url: url,
         token: "wrong".into(),
         http: reqwest::Client::new(),
+        workspaces: None,
     };
     let refused = suites::run_suite(
         &s,
@@ -238,6 +242,7 @@ async fn integration_runs_feed_admission_and_the_gate() {
             integration: Some(&unauthorized),
             ..m
         },
+        &|_| (),
     )
     .await
     .unwrap();
