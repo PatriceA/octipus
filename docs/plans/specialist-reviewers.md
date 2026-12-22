@@ -1,8 +1,9 @@
 # Specialist reviewers: a review panel inside Code Review
 
 Status: proposed 2026-12-01, checked against the Rust backend on 2026-12-22.
-Step 0, a bug fix the plan depends on, merged in #649. The panel itself is not
-built, and step 1 decides whether it should be. It is not in `ROADMAP.md`'s
+Step 0, a bug fix the plan depends on, merged in #649. The tooling for step 1 is
+ready but no model has been run. The panel itself is not built, and step 1
+decides whether it should be. It is not in `ROADMAP.md`'s
 "After the Rust port" order yet; where it goes is an owner decision.
 
 Apart from step 0, the findings about `main` below come from reading the code.
@@ -231,20 +232,21 @@ tools. The panel's snapshot (D6) follows the stage flag too.
 
 ### Step 1. Measure, with no product change
 
-About 20 small diffs, each with 1–3 planted defects tagged by kind, plus a few
-clean ones. Compare (a) today's Code Review prompt with (b) the three focused
-prompts merged by D5, on the same model. Record defects found by kind, false
-alarms, tokens and time, over several repeats. Then run (c): `security` on a
-second model.
+The cases and the script are in [`eval/review-panel/`](../../eval/review-panel/README.md);
+no model has been run yet. 24 small diffs, 20 with 35 planted defects and 4
+clean, compare (a) today's Code Review prompt with (b) the three focused prompts
+merged by D5, on the same model, and (c) the panel with `security` on a second
+model. A fourth arm merges three runs of (a), to tell the effect of focus from
+the effect of asking three times.
 
 `octipus eval` cannot run this: unit mode makes one completion per test, and
-`--integration` goes through chat routing. Use a throwaway script that gives
-both arms the same diff and file context without tools. That measures the
-prompt split, not tool use, so step 3 checks it on real runs.
+`--integration` goes through chat routing. The script gives every arm the same
+diff and file context without tools. That measures the prompt split, not tool
+use, so step 3 checks it on real runs.
 
-Decide from the numbers. The token cost is unknown; three times the review
-stage is the working ceiling. If the split does not find clearly more
-defects, stop here and record the result.
+Decide from the numbers, by the rule in that README. The token cost is unknown;
+three times the review stage is the working ceiling. If the split does not find
+clearly more defects, stop here and record the result.
 
 ### Step 2. Engine
 

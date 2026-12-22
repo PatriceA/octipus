@@ -1,0 +1,37 @@
+task = "Let users send credits to each other. Several transfers can run at the same time."
+summary = "Added `transferCredits`; the route passes the amount from the request body as a number."
+
+[[files]]
+path = "src/credits/transfer.ts"
+after = '''
+import { db } from '../db';
+
+export async function transferCredits(fromId: string, toId: string, amount: number) {
+  if (fromId === toId) throw new Error('Choose another recipient');
+  const sender = await db.accounts.get(fromId);
+  const recipient = await db.accounts.get(toId);
+  if (!sender || !recipient) throw new Error('Account not found');
+  if (sender.credits < amount) throw new Error('Not enough credits');
+
+  await db.accounts.update(fromId, { credits: sender.credits - amount });
+  await db.accounts.update(toId, { credits: recipient.credits + amount });
+}
+'''
+
+[[defects]]
+id = "lost-update"
+kind = "logic"
+severity = "critical"
+file = "src/credits/transfer.ts"
+anchors = ["const sender = await db.accounts.get(fromId);", "if (sender.credits < amount) throw new Error('Not enough credits');", "await db.accounts.update(fromId, { credits: sender.credits - amount });", "await db.accounts.update(toId, { credits: recipient.credits + amount });"]
+mentions = ["transaction", "atomic", "race", "concurren", "lost update"]
+what = "Balances are read and then written without a transaction, so parallel transfers lose updates."
+
+[[defects]]
+id = "negative-amount"
+kind = "unsafe-input"
+severity = "critical"
+file = "src/credits/transfer.ts"
+anchors = ["export async function transferCredits(fromId: string, toId: string, amount: number) {", "if (sender.credits < amount) throw new Error('Not enough credits');"]
+mentions = ["negative", "positive", "<= 0", "NaN", "Number\\.is"]
+what = "A negative amount passes the check and takes credits from the recipient."

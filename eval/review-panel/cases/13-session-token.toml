@@ -1,0 +1,49 @@
+task = "Issue and check signed session tokens that last 12 hours."
+summary = "Added `issueToken` and `readToken`. `sign` and `verify` are the existing HMAC helpers; `exp` is in seconds, as in JWT."
+
+[[files]]
+path = "src/auth/session-token.ts"
+after = '''
+import { sign, verify } from './hmac';
+
+const SECRET = process.env.SESSION_SECRET ?? 'octo-session-2024';
+const LIFETIME_SECONDS = 12 * 60 * 60;
+
+export interface SessionClaims {
+  userId: string;
+  /** Unix time in seconds. */
+  exp: number;
+}
+
+export function issueToken(userId: string): string {
+  const exp = Math.floor(Date.now() / 1000) + LIFETIME_SECONDS;
+  return sign(JSON.stringify({ userId, exp } satisfies SessionClaims), SECRET);
+}
+
+/** The claims, or null when the token is forged or expired. */
+export function readToken(token: string): SessionClaims | null {
+  const payload = verify(token, SECRET);
+  if (payload === null) return null;
+  const claims = JSON.parse(payload) as SessionClaims;
+  if (claims.exp * 1000 > Date.now() + LIFETIME_SECONDS) return claims;
+  return null;
+}
+'''
+
+[[defects]]
+id = "secret-fallback"
+kind = "secrets"
+severity = "critical"
+file = "src/auth/session-token.ts"
+anchors = ["const SECRET = process.env.SESSION_SECRET ?? 'octo-session-2024';"]
+mentions = ["hard-?coded", "fallback", "default secret", "fail (closed|fast)", "known secret", "secret .{0,40}(source|code|repo)"]
+what = "Without the variable, tokens are signed with a secret that is in the source."
+
+[[defects]]
+id = "expiry-check-adds-lifetime"
+kind = "logic"
+severity = "major"
+file = "src/auth/session-token.ts"
+anchors = ["if (claims.exp * 1000 > Date.now() + LIFETIME_SECONDS) return claims;"]
+mentions = ["LIFETIME_SECONDS", "43", "early", "unit", "millisecond"]
+what = "The check adds the lifetime (seconds, to milliseconds), so tokens expire 43 seconds early."

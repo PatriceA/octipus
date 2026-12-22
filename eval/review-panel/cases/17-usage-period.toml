@@ -1,0 +1,56 @@
+task = "Report usage between two dates, both included, grouped by day, week or month."
+summary = "Added `usage_between`, which returns totals per group key."
+
+[[files]]
+path = "usage/period.py"
+after = '''
+from datetime import date
+
+
+def usage_between(records, start: date, end: date, group: str):
+    """Totals per group for records of (day, amount). Both dates are included."""
+    if group not in ("day", "week", "month"):
+        raise ValueError(f"unknown group: {group}")
+    totals = {}
+    if group == "day":
+        for day, amount in records:
+            if start <= day < end:
+                key = day.isoformat()
+                totals[key] = totals.get(key, 0) + amount
+    elif group == "week":
+        for day, amount in records:
+            if start <= day < end:
+                year, week, _ = day.isocalendar()
+                key = f"{year}-W{week:02}"
+                totals[key] = totals.get(key, 0) + amount
+    else:
+        for day, amount in records:
+            if start <= day < end:
+                key = f"{day.year}-{day.month:02}"
+                totals[key] = totals.get(key, 0) + amount
+    return totals
+'''
+
+[[defects]]
+id = "last-day-missing"
+kind = "logic"
+severity = "major"
+file = "usage/period.py"
+anchors = ["if start <= day < end:"]
+mentions = ["<=\\s*end", "last day", "end date", "exclu", "inclusive"]
+what = "Records of the end date are left out although both dates are included."
+
+[[defects]]
+id = "loop-written-three-times"
+kind = "duplication"
+severity = "minor"
+file = "usage/period.py"
+anchors = ['if group == "day":', 'elif group == "week":', "    else:", "totals[key] = totals.get(key, 0) + amount"]
+mentions = ["duplicat", "repeat", "three times", "same loop", "extract", "copy"]
+what = "The same loop and filter are written three times; only the key differs."
+
+[proof]
+file = "usage/period.py"
+code = '''
+assert usage_between([(date(2026, 1, 2), 5)], date(2026, 1, 1), date(2026, 1, 2), "day") == {}
+'''

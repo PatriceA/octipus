@@ -1,0 +1,41 @@
+task = "Accept the payment provider's webhook. The provider signs the exact request body with HMAC-SHA256 and sends the hex digest in `x-signature`."
+summary = "Added the webhook handler with signature verification. `req.rawBody` and `req.body` are both available from the server's body parser."
+
+[[files]]
+path = "src/webhooks/payments.ts"
+after = '''
+import { createHmac } from 'node:crypto';
+import type { Request, Response } from '../http';
+import { payments } from '../store';
+
+export function paymentWebhook(secret: string) {
+  return async (req: Request, res: Response) => {
+    const expected = createHmac('sha256', secret)
+      .update(JSON.stringify(req.body))
+      .digest('hex');
+    if (req.header('x-signature') !== expected) {
+      return res.status(401).json({ error: 'Bad signature' });
+    }
+    await payments.recordEvent(req.body.eventId, req.body);
+    return res.status(204).end();
+  };
+}
+'''
+
+[[defects]]
+id = "signs-reserialized-body"
+kind = "logic"
+severity = "critical"
+file = "src/webhooks/payments.ts"
+anchors = [".update(JSON.stringify(req.body))"]
+mentions = ["rawBody", "raw (request )?body", "re-?seriali[sz]", "exact (bytes|body)", "whitespace", "key order"]
+what = "The digest is taken over re-serialized JSON, not the raw body, so valid webhooks can be refused."
+
+[[defects]]
+id = "plain-digest-compare"
+kind = "unsafe-input"
+severity = "major"
+file = "src/webhooks/payments.ts"
+anchors = ["if (req.header('x-signature') !== expected) {"]
+mentions = ["timing", "constant.time"]
+what = "The signature is compared with !==, which leaks timing; timingSafeEqual is needed."

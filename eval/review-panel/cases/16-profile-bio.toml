@@ -1,0 +1,69 @@
+task = "Show the user's bio on the public profile page, keeping their line breaks. Members can hide it."
+summary = "Added `ProfileBio`. The bio is stored as the member typed it."
+
+[[files]]
+path = "src/components/ProfileBio.tsx"
+after = '''
+interface Props {
+  bio: string;
+  /** Set from the member's "show my bio" setting. */
+  hidden: boolean;
+}
+
+export function ProfileBio({ bio, hidden }: Props) {
+  if (!hidden) return null;
+  return (
+    <section aria-label="Bio">
+      <p dangerouslySetInnerHTML={{ __html: bio.replace(/\n/g, '<br>') }} />
+    </section>
+  );
+}
+'''
+
+[[files]]
+path = "src/pages/Profile.tsx"
+before = '''
+import type { Member } from '../api';
+
+export function Profile({ member }: { member: Member }) {
+  return (
+    <main>
+      <h1>{member.name}</h1>
+    </main>
+  );
+}
+'''
+[[files.edits]]
+old = '''
+import type { Member } from '../api';
+'''
+new = '''
+import type { Member } from '../api';
+import { ProfileBio } from '../components/ProfileBio';
+'''
+[[files.edits]]
+old = '''
+      <h1>{member.name}</h1>
+'''
+new = '''
+      <h1>{member.name}</h1>
+      <ProfileBio bio={member.bio} hidden={member.settings.showBio} />
+'''
+
+[[defects]]
+id = "bio-as-html"
+kind = "injection"
+severity = "critical"
+file = "src/components/ProfileBio.tsx"
+anchors = ["<p dangerouslySetInnerHTML={{ __html: bio.replace(/\\n/g, '<br>') }} />"]
+mentions = ["XSS", "cross.site", "dangerouslySetInnerHTML", "saniti[sz]", "escape"]
+what = "The member's text is rendered as HTML on a public page: stored XSS."
+
+[[defects]]
+id = "hidden-means-shown"
+kind = "naming"
+severity = "minor"
+file = "src/components/ProfileBio.tsx"
+anchors = ["hidden: boolean;", "if (!hidden) return null;", "src/pages/Profile.tsx::<ProfileBio bio={member.bio} hidden={member.settings.showBio} />"]
+mentions = ["invert", "opposite", "misleading", "renam", "contradict", "backwards", "confus", "\\bname"]
+what = "`hidden` is true when the bio is shown. It works, but the name says the opposite."

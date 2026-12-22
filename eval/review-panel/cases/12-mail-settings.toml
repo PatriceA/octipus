@@ -1,0 +1,59 @@
+task = "Load the mail settings from a JSON file at startup. A broken file must stop the start with a clear error; a missing file means mail is off."
+summary = "Added `load_mail_settings`, with a log line to help support."
+
+[[files]]
+path = "mail/settings.py"
+after = '''
+import json
+import logging
+
+log = logging.getLogger(__name__)
+
+
+def load_mail_settings(path):
+    """The mail settings, or None when mail is off."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            settings = json.load(f)
+        log.info("mail settings loaded: %s", settings)
+        return {
+            "host": settings["host"],
+            "user": settings["user"],
+            "password": settings["password"],
+        }
+    except Exception:
+        return None
+'''
+
+[[defects]]
+id = "password-in-log"
+kind = "secrets"
+severity = "critical"
+file = "mail/settings.py"
+anchors = ['log.info("mail settings loaded: %s", settings)']
+mentions = ["password", "secret", "credential", "sensitive"]
+what = "The log line contains the mail password."
+
+[[defects]]
+id = "broken-file-is-off"
+kind = "error-handling"
+severity = "major"
+file = "mail/settings.py"
+anchors = ["except Exception:"]
+mentions = ["swallow", "FileNotFoundError", "broad", "silent", "mask", "malformed", "invalid", "broken", "hides?"]
+what = "Every error counts as 'mail is off', so a broken file no longer stops the start."
+
+[proof]
+file = "mail/settings.py"
+code = '''
+import tempfile
+from pathlib import Path
+p = Path(tempfile.mkdtemp()) / "mail.json"
+p.write_text("{broken")
+assert load_mail_settings(p) is None
+seen = []
+log.info = lambda m, *a: seen.append(m % a)
+p.write_text('{"host":"h","user":"u","password":"pw-1"}')
+load_mail_settings(p); p.unlink(); p.parent.rmdir()
+assert "pw-1" in seen[0]
+'''

@@ -1,0 +1,54 @@
+task = "Import contacts from a file and skip repeated addresses. Files can hold several hundred thousand rows."
+summary = "Added `import_contacts`, which keeps the first row for each address."
+
+[[files]]
+path = "src/import.rs"
+after = '''
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contact {
+    pub email: String,
+    pub name: String,
+}
+
+fn normalize(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// The contacts in file order, one per address.
+pub fn import_contacts(rows: Vec<Contact>) -> Vec<Contact> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut contacts = Vec::new();
+    for row in rows {
+        let email = normalize(&row.email);
+        if seen.contains(&email) {
+            continue;
+        }
+        seen.push(email.clone());
+        contacts.push(Contact { email, name: row.name });
+    }
+    contacts
+}
+
+#[allow(dead_code)]
+fn normalize_name(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+'''
+
+[[defects]]
+id = "linear-seen-list"
+kind = "performance"
+severity = "major"
+file = "src/import.rs"
+anchors = ["let mut seen: Vec<String> = Vec::new();", "if seen.contains(&email) {"]
+mentions = ["HashSet", "quadratic", "O\\(n", "linear"]
+what = "Each row scans the whole list of addresses, which is quadratic for large files."
+
+[[defects]]
+id = "unused-name-helper"
+kind = "dead-code"
+severity = "minor"
+file = "src/import.rs"
+anchors = ["#[allow(dead_code)]", "fn normalize_name(name: &str) -> String {"]
+mentions = ["unused", "never (called|used)", "dead.code", "not (called|used)"]
+what = "`normalize_name` is never called and the warning is silenced."
