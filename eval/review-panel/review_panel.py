@@ -11,6 +11,7 @@ import json
 import os
 import random
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -173,12 +174,16 @@ def check_case(case):
             compile(f["after"], f["path"], "exec")
     if case["proof"]:
         source = next(f["after"] for f in case["files"] if f["path"] == case["proof"]["file"])
-        scope = {"__name__": "case"}
-        try:
-            exec(compile(source, case["proof"]["file"], "exec"), scope)
-            exec(compile(case["proof"]["code"], "proof", "exec"), scope)
-        except Exception as e:
-            problems.append(f"proof failed: {type(e).__name__}: {e}")
+        # Its own process, so a proof cannot change this one.
+        done = subprocess.run(
+            [sys.executable, "-I", "-"],
+            input=f"{source}\n{case['proof']['code']}",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if done.returncode:
+            problems.append(f"proof failed: {done.stderr.strip()[-300:]}")
     return problems
 
 
@@ -383,6 +388,7 @@ class Client:
                     json.dumps(body).encode(),
                     headers,
                 )
+                # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- the address is from the operator's run.toml; load_config refuses anything but http(s)
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     data = json.load(response)
                 used = data.get("usage") or {}
@@ -461,6 +467,9 @@ def load_config(path):
         ):
             if m.get(field) in (None, ""):
                 problems.append(f"models.{name}.{field} is not set")
+        # urllib would also open file:// addresses.
+        if not re.match(r"https?://", m.get("base_url", "")):
+            problems.append(f"models.{name}.base_url must start with http:// or https://")
     for field in ("repeats", "parallel", "max_cost_usd"):
         if field not in config:
             problems.append(f"{field} is not set")

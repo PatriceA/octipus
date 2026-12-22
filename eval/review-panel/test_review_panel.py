@@ -88,6 +88,19 @@ class Cases(unittest.TestCase):
             self.assertEqual(system == single[0], rp.PANEL[key][0] == "review")
 
 
+    def test_a_failing_proof_is_reported(self):
+        case = CASES["10-volume-discount"]
+        broken = {**case, "proof": {**case["proof"], "code": "assert order_total(100, 10) == 900"}}
+        self.assertIn("AssertionError", rp.check_case(broken)[0])
+
+    def test_only_web_addresses_are_accepted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "run.toml"
+            path.write_text('[models.main]\nbase_url = "file:///etc"\n')
+            with self.assertRaisesRegex(SystemExit, "must start with http"):
+                rp.load_config(path)
+
+
 class Reports(unittest.TestCase):
     def test_reads_the_last_block(self):
         text = block([]) + "\n" + block([{"severity": "Major", "file": "./a.py", "line": "4-6", "issue": "x"}])
