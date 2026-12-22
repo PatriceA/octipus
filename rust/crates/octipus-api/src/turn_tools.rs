@@ -2002,6 +2002,14 @@ impl Tools {
         let ctx = self.context(agent_id, selected);
         if let Some(group) = group {
             let state = self.state.upgrade().ok_or("server is shutting down")?;
+            let local_filesystem = group.id() == "filesystem"
+                && ctx
+                    .environment
+                    .as_ref()
+                    .is_none_or(|env| env.backend != octipus_tools::environment::Backend::Ssh);
+            let agent = local_filesystem
+                .then(|| crate::agent_host::live_manager(&state)?.get(&ctx.agent_id))
+                .flatten();
             return with_hooks(
                 &state,
                 &self.db,
@@ -2009,7 +2017,15 @@ impl Tools {
                 name,
                 args,
                 |args| async move {
-                    dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await
+                    let result =
+                        dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await;
+                    if let (Ok(value), Some(handle)) = (&result, agent) {
+                        for change in file_changes(name, value) {
+                            handle
+                                .emit(octipus_agent::agent_manager::AgentEventKind::Action, change);
+                        }
+                    }
+                    result
                 },
             )
             .await
@@ -2025,6 +2041,24 @@ impl Tools {
             .await
             .map_err(|error| error.message().to_owned())
     }
+}
+
+/// Built-in filesystem mutations report resolved paths. Model input can differ
+/// when a tool redirects the write into the session's output folder.
+fn file_changes(name: &str, result: &Value) -> impl Iterator<Item = Value> {
+    let paths: &[(&str, &str)] = match name {
+        "write_file" => &[("path", "write")],
+        "edit_file" | "append_file" => &[("path", "edit")],
+        "delete_file" => &[("path", "delete")],
+        "copy_file" => &[("destination", "write")],
+        "move_file" => &[("source", "delete"), ("destination", "write")],
+        _ => &[],
+    };
+    paths.iter().filter_map(move |(key, action)| {
+        let path = result.get(key)?.as_str()?;
+        (result["success"] == true && std::path::Path::new(path).is_absolute())
+            .then(|| json!({"type": "file_change", "path": path, "action": action}))
+    })
 }
 
 #[cfg(test)]

@@ -901,6 +901,7 @@ interface MessageTimelineProps {
   transcriptPositions?: Map<string, TranscriptPosition>;
   historyReady?: boolean;
   separateActivity?: boolean;
+  avatarMotionPaused?: boolean;
   /** Public room activity; answer deltas keep their existing audience. */
   companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
   companionAppearance?: CompanionAppearance;
@@ -910,7 +911,7 @@ interface MessageTimelineProps {
   listening?: boolean;
   messages: ChatMessageData[];
   trackedAgents: Map<string, TrackedAgent>;
-  teams: Map<string, TeamState>;
+  teams?: Map<string, TeamState>;
   fileChanges?: FileChange[];
   isLoading: boolean;
   statusMessage: string | null;
@@ -945,10 +946,12 @@ type TimelineEntry =
   | { kind: 'team'; data: { teamId: string; members: TrackedAgent[]; status: string; durationMs?: number }; sortKey: number }
   | { kind: 'file_changes'; data: FileChangeGroup; sortKey: number };
 
+const NO_TEAMS = new Map<string, TeamState>();
+
 export default function MessageTimeline({
   messages,
   trackedAgents,
-  teams,
+  teams = NO_TEAMS,
   fileChanges,
   isLoading,
   statusMessage,
@@ -958,6 +961,7 @@ export default function MessageTimeline({
   transcriptPositions,
   historyReady,
   separateActivity = false,
+  avatarMotionPaused,
   emptyLabel = 'Start a conversation',
   untrusted = false,
   companionName = 'Octipus',
@@ -974,7 +978,8 @@ export default function MessageTimeline({
   const [showScrollBtn, setShowScrollBtn] = useState(savedPosition?.following === false);
   const isNearBottomRef = useRef(savedPosition?.following ?? true);
   const pendingTop = useRef(savedPosition?.following === false ? savedPosition.top : null);
-  const [motionPaused, setMotionPaused] = useState(false);
+  const [localMotionPaused, setMotionPaused] = useState(false);
+  const motionPaused = avatarMotionPaused ?? localMotionPaused;
 
   const backgroundWorkRunning = Array.from(trackedAgents.values()).some(agent => agent.status === 'running')
     || Array.from(teams.values()).some(team => team.status === 'running');
@@ -1115,12 +1120,12 @@ export default function MessageTimeline({
       className="flex-1 overflow-y-auto px-4 py-4 relative"
     >
       <div ref={contentRef} className="space-y-1">
-      <div className="flex justify-end">
+      {avatarMotionPaused === undefined && <div className="flex justify-end">
         <button type="button" className="text-[11px] text-on-surface-variant hover:text-on-surface rounded px-2 py-1 motion-reduce:hidden"
           aria-pressed={motionPaused} onClick={() => setMotionPaused((paused) => !paused)}>
           {motionPaused ? 'Resume companion motion' : 'Pause companion motion'}
         </button>
-      </div>
+      </div>}
       {/* Empty state */}
       {messages.length === 0 && !isLoading && !waitingForInput && !listening && !companionActivity && !backgroundWorkRunning && (
         <div className="flex flex-col items-center justify-center h-full text-on-surface-variant gap-3">

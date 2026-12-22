@@ -3,6 +3,7 @@ import * as Pages from '@/page-views';
 
 const pages = {
   '/today': Pages.TodayPage,
+  '/chat': Pages.ChatPage,
   '/tasks': Pages.TasksPage,
   '/my-work': Pages.MyWorkPage,
   '/notifications': Pages.NotificationsPage,
@@ -45,9 +46,11 @@ export function windowLocation(href: string) {
   if (!matches?.length) return undefined;
   const [match] = matches;
   const path = url.pathname.replace(/\/$/, '');
-  const id = ['/agents/view', '/runs/view', '/artifacts/view'].includes(path) ? url.searchParams.get('id') : null;
-  const identity = path === '/email' ? '/mail' : id ? `${path}?${new URLSearchParams({ id })}` : path;
-  return { url, matches, View: match.route.Component, identity };
+  const key = path === '/chat' ? 'session' : ['/agents/view', '/runs/view', '/artifacts/view'].includes(path) ? 'id' : null;
+  const value = key && url.searchParams.get(key);
+  const identity = path === '/email' ? '/mail' : key && value ? `${path}?${new URLSearchParams({ [key]: value })}` : path;
+  const catalogHref = path === '/chat' ? path : href;
+  return { url, matches, View: match.route.Component, identity, catalogHref };
 }
 
 export function isFullBleedPage(path: string) {

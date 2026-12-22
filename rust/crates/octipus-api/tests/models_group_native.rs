@@ -449,6 +449,37 @@ async fn chunk_b_groups_answer_without_node() {
         .await,
         (StatusCode::NOT_FOUND, json!({"error": "Session not found"}))
     );
+    // The session ledger includes requests beyond the agent history page,
+    // and its token totals can exceed a 32-bit counter.
+    let usage_session = "55555555-5555-4555-8555-555555555553";
+    sqlx::query("INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ($1::uuid, $2::uuid, 'webchat', 'usage')")
+        .bind(usage_session)
+        .bind(MEMBER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO cost_log (session_id, user_id, model_name, input_tokens, output_tokens, cached_input_tokens, total_cost)
+         SELECT $1::uuid, $2::uuid, 'test-model', 5000000, 40, 1000000, 0.125 FROM generate_series(1, 600)
+         UNION ALL SELECT NULL::uuid, $2::uuid, 'test-model', 12345, 99, 0, 1::real",
+    )
+    .bind(usage_session)
+    .bind(MEMBER)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let usage_url = format!("/api/models/usage/session/{usage_session}");
+    let (status, usage) = call(&app, Method::GET, &usage_url, M, None).await;
+    assert_eq!(status, StatusCode::OK, "{usage}");
+    assert_eq!(usage["stats"]["requestCount"], json!(600));
+    assert_eq!(usage["stats"]["totalInputTokens"], json!(3_000_000_000_i64));
+    assert_eq!(usage["stats"]["totalOutputTokens"], json!(24_000));
+    assert_eq!(usage["stats"]["cacheReadTokens"], json!(600_000_000));
+    assert_eq!(usage["stats"]["totalCost"].as_f64(), Some(75.0));
+    assert_eq!(
+        call(&app, Method::GET, &usage_url, A, None).await.0,
+        StatusCode::NOT_FOUND
+    );
     sqlx::query(
         "INSERT INTO model_config (name, provider, model_id) VALUES ('m1', 'openai', 'gpt-x')",
     )

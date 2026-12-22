@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -23,8 +23,10 @@ function stubOffer(page: import('@playwright/test').Page, outcome: (decision: st
 test('accepting the offer files a proposal and links to it', async ({ authenticatedPage: page }) => {
   const decisions = stubOffer(page, () => ({ status: 200, body: { state: 'accepted', distilled: true, proposalId: 'p1', status: 'pending',
     message: 'Filed for review on Skills → Proposals.' } }));
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await expect(page.getByRole('button', { name: 'Session tools', exact: true })).toBeVisible();
+  await expect(page.getByTestId('distill-nudge')).toHaveCount(0);
+  await openChatTool(page, 'Learning');
   const offer = page.getByTestId('distill-nudge');
   await expect(offer).toContainText('Save how it was done as a skill?');
   await offer.getByRole('button', { name: 'Distil into a skill' }).click();
@@ -35,8 +37,8 @@ test('accepting the offer files a proposal and links to it', async ({ authentica
 
 test('not now and don\'t ask again close the offer', async ({ authenticatedPage: page }) => {
   const decisions = stubOffer(page, (decision) => ({ status: 200, body: { state: 'dismissed', message: 'Not distilled.', ...(decision === 'never' ? { optedOut: true } : {}) } }));
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Learning');
   const offer = page.getByTestId('distill-nudge');
   await offer.getByRole('button', { name: 'Not now' }).click();
   await expect.poll(() => decisions).toEqual(['dismiss']);
@@ -49,8 +51,8 @@ test('an offer announced after the answer appears; another session answering lea
   await page.route('**/api/sessions/sess-1/distill-nudge**', (route) => route.request().method() === 'POST'
     ? json(route, 200, { state: 'accepted', distilled: true, proposalId: 'p1', status: 'pending', message: 'Filed for review on Skills → Proposals.' })
     : json(route, 200, announced ? OFFER : { nudge: null }));
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Learning');
   await expect.poll(() => gateway.subscribed()).toBe(1);
   const offer = page.getByTestId('distill-nudge');
   await expect(offer).toHaveCount(0);
@@ -64,8 +66,8 @@ test('an offer announced after the answer appears; another session answering lea
 
 test('an offer closed for good says so and offers nothing more', async ({ authenticatedPage: page }) => {
   stubOffer(page, () => ({ status: 502, body: { error: 'Distiller output was truncated. The offer is closed.', code: 'failed', final: true } }));
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Learning');
   const offer = page.getByTestId('distill-nudge');
   await offer.getByRole('button', { name: 'Distil into a skill' }).click();
   await expect(offer).toContainText('The offer is closed.');
@@ -74,8 +76,8 @@ test('an offer closed for good says so and offers nothing more', async ({ authen
 
 test('a failed distillation says why and keeps the offer', async ({ authenticatedPage: page }) => {
   stubOffer(page, () => ({ status: 502, body: { error: 'No model is bound to the background lane — bind one on the Topics page.', code: 'failed' } }));
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await openChatTool(page, 'Learning');
   const offer = page.getByTestId('distill-nudge');
   await offer.getByRole('button', { name: 'Distil into a skill' }).click();
   await expect(offer.getByRole('alert')).toContainText('No model is bound');

@@ -10,7 +10,7 @@ test('session list reads recover after a cooldown without reloading the page', a
     return json(route, 200, { sessions: [{ id: 'recovered-session', title: 'Recovered project', status: 'active', updatedAt: new Date().toISOString(), messageCount: 0 }] });
   });
   await page.goto('/chat');
-  await expect(page.locator('[data-session-id="recovered-session"]')).toBeVisible();
+  await expect(page.getByTestId('current-session-title')).toHaveText('Recovered project');
   expect(reads).toBeGreaterThan(1);
   expect(reads).toBeLessThanOrEqual(3);
 });

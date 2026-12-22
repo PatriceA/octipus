@@ -10,6 +10,7 @@
   "chat-scroll.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "chat-selection.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "chat-streaming.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
+  "chat-worker-activity.spec.ts": "drives worker lifecycle events through the stubbed gateway socket",
   "chat.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "companion-appearance.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "companion-chat.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
@@ -178,7 +179,6 @@
    "notifications inbox shows unread by default, with links to what happened": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "project-desk.spec.ts": {
-   "Companion message uses its saved session and shared gateway": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "dark desk keeps session states and plan information readable": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "desk shows state, evidence and plan changes without percentages; drafts survive selection/filtering": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "idea save failure preserves draft and reports the error": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
@@ -217,7 +217,7 @@
    "skills pages a patch proposal shows its old → new passage": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "smoke.spec.ts": {
-   "smoke — page load + nav nav link: knowledge": "asserts the default fixture data of tests/web/fixtures/api-stubs.ts (sessions, models, experts, …) that a fresh seeded database does not hold"
+   "smoke — page load + nav launcher opens a saved session as a conversation pane": "selects a named conversation from the browser fixture; live session panes are tested with seeded sessions in workspace-launcher.spec.ts"
   },
   "space-funding.spec.ts": {
    "My work lists my open tasks grouped by space": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
@@ -247,12 +247,6 @@
    "user: banner and budgets card a workspace pause: dismissible for another workspace, not for the current one": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "user: banner and budgets card budget notifications render with a label, the spend line and a link to the card": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
    "user: banner and budgets card the dashboard budgets card lists spend vs limit, state and reset": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
-  },
-  "swarm-tree.spec.ts": {
-   "a live failed completion shows error without reload": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "a live tool_error completion shows error without reload": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "root tree displays the recorded configured pool instead of a fixed 200000": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "swarm tree cancel button hits the cancel endpoint": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
   },
   "tasks-board.spec.ts": {
    "tasks — structure, list and board a to-do blocked by another says so on its row": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",

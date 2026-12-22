@@ -307,6 +307,27 @@ fn answer(content: String, usage: Usage, model: &str, started: Instant) -> Compl
     }
 }
 
+fn accumulate_cli_usage(total: &mut Usage, usage: &Value) {
+    let tokens = |camel: &str, snake: &str| {
+        usage
+            .get(camel)
+            .or_else(|| usage.get(snake))
+            .and_then(Value::as_u64)
+    };
+    total.input_tokens += tokens("inputTokens", "input_tokens").unwrap_or(0);
+    total.output_tokens += tokens("outputTokens", "output_tokens").unwrap_or(0);
+    total.total_tokens = total.input_tokens + total.output_tokens;
+    if let Some(read) = tokens("cacheReadTokens", "cache_read_tokens") {
+        *total.cache_read_tokens.get_or_insert(0) += read;
+    }
+    total.cache_creation_tokens +=
+        tokens("cacheCreationTokens", "cache_creation_tokens").unwrap_or(0);
+    total.available |= usage
+        .get("available")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+}
+
 /// One completion of a CLI row.
 ///
 /// # Errors
@@ -1199,18 +1220,8 @@ impl WorkerHost for Host {
     }
     fn record_usage(&self, record: Value, _incomplete: bool) -> BoxFuture<'_, ()> {
         // Returned with the completion: the caller's usage sink logs it.
-        let n = |k: &str, alt: &str| {
-            record["usage"]
-                .get(k)
-                .or_else(|| record["usage"].get(alt))
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-        };
         let mut u = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
-        u.input_tokens += n("inputTokens", "input_tokens");
-        u.output_tokens += n("outputTokens", "output_tokens");
-        u.total_tokens = u.input_tokens + u.output_tokens;
-        u.available = true;
+        accumulate_cli_usage(&mut u, &record["usage"]);
         ok(())
     }
     /// `redactAgentDiagnostics`: the vault values masked out of the failure text.
@@ -1333,7 +1344,7 @@ impl WorkerHost for Host {
     }
     /// The agent manager's `bridgeEventsToGateway` for this run: streamed text,
     /// tool events and status reach the client like a native turn's.
-    fn emit(&self, kind: &str, data: Value) {
+    fn emit(&self, kind: &str, mut data: Value) {
         let kind = match kind {
             // The root agent's own loop reports its status, result and error.
             "status_change" | "complete" | "error" if self.root => return,
@@ -1352,6 +1363,23 @@ impl WorkerHost for Host {
         let (Some(agents), false) = (state.agents.get(), self.session_id.is_empty()) else {
             return;
         };
+        let applied = data
+            .as_object_mut()
+            .and_then(|fields| fields.remove("fileChangeApplied"))
+            == Some(Value::Bool(true));
+        // Route verified path evidence through the registry to persist it and publish
+        // the normal gateway event once, under the turn's storage policy.
+        if applied
+            && kind == AgentEventKind::Action
+            && data["type"] == "file_change"
+            && let Some(handle) = agents.manager().get(&self.agent_id)
+        {
+            handle.emit(
+                kind,
+                json!({"type": "file_change", "path": data["path"], "action": data["action"]}),
+            );
+            return;
+        }
         let now = chrono::Utc::now();
         let ctx = AgentContext {
             id: self.agent_id.clone(),
@@ -1621,6 +1649,33 @@ impl RunHost for Host {
 mod tests {
     use super::*;
     use octipus_models::Message;
+
+    #[test]
+    fn cli_usage_preserves_cache_breakdown_without_adding_it_to_input_twice() {
+        let mut usage = Usage::default();
+        accumulate_cli_usage(&mut usage, &json!({"available": false}));
+        assert!(!usage.available);
+        accumulate_cli_usage(
+            &mut usage,
+            &json!({
+                "inputTokens": 200, "outputTokens": 15, "cacheReadTokens": 120,
+                "cacheCreationTokens": 30, "available": true,
+            }),
+        );
+        accumulate_cli_usage(
+            &mut usage,
+            &json!({
+                "inputTokens": 90, "outputTokens": 5, "cacheReadTokens": 50,
+                "cacheCreationTokens": 10, "available": true,
+            }),
+        );
+        assert_eq!(usage.input_tokens, 290);
+        assert_eq!(usage.output_tokens, 20);
+        assert_eq!(usage.total_tokens, 310);
+        assert_eq!(usage.cache_read_tokens, Some(170));
+        assert_eq!(usage.cache_creation_tokens, 40);
+        assert!(usage.available);
+    }
 
     #[test]
     fn split_keeps_system_apart_and_turns_tool_results_into_user_text() {

@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, X } from 'lucide-react';
-import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { workspaceRunsSchema, type WorkspaceRun } from '../../../src/shared/workspace-desk';
@@ -8,6 +7,7 @@ import type { GatewayEventType } from '../../../src/shared/gateway-protocol';
 import { api } from '@/lib/api';
 import { useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace, useWorkspaceAccess } from '@/lib/workspace-context';
+import { SessionLink } from './session-link';
 
 const changed = new Set<GatewayEventType>([
   'agent.spawned', 'agent.completed', 'agent.stopped', 'session.stopped', 'chat.response', 'chat.error',
@@ -183,7 +183,7 @@ function WorkspaceWork({ workspaceId }: { workspaceId: string }) {
             Closing this view leaves work running.{session && !session.pipeline && ' Pausing is available for pipelines at a checkpoint.'}
           </p>}
           {shown.map(run => <section key={run.id} className="space-y-2 rounded-xl border border-outline-variant/60 p-3" aria-label={run.title}>
-            <Link href={`/chat?session=${encodeURIComponent(run.id)}`} onClick={close} className="block break-words font-medium text-primary">{run.title}</Link>
+            <SessionLink href={`/chat?session=${encodeURIComponent(run.id)}`} onOpen={close} className="block break-words font-medium text-primary">{run.title}</SessionLink>
             <p className="text-sm">{runState(run)}{run.queued > 0 && ` · ${run.queued} queued`}</p>
             {controls(run)}
           </section>)}

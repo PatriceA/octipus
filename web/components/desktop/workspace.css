@@ -218,11 +218,29 @@
   border-radius: 0.5rem;
 }
 
+
+.desktop-pane-chat-header {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.desktop-pane-chat-header > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-pane-chat-header:has(h1) > span { display: none; }
+
 .desktop-pane-bar > button:hover { background: var(--color-surface-container-high); }
 
 .desktop-companion-rail {
   position: fixed;
-  inset: 5rem 2.75rem calc(5.5rem + env(safe-area-inset-bottom)) 2.75rem;
+  /* Keep the default bottom-right companion clear of the pane's composer. */
+  inset: 5rem 2.75rem calc(10.5rem + env(safe-area-inset-bottom)) 2.75rem;
   z-index: 35;
   pointer-events: none;
 }

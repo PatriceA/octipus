@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -34,7 +34,7 @@ test('companion follows the live turn and only waits for this session’s reques
   await page.screenshot({ path: '/tmp/octipus-companion-chat-working.png' });
   gateway.event('chat.response', { response: { response: 'Here are three directions we can explore.' } }, 'sess-1');
   await expect(activity).toHaveCount(0);
-  await expect(status).toHaveText('Ready');
+  await expect(status).toHaveCount(0);
   const reply = page.locator('[data-role="assistant"]').filter({ hasText: 'Here are three directions' });
   await expect(reply).toContainText('Sparkle');
   await expect(reply.locator('.octi-companion')).toHaveAttribute('data-state', 'done');
@@ -69,9 +69,7 @@ test('pending snapshots, pause, and reduced motion work at mobile chat size', as
   const gateway = await stubGateway(page);
   gateway.setPending({ approvals: [{ requestId: 'approval', sessionId: 'sess-1', summary: 'Review the proposal', question: 'Continue?' }] });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/chat');
-  await page.getByRole('button', { name: /Switch conversation/ }).click();
-  await page.getByRole('dialog', { name: 'Conversations' }).locator('[data-session-id="sess-1"]').click();
+  await page.goto('/chat?session=sess-1');
   const status = page.getByRole('region', { name: 'Chat activity' }).getByRole('status');
   await expect(status).toHaveText('Waiting for your input');
   const composer = page.getByPlaceholder(/send a message/i).first();
@@ -81,13 +79,15 @@ test('pending snapshots, pause, and reduced motion work at mobile chat size', as
   gateway.event('chat.delta', { agentId: 'root', delta: 'Checking the proposal', iteration: 0 }, 'sess-1');
   const avatar = page.getByTestId('companion-activity').locator('.octi-companion');
   await expect(avatar).toHaveAttribute('data-state', 'waiting');
-  await page.getByRole('button', { name: 'Pause companion motion' }).click();
+  const tools = await openChatTool(page, 'Output');
+  await tools.getByRole('button', { name: 'Pause avatar motion' }).click();
   await expect(avatar).toHaveAttribute('data-motion', 'off');
   await expect.poll(() => avatar.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
-  await page.getByRole('button', { name: 'Resume companion motion' }).click();
+  await tools.getByRole('button', { name: 'Resume avatar motion' }).click();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => avatar.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
-  await expect(page.getByRole('button', { name: 'Pause companion motion' })).toBeHidden();
+  await expect(tools.getByRole('button', { name: 'Pause avatar motion' })).toBeHidden();
+  await tools.getByRole('button', { name: 'Close session tools' }).click();
   await expect(status).toHaveText('Waiting for your input');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/octipus-companion-chat-mobile.png' });

@@ -64,7 +64,15 @@ impl CliSignal {
             None => json!({ "cb": name }),
         };
         match self {
-            Self::Emit { kind, data } => json!({ "emit": kind, "data": data }),
+            // Confirmed work-product evidence is an internal Rust runtime
+            // marker, separate from the vendor display-event contract.
+            Self::Emit { kind, data } => {
+                let mut data = data.clone();
+                if let Some(fields) = data.as_object_mut() {
+                    fields.remove("fileChangeApplied");
+                }
+                json!({ "emit": kind, "data": data })
+            }
             Self::Context(v) => cb("onContext", Some(v.clone())),
             Self::Commentary(t) => cb("onCommentary", Some(Value::String(t.clone()))),
             Self::Turn => cb("onTurn", None),
@@ -1539,7 +1547,12 @@ impl CliOutputParser {
                         Some("delete") => "delete",
                         _ => "edit",
                     };
-                    self.emit_file_change(action, &js_string(Some(path)), None, None, None);
+                    if str_of(item, "status") == Some("completed") {
+                        let path = resolve_path(&self.workspace_cwd, &js_string(Some(path)));
+                        self.emit("action", json!({"type": "file_change", "action": action, "path": path, "fileChangeApplied": true}));
+                    } else {
+                        self.emit_file_change(action, &js_string(Some(path)), None, None, None);
+                    }
                 }
                 let nullish = |v: Option<&Value>, d: &str| match v {
                     None | Some(Value::Null) => d.to_owned(),
@@ -1842,6 +1855,21 @@ mod tests {
     fn paths_resolve_like_node() {
         assert_eq!(resolve_path(Path::new("/w/a"), "../b//c/./d"), "/w/b/c/d");
         assert_eq!(resolve_path(Path::new("/w"), "/abs/x"), "/abs/x");
+    }
+
+    #[test]
+    fn only_a_completed_codex_patch_is_confirmed_for_storage() {
+        let mut parser = CliOutputParser::new("/w");
+        for (status, confirmed) in [("failed", false), ("completed", true)] {
+            parser.parse(&json!({"type": "item.completed", "item": {
+                "id": status, "type": "file_change", "status": status,
+                "changes": [{"path": "a.txt", "kind": "update"}],
+            }}), "Codex CLI");
+            let signals = parser.drain_signals();
+            let change = signals.iter().find(|signal| matches!(signal, CliSignal::Emit { data, .. } if data["type"] == "file_change")).unwrap();
+            assert!(matches!(change, CliSignal::Emit { data, .. } if (data["fileChangeApplied"] == true) == confirmed));
+            assert_eq!(change.to_trace()["data"], json!({"type": "file_change", "path": "/w/a.txt", "action": "edit"}));
+        }
     }
 
     #[test]

@@ -28,49 +28,42 @@ test('a rate-limited login check on reload keeps credentials and opens Companion
     return json(route, 200, STUB_USER);
   });
   await page.goto(`/chat?session=${controller}`);
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
+  await expect(page.getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
   expect(checks).toBeGreaterThan(1);
   expect(await page.evaluate(() => localStorage.getItem('auth_token'))).toBe(STUB_TOKEN);
   await expect(page).not.toHaveURL(/\/login/);
 });
 
-test('Companion has its own identity while direct sessions remain optional and survive reload', async ({ authenticatedPage: page }) => {
+test('ordinary sessions stay conversation-only and the floating Companion opens its own chat', async ({ authenticatedPage: page }) => {
   await setup(page);
   await page.goto('/chat?session=sess-1');
-  const identity = page.getByRole('region', { name: 'Companion chat identity' });
-  await expect(page.getByTestId('current-session-title')).toHaveText('Direct project work');
-  await expect(identity).toHaveCount(0);
-  const entry = page.getByRole('button', { name: 'Open Companion chat', exact: true });
-  await expect(entry).toBeVisible();
-  await expect(page.locator(`[data-session-id="${controller}"]`)).toHaveCount(1);
-  await page.getByPlaceholder('search…').fill('nothing matches');
-  await expect(entry).toBeVisible();
-  await page.getByPlaceholder('search…').clear();
-  await entry.click();
-  await expect(identity).toContainText('Your cross-project coordinator');
-  await expect(identity).toContainText('DeepSeek supervisor');
-  await expect(page.getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
-  await page.reload();
-  await expect(identity).toBeVisible();
-  // A pinned conversation with the same label is still an ordinary session.
+  const current = page.locator('[data-desktop-pane="primary"]').getByTestId('current-session-title');
+  await expect(current).toHaveText('Direct project work');
+  await expect(page.getByRole('button', { name: 'Open Companion chat', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toHaveCount(0);
   await selectChatSession(page, 'sess-2');
-  await expect(identity).toHaveCount(0);
-  await selectChatSession(page, 'sess-1');
-  await page.reload();
-  await expect(page.getByTestId('current-session-title')).toHaveText('Direct project work');
-  await expect(identity).toHaveCount(0);
+  await expect(current).toHaveText('Companion chat');
+  await expect(page.getByPlaceholder('Send a message or change direction...')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const floating = page.getByRole('dialog', { name: 'Octipus companion' });
+  await expect(floating.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
+  await floating.getByRole('link', { name: 'Open full chat' }).click();
+  const pane = page.locator(`[data-desktop-pane="side"] [data-chat-session="${controller}"]`);
+  await expect(pane.getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
+  await expect(page).toHaveURL(/session=sess-2$/);
 });
 
-test('Companion overview opens the saved chat even outside the recent session list', async ({ authenticatedPage: page }) => {
+test('the floating Companion opens its saved chat outside the recent list, and Goals has no chat shortcut', async ({ authenticatedPage: page }) => {
   await setup(page, false);
   await page.goto('/companion');
-  const entry = page.getByRole('link', { name: /Companion chat.*Open Companion chat/ });
-  await expect(entry).toContainText('Optional: you can always work directly in a session chat.');
-  await entry.click();
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
-  await expect(page.getByTestId('current-session-title')).toHaveText('Companion chat');
-  await page.reload();
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Goals & reports', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Open Companion chat/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  await page.getByRole('dialog', { name: 'Octipus companion' }).getByRole('link', { name: 'Open full chat' }).click();
+  const conversation = page.locator(`[data-chat-session="${controller}"]`);
+  await expect(conversation.getByTestId('current-session-title').or(page.locator('[data-desktop-pane="side"]').getByTestId('current-session-title'))).toHaveText('Companion chat');
+  await expect(conversation.getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
 });
 
 test('delayed initial workspace resolution preserves an explicit Companion outside the recent list', async ({ authenticatedPage: page }) => {
@@ -83,31 +76,38 @@ test('delayed initial workspace resolution preserves an explicit Companion outsi
       { id: 'ws-1', userId: 'e2e-user-id', slug: 'default', name: 'Default', isDefault: true },
     ] });
   });
-  const historyRead = page.waitForRequest(request => request.url().includes(`/sessions/${controller}/messages`));
+  const historyScopes: Array<string | undefined> = [];
+  await page.route(`**/api/sessions/${controller}/messages?**`, route => {
+    historyScopes.push(route.request().headers()['x-octipus-workspace']);
+    return json(route, 200, { messages: [
+      { id: 'existing-companion-message', role: 'assistant', content: 'Companion history restored', createdAt: new Date().toISOString() },
+    ] });
+  });
   await page.goto(`/chat?session=${controller}`);
-  await historyRead;
+  await expect(page.locator(`[data-chat-session="${controller}"]`)).toBeVisible();
+  expect(historyScopes).toEqual([]);
   resolveWorkspace();
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
+  await expect(page.getByText('Companion history restored', { exact: true })).toBeVisible();
+  expect(historyScopes.length).toBeGreaterThan(0);
+  expect(historyScopes.every(scope => scope === 'ws-1')).toBe(true);
+  await expect(page.getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`session=${controller}`));
 });
 
-test('phone session drawer keeps Companion distinct and project sessions accessible', async ({ authenticatedPage: page }) => {
+test('floating Companion remains available on a phone without a session drawer', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await setup(page);
   await page.goto('/chat?session=sess-1');
-  await page.getByRole('button', { name: 'Switch conversation: Direct project work' }).click();
-  const drawer = page.getByRole('dialog', { name: 'Conversations', exact: true });
-  await drawer.getByRole('button', { name: 'Open Companion chat', exact: true }).click();
-  await expect(drawer).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
-  await page.getByRole('button', { name: 'Switch conversation: Companion chat' }).click();
-  await drawer.locator('[data-session-id="sess-1"]').click();
-  await expect(drawer).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Switch conversation/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const floating = page.getByRole('dialog', { name: 'Octipus companion' });
+  await expect(floating.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
+  await floating.getByRole('link', { name: 'Open full chat' }).click();
+  await expect(page.locator(`[data-chat-session="${controller}"]`).getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('new direct work created from Companion stays selected after reload', async ({ authenticatedPage: page }) => {
+test('a direct new-session link creates work and stays selected after reload', async ({ authenticatedPage: page }) => {
   await setup(page);
   let created = false;
   const session = { id: 'direct-new', title: 'New Chat', status: 'active', updatedAt: new Date().toISOString(), messageCount: 0 };
@@ -115,9 +115,7 @@ test('new direct work created from Companion stays selected after reload', async
     if (route.request().method() === 'POST') { created = true; return json(route, 200, session); }
     return json(route, 200, { sessions: created ? [session] : [] });
   });
-  await page.goto(`/chat?session=${controller}`);
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
-  await page.getByRole('button', { name: 'New work', exact: true }).click();
+  await page.goto('/chat?new=1');
   await page.getByRole('button', { name: 'Create Session', exact: true }).click();
   await expect(page.getByTestId('current-session-title')).toHaveText('New Chat');
   await expect(page).toHaveURL(/session=direct-new/);
@@ -134,47 +132,52 @@ for (const emptyDestination of [false, true]) test(`workspace change to ${emptyD
   ] }));
   await page.route('**/api/companion/settings', route => json(route, 200,
     route.request().headers()['x-octipus-workspace'] === 'ws-2' ? { ...settings, supervisorSessionId: null, enabled: false } : settings));
-  await page.route('**/api/sessions', route => json(route, 200, { sessions:
-    route.request().headers()['x-octipus-workspace'] === 'ws-2'
+  let finishDestination!: () => void;
+  const destinationReady = new Promise<void>(resolve => { finishDestination = resolve; });
+  const historyScopes: Array<string | undefined> = [];
+  await page.route(`**/api/sessions/${controller}/messages?**`, route => {
+    historyScopes.push(route.request().headers()['x-octipus-workspace']);
+    return json(route, 200, { messages: [
+      { id: 'previous-workspace-message', role: 'assistant', content: 'Previous workspace transcript', createdAt: new Date().toISOString() },
+    ] });
+  });
+  await page.route('**/api/sessions', async route => {
+    const next = route.request().headers()['x-octipus-workspace'] === 'ws-2';
+    if (next) await destinationReady;
+    return json(route, 200, { sessions: next
       ? (emptyDestination ? [] : [{ id: 'other-session', title: 'Other direct work', status: 'active', updatedAt: new Date().toISOString(), messageCount: 0 }])
       : [{ id: controller, title: 'Coordinator', status: 'active', updatedAt: new Date().toISOString(), messageCount: 1 }],
-  }));
+    });
+  });
   await page.goto(`/chat?session=${controller}`);
-  await expect(page.getByRole('region', { name: 'Companion chat identity' })).toBeVisible();
+  const previous = page.getByPlaceholder('Plan work, check progress, or park an idea...');
+  await expect(page.getByText('Previous workspace transcript', { exact: true })).toBeVisible();
+  await previous.fill('Unsent previous workspace draft');
   await page.getByRole('button', { name: /Switch workspace:/ }).click();
   await page.getByRole('button', { name: /Other project/ }).click();
+  await expect(page.getByTestId('current-session-title')).toHaveText('Choose a conversation');
+  await expect(page.getByText('Previous workspace transcript', { exact: true })).toHaveCount(0);
+  await expect(page.getByPlaceholder('Open a session from the launcher')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeDisabled();
+  finishDestination();
   const expectedTitle = emptyDestination ? 'Choose a conversation' : 'Other direct work';
   await expect(page.getByTestId('current-session-title')).toHaveText(expectedTitle);
   if (emptyDestination) await expect(page).not.toHaveURL(/session=/);
   else await expect(page).toHaveURL(/session=other-session/);
+  expect(historyScopes).not.toContain('ws-2');
   await page.reload();
   await expect(page.getByTestId('current-session-title')).toHaveText(expectedTitle);
   await expect(page.getByRole('region', { name: 'Companion chat identity' })).toHaveCount(0);
 });
 
-for (const theme of ['light', 'dark']) test(`Sessions use the shared Companion identity in ${theme} appearance`, async ({ authenticatedPage: page }) => {
+for (const theme of ['light', 'dark']) test(`floating Companion has readable controls in ${theme} appearance`, async ({ authenticatedPage: page }) => {
   await page.addInitScript(theme => localStorage.setItem('octipus-theme', theme), theme);
   await setup(page);
   await page.goto('/chat?session=sess-1');
-  const entry = page.getByRole('button', { name: 'Open Companion chat', exact: true });
-  await expect(entry).toBeVisible();
-  const colors = await page.evaluate(() => {
-    const style = getComputedStyle(document.documentElement);
-    return { container: style.getPropertyValue('--color-secondary-container').trim(), secondary: style.getPropertyValue('--color-secondary').trim() };
-  });
-  const toRgb = async (color: string) => page.evaluate(color => { const probe = document.createElement('span'); probe.style.color = color; document.body.append(probe); const result = getComputedStyle(probe).color; probe.remove(); return result; }, color);
-  await expect(entry).toHaveCSS('background-color', await toRgb(colors.container));
-  await expect(entry.locator('span').first()).toHaveCSS('color', await toRgb(colors.secondary));
-  await expect(entry).toHaveCSS('font-family', await page.locator('.session-chat-header').evaluate(element => getComputedStyle(element).fontFamily));
-  const shortcut = page.getByRole('button', { name: 'Companion', exact: true });
-  await expect(shortcut).toHaveCSS('color', await toRgb(colors.secondary));
-  await shortcut.click();
-  const identity = page.getByRole('region', { name: 'Companion chat identity' });
-  await expect(identity).toBeVisible();
-  await expect(entry).toHaveAttribute('aria-current', 'page');
-  await expect(identity).toHaveCSS('background-color', await toRgb(colors.container));
-  await page.screenshot({ path: `/tmp/octipus-session-companion-${theme}.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const floating = page.getByRole('dialog', { name: 'Octipus companion' });
+  await expect(floating.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
   const { default: AxeBuilder } = await import('@axe-core/playwright');
-  const audit = await new AxeBuilder({ page }).include('.companion-chat-entry').include('[aria-label="Companion chat identity"]').withRules(['color-contrast']).analyze();
+  const audit = await new AxeBuilder({ page }).include('.desktop-companion-dialog').withRules(['color-contrast']).analyze();
   expect(audit.violations, JSON.stringify(audit.violations.map(v => v.nodes))).toEqual([]);
 });
