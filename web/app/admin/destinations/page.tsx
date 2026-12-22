@@ -87,7 +87,7 @@ export default function AdminDestinationsPage() {
       </div>
 
       <div className="term-frame rounded-xs p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-[auto_1fr_1fr_auto_auto] gap-2 items-end">
+        <div className="grid grid-cols-1 @4xl:grid-cols-[auto_1fr_1fr_auto_auto] gap-2 items-end">
           <div>
             <label className={labelCls} htmlFor="dest-type">Channel</label>
             <select id="dest-type" value={channelType} onChange={(e) => setChannelType(e.target.value)} className={inputCls}>

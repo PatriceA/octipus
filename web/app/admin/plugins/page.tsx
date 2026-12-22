@@ -582,7 +582,7 @@ function UsagePanel({ pkg }: { pkg: PluginPackageView }) {
     <div className="mt-2 space-y-2 rounded-xs border border-outline-variant/40 p-3 text-xs" role="group" aria-label={`Usage of ${pkg.name}`} data-testid="plugin-usage">
       {usage.error && <p role="alert" className="text-error">! {problemsOf(usage.error)}</p>}
       {u && (
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 @2xl:grid-cols-4">
           <div><dt className="text-on-surface-variant">tokens (30 days)</dt><dd className="text-on-surface" data-testid="plugin-usage-tokens">{(u.inputTokens + u.outputTokens).toLocaleString()}</dd></div>
           <div><dt className="text-on-surface-variant">cost</dt><dd className="text-on-surface" data-testid="plugin-usage-cost">${u.cost.toFixed(2)}</dd></div>
           <div><dt className="text-on-surface-variant">model calls</dt><dd className="text-on-surface">{u.modelCalls}</dd></div>

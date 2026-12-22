@@ -356,7 +356,7 @@ export default function MarketplacePage() {
           {plugins.length === 0 ? 'No plugins listed.' : 'No plugins match.'}
         </div>
       ) : (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Plugins" aria-live="polite">
+        <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @5xl:grid-cols-3" aria-label="Plugins" aria-live="polite">
           {shown.map((p) => <Card key={key(p)} p={p} onOpen={() => setOpen(key(p))} />)}
         </ul>
       )}

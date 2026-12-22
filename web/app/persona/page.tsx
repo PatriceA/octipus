@@ -137,7 +137,7 @@ export default function PersonaPage() {
       ].filter(link => pageOn(link.href))} />
 
       {error && (
-        <div className="rounded-xs border border-error/40 bg-error-container/40 p-3 text-sm text-error">
+        <div className="rounded-xl border border-error/40 bg-error-container/40 p-3 text-sm text-error">
           {error}
         </div>
       )}
@@ -146,7 +146,7 @@ export default function PersonaPage() {
       <section className="rounded-xl term-frame p-5">
         <h2 className="mb-4 section-label">Identity</h2>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 @2xl:grid-cols-2">
           <label className="block">
             <span className="text-xs text-on-surface-variant">Name</span>
             <input
@@ -159,7 +159,7 @@ export default function PersonaPage() {
                 }
                 setPendingName(null);
               }}
-              className="mt-1 w-full rounded-xs border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
               maxLength={40}
               placeholder="Octipus"
             />
@@ -171,7 +171,7 @@ export default function PersonaPage() {
             <select
               value={persona.tone}
               onChange={e => void patch({ tone: e.target.value })}
-              className="mt-1 w-full rounded-xs border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
             >
               {TONES.map(t => (
                 <option key={t} value={t}>{t}</option>
@@ -184,7 +184,7 @@ export default function PersonaPage() {
             <select
               value={persona.narration}
               onChange={e => void patch({ narration: e.target.value })}
-              className="mt-1 w-full rounded-xs border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
             >
               {NARRATIONS.map(n => (
                 <option key={n} value={n}>{n}</option>
@@ -200,7 +200,7 @@ export default function PersonaPage() {
             <select
               value={persona.presetId}
               onChange={e => void patch({ presetId: e.target.value })}
-              className="mt-1 w-full rounded-xs border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
             >
               {presets.map(p => (
                 <option key={p.id} value={p.id}>
@@ -239,7 +239,7 @@ export default function PersonaPage() {
             {persona.userFacts.map((fact, idx) => (
               <li
                 key={`${idx}-${fact}`}
-                className="flex items-start justify-between gap-2 rounded-xs border border-outline-variant bg-surface-container-low px-3 py-2 text-sm"
+                className="flex items-start justify-between gap-2 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 text-sm"
               >
                 <span className="flex-1">{fact}</span>
                 <button
@@ -265,12 +265,12 @@ export default function PersonaPage() {
             }}
             placeholder="Add a self-fact (4–280 chars)…"
             maxLength={280}
-            className="flex-1 rounded-xs border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
+            className="min-w-0 flex-1 rounded-xl border border-outline-variant bg-surface-container-low px-3 py-2 text-sm text-on-surface focus:border-primary focus:outline-none"
           />
           <button
             type="button"
             onClick={() => void addFact()}
-            className="flex items-center gap-1 rounded-xs border border-outline-variant bg-surface-container-high px-3 py-2 text-sm text-on-surface transition hover:border-outline"
+            className="flex items-center gap-1 rounded-xl border border-outline-variant bg-surface-container-high px-3 py-2 text-sm text-on-surface transition hover:border-outline"
           >
             <Plus className="h-4 w-4" /> Add
           </button>
@@ -282,7 +282,7 @@ export default function PersonaPage() {
         <h2 className="mb-4 section-label">
           Available presets
         </h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @2xl:grid-cols-2">
           {presets.map(p => (
             <div
               key={p.id}

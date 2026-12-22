@@ -546,7 +546,7 @@ function GuestScopeFields({ spaceId, value, onChange }: { spaceId: string; value
   const toggleRoom = (roomId: string, on: boolean) =>
     onChange({ ...value, rooms: on ? [...value.rooms, roomId] : value.rooms.filter((r) => r !== roomId) });
   return (
-    <div className="grid gap-3 sm:grid-cols-2" data-testid="guest-scope">
+    <div className="grid gap-3 @xl:grid-cols-2" data-testid="guest-scope">
       <fieldset className="space-y-1">
         <legend className="text-[10px] uppercase tracking-wider text-outline-variant mb-1">rooms the guest enters</legend>
         {(rooms.data ?? []).length === 0 ? (

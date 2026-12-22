@@ -1,16 +1,18 @@
 'use client';
 
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, Plus, Search, Trash2, User, X } from 'lucide-react';
+import { ArrowLeft, Building2, Plus, Search, Trash2, User, X } from 'lucide-react';
 import Link from 'next/link';
+import { useDirectoryView } from '@/components/business/use-directory-view';
 import { businessDetailHref, useBusinessSelection } from '@/components/business/use-selection';
-import { useState } from 'react';
-import { BUTTON, CARD, ErrorText, INPUT, LABEL, PRIMARY, problemsOf, useDebounced } from '@/components/business/common';
+import { useId, useState } from 'react';
+import { BUTTON, ErrorText, INPUT, LABEL, PRIMARY, problemsOf, useDebounced } from '@/components/business/common';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
 import type { ContactDetailView, ContactView } from '../../../src/shared/business';
+import '@/components/business/directory.css';
 
 interface Draft {
   kind: 'person' | 'organization';
@@ -93,44 +95,58 @@ export default function ContactsPage() {
     queryFn: () => api.get<ContactView[]>('/contacts?kind=organization'),
   });
 
+  const isCreating = canWrite && creating;
+  const inspect = isCreating || !!selected;
+  const { list: listRef, inspector: inspectorRef, rememberList } = useDirectoryView(inspect, selected, isCreating);
+
   return (
-    <div className="p-6 max-w-6xl mx-auto">
-      <PageHeader
-        title="contacts"
-        description="The people and organisations you work with. Link them to cases to see everything about them in one place."
-        actions={canWrite ? <button type="button" className={PRIMARY} onClick={() => { setCreating(true); setSelected(null); }}><Plus className="w-4 h-4" />New contact</button> : undefined}
+    <div className="business-directory">
+      <PageHeader title="Contacts"
+        actions={canWrite ? <button type="button" className={PRIMARY} onClick={event => { rememberList(event.currentTarget); setCreating(true); setSelected(null); }}>
+          <Plus className="size-4" aria-hidden />New contact
+        </button> : undefined}
       />
-      <div className="flex flex-wrap gap-2 mb-4">
-        <div className="relative flex-1 min-w-48">
-          <Search className="w-4 h-4 absolute left-3 top-2.5 text-on-surface-variant" />
-          <input className={cn(INPUT, 'pl-9')} placeholder="Search name, email, phone" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search contacts" />
-        </div>
-        <input className={cn(INPUT, 'w-40')} placeholder="tag" value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Tag" />
-      </div>
-      <div className="business-detail-grid grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="space-y-2">
-          {list.isLoading && <p className="text-sm text-on-surface-variant">Loading…</p>}
+      <div className="business-directory-grid" data-inspecting={inspect || undefined}>
+        <section ref={listRef} className="business-directory-list" aria-label="Contact list">
+          <div className="business-directory-filters">
+            <label>
+              <Search className="size-4" aria-hidden />
+              <input className={INPUT} type="search" placeholder="Search name, email or phone" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search contacts" />
+            </label>
+            <input className={INPUT} placeholder="Filter by tag" value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Tag" />
+          </div>
+          {list.isLoading && <p role="status" className="business-directory-meta">Loading contacts…</p>}
           {list.error && <ErrorText error={problemsOf(list.error)} />}
-          {list.data?.length === 0 && <p className="text-sm text-on-surface-variant">No contacts here yet.</p>}
-          {list.data?.map((c) => {
-            const Icon = c.kind === 'organization' ? Building2 : User;
-            return (
-              <button type="button" key={c.id} aria-pressed={selected === c.id} onClick={() => { setSelected(c.id); setCreating(false); }} className={cn(CARD, 'w-full text-left p-3 cursor-pointer hover:border-primary/30', selected === c.id && 'border-primary/50')}>
-                <div className="flex items-center gap-2 text-sm font-medium text-on-surface"><Icon className="w-4 h-4 text-on-surface-variant" />{c.name}</div>
-                <div className="text-xs text-on-surface-variant mt-0.5">{[c.email, c.phone].filter(Boolean).join(' · ')}</div>
-                {c.tags.length > 0 && <div className="flex gap-1 mt-1">{c.tags.map((t) => <span key={t} className="text-xs px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant">{t}</span>)}</div>}
-              </button>
-            );
-          })}
-        </div>
-        <div>
-          {creating && <ContactForm organizations={organizations.data ?? []} onClose={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); }} />}
-          {!creating && selected && <>
-            <div className="mb-2 flex justify-end"><button type="button" className={BUTTON} onClick={() => setSelected(null)}><X className="size-4" />Close contact</button></div>
-            <ContactDetail key={selected} id={selected} canWrite={canWrite} organizations={organizations.data ?? []} onDeleted={() => setSelected(null)} />
-          </>}
-          {!creating && !selected && <p className="text-sm text-on-surface-variant">Pick a contact to see their details and cases.</p>}
-        </div>
+          {list.data?.length === 0 && <p className="business-directory-meta">{term || tagTerm ? 'No matching contacts.' : 'No contacts yet.'}</p>}
+          <ul className="business-directory-results">
+            {list.data?.map((c) => {
+              const organization = c.kind === 'organization';
+              const Icon = organization ? Building2 : User;
+              return <li key={c.id}>
+                <button type="button" aria-pressed={selected === c.id} className="business-directory-row"
+                  onClick={event => { rememberList(event.currentTarget); setSelected(c.id); setCreating(false); }}>
+                  <Icon className="size-4" aria-hidden />
+                  <span className="min-w-0">
+                    <span className="business-directory-title">{c.name}</span>
+                    <span className="business-directory-meta">{[organization ? 'Organisation' : 'Person', c.email, c.phone].filter(Boolean).join(' · ')}</span>
+                    {c.tags.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{c.tags.map(t =>
+                      <span key={t} className="business-directory-chip bg-surface-container-high">{t}</span>)}</span>}
+                  </span>
+                </button>
+              </li>;
+            })}
+          </ul>
+        </section>
+        {inspect && <section ref={inspectorRef} tabIndex={-1} className="business-directory-inspector" aria-label="Contact details">
+          {isCreating ? <ContactForm organizations={organizations.data ?? []} onClose={() => setCreating(false)}
+            onSaved={(id) => { setCreating(false); setSelected(id); }} />
+            : selected && <>
+              <div className="mb-2"><button type="button" className={BUTTON} onClick={() => setSelected(null)}>
+                <ArrowLeft className="size-4" aria-hidden />Close contact
+              </button></div>
+              <ContactDetail key={selected} id={selected} canWrite={canWrite} organizations={organizations.data ?? []} onDeleted={() => setSelected(null)} />
+            </>}
+        </section>}
       </div>
     </div>
   );
@@ -144,6 +160,7 @@ function ContactForm({ initial, id, organizations, onClose, onSaved }: {
   onSaved: (id: string) => void;
 }) {
   const qc = useQueryClient();
+  const fields = useId();
   const [d, setD] = useState<Draft>(initial ?? EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -165,32 +182,32 @@ function ContactForm({ initial, id, organizations, onClose, onSaved }: {
   };
   const field = (k: keyof Draft, label: string, type = 'text') => (
     <div>
-      <label className={LABEL} htmlFor={`contact-${k}`}>{label}</label>
-      <input id={`contact-${k}`} className={INPUT} type={type} value={d[k]} onChange={set(k)} />
+      <label className={LABEL} htmlFor={`${fields}-${k}`}>{label}</label>
+      <input id={`${fields}-${k}`} className={INPUT} type={type} value={d[k]} onChange={set(k)} />
     </div>
   );
   return (
-    <form className={cn(CARD, 'p-4 space-y-3')} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    <form className="business-directory-card space-y-3" onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <div className="flex justify-between items-center">
         <h2 className="text-sm font-semibold text-on-surface">{id ? 'Edit contact' : 'New contact'}</h2>
-        <button type="button" onClick={onClose} aria-label="Close" className="text-on-surface-variant cursor-pointer"><X className="w-4 h-4" /></button>
+        <button type="button" onClick={onClose} aria-label={id ? "Cancel editing contact" : "Cancel new contact"} className="text-on-surface-variant cursor-pointer"><X className="w-4 h-4" /></button>
       </div>
       <div>
-        <label className={LABEL} htmlFor="contact-kind">Kind</label>
-        <select id="contact-kind" className={cn(INPUT, 'w-auto')} value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as Draft['kind'] })}>
+        <label className={LABEL} htmlFor={`${fields}-kind`}>Kind</label>
+        <select id={`${fields}-kind`} className={cn(INPUT, 'w-auto')} value={d.kind} onChange={(e) => setD({ ...d, kind: e.target.value as Draft['kind'] })}>
           <option value="person">Person</option>
           <option value="organization">Organisation</option>
         </select>
       </div>
       {field('name', 'Name *')}
-      <div className="grid grid-cols-2 gap-3">{field('email', 'Email', 'email')}{field('phone', 'Phone', 'tel')}</div>
+      <div className="business-directory-fields">{field('email', 'Email', 'email')}{field('phone', 'Phone', 'tel')}</div>
       {field('street', 'Street')}
-      <div className="grid grid-cols-[1fr_2fr] gap-3">{field('postalCode', 'Postal code')}{field('city', 'City')}</div>
+      <div className="business-directory-fields">{field('postalCode', 'Postal code')}{field('city', 'City')}</div>
       {field('country', 'Country')}
       {d.kind === 'person' && (
         <div>
-          <label className={LABEL} htmlFor="contact-org">Organisation</label>
-          <select id="contact-org" className={INPUT} value={d.organizationId} onChange={set('organizationId')}>
+          <label className={LABEL} htmlFor={`${fields}-org`}>Organisation</label>
+          <select id={`${fields}-org`} className={INPUT} value={d.organizationId} onChange={set('organizationId')}>
             <option value="">—</option>
             {organizations.filter((o) => o.id !== id).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
@@ -198,8 +215,8 @@ function ContactForm({ initial, id, organizations, onClose, onSaved }: {
       )}
       {field('tags', 'Tags (comma separated)')}
       <div>
-        <label className={LABEL} htmlFor="contact-notes">Notes</label>
-        <textarea id="contact-notes" className={cn(INPUT, 'min-h-20')} value={d.notes} onChange={set('notes')} />
+        <label className={LABEL} htmlFor={`${fields}-notes`}>Notes</label>
+        <textarea id={`${fields}-notes`} className={cn(INPUT, 'min-h-20')} value={d.notes} onChange={set('notes')} />
       </div>
       <ErrorText error={error} />
       <button type="submit" className={PRIMARY} disabled={busy || !d.name.trim()}>Save</button>
@@ -216,7 +233,7 @@ function ContactDetail({ id, canWrite, organizations, onDeleted }: { id: string;
   if (detail.isLoading) return <p className="text-sm text-on-surface-variant">Loading…</p>;
   if (detail.error || !detail.data) return <ErrorText error={detail.error ? problemsOf(detail.error) : 'Contact not found'} />;
   const c = detail.data;
-  if (editing) return <ContactForm id={id} initial={draftOf(c)} organizations={organizations} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />;
+  if (editing && canWrite) return <ContactForm id={id} initial={draftOf(c)} organizations={organizations} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />;
   const org = organizations.find((o) => o.id === c.organizationId);
   const address = [c.address?.street, [c.address?.postalCode, c.address?.city].filter(Boolean).join(' '), c.address?.country].filter(Boolean).join(', ');
   const remove = async () => {
@@ -231,7 +248,7 @@ function ContactDetail({ id, canWrite, organizations, onDeleted }: { id: string;
     }
   };
   return (
-    <div className={cn(CARD, 'p-4 space-y-3')}>
+    <div className="business-directory-card space-y-3">
       <div className="flex items-start justify-between gap-2">
         <div>
           <h2 className="text-lg font-semibold text-on-surface">{c.name}</h2>
@@ -239,7 +256,7 @@ function ContactDetail({ id, canWrite, organizations, onDeleted }: { id: string;
         </div>
         {canWrite && <button type="button" className={BUTTON} onClick={() => setEditing(true)}>Edit</button>}
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm">
         {c.email && <><dt className="text-on-surface-variant">Email</dt><dd className="text-on-surface break-all">{c.email}</dd></>}
         {c.phone && <><dt className="text-on-surface-variant">Phone</dt><dd className="text-on-surface">{c.phone}</dd></>}
         {address && <><dt className="text-on-surface-variant">Address</dt><dd className="text-on-surface">{address}</dd></>}

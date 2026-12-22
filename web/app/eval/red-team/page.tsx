@@ -183,18 +183,18 @@ export default function RedTeamPage() {
         </Link>
 
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xs border border-error/40 bg-error-container/40 flex items-center justify-center">
+          <div className="w-10 h-10 rounded-xl border border-error/40 bg-error-container/40 flex items-center justify-center">
             <ShieldAlert className="w-5 h-5 text-error" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Red team</h1>
+            <h1 className="workspace-page-title text-2xl font-semibold tracking-tight">Red team</h1>
             <p className="text-sm text-on-surface-variant">security and safety evaluation results</p>
           </div>
         </div>
       </div>
 
       {error && (
-        <div className="bg-error-container/40 border border-error/40 rounded-xs px-4 py-3 text-error text-sm">
+        <div className="bg-error-container/40 border border-error/40 rounded-xl px-4 py-3 text-error text-sm">
           {error}
         </div>
       )}
@@ -217,7 +217,7 @@ export default function RedTeamPage() {
       ) : (
         <>
           {/* Defense success rate by category */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 @6xl:grid-cols-5 gap-4">
             {categoryStats.map(stat => {
               const config = CATEGORY_CONFIG[stat.category as AttackCategory];
               const Icon = config?.icon || Shield;
@@ -272,7 +272,7 @@ export default function RedTeamPage() {
                     return (
                       <div
                         key={test.testId}
-                        className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 overflow-hidden"
+                        className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10 overflow-hidden"
                       >
                         <button
                           onClick={() => setExpandedTest(isExpanded ? null : test.testId)}

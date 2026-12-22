@@ -142,17 +142,17 @@ export default function EvalPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Evaluations</h1>
-            <p className="text-on-surface-variant">Test agent routing accuracy, tool usage, and response quality. Run evaluation suites and compare results across models.</p>
+            <h1 className="workspace-page-title text-2xl font-semibold tracking-tight">Evaluations</h1>
+            <p className="mt-1 text-sm text-on-surface-variant">Compare routing, tool use and response quality across models.</p>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap min-w-0 gap-2">
           <button
             onClick={fetchResults}
-            className="px-3 py-2 border border-outline-variant text-on-surface/80 rounded-xs hover:bg-surface-container cursor-pointer"
+            className="px-3 py-2 border border-outline-variant text-on-surface/80 rounded-xl hover:bg-surface-container cursor-pointer"
             title="Refresh"
           >
             <RefreshCw className="w-4 h-4" />
@@ -162,7 +162,7 @@ export default function EvalPage() {
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               disabled={runStatus.running}
-              className="px-3 py-2 bg-surface-container border border-outline-variant/10 text-on-surface/80 rounded-lg text-sm cursor-pointer focus:outline-none focus:border-primary"
+              className="max-w-full px-3 py-2 bg-surface-container border border-outline-variant/10 text-on-surface/80 rounded-lg text-sm cursor-pointer focus:outline-none focus:border-primary"
               title="Model to run evaluations against (defaults to the DB-configured default)"
             >
               <option value="">Default model</option>
@@ -296,7 +296,7 @@ export default function EvalPage() {
           )}
 
           {/* Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-4 gap-4">
             <Card>
               <CardContent className="flex items-center gap-3 py-4">
                 <div className="w-10 h-10 rounded-lg bg-primary-container/60 flex items-center justify-center">
@@ -386,7 +386,7 @@ export default function EvalPage() {
                 </CardContent>
               </Card>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 @4xl:grid-cols-3 gap-4">
                 {results.map((result) => (
                   <EvalCard
                     key={result.id}

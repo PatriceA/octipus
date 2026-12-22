@@ -1,5 +1,7 @@
 'use client';
 
+import { PageHeader } from '@/components/ui/page-header';
+
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Building2,
@@ -630,7 +632,7 @@ function UserProfileCard({
     return (
       <button
         onClick={onClick}
-        className="w-full bg-surface-container rounded-xs p-6 border border-dashed border-outline-variant/20 hover:border-primary/40 transition-colors text-left cursor-pointer"
+        className="w-full bg-surface-container rounded-2xl p-6 border border-dashed border-outline-variant/20 hover:border-primary/40 transition-colors text-left cursor-pointer"
       >
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-full bg-surface-container-high flex items-center justify-center">
@@ -651,7 +653,7 @@ function UserProfileCard({
   return (
     <button
       onClick={onClick}
-      className="w-full bg-surface-container rounded-xs p-6 border border-outline-variant/10 hover:border-primary/30 transition-colors text-left cursor-pointer"
+      className="w-full bg-surface-container rounded-2xl p-6 border border-outline-variant/10 hover:border-primary/30 transition-colors text-left cursor-pointer"
     >
       <div className="flex items-center gap-4">
         <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center">
@@ -688,7 +690,7 @@ function PersonCard({
   return (
     <button
       onClick={onClick}
-      className="w-full bg-surface-container rounded-xs p-5 border border-outline-variant/10 hover:border-primary/30 transition-colors text-left cursor-pointer"
+      className="w-full bg-surface-container rounded-2xl p-5 border border-outline-variant/10 hover:border-primary/30 transition-colors text-left cursor-pointer"
     >
       <div className="flex items-start gap-3">
         <div className="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center shrink-0">
@@ -725,7 +727,7 @@ function EmptyState({
   onAddPerson: () => void;
 }) {
   return (
-    <div className="bg-surface-container rounded-xs border border-outline-variant/10 p-12 text-center">
+    <div className="bg-surface-container rounded-2xl border border-outline-variant/10 px-5 py-10 text-center">
       <Users className="w-10 h-10 text-on-surface-variant mx-auto mb-4" />
       <p className="text-on-surface-variant max-w-md mx-auto">
         No profiles yet. Create your own profile to get personalized responses, or add people you interact with regularly.
@@ -785,16 +787,10 @@ export default function ProfilesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">People profiles</h1>
-        <p className="text-on-surface-variant mt-2">
-          Profiles describe people, organizations, and relationships; they are optional context for your assistant. Your own profile is automatically shared with agents for personalized responses.
-        </p>
-      </div>
+      <PageHeader title="People profiles" description="Keep people and relationships in context. Agents automatically receive your own profile." />
 
       {isLoading ? (
-        <div className="bg-surface-container rounded-xs border border-outline-variant/10 p-8 text-center text-on-surface-variant">
+        <div className="bg-surface-container rounded-2xl border border-outline-variant/10 p-8 text-center text-on-surface-variant">
           <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
           Loading profiles...
         </div>
@@ -853,19 +849,19 @@ export default function ProfilesPage() {
 
             {/* Grid */}
             {filtered.length === 0 && otherProfiles.length > 0 ? (
-              <div className="bg-surface-container rounded-xs border border-outline-variant/10 p-8 text-center">
+              <div className="bg-surface-container rounded-2xl border border-outline-variant/10 p-8 text-center">
                 <Search className="w-6 h-6 text-on-surface-variant mx-auto mb-2" />
                 <p className="text-on-surface-variant text-sm">No profiles match your search.</p>
               </div>
             ) : filtered.length === 0 ? (
-              <div className="bg-surface-container rounded-xs border border-outline-variant/10 p-8 text-center">
+              <div className="bg-surface-container rounded-2xl border border-outline-variant/10 p-8 text-center">
                 <Users className="w-6 h-6 text-on-surface-variant mx-auto mb-2" />
                 <p className="text-on-surface-variant text-sm">
                   No people added yet. Click &quot;Add Person&quot; to get started.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3">
                 {filtered.map((profile) => (
                   <PersonCard
                     key={profile.id}

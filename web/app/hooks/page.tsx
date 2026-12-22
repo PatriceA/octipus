@@ -1614,7 +1614,7 @@ export default function HooksPage() {
                 {categoryOrder.filter(cat => grouped[cat]?.length).map(cat => (
                   <div key={cat}>
                     <h3 className="section-label mb-2 px-1">{categoryLabels[cat] || cat}</h3>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
                       {grouped[cat].map((s) => (
                         <div key={s.id} className="bg-surface-container rounded-lg p-3 border border-outline-variant/10 hover:border-primary/20 transition-colors">
                           <div className="flex items-start justify-between gap-2">

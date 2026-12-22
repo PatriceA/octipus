@@ -367,18 +367,72 @@ test('without a connected calendar the page says where to connect one', async ({
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 } });
-  test('the calendar opens on one day, with the calendar list a tap away', async ({ authenticatedPage: page }) => {
+  test('the calendar opens on one day, with the agenda and calendar list a tap away', async ({ authenticatedPage: page }) => {
     await stubCalendar(page);
     await page.goto('/calendar');
     await expect(page.getByRole('button', { name: 'Day', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('time-grid').getByRole('group')).toHaveCount(1);
+    const request = page.waitForRequest(req => {
+      const { pathname, searchParams } = new URL(req.url());
+      if (pathname !== '/api/calendar/events') return false;
+      const hours = (Date.parse(searchParams.get('to') ?? '') - Date.parse(searchParams.get('from') ?? '')) / 3_600_000;
+      // Allow for a daylight-saving transition within the 14-day agenda.
+      return hours > 13 * 24 && hours < 15 * 24;
+    });
+    await page.getByRole('button', { name: 'Agenda', exact: true }).click();
+    await request;
+    await expect(page.getByRole('button', { name: 'Agenda', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const agenda = page.getByTestId('agenda');
+    await agenda.getByRole('button', { name: /Planning/ }).click();
+    const event = page.getByRole('dialog', { name: 'Planning' });
+    await expect(event).toBeVisible();
+    await event.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Day', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Day', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('time-grid').getByRole('group')).toHaveCount(1);
     await expect(block(page, 'Planning')).toBeVisible();
     await expect(page.getByRole('complementary', { name: 'Calendars' })).toBeHidden();
-    await page.getByRole('button', { name: 'Calendars', exact: true }).click();
-    await expect(page.getByRole('complementary', { name: 'Calendars' }).getByLabel('Mine')).toBeVisible();
+    const calendars = page.getByRole('button', { name: 'Calendars', exact: true });
+    const navigator = page.getByRole('complementary', { name: 'Calendars' });
+    await calendars.click();
+    await expect(navigator.getByLabel('Mine')).toBeVisible();
+    await navigator.locator('button[aria-current="date"]').click();
+    await expect(navigator).toBeHidden();
+    await expect(calendars).toBeFocused();
     // Nothing is wider than the screen.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
+});
+
+test('a narrow desktop window uses the agenda and restores the preferred week grid when expanded', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('calendar.view', 'week'));
+  await stubCalendar(page);
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('Calendar');
+  await launcher.getByRole('button', { name: 'Open Calendar beside', exact: true }).click();
+
+  const calendar = page.getByRole('region', { name: 'Calendar pane' });
+  await expect(calendar.getByTestId('agenda').getByRole('button', { name: /Planning/ })).toBeVisible();
+  await expect(calendar.getByRole('button', { name: 'Week', exact: true })).toHaveCount(0);
+  await expect(calendar.getByRole('button', { name: 'Agenda', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(calendar.getByRole('button', { name: 'Calendars', exact: true })).toBeVisible();
+  expect(await calendar.getByTestId('agenda').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+
+  const date = calendar.getByRole('heading', { level: 2 });
+  const before = await date.textContent();
+  await calendar.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(date).not.toHaveText(before ?? '');
+  await calendar.getByRole('button', { name: 'Previous', exact: true }).click();
+  await expect(date).toHaveText(before ?? '');
+
+  await calendar.getByRole('button', { name: 'Open Calendar as full page' }).click();
+  await expect(page).toHaveURL(/\/calendar$/);
+  const full = page.locator('[data-desktop-pane="primary"]');
+  await expect(full.getByRole('button', { name: 'Week', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(full.getByTestId('time-grid').getByRole('group')).toHaveCount(7);
 });
 
 // ── Dragging, resizing, repeating events, guests, reminders, free/busy ──────
@@ -629,16 +683,16 @@ test('desktop Calendar exposes its filters and shortcuts within a narrow side pa
   const calendar = page.getByRole('region', { name: 'Calendar pane' });
   const filters = calendar.getByRole('button', { name: 'Calendars', exact: true });
   const sidebar = calendar.getByRole('complementary', { name: 'Calendars', exact: true });
-  await expect(calendar.getByTestId('time-grid')).toBeVisible();
+  await expect(calendar.getByTestId('agenda')).toBeVisible();
   await expect(sidebar).toBeHidden();
   await filters.click();
   await expect(sidebar).toBeVisible();
   await filters.click();
-  const week = calendar.getByRole('button', { name: 'Week', exact: true });
-  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  const agenda = calendar.getByRole('button', { name: 'Agenda', exact: true });
+  await expect(agenda).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Focus current page' }).focus();
   await page.keyboard.press('d');
-  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  await expect(agenda).toHaveAttribute('aria-pressed', 'true');
   await filters.focus();
   await page.keyboard.press('d');
   await expect(calendar.getByRole('button', { name: 'Day', exact: true })).toHaveAttribute('aria-pressed', 'true');

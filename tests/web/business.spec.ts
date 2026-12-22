@@ -43,6 +43,98 @@ test.describe('cases, contacts and records', () => {
     await expect.poll(() => followUp).toMatchObject({ title: 'Check payment', remindAt: '2030-01-15' });
   });
 
+  test('a narrow desktop window switches between case list and details without scrolling sideways', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1150, height: 850 });
+    const cases = Array.from({ length: 20 }, (_, i) => ({ ...CASE, id: `case-${i}`, title: `Earlier case ${i + 1}` }));
+    await page.route('**/api/cases?**', route => json(route, 200, [...cases, CASE]));
+    await page.route('**/api/cases/c1', route => json(route, 200, {
+      ...CASE,
+      links: [{
+        id: 'l1', entityType: 'document', entityId: 'd1', role: 'supporting-document',
+        createdAt: NOW, label: `Invoice-${'longfilename'.repeat(10)}.pdf`, detail: 'purchased',
+      }],
+    }));
+    await page.goto('/settings?tab=appearance');
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('searchbox').fill('cases');
+    await launcher.getByRole('button', { name: 'Open Cases beside', exact: true }).click();
+
+    const pane = page.getByRole('region', { name: 'Cases pane' });
+    const list = pane.getByRole('region', { name: 'Case list' });
+    const caseRow = list.getByRole('button', { name: /Pay R-4711/ });
+    const paneContent = pane.locator('.desktop-pane-content');
+    await caseRow.scrollIntoViewIfNeeded();
+    const listTop = await paneContent.evaluate(el => el.scrollTop);
+    expect(listTop).toBeGreaterThan(0);
+    await caseRow.click();
+    await expect(list).toBeHidden();
+    await expect(pane.getByRole('region', { name: 'Case details' })).toBeFocused();
+    expect(await paneContent.evaluate(el => el.scrollTop)).toBe(0);
+    await expect(pane.getByRole('heading', { name: CASE.title, exact: true })).toBeVisible();
+    await expect(pane.getByRole('link', { name: /^Invoice-longfilename/ })).toHaveAttribute('href', /^\/documents\?document=d1/);
+    await pane.getByText('Link an item', { exact: true }).click();
+    await expect(pane.getByLabel('Find something to link')).toBeVisible();
+    await expect.poll(() => paneContent.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
+    await pane.getByRole('button', { name: 'Close case', exact: true }).click();
+    await expect(list.getByRole('searchbox', { name: 'Search cases' })).toBeVisible();
+    await expect(pane.getByRole('region', { name: 'Case details' })).toHaveCount(0);
+    await expect(caseRow).toBeFocused();
+    await expect.poll(() => paneContent.evaluate(el => el.scrollTop)).toBeCloseTo(listTop, 0);
+  });
+
+  test('selecting a case keeps the new case draft on a wide desk', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.route('**/api/cases?**', route => json(route, 200, [CASE]));
+    await page.route('**/api/cases/c1', route => json(route, 200, { ...CASE, links: [] }));
+    await page.goto('/cases');
+    await page.getByRole('button', { name: 'New case', exact: true }).click();
+    const draftTitle = page.getByLabel('Title *', { exact: true });
+    await draftTitle.fill('Draft investigation');
+    await page.getByRole('button', { name: /Pay R-4711/ }).click();
+    await expect(page.getByRole('heading', { name: CASE.title, exact: true })).toBeVisible();
+    await expect(draftTitle).toHaveValue('Draft investigation');
+    await page.setViewportSize({ width: 640, height: 800 });
+    await expect(page.getByRole('region', { name: 'Case details' })).toBeFocused();
+    await expect(draftTitle).toHaveValue('Draft investigation');
+  });
+
+  test('phone contacts keep filtering and expose linked cases from a restored deep link', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const contact = {
+      id: 'k1', userId: 'e2e-user-id', workspaceId: null, name: 'Maria Muster', kind: 'person',
+      email: `${'longemail'.repeat(14)}@example.test`, phone: null, address: null, organizationId: null,
+      notes: null, tags: ['client', 'partner'], source: 'user', externalKey: null, createdAt: NOW, updatedAt: NOW,
+    };
+    await page.route(/\/api\/contacts(?:\?.*)?$/, route => {
+      const params = new URL(route.request().url()).searchParams;
+      return json(route, 200, params.has('kind') ? [] : [contact]);
+    });
+    await page.route('**/api/contacts/k1', route => json(route, 200, { ...contact, cases: [{ ...CASE, role: 'client' }] }));
+    await page.goto('/contacts');
+    const contacts = page.getByRole('region', { name: 'Contact list' });
+    const search = contacts.getByRole('searchbox', { name: 'Search contacts' });
+    const filtered = page.waitForRequest(request => new URL(request.url()).searchParams.get('q') === 'Maria');
+    await search.fill('Maria');
+    await filtered;
+    await contacts.getByRole('button', { name: /Maria Muster/ }).click();
+    await expect(contacts).toBeHidden();
+    const inspector = page.getByRole('region', { name: 'Contact details' });
+    await expect(inspector.getByRole('heading', { name: 'Maria Muster' })).toBeVisible();
+    await expect(inspector.getByRole('link', { name: 'Pay R-4711' })).toHaveAttribute('href', /^\/cases\?case=c1/);
+    await expect.poll(() => inspector.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await inspector.getByRole('button', { name: 'Close contact' }).click();
+    await expect(search).toHaveValue('Maria');
+
+    await page.goto('/contacts?contact=k1');
+    await expect(inspector.getByRole('heading', { name: 'Maria Muster' })).toBeVisible();
+    await inspector.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(inspector.getByRole('textbox', { name: 'Email' })).toHaveValue(contact.email);
+    await inspector.getByRole('button', { name: 'Cancel editing contact' }).click();
+    await expect(inspector.getByRole('link', { name: 'Pay R-4711' })).toBeVisible();
+  });
+
   test('a refused record lists every problem', async ({ authenticatedPage: page }) => {
     await page.route('**/api/record-types', (route) => json(route, 200, [TYPE]));
     await page.route('**/api/records?**', (route) => json(route, 200, []));

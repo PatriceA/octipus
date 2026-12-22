@@ -165,7 +165,7 @@ function EntryDetailDialog({ entryId, onClose }: { entryId: string; onClose: () 
         ) : entry ? (
           <div className="p-4 space-y-4">
             {error && (
-              <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xs px-3 py-2">
+              <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xl px-3 py-2">
                 {error}
               </div>
             )}
@@ -330,12 +330,12 @@ function IndexFilesDialog({ onClose }: { onClose: () => void }) {
 
         <form onSubmit={handleSubmit} className="p-4 space-y-4">
           {error && (
-            <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xs px-3 py-2">
+            <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xl px-3 py-2">
               {error}
             </div>
           )}
           {success && (
-            <div className="flex items-center gap-2 text-sm text-tertiary bg-tertiary-container/40 border border-tertiary/40 rounded-xs px-3 py-2 glow-accent">
+            <div className="flex items-center gap-2 text-sm text-tertiary bg-tertiary-container/40 border border-tertiary/40 rounded-xl px-3 py-2 glow-accent">
               <span aria-hidden className="dot dot-ok dot-live shrink-0" />
               {success}
             </div>
@@ -431,7 +431,7 @@ function IndexFilesDialog({ onClose }: { onClose: () => void }) {
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xs hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xl hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
             >
               {submitting ? 'Indexing...' : 'Index'}
             </button>
@@ -572,7 +572,7 @@ export default function KnowledgePage() {
         actions={
           <button
             onClick={() => setShowIndexDialog(true)}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm bg-primary text-on-primary rounded-xs hover:bg-primary-dim cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 text-sm bg-primary text-on-primary rounded-xl hover:bg-primary-dim cursor-pointer"
             disabled={!!kbNotReadyMessage}
             title={kbNotReadyMessage ? 'Knowledge base is not ready — fix configuration below' : undefined}
           >
@@ -584,7 +584,7 @@ export default function KnowledgePage() {
 
       {/* KB readiness / stats error banner — matches existing error-display pattern */}
       {kbNotReadyMessage && (
-        <div className="text-sm text-error bg-error-container/40 rounded-xs px-3 py-2 border border-error/40 glow-err">
+        <div className="text-sm text-error bg-error-container/40 rounded-xl px-3 py-2 border border-error/40 glow-err">
           <div className="font-medium flex items-center gap-2">
             <span aria-hidden className="dot dot-err shrink-0" />
             Knowledge base is not ready
@@ -600,31 +600,28 @@ export default function KnowledgePage() {
         </div>
       )}
       {statsError instanceof Error && !kbNotReadyMessage && (
-        <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xs px-3 py-2">
+        <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xl px-3 py-2">
           Failed to load stats: {statsError.message}
         </div>
       )}
 
-      {/* Stats bar */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="bg-surface-container border border-outline-variant/60 rounded-xs p-4">
-          <p className="text-2xl font-bold text-on-surface">{stats?.total ?? 0}</p>
-          <p className="text-xs text-on-surface-variant">Total Entries</p>
-        </div>
-        <div className="bg-surface-container border border-outline-variant/60 rounded-xs p-4">
-          <p className="text-2xl font-bold text-primary">{stats?.byPurpose?.document ?? 0}</p>
-          <p className="text-xs text-on-surface-variant">Documents</p>
-        </div>
-        <div className="bg-surface-container border border-outline-variant/60 rounded-xs p-4">
-          <p className="text-2xl font-bold text-tertiary">{stats?.byPurpose?.code ?? 0}</p>
-          <p className="text-xs text-on-surface-variant">Code</p>
-        </div>
-      </div>
+      <details className="text-sm text-on-surface-variant">
+        <summary className="cursor-pointer">Index breakdown</summary>
+        <dl className="mt-2 flex flex-wrap gap-3">
+          {Object.entries(stats?.byPurpose ?? {}).map(([purpose, count]) => (
+            <div key={purpose} className="flex items-center gap-2 rounded-xl bg-surface-container px-3 py-2">
+              <dt className="capitalize">{purpose}</dt>
+              <dd className="font-medium text-on-surface">{count}</dd>
+            </div>
+          ))}
+        </dl>
+        {stats && !Object.keys(stats.byPurpose ?? {}).length && <p>No breakdown available.</p>}
+      </details>
 
       {/* Search section */}
       <div className="space-y-3">
-        <div className="flex gap-3">
-          <div className="relative flex-1">
+        <div className="flex flex-wrap gap-2">
+          <div className="relative min-w-0 flex-[1_1_16rem]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-on-surface-variant" />
             <input
               type="text"
@@ -633,6 +630,7 @@ export default function KnowledgePage() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSearch();
               }}
+              aria-label="Search knowledge base"
               placeholder="Search knowledge base..."
               className="w-full pl-10 pr-4 py-2 bg-surface-container border border-outline-variant/10 rounded-lg text-sm focus:ring-2 focus:ring-primary text-on-surface"
             />
@@ -641,6 +639,7 @@ export default function KnowledgePage() {
           {/* Source type filter */}
           <div className="relative">
             <select
+              aria-label="Source type"
               value={purposeFilter}
               onChange={(e) => handleFilterChange(e.target.value)}
               className="appearance-none pl-3 pr-8 py-2 bg-surface-container border border-outline-variant/10 rounded-lg text-sm focus:ring-2 focus:ring-primary text-on-surface cursor-pointer"
@@ -656,14 +655,14 @@ export default function KnowledgePage() {
           <button
             onClick={handleSearch}
             disabled={isSearching || !searchQuery.trim()}
-            className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xs hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
+            className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xl hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
           >
             {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Search'}
           </button>
         </div>
 
         {/* Mode toggle */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-on-surface-variant">Mode:</span>
           <div className="flex rounded-lg bg-surface-container-high p-0.5">
             {(['hybrid', 'semantic', 'keyword'] as const).map((mode) => (
@@ -674,7 +673,7 @@ export default function KnowledgePage() {
                 className={cn(
                   'px-3 py-1.5 text-xs font-medium rounded-md cursor-pointer transition-colors capitalize',
                   searchMode === mode
-                    ? 'bg-primary text-on-surface shadow-xs'
+                    ? 'bg-primary text-on-primary shadow-xs'
                     : 'text-on-surface-variant hover:text-on-surface'
                 )}
               >
@@ -696,7 +695,7 @@ export default function KnowledgePage() {
 
       {/* Search error */}
       {searchError && (
-        <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xs px-3 py-2">
+        <div className="text-sm text-error bg-error-container/40 border border-error/40 rounded-xl px-3 py-2">
           {searchError}
         </div>
       )}
@@ -708,7 +707,7 @@ export default function KnowledgePage() {
             {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for &ldquo;{activeSearch}&rdquo;
           </h3>
           {searchResults.length === 0 ? (
-            <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center">
+            <div className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-8 text-center">
               <p aria-hidden className="text-2xl text-outline-variant mb-2">[ ]</p>
               <p className="text-on-surface-variant">no results found</p>
             </div>
@@ -717,7 +716,7 @@ export default function KnowledgePage() {
               <button
                 key={result.id}
                 onClick={() => setSelectedEntryId(result.id)}
-                className="w-full text-left bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-4 hover:ring-primary/30 transition-colors cursor-pointer"
+                className="w-full text-left bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-4 hover:ring-primary/30 transition-colors cursor-pointer"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
@@ -747,12 +746,12 @@ export default function KnowledgePage() {
         /* Browse section */
         <div className="space-y-3 stagger">
           {browseLoading && browseOffset === 0 ? (
-            <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
+            <div className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
               <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
               Loading...
             </div>
           ) : displayedEntries.length === 0 ? (
-            <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center">
+            <div className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-8 text-center">
               <p aria-hidden className="text-2xl text-outline-variant mb-2">[--]</p>
               <p className="text-on-surface-variant">no knowledge entries found</p>
               <p className="text-xs text-on-surface-variant mt-1">Click &quot;Index Files&quot; to add documents or code to the knowledge base for semantic retrieval.</p>
@@ -763,7 +762,7 @@ export default function KnowledgePage() {
                 <button
                   key={entry.id}
                   onClick={() => setSelectedEntryId(entry.id)}
-                  className="w-full text-left bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-4 hover:ring-primary/30 transition-colors cursor-pointer"
+                  className="w-full text-left bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-4 hover:ring-primary/30 transition-colors cursor-pointer"
                 >
                   <div className="flex items-start gap-3">
                     <PurposeIcon purpose={entry.purpose} className="w-4 h-4 text-on-surface-variant mt-0.5 shrink-0" />

@@ -38,7 +38,7 @@ export default function AdminAuditPage() {
         <h2 className="section-label">Audit log</h2>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 @3xl:grid-cols-3 gap-3">
         <input
           type="text"
           value={actionFilter}

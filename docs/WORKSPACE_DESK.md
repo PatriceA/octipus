@@ -11,6 +11,17 @@ On smaller screens the window switcher keeps other views available.
 Notes uses the width of its own window to switch between the list and editor.
 Settings and Administration let you search directly or browse one group at a time.
 
+## Smaller windows
+
+- Mail switches between the message list and reader. Use Back to the list to
+  return to your inbox. The composer stays inside its window.
+- Calendar uses Agenda when a desktop window is too narrow for Week or Month.
+  Widening the window restores that view. Phones start in Day.
+- Contacts and Cases use a list and a detail view. In a narrow window, close
+  the detail view to get back to the filtered list.
+- On Models, search by name, provider or model ID. Filtering leaves assignments
+  and the fallback model unchanged.
+
 ## What the state means
 
 | State | Evidence |

@@ -25,7 +25,7 @@ export function ProviderCards({ statuses, onStatusChange, groups = PROVIDER_KEY_
             {group.title}
           </h2>
           <p className="text-sm text-on-surface-variant mb-4">{group.description}</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
             {group.keys.filter(key => showUnused || statuses[key.vaultName]).map((key) => (
               <ProviderCard
                 key={key.vaultName}

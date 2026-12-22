@@ -231,7 +231,8 @@ test('with no mailbox connected the page says where to connect one', async ({ au
   await stubMailbox(page, [], []);
   await page.goto('/email');
   await expect(page.getByText('No mailbox connected.')).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Settings → Integrations' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Mailbox', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Connect Google or Microsoft 365' })).toHaveAttribute('href', '/settings?tab=integrations');
 });
 
 test('All inboxes merges Gmail and Outlook by date and acts on each message in its own mailbox', async ({ authenticatedPage: page }) => {

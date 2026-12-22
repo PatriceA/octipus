@@ -93,7 +93,7 @@ export default function AdminUsersPage() {
       {showCreate && (
         <div className="p-4 term-frame rounded-xs space-y-3 border-primary/40 animate-enter">
           <h3 className="section-label">create user</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
             <input
               type="text"
               value={createName}
@@ -113,7 +113,7 @@ export default function AdminUsersPage() {
               value={createPassword}
               onChange={(e) => setCreatePassword(e.target.value)}
               placeholder="Initial password (≥8 chars, optional)"
-              className="md:col-span-2 bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
+              className="@2xl:col-span-2 bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
             />
             <label className="flex items-center gap-2 text-sm text-on-surface">
               <input

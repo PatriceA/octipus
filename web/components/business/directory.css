@@ -1,0 +1,169 @@
+.business-directory {
+  container: business-directory / inline-size;
+  max-width: 70rem;
+  margin-inline: auto;
+  padding: clamp(0.75rem, 2cqi, 1.5rem);
+}
+
+.business-directory .workspace-page-header {
+  margin-bottom: 0.875rem;
+}
+
+.business-directory-grid {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.business-directory-list,
+.business-directory-inspector {
+  min-width: 0;
+}
+
+.business-directory-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
+}
+
+.business-directory-filters label {
+  position: relative;
+  flex: 2 1 11rem;
+  min-width: 0;
+}
+
+.business-directory-filters > :is(input, select) {
+  flex: 1 1 8rem;
+  min-width: 0;
+  width: auto;
+}
+
+.business-directory-filters label svg {
+  position: absolute;
+  top: 50%;
+  left: 0.625rem;
+  transform: translateY(-50%);
+  color: var(--color-on-surface-variant);
+}
+
+.business-directory-filters label input {
+  padding-inline-start: 2rem;
+}
+
+.business-directory :is(input:not([type="checkbox"]), select, textarea) {
+  max-width: 100%;
+  border-radius: 0.5rem;
+}
+
+.business-directory-results {
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-surface-container-low) 70%, transparent);
+}
+
+.business-directory-results:empty {
+  display: none;
+}
+
+.business-directory-results > li + li {
+  border-top: 1px solid var(--color-outline-variant);
+}
+
+.business-directory-row {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-radius: 0.625rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.business-directory-row > svg {
+  margin-top: 0.15rem;
+  color: var(--color-primary);
+}
+
+.business-directory-row:hover,
+.business-directory-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-primary) 11%, transparent);
+}
+
+.business-directory-row:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.business-directory-title {
+  color: var(--color-on-surface);
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.business-directory-meta {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--color-on-surface-variant);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.business-directory-chip {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0.1rem 0.45rem;
+  border-radius: 2rem;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.business-directory-card {
+  min-width: 0;
+  padding: clamp(0.75rem, 2cqi, 1rem);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 0.75rem;
+  background: color-mix(in srgb, var(--color-surface-container-low) 72%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.business-directory-card section + section {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-outline-variant);
+}
+
+.business-directory-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.business-directory-fields > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.business-directory-fields > :is(label, div, input:not([type="date"])) {
+  flex: 1 1 9rem;
+}
+
+.business-directory-fields > :is(select, input[type="date"]) {
+  width: auto;
+}
+
+@container business-directory (width < 43rem) {
+  .business-directory-grid[data-inspecting] > .business-directory-list,
+  .business-directory-detail-during-create {
+    display: none;
+  }
+}
+
+@container business-directory (width >= 43rem) {
+  .business-directory-grid[data-inspecting] {
+    grid-template-columns: minmax(14rem, 2fr) minmax(0, 3fr);
+  }
+}

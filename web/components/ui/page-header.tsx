@@ -27,7 +27,7 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h1 className="workspace-page-title text-2xl font-semibold tracking-tight text-on-surface break-words">
             {title.charAt(0).toUpperCase() + title.slice(1)}
           </h1>
