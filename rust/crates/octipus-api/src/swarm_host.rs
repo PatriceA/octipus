@@ -449,6 +449,14 @@ fn serves(name: &str) -> bool {
         || READS.contains(&name)
 }
 
+/// Why a read-only turn refuses the executor's own tool `name`, if it does.
+fn read_only_refusal(session: &str, user: &str, name: &str) -> Option<String> {
+    if READS.contains(&name) || !serves(name) {
+        return None;
+    }
+    octipus_tools::read_only_turn::refusal(session, user, "agent", name, None)
+}
+
 /// `inner` with the swarm tools of `caller`'s parent served here.
 pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecutor {
     let shared = Arc::new(crate::root_tools::Shared::default());
@@ -457,16 +465,7 @@ pub(crate) fn executor(inner: Option<ToolExecutor>, caller: Caller) -> ToolExecu
         let caller = caller.clone();
         // A read-only turn may only read (security/read-only-turn.ts): every
         // tool served here but these refuses.
-        if !READS.contains(&name)
-            && serves(name)
-            && let Some(refused) = octipus_tools::read_only_turn::refusal(
-                &caller.session_id,
-                &caller.user_id,
-                "agent",
-                name,
-                None,
-            )
-        {
+        if let Some(refused) = read_only_refusal(&caller.session_id, &caller.user_id, name) {
             return Some(Box::pin(async move { Err(refused) }));
         }
         match name {
@@ -1567,6 +1566,36 @@ async fn record_outcome(db: &PgPool, session_id: &str, role: &str, r: &ChildResu
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_only_turn_refuses_all_but_the_reads() {
+        let (session, user) = ("ro-gate-test", "u");
+        for n in [
+            "create_pipeline",
+            "run_skill_script",
+            "update_skill",
+            "spawn_child",
+        ] {
+            assert_eq!(
+                super::read_only_refusal(session, user, n),
+                None,
+                "{n} unmarked"
+            );
+        }
+        octipus_tools::read_only_turn::begin(session);
+        for n in [
+            "create_pipeline",
+            "run_skill_script",
+            "update_skill",
+            "spawn_child",
+        ] {
+            assert!(super::read_only_refusal(session, user, n).is_some(), "{n}");
+        }
+        for n in ["list_tools", "get_pipeline_status"] {
+            assert_eq!(super::read_only_refusal(session, user, n), None, "{n}");
+        }
+        octipus_tools::read_only_turn::end(session);
+    }
+
     use super::*;
 
     #[test]
