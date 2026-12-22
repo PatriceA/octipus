@@ -1243,9 +1243,13 @@ async fn evaluate(a: &Value, ctx: &Value, grader: Option<Grader<'_>>) -> Value {
                     "Tool usage was not reported for this turn (integration mode against a backend that reports toolsUsed)".into());
             };
             let tools: Vec<String> = tools.iter().map(|t| js_string(Some(t))).collect();
-            let used = tools
-                .iter()
-                .any(|t| *t == name || t.starts_with(&format!("{name}/")));
+            // `value` is a full tool name or its group: the backend reports
+            // `tasks__list_tasks`.
+            let used = tools.iter().any(|t| {
+                t.strip_prefix(name.as_str()).is_some_and(|rest| {
+                    rest.is_empty() || rest.starts_with('/') || rest.starts_with("__")
+                })
+            });
             let passed = used == (kind == "uses_tool");
             let message = match (kind, passed) {
                 ("uses_tool", true) => format!("Tool \"{name}\" was used"),
@@ -2489,6 +2493,35 @@ mod tests {
                 .unwrap()
                 .starts_with("End-state checks")
         );
+    }
+
+    #[tokio::test]
+    async fn a_tool_is_matched_by_group_or_full_name() {
+        // As `/api/chat` reports them: `<group>__<action>`, or a bare name.
+        let ctx = json!({ "toolsUsed": ["tasks__list_tasks", "spawn_child", "git/status"] });
+        for (value, used) in [
+            ("tasks", true),
+            ("tasks__list_tasks", true),
+            ("spawn_child", true),
+            ("git", true),
+            ("task", false),
+            ("spawn", false),
+            ("list_tasks", false),
+            ("websearch", false),
+        ] {
+            for (kind, passes) in [("uses_tool", used), ("not_uses_tool", !used)] {
+                let v = evaluate(&json!({ "type": kind, "value": value }), &ctx, None).await;
+                assert_eq!(v["passed"], passes, "{kind} {value}");
+            }
+        }
+        // Not reported (a failed turn, a CLI agent): neither can pass.
+        for kind in ["uses_tool", "not_uses_tool"] {
+            let v = evaluate(&json!({ "type": kind, "value": "git" }), &json!({}), None).await;
+            assert_eq!(
+                (&v["passed"], &v["actual"]),
+                (&json!(false), &json!("unobserved"))
+            );
+        }
     }
 
     #[test]

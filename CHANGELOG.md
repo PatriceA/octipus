@@ -35,6 +35,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **`uses_tool` and `not_uses_tool` see the tools the backend reports.**
+  `octipus eval` looked for `tasks` or `tasks/...`, but the names are
+  `tasks__list_tasks`. So `uses_tool: tasks` failed always, and
+  `not_uses_tool: tasks` passed always.
+
 - **Dependency audit** uses patched Vite in the root tooling and patched
   semver in the web tooling.
 
