@@ -509,6 +509,7 @@ impl<M: ChatModel> Agent<M> {
 
     /// Run every call of `completion`, appending the assistant turn and the
     /// results; returns the error texts of the calls that failed.
+    #[allow(clippy::too_many_lines)] // one tool round: dispatch, fork seed, final tools
     async fn run_tools(
         &mut self,
         completion: Completion,
