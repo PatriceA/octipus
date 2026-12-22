@@ -2,8 +2,10 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, Link2, Plus, Search, Trash2, X } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { BUTTON, CARD, ErrorText, formatWhen, INPUT, LABEL, PRIMARY, browserZone, problemsOf, useDebounced } from '@/components/business/common';
+import { businessDetailHref, useBusinessSelection } from '@/components/business/use-selection';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -36,10 +38,7 @@ export default function CasesPage() {
   const { canWrite } = useWorkspaceAccess();
   const [status, setStatus] = useState<string>('active');
   const [query, setQuery] = useState('');
-  // The selection belongs to the workspace it was made in: switching drops it.
-  const [selection, setSelection] = useState<{ workspaceId: string | null; id: string } | null>(null);
-  const selected = selection?.workspaceId === workspaceId ? selection.id : null;
-  const setSelected = (id: string | null) => setSelection(id ? { workspaceId, id } : null);
+  const [selected, setSelected] = useBusinessSelection('case');
   const [creating, setCreating] = useState(false);
   const term = useDebounced(query.trim());
 
@@ -72,7 +71,7 @@ export default function CasesPage() {
         </select>
       </div>
       {creating && <NewCase onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setSelected(id); }} />}
-      <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="business-detail-grid grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="space-y-2">
           {list.isLoading && <p className="text-sm text-on-surface-variant">Loading…</p>}
           {list.error && <ErrorText error={problemsOf(list.error)} />}
@@ -81,6 +80,7 @@ export default function CasesPage() {
             <button
               type="button"
               key={c.id}
+              aria-pressed={selected === c.id}
               onClick={() => setSelected(c.id)}
               className={cn(CARD, 'w-full text-left p-3 cursor-pointer hover:border-primary/30', selected === c.id && 'border-primary/50')}
             >
@@ -93,7 +93,7 @@ export default function CasesPage() {
             </button>
           ))}
         </div>
-        <div>{selected ? <CaseDetail key={selected} id={selected} canWrite={canWrite} onDeleted={() => setSelected(null)} /> : <p className="text-sm text-on-surface-variant">Pick a case to see what belongs to it.</p>}</div>
+        <div>{selected ? <CaseDetail key={selected} id={selected} canWrite={canWrite} onClose={() => setSelected(null)} /> : <p className="text-sm text-on-surface-variant">Pick a case to see what belongs to it.</p>}</div>
       </div>
     </div>
   );
@@ -143,7 +143,12 @@ function NewCase({ onClose, onCreated }: { onClose: () => void; onCreated: (id: 
   );
 }
 
-function CaseDetail({ id, canWrite, onDeleted }: { id: string; canWrite: boolean; onDeleted: () => void }) {
+const caseTargets: Partial<Record<CaseEntityValue, [string, string]>> = {
+  contact: ['/contacts', 'contact'], document: ['/documents', 'document'], task: ['/tasks', 'task'],
+  note: ['/notes', 'note'], artifact: ['/artifacts/view', 'id'], record: ['/records', 'record'],
+};
+
+function CaseDetail({ id, canWrite, onClose }: { id: string; canWrite: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const workspaceId = useWorkspaceId();
   const detail = useQuery({ queryKey: ['case', id, workspaceId], queryFn: () => api.get<CaseDetailView>(`/cases/${id}`) });
@@ -159,11 +164,13 @@ function CaseDetail({ id, canWrite, onDeleted }: { id: string; canWrite: boolean
     }
   };
 
-  if (detail.isLoading) return <p className="text-sm text-on-surface-variant">Loading…</p>;
-  if (detail.error || !detail.data) return <ErrorText error={detail.error ? problemsOf(detail.error) : 'Case not found'} />;
+  const close = <button type="button" className={BUTTON} onClick={onClose}><X className="size-4" />Close case</button>;
+  if (detail.isLoading) return <div>{close}<p className="text-sm text-on-surface-variant">Loading…</p></div>;
+  if (detail.error || !detail.data) return <div>{close}<ErrorText error={detail.error ? problemsOf(detail.error) : 'Case not found'} /></div>;
   const c = detail.data;
   return (
     <div className={cn(CARD, 'p-4 space-y-4')}>
+      <div className="flex justify-end">{close}</div>
       <div className="space-y-2">
         <EditableText label="Title" required value={c.title} disabled={!canWrite} onSave={(title) => act(() => api.patch(`/cases/${id}`, { title }))} />
         <div className="flex flex-wrap gap-3">
@@ -185,10 +192,15 @@ function CaseDetail({ id, canWrite, onDeleted }: { id: string; canWrite: boolean
         <h3 className="text-sm font-semibold text-on-surface flex items-center gap-1.5 mb-2"><Link2 className="w-4 h-4" />Linked</h3>
         {c.links.length === 0 && <p className="text-sm text-on-surface-variant">Nothing linked yet.</p>}
         <ul className="space-y-1">
-          {c.links.map((l) => (
+          {c.links.map((l) => {
+            const target = caseTargets[l.entityType];
+            const href = target ? `${businessDetailHref(...target, l.entityId, workspaceId)}${l.entityType === 'task' && l.detail === 'archived' ? '&list=archived' : ''}` : null;
+            return (
             <li key={l.id} className="flex items-center gap-2 text-sm">
               <span className="text-xs w-16 text-on-surface-variant">{l.entityType}</span>
-              <span className="flex-1 text-on-surface break-words">{l.label}{l.detail ? <span className="text-on-surface-variant"> · {l.detail}</span> : null}</span>
+              <span className="flex-1 text-on-surface break-words">{href
+                ? <Link className="text-primary hover:underline" href={href}>{l.label}</Link>
+                : l.label}{l.detail ? <span className="text-on-surface-variant"> · {l.detail}</span> : null}</span>
               {l.role && <span className="text-xs px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant">{l.role}</span>}
               {canWrite && (
                 <button type="button" aria-label={`Unlink ${l.label}`} className="text-on-surface-variant hover:text-error cursor-pointer" onClick={() => act(() => api.delete(`/cases/${id}/links/${l.id}`))}>
@@ -196,7 +208,8 @@ function CaseDetail({ id, canWrite, onDeleted }: { id: string; canWrite: boolean
                 </button>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
         {canWrite && <AddLink caseId={id} onLinked={refresh} />}
       </section>
@@ -208,7 +221,7 @@ function CaseDetail({ id, canWrite, onDeleted }: { id: string; canWrite: boolean
         <button
           type="button"
           className={cn(BUTTON, 'text-error')}
-          onClick={() => { if (window.confirm('Delete this case and its links? Linked documents, contacts and tasks stay.')) void act(async () => { await api.delete(`/cases/${id}`); onDeleted(); }); }}
+          onClick={() => { if (window.confirm('Delete this case and its links? Linked documents, contacts and tasks stay.')) void act(async () => { await api.delete(`/cases/${id}`); onClose(); }); }}
         >
           <Trash2 className="w-4 h-4" />Delete case
         </button>

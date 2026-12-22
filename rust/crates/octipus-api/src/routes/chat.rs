@@ -227,6 +227,7 @@ async fn chat_turn(
                 reservation: None,
                 attached_files: body.file_refs.clone(),
                 group_context: None,
+                read_only: false,
             },
         )
         .await;

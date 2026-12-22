@@ -367,8 +367,9 @@ test.describe('Settings → Voice', () => {
     });
     await stubVoice(page, { overview: overviewOf() });
 
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'Voice & Calls' }).click();
+    await page.goto('/settings?group=personal');
+    await page.locator('.settings-workspace').getByRole('link', { name: /^Voice & calls/ }).click();
+    await expect(page).toHaveURL(/\/settings\?tab=voice$/);
     const off = page.getByTestId('voice-off');
     await expect(off.getByRole('heading', { name: 'Voice is switched off' })).toBeVisible();
     await off.getByRole('button', { name: 'Turn it on' }).click();

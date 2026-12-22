@@ -377,38 +377,17 @@ select:not([multiple]):disabled {
   .dot-live { animation: none; }
 }
 
-/* Conversation and plan remain together at every viewport size. */
-.workspace-inspector { scrollbar-gutter: stable; }
+/* Keep requested tools and files readable in narrow session windows. */
 .work-plan-panel { overflow-wrap: anywhere; }
-.compact-session-button, .compact-session-drawer { display: none; }
 .work-plan-panel button:focus-visible, .work-plan-panel summary:focus-visible,
 .workspace-chat select:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; }
-@media (max-width: 1099px) {
-  .workspace-sessions, .desktop-session-title { display: none; }
-  .compact-session-button { display: block; }
-  .compact-session-drawer { display: flex; }
-}
-@media (max-width: 1099px) {
-  .workspace-chat { flex-direction: column; }
-  .workspace-inspector { order: -1; width: 100%; max-height: 42%; flex-shrink: 0; border-left: 0; border-bottom: 1px solid var(--color-outline-variant); }
-  .workspace-conversation { flex: 1; }
-  .workspace-inspector > details { display: none; }
-}
-.mobile-nav-toggle { display: none; }
-@media (max-width: 700px) {
-  .app-sidebar { display: none; }
-  .app-sidebar.mobile-open { display: flex; position: fixed; top: 48px; bottom: 0; left: 0; width: 240px; z-index: 50; box-shadow: 12px 0 40px #0008; }
-  .mobile-nav-toggle { display: flex; position: fixed; top: 12px; left: 10px; z-index: 60; color: var(--color-primary); }
-  header { padding-left: 42px !important; }
-  .workspace-file-view { position: absolute; inset: 0; z-index: 30; background: var(--color-background); min-width: 0; }
+@container workspace-chat (max-width: 700px) {
+  .workspace-file-view { position: absolute; inset: 0; z-index: 30; background: var(--color-background); }
 }
 @media (prefers-reduced-motion: reduce) {
   .animate-enter, .animate-spin { animation: none; }
 }
 
-@media (min-width: 701px) {
-  .workspace-chat:has(.workspace-file-view) .workspace-inspector { display: none; }
-}
 
 /* Palette overrides keep every semantic utility on the same theme. */
 :root.dark {

@@ -32,16 +32,18 @@ test.describe('settings page', () => {
     });
 
     await page.goto('/settings');
-    await page.getByRole('button', { name: 'Advanced configuration' }).click();
+    await page.locator('.settings-workspace').getByRole('link', { name: 'Administration', exact: true }).click();
+    await page.getByRole('searchbox', { name: 'Find an administration setting' }).fill('advanced configuration');
+    await page.getByRole('link', { name: /^Advanced configuration/ }).click();
     await page.getByRole('switch', { name: 'promptDumps' }).click();
     await expect.poll(() => puts).toEqual([{ value: false }]);
   });
 
-  test('topic → model mapping is rendered', async ({ authenticatedPage: page }) => {
-    await page.goto('/settings');
-    await expect(page.locator('body')).toContainText(/coding|research|topic|mapping|gpt-4o|claude/i, { timeout: 10_000 }).catch(() => {
-      /* Settings UI may not expose this section in all environments. */
-    });
+  test('topic routing opens from Administration', async ({ authenticatedPage: page }) => {
+    await page.goto('/admin?group=models-tools');
+    await page.locator('.admin-workspace').getByRole('link', { name: /^Topic assignments/ }).click();
+    await expect(page).toHaveURL(/\/topics$/);
+    await expect(page.getByRole('heading', { name: 'Topic assignments' })).toBeVisible();
   });
 });
 
@@ -60,8 +62,7 @@ test('root and child swarm budgets have distinct labels and root tokens save to 
     rootTokens = body.value;
     return json(route, 200, { ok: true });
   });
-  await page.goto('/settings');
-  await page.getByRole('button', { name: 'Advanced configuration', exact: true }).click();
+  await page.goto('/settings?tab=configuration');
   await expect(page.getByRole('spinbutton', { name: 'agent.tokens', exact: true })).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: 'subagent.tokens', exact: true })).toBeVisible();
   const root = page.getByRole('spinbutton', { name: 'root.tokens', exact: true });

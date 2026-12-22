@@ -40,7 +40,7 @@ export default function NewArtifactPage() {
 
   return (
     <div className="mx-auto max-w-2xl p-6">
-      <h1 className="mb-6 text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/artifacts/new</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>
+      <h1 className="mb-6 text-2xl font-semibold tracking-tight">Create a prototype</h1>
       <div className="space-y-4">
         <Field label="Slug">
           <input

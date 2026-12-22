@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { BellOff, Hash, Lock, Plus, X } from 'lucide-react';
+import { BellOff, Hash, Lock, PanelLeft, Plus, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
@@ -35,6 +35,7 @@ export default function RoomsPage() {
     [space?.id, space?.kind, gateway], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const rooms = useSourceRooms(source);
+  const [roomList, setRoomList] = useState<'auto' | 'open' | 'closed'>('auto');
   const [creating, setCreating] = useState(false);
   const [removed, setRemoved] = useState<{ roomId: string; title: string; reason: string } | null>(null);
 
@@ -63,8 +64,11 @@ export default function RoomsPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0">
-      <nav aria-label="Rooms" className="w-56 shrink-0 border-r border-outline-variant/40 flex flex-col min-h-0 font-sans bg-surface-container-lowest">
+    <div className="flex h-full min-h-0 @container/rooms">
+      <nav aria-label="Rooms" className={cn("w-56 shrink-0 border-r border-outline-variant/40 flex-col min-h-0 font-sans bg-surface-container-lowest",
+        !room || roomList === 'open' ? 'flex' : roomList === 'auto' ? 'hidden @[42rem]/rooms:flex' : 'hidden',
+        room && 'w-full border-r-0 @[42rem]/rooms:w-56 @[42rem]/rooms:border-r')}>
+
         <div className="flex items-center justify-between px-3 h-11 border-b border-outline-variant/40">
           <h2 className="text-[12px] text-on-surface flex items-center gap-1.5 min-w-0">
             rooms
@@ -74,6 +78,9 @@ export default function RoomsPage() {
               </span>
             )}
           </h2>
+          <div className="flex items-center gap-1">
+          {room && <button type="button" onClick={() => setRoomList('closed')} aria-label="Hide room list"
+            className="rounded-lg p-1 text-on-surface-variant hover:text-primary"><PanelLeft className="h-4 w-4" aria-hidden /></button>}
           {access.canWrite && !remote && (
             <button
               type="button"
@@ -85,6 +92,7 @@ export default function RoomsPage() {
               <Plus className="w-4 h-4" />
             </button>
           )}
+          </div>
         </div>
         <ul className="flex-1 overflow-y-auto py-2 px-1.5 space-y-px">
           {rooms.isLoading && <li className="px-2 text-[12px] text-on-surface-variant">loading…</li>}
@@ -92,7 +100,8 @@ export default function RoomsPage() {
           {list.map((r) => (
             <li key={r.id}>
               <Link
-                href={`/rooms?room=${r.id}`}
+                href={`/rooms?room=${encodeURIComponent(r.id)}`}
+                onClick={() => setRoomList('auto')}
                 aria-current={room?.id === r.id ? 'page' : undefined}
                 data-testid="room-link"
                 className={cn(
@@ -121,7 +130,11 @@ export default function RoomsPage() {
         </ul>
       </nav>
 
-      <div className="flex flex-col flex-1 min-w-0 min-h-0">
+      <div className={cn("flex-col flex-1 min-w-0 min-h-0", room && roomList === 'open' ? 'hidden @[42rem]/rooms:flex' : 'flex')}>
+        {room && roomList !== 'open' && <button type="button" onClick={() => setRoomList('open')}
+          className={cn("flex w-fit items-center gap-2 px-3 py-1.5 text-sm text-primary hover:underline", roomList === 'auto' && '@[42rem]/rooms:hidden')}>
+          <PanelLeft className="h-4 w-4" aria-hidden />Show room list
+        </button>}
         {removed && (
           <div role="alert" data-testid="room-removed" className="flex items-center gap-2 px-4 py-2 text-[12px] font-sans border-b border-warning/30 bg-warning/10 text-on-surface">
             <span className="text-warning font-bold">!</span>

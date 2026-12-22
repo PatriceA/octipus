@@ -66,6 +66,7 @@ impl TurnAuthorization<'_> {
 }
 
 impl Authorization for TurnAuthorization<'_> {
+    #[allow(clippy::too_many_lines)] // one port of the authorize hook
     fn authorize<'a>(
         &'a self,
         context: &'a ToolContext,
@@ -77,6 +78,16 @@ impl Authorization for TurnAuthorization<'_> {
             use crate::permissions::{Level, check};
 
             let (caller, scope) = self.caller_and_scope(context).await?;
+            // A read-only turn may not call MCP tools (security/read-only-turn.ts).
+            if let Some(refused) = crate::read_only_turn::refusal(
+                &caller.session_id,
+                &caller.user_id,
+                "mcp",
+                action,
+                Some(arguments),
+            ) {
+                return Err(ToolError::NotExecuted(refused));
+            }
             let check_permission = |revalidate| {
                 check(
                     self.db, self.rules, &scope, "mcp", action, arguments, None, revalidate,

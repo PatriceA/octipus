@@ -16,7 +16,7 @@ import { consentView, HASH, perms, tickAll } from './fixtures/plugin-consent';
  *   - a call the server refuses (another package's tool) comes back refused,
  *     a message from anything but the page's frame is ignored, and an
  *     external tool runs only after the user allows it outside the frame;
- *   - the sidebar entry appears when the package is enabled and goes when it
+ *   - the launcher entry appears when the package is enabled and goes when it
  *     is disabled.
  */
 
@@ -197,7 +197,7 @@ test.describe('plugin pages', () => {
     expect(stubs.calls.map((c) => c.body)).toEqual([{ args: {} }]);
   });
 
-  test('the sidebar entry appears with enabling and goes with disabling', async ({ authenticatedPage: page }) => {
+  test('the launcher entry appears with enabling and goes with disabling', async ({ authenticatedPage: page }) => {
     const stubs: Stubs = { calls: [], dests: [], entries: [], enabled: false, tool: 'whoami' };
     await stubPlugin(page, stubs);
     const patches: unknown[] = [];
@@ -243,24 +243,29 @@ test.describe('plugin pages', () => {
     const row = page.locator('[data-testid="plugin-package"][data-name="host-plugin"]');
     await expect(row.getByTestId('plugin-pages')).toContainText('Host dashboard (/plugins/host-plugin/dashboard)');
     await expect(row.locator('[data-scope="notes:write"]')).toHaveAttribute('data-approved', 'false');
-    await expect(page.locator('summary', { hasText: /^Plugins$/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await expect(launcher.getByRole('button', { name: /^Apps/ })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
     await row.getByRole('button', { name: 'Enable host-plugin' }).click();
     const consent = page.getByTestId('plugin-consent');
     await expect(consent.locator('[data-id="page:dashboard"]')).toContainText('Adds the page "Host dashboard"');
     await tickAll(consent);
     await consent.getByRole('button', { name: 'Agree and enable' }).click();
-    await expect(page.locator('summary', { hasText: /^Plugins$/ })).toHaveCount(1);
+
     expect(patches).toEqual([{ contentHash: HASH, accepted: expect.arrayContaining(['host:notes:read', 'host:notes:write', 'page:dashboard']), enable: true }]);
     await expect(row.locator('[data-scope="notes:write"]')).toHaveAttribute('data-approved', 'true');
-    await page.locator('summary', { hasText: /^Plugins$/ }).click();
-    await page.getByRole('link', { name: 'Host dashboard' }).click();
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    await launcher.getByRole('button', { name: /^Apps/ }).click();
+    await launcher.getByRole('link', { name: 'Host dashboard' }).click();
     await expect(page).toHaveURL(/\/plugins\/host-plugin\/dashboard$/);
     await expect(frameOf(page).locator('#status')).toHaveText('ok');
 
     await page.goto('/admin/plugins');
     await row.getByRole('button', { name: 'Disable host-plugin' }).click();
-    await expect(page.locator('summary', { hasText: /^Plugins$/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    await expect(launcher.getByRole('button', { name: /^Apps/ })).toHaveCount(0);
     expect(patches.at(-1)).toEqual({ enabled: false });
   });
 });

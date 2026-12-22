@@ -145,7 +145,7 @@ export default function EvalPage() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div>
-            <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/eval</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>
+            <h1 className="text-2xl font-semibold tracking-tight">Evaluations</h1>
             <p className="text-on-surface-variant">Test agent routing accuracy, tool usage, and response quality. Run evaluation suites and compare results across models.</p>
           </div>
         </div>

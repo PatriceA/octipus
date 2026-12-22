@@ -1,8 +1,9 @@
 'use client';
 
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { ChevronLeft, ChevronRight, ListFilter, Loader2, Plus, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarSidebar } from '@/components/calendar/calendar-sidebar';
 import { EventDialog } from '@/components/calendar/event-dialog';
 import { EventPopover } from '@/components/calendar/event-popover';
@@ -15,9 +16,11 @@ import { TimeGrid } from '@/components/calendar/time-grid';
 import { Modal } from '@/components/ui/modal';
 import { PageHeader } from '@/components/ui/page-header';
 import { api, ApiError } from '@/lib/api';
+import { pageShortcutAllowed, shortcutBelongsToPage } from '@/lib/shortcut-guard';
 import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
 import { calendarKey, type CalendarEvent, type CalendarInfo, type CalendarResponse, type RecurrenceScope } from '../../../src/shared/calendar';
 import { DueTodos } from '@/components/todos/due-todos';
+import './desktop-calendar.css';
 
 export default function CalendarPage() {
   const { activeWorkspace, isLoading } = useWorkspace();
@@ -34,7 +37,6 @@ function Frame({ children }: { children: React.ReactNode }) {
 }
 
 const PHONE = '(max-width: 767px)';
-const watchPhone = (notify: () => void) => { const query = window.matchMedia(PHONE); query.addEventListener('change', notify); return () => query.removeEventListener('change', notify); };
 const isView = (value: string | null): value is CalendarViewName => VIEWS.some((v) => v.id === value);
 
 interface Notice { text: string; error?: boolean }
@@ -53,7 +55,7 @@ const withPreferences = (list: CalendarsResponse, change: PreferenceChange): Cal
 function PersonalCalendar() {
   const client = useQueryClient();
   const workspace = useWorkspaceId();
-  const phone = useSyncExternalStore(watchPhone, () => window.matchMedia(PHONE).matches, () => false);
+  const page = useRef<HTMLDivElement>(null);
   const [firstDay] = useState(firstWeekday);
   const [anchor, setAnchor] = useState(todayOf);
   const [view, setViewState] = useState<CalendarViewName>(() => {
@@ -246,9 +248,7 @@ function PersonalCalendar() {
   const overlayOpen = !!editor || !!ask || !!askScope;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (overlayOpen || e.metaKey || e.ctrlKey || e.altKey) return;
-      const el = e.target as HTMLElement | null;
-      if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+      if (overlayOpen || !pageShortcutAllowed(e) || !shortcutBelongsToPage(e, page.current)) return;
       const pressed = e.key.toLowerCase();
       const next = VIEWS.find((v) => v.key === pressed);
       if (next) setView(next.id);
@@ -267,18 +267,28 @@ function PersonalCalendar() {
   const body = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(560);
   useLayoutEffect(() => {
-    const fit = () => { if (body.current) setHeight(Math.max(420, window.innerHeight - body.current.getBoundingClientRect().top - 28)); };
+    const pane = page.current?.closest('[data-desktop-pane]');
+    const fit = () => {
+      if (!body.current) return;
+      const bottom = pane?.getBoundingClientRect().bottom ?? window.innerHeight;
+      setHeight(Math.max(420, bottom - body.current.getBoundingClientRect().top - 28));
+    };
     fit();
+    const observer = pane && new ResizeObserver(fit);
+    if (pane && observer) observer.observe(pane);
     window.addEventListener('resize', fit);
-    return () => window.removeEventListener('resize', fit);
-  }, [notice, events.data?.partial, events.data?.truncated, connected, phone, calendarsOpen]);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', fit);
+    };
+  }, [notice, events.data?.partial, events.data?.truncated, connected, calendarsOpen]);
 
   const loading = events.isPending;
   const common = { events: shownEvents, loading, today, selectedKey: selectedEvent ? eventKey(selectedEvent) : undefined, onSelect: (event: CalendarEvent, rect: DOMRect) => setSelected({ event, anchor: rect }), onCreate: canCreate ? create : () => {}, onOpenDay: openDay };
   const failed = events.data?.failedCalendars ?? [];
 
   return (
-    <div className="font-sans">
+    <div ref={page} className="desktop-calendar font-sans">
       <PageHeader
         title="calendar"
         className="mb-3"
@@ -301,7 +311,7 @@ function PersonalCalendar() {
             ))}
           </div>
           <button aria-label="Refresh calendar" title="Refresh" disabled={events.isFetching} onClick={() => { void client.invalidateQueries({ queryKey: ['calendar-list', workspace] }); void refresh(); }} className="p-1.5 rounded-full text-on-surface-variant hover:bg-surface-container-high cursor-pointer disabled:opacity-50"><RefreshCw className="w-4 h-4" /></button>
-          <button aria-expanded={calendarsOpen} onClick={() => setCalendarsOpen(!calendarsOpen)} className={`${buttonQuiet} md:hidden`}><ListFilter className="w-4 h-4" aria-hidden />Calendars</button>
+          <button aria-expanded={calendarsOpen} onClick={() => setCalendarsOpen(!calendarsOpen)} className={`calendar-filter ${buttonQuiet}`}><ListFilter className="w-4 h-4" aria-hidden />Calendars</button>
         </div>
       </div>
 
@@ -314,23 +324,23 @@ function PersonalCalendar() {
       {(events.data?.partial || calendars.data?.partial) && (
         <p role="alert" className="mb-3 rounded-xs border border-warning/30 bg-warning-container px-3 py-2 text-sm text-on-warning-container">
           {failed.length > 0 ? `Could not load ${failed.join(', ')}.` : 'Some calendar data could not be loaded.'} This schedule may be incomplete.
-          {calendars.data?.microsoftSharedAccess === false && failed.length > 0 && <> A Microsoft 365 calendar shared with you opens after you connect Microsoft 365 once more in <a className="underline" href="/settings?tab=integrations">Settings → Integrations</a>.</>}
+          {calendars.data?.microsoftSharedAccess === false && failed.length > 0 && <> A Microsoft 365 calendar shared with you opens after you connect Microsoft 365 once more in <Link className="underline" href="/settings?tab=integrations">Settings → Integrations</Link>.</>}
         </p>
       )}
       {events.data?.truncated && <p role="status" className="mb-3 rounded-xs border border-outline-variant/60 px-3 py-2 text-sm text-on-surface-variant">This range holds more events than could be loaded. Choose a shorter view to see them all.</p>}
       {/* To-dos due in the range shown sit above the grid; ticking one off completes it. */}
       <DueTodos days={view === 'month' ? days.filter((d) => d.slice(0, 7) === anchor.slice(0, 7)) : days} />
 
-      <div ref={body} className="flex flex-col md:flex-row gap-4" style={phone ? undefined : { height }}>
-        <div className={`${calendarsOpen ? 'block' : 'hidden'} md:block md:h-full`}>
+      <div ref={body} className="calendar-body flex gap-4" style={{ '--calendar-height': `${height}px` } as CSSProperties}>
+        <div data-open={calendarsOpen} className="calendar-filters">
           <CalendarSidebar anchor={anchor} shown={view === 'month' ? [] : days} today={today} firstDay={firstDay} calendars={shownCalendars} loading={calendars.isPending} saving={savingPrefs}
             onPickDay={go} onToggleCalendar={toggleCalendar} onHideDeclined={(hide) => void savePreferences({ hideDeclined: hide })} />
         </div>
-        <div className="min-w-0 md:flex-1 md:h-full" style={phone ? { height: Math.max(420, height) } : undefined}>
+        <div className="calendar-grid min-w-0">
           {!connected ? (
             <div className="h-full rounded-md border border-dashed border-outline-variant flex flex-col items-center justify-center text-center px-6 text-on-surface-variant">
               <p className="text-on-surface font-medium">No calendar connected</p>
-              <p className="text-sm mt-1">Connect Google or Microsoft 365 in <a className="text-primary underline" href="/settings?tab=integrations">Settings → Integrations</a>.</p>
+              <p className="text-sm mt-1">Connect Google or Microsoft 365 in <Link className="text-primary underline" href="/settings?tab=integrations">Settings → Integrations</Link>.</p>
             </div>
           ) : view === 'month' ? <MonthView days={days} month={anchor} onMove={(event, start, end) => void move(event, start, end)} {...common} />
             : view === 'agenda' ? <AgendaView days={days} {...common} />

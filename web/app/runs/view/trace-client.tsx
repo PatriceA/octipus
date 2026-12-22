@@ -1,8 +1,11 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Loader2 } from 'lucide-react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { Loader2 } from 'lucide-react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { PageHeader } from '@/components/ui/page-header';
+import { useWorkspaceId } from '@/lib/workspace-context';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -58,48 +61,33 @@ const BAR_COLOR: Record<string, string> = {
 };
 
 export default function TraceClient() {
-  const router = useRouter();
+  const workspaceId = useWorkspaceId();
   const runId = useSearchParams().get('id') ?? '';
 
-  const { data: trace, isLoading } = useQuery({
-    queryKey: ['run-trace', runId],
-    queryFn: async () => {
-      try {
-        return await api.get<RunTrace>(`/runs/${runId}/trace`);
-      } catch {
-        return null;
-      }
-    },
+  const { data: trace, isLoading, isError, refetch } = useQuery({
+    queryKey: ['run-trace', runId, workspaceId],
+    queryFn: () => api.get<RunTrace>(`/runs/${encodeURIComponent(runId)}/trace`),
     enabled: !!runId,
     // A live run keeps producing spans; a finished one settles and this is
     // cheap (one fold over an indexed read).
     refetchInterval: 5000,
   });
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="w-6 h-6 animate-spin text-on-surface-variant" />
-      </div>
-    );
-  }
+  const heading = <PageHeader title="Run trace" actions={<Link href="/agents" className="text-sm text-primary underline">Mission control</Link>} />;
 
   if (!trace || trace.spans.length === 0) {
-    return (
-      <div className="space-y-4">
-        <button
-          onClick={() => router.back()}
-          className="flex items-center gap-2 text-sm text-on-surface-variant hover:text-on-surface"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back
-        </button>
-        <div className="text-center py-12 font-mono">
-          <span aria-hidden className="block text-lg text-outline mb-2">·</span>
-          <span className="text-[12px] text-on-surface-variant">no trace for this run</span>
-        </div>
-      </div>
-    );
+    return <div className="space-y-4">
+      {heading}
+      {isLoading
+        ? <div className="flex h-64 items-center justify-center" role="status" aria-label="Loading run trace">
+            <Loader2 className="w-6 h-6 animate-spin text-on-surface-variant" />
+          </div>
+        : isError
+          ? <p className="text-sm text-warning" role="alert">Could not load the run trace.{' '}
+              <button type="button" className="underline" onClick={() => void refetch()}>Retry</button>
+            </p>
+          : <p className="py-12 text-center text-sm text-on-surface-variant">No trace recorded for this run.</p>}
+    </div>;
   }
 
   const t0 = trace.startMs ?? 0;
@@ -109,15 +97,9 @@ export default function TraceClient() {
 
   return (
     <div className="space-y-6">
-      <button
-        onClick={() => router.back()}
-        className="flex items-center gap-2 text-sm text-on-surface-variant hover:text-on-surface"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        Back
-      </button>
+      {heading}
 
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))]">
         {[
           { label: 'duration', value: duration(trace.durationMs) },
           { label: 'cost', value: money(trace.totals.costUsd) },

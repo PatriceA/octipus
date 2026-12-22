@@ -84,9 +84,23 @@ test.describe('notifications inbox', () => {
     await expect(page.getByText(/caught up/)).toBeVisible();
   });
 
-  test('sidebar links to the inbox', async ({ authenticatedPage: page }) => {
+  test('desktop Activity links to the pipeline run and marks the row read', async ({ authenticatedPage: page }) => {
+    await page.goto('/notifications');
+    await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();
+    const pipeline = page.getByRole('link', { name: /open pipeline run/ });
+    await expect(pipeline).toHaveAttribute('href', '/pipelines?pipeline=p-1');
+    const read = page.waitForRequest(request => request.url().endsWith('/api/notifications/n2/read') && request.method() === 'POST');
+    await pipeline.click();
+    await read;
+    await expect(page).toHaveURL(/\/pipelines\?pipeline=p-1$/);
+  });
+
+  test('the launcher opens Activity', async ({ authenticatedPage: page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await Promise.all([page.waitForURL(/\/notifications/), page.getByRole('link', { name: 'Activity', exact: true }).first().click()]);
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('searchbox').fill('Activity');
+    await launcher.getByRole('link', { name: 'Activity', exact: true }).click();
+    await expect(page).toHaveURL(/\/notifications$/);
   });
 });

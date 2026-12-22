@@ -30,3 +30,14 @@ export function pageShortcutAllowed(e: KeyboardEvent): boolean {
   return !e.defaultPrevented && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat
     && !typingIn(e.target) && !typingIn(document.activeElement) && !overlayOpen();
 }
+
+/** Global page listeners in the desktop give the focused, visible pane first refusal. */
+export function shortcutBelongsToPage(event: KeyboardEvent, page: HTMLElement | null): boolean {
+  if (!page) return false;
+  const pane = page.closest<HTMLElement>('[data-desktop-pane]');
+  if (!pane) return true;
+  if (pane.hidden) return false;
+  const target = event.target instanceof Element ? event.target : document.activeElement;
+  const targetPane = target?.closest('[data-desktop-pane]');
+  return targetPane ? targetPane === pane : pane.dataset.desktopPane === 'primary';
+}

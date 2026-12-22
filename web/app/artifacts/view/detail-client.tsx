@@ -94,9 +94,9 @@ export default function ArtifactDetailPage() {
   const openHref = a.shareUrl ?? a.outerUrl;
 
   return (
-    <div className="grid grid-cols-[1fr_320px] gap-6 p-6">
+    <div className="prototype-detail grid grid-cols-[minmax(0,1fr)_320px] gap-6 p-6">
       <main>
-        <header className="mb-4 flex items-center justify-between">
+        <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-lg font-semibold"><span className="text-outline text-sm">~/artifacts/ </span>{a.title}</h1>
             <div className="text-xs text-on-surface-variant">
@@ -147,6 +147,7 @@ export default function ArtifactDetailPage() {
         </header>
 
         <iframe
+          title={a.title}
           sandbox="allow-scripts"
           src={embedSrc}
           className="h-[80vh] w-full rounded-md border border-[#262626]"

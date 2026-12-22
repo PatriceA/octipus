@@ -13,12 +13,14 @@ import {
 } from 'lucide-react';
 import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
 import type { RealtimeState } from '@/hooks/useVoiceRealtime';
+import { randomId } from '@/lib/random-id';
 import { api } from '@/lib/api';
 import type { TranscribeAnswer } from '@/lib/types/voice';
 import { cn } from '@/lib/utils';
 import { audioFormatOf, blobToBase64, microphoneError, startClipRecorder } from '@/lib/voice-audio';
 import { PROTECTION_LEVELS, PROTECTION_LEVEL_LABELS, type ProtectionLevel } from '../../../src/shared/protection';
 import { AudioWaveform } from './audio-waveform';
+import { useChatMemory, useSessionValue } from './use-session-value';
 
 /** The browser's own speech recognition (Chrome, Edge, Safari). What it hears goes to the browser vendor. */
 interface BrowserRecognition {
@@ -64,12 +66,14 @@ export interface PromptInputHandle {
 }
 
 interface PromptInputProps {
-  onSend: (message: string, attachments?: Attachment[], options?: { inlineUiProvenance?: string; attachmentProtectionLevel?: ProtectionLevel }) => void;
+  onSend: (message: string, attachments?: Attachment[], options?: { inlineUiProvenance?: string; attachmentProtectionLevel?: ProtectionLevel; onUnsent?: () => void }) => void;
   /** Files already attached from the workspace file viewer. */
   hasAttachedFiles?: boolean;
   /** The composer handle (`insertDraft`). */
   composerRef?: Ref<PromptInputHandle>;
   disabled?: boolean;
+  /** Keep editing while the selected destination is being opened. */
+  sendBlocked?: boolean;
   /** The conversation dictated into: its protection level decides which engines may hear it. */
   sessionId?: string | null;
   placeholder?: string;
@@ -123,6 +127,8 @@ const ACCEPTED_TYPES =
   'image/*,audio/*,.pdf,.txt,.md,.js,.ts,.py,.json,.csv,.html,.css';
 
 const MAX_HISTORY = 50;
+const EMPTY_ATTACHMENTS: Attachment[] = [];
+const EMPTY_HISTORY: string[] = [];
 
 
 const REALTIME_STATE_LABEL: Record<RealtimeState, string> = {
@@ -137,6 +143,7 @@ export default function PromptInput({
   onSend,
   hasAttachedFiles = false,
   disabled = false,
+  sendBlocked = false,
   placeholder = 'Type a message...',
   realtimeMode = false,
   realtimeState = 'idle',
@@ -150,10 +157,10 @@ export default function PromptInput({
   composerRef,
   sessionId = null,
 }: PromptInputProps) {
-  const [text, setText] = useState('');
+  const [text, setText] = useSessionValue('text', sessionId, '');
   // The interactive answer a suggestion in the draft came from; sent with the
   // message (its chip in the transcript). Removable before sending.
-  const [inlineUiSource, setInlineUiSource] = useState<{ inlineUiId: string; title?: string } | null>(null);
+  const [inlineUiSource, setInlineUiSource] = useSessionValue<{ inlineUiId: string; title?: string } | null>('inline-source', sessionId, null);
   const [commands, setCommands] = useState<Array<{ name: string; description: string }>>([]);
   const [commandError, setCommandError] = useState(false);
   const [commandIndex, setCommandIndex] = useState(0);
@@ -162,16 +169,10 @@ export default function PromptInput({
   const showCommands = !disabled && !commandsDismissed && /^\/[^\s]*$/.test(text);
   const matchingCommands = commands.filter(command => command.name.startsWith(text.slice(1).toLowerCase()));
   const selectedCommand = matchingCommands[commandIndex] ?? matchingCommands[0];
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [attachmentProtectionLevel, setAttachmentProtectionLevel] = useState<ProtectionLevel | ''>('');
+  const [attachments, setAttachments] = useSessionValue('uploads', sessionId, EMPTY_ATTACHMENTS);
+  const [attachmentProtectionLevel, setAttachmentProtectionLevel] = useSessionValue<ProtectionLevel | ''>('attachment-protection', sessionId, '');
   const hasFiles = attachments.length > 0 || hasAttachedFiles;
-  const [previousHasFiles, setPreviousHasFiles] = useState(hasFiles);
-  // Reset before rendering when parent-owned attachments disappear, so a
-  // later file requires a fresh sensitivity choice without an effect cascade.
-  if (previousHasFiles !== hasFiles) {
-    setPreviousHasFiles(hasFiles);
-    if (!hasFiles) setAttachmentProtectionLevel('');
-  }
+  const [previousSession, setPreviousSession] = useState(sessionId);
   const sensitivityId = useId();
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -179,13 +180,23 @@ export default function PromptInput({
   /** Why dictation did not work, shown under the input until the next attempt. */
   const [dictationError, setDictationError] = useState<string | null>(null);
   const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
-  const [history, setHistory] = useState<string[]>([]);
+  const [history, setHistory] = useSessionValue('prompt-history', sessionId, EMPTY_HISTORY);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [browsingHistory, setBrowsingHistory] = useState(false);
+  if (previousSession !== sessionId) {
+    setPreviousSession(sessionId);
+    setHistoryIndex(-1);
+    setBrowsingHistory(false);
+  }
+
+  useEffect(() => {
+    if (!hasFiles) setAttachmentProtectionLevel('');
+  }, [hasFiles, setAttachmentProtectionLevel]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<{ stop(): void } | null>(null);
+  const { previewUrls } = useChatMemory();
   const dragCounterRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -202,7 +213,7 @@ export default function PromptInput({
     setBrowsingHistory(false);
     setHistoryIndex(-1);
     textareaRef.current?.focus();
-  }, []);
+  }, [setText]);
 
   // Auto-resize textarea
   const resizeTextarea = useCallback(() => {
@@ -224,22 +235,13 @@ export default function PromptInput({
     textareaRef.current?.focus();
   }, []);
 
-  // Cleanup previews on unmount
-  useEffect(() => {
-    return () => {
-      attachments.forEach((a) => {
-        if (a.preview) URL.revokeObjectURL(a.preview);
-      });
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const addFiles = useCallback((files: FileList | File[]) => {
     const newAttachments: Attachment[] = Array.from(files).map((file) => {
       const type = getAttachmentType(file);
       const preview = type === 'image' ? URL.createObjectURL(file) : undefined;
+      if (preview) previewUrls.add(preview);
       return {
-        id: crypto.randomUUID(),
+        id: randomId(),
         file,
         preview,
         type,
@@ -247,20 +249,23 @@ export default function PromptInput({
     });
     setAttachments((prev) => [...prev, ...newAttachments]);
     setAttachmentProtectionLevel('');
-  }, []);
+  }, [previewUrls, setAttachments, setAttachmentProtectionLevel]);
 
   const removeAttachment = useCallback((id: string) => {
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id);
-      if (target?.preview) URL.revokeObjectURL(target.preview);
+      if (target?.preview) {
+        URL.revokeObjectURL(target.preview);
+        previewUrls.delete(target.preview);
+      }
       return prev.filter((a) => a.id !== id);
     });
-  }, []);
+  }, [previewUrls, setAttachments]);
 
   const handleSend = useCallback(() => {
     const trimmed = text.trim();
     if (!trimmed && !hasFiles) return;
-    if (disabled || hasFiles && attachmentProtectionLevel === '') return;
+    if (disabled || sendBlocked || hasFiles && attachmentProtectionLevel === '') return;
 
     if (trimmed) {
       setHistory((prev) => {
@@ -274,9 +279,25 @@ export default function PromptInput({
     onSend(trimmed, attachments.length > 0 ? attachments : undefined, {
       ...(inlineUiSource ? { inlineUiProvenance: inlineUiSource.inlineUiId } : {}),
       ...(hasFiles && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
+      onUnsent: () => queueMicrotask(() => {
+        setText(current => trimmed && current ? `${trimmed}\n\n${current}` : trimmed || current);
+        setAttachments(current => [...attachments.map(attachment => {
+          if (!attachment.preview) return attachment;
+          const preview = URL.createObjectURL(attachment.file);
+          previewUrls.add(preview);
+          return { ...attachment, preview };
+        }), ...current]);
+        setAttachmentProtectionLevel(current => current || attachmentProtectionLevel);
+        setInlineUiSource(current => current ?? inlineUiSource);
+      }),
     });
     setText('');
-    setAttachments([]);
+    for (const attachment of attachments) {
+      if (!attachment.preview) continue;
+      URL.revokeObjectURL(attachment.preview);
+      previewUrls.delete(attachment.preview);
+    }
+    setAttachments(EMPTY_ATTACHMENTS);
     setAttachmentProtectionLevel('');
     setInlineUiSource(null);
 
@@ -286,7 +307,7 @@ export default function PromptInput({
         textareaRef.current.focus();
       }
     }, 0);
-  }, [text, attachments, disabled, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel]);
+  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource]);
 
   useImperativeHandle(composerRef, () => ({
     insertDraft: (inserted, source) => {
@@ -295,7 +316,7 @@ export default function PromptInput({
       // The user clicked "Edit in composer": moving focus here is theirs.
       setTimeout(() => textareaRef.current?.focus(), 0);
     },
-  }), []);
+  }), [setText, setInlineUiSource]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -356,7 +377,7 @@ export default function PromptInput({
         }
       }
     },
-    [handleSend, history, historyIndex, text, browsingHistory, showCommands, matchingCommands, selectedCommand, selectCommand]
+    [handleSend, history, historyIndex, text, browsingHistory, showCommands, matchingCommands, selectedCommand, selectCommand, setText]
   );
 
   // Paste handler for images
@@ -468,7 +489,7 @@ export default function PromptInput({
       setIsListening(false);
       setIsTranscribing(false);
     }
-  }, [sessionId]);
+  }, [sessionId, setText]);
 
   const dictateWithBrowser = useCallback(() => {
     const Recognition = browserRecognition();
@@ -509,7 +530,7 @@ export default function PromptInput({
       setIsListening(false);
       setDictationError(`The browser's speech recognition could not start: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [text]);
+  }, [text, setText]);
 
   const toggleVoice = useCallback(() => {
     if (isListening) {
@@ -528,7 +549,7 @@ export default function PromptInput({
     };
   }, []);
 
-  const canSend = (text.trim().length > 0 || hasFiles) && !disabled && (!hasFiles || attachmentProtectionLevel !== '');
+  const canSend = (text.trim().length > 0 || hasFiles) && !disabled && !sendBlocked && (!hasFiles || attachmentProtectionLevel !== '');
 
   return (
     <div

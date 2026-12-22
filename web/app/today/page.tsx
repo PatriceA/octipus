@@ -46,7 +46,7 @@ export default function TodayPage() {
   if (activeWorkspace?.kind === 'remote') {
     return (
       <div className="today-page"><div className="today-inner">
-        <p className="text-sm text-on-surface-variant">Today shows this install’s to-dos and notes. Open the space’s to-dos and notes from the sidebar.</p>
+        <p className="text-sm text-on-surface-variant">Today shows this install’s to-dos and notes. Open the space’s to-dos and notes from the launcher.</p>
       </div></div>
     );
   }

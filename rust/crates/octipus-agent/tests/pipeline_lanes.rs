@@ -1007,7 +1007,11 @@ impl PipelineEffects for Fx {
                 .unwrap();
             DEPS.lock().unwrap().push((
                 title.clone(),
-                String::from_utf8_lossy(&ok.stdout).into_owned(),
+                if ok.status.success() {
+                    String::from_utf8_lossy(&ok.stdout).into_owned()
+                } else {
+                    String::from_utf8_lossy(&ok.stderr).into_owned()
+                },
             ));
         }
         if self.meta["leftovers"] == true
@@ -1174,7 +1178,7 @@ impl PipelineEffects for Fx {
                 }
                 return Answer::default();
             }
-            Ask::Decision { .. } | Ask::Provider { .. } => {
+            Ask::Decision { .. } | Ask::Provider { .. } | Ask::Profile { .. } => {
                 return Answer::default();
             }
             // #57: the resume replay review is approved.
@@ -2957,9 +2961,9 @@ static DEPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 /// A run checkout whose `deps/` exists only there (ignored, like an
 /// installed `node_modules`): fresh worktrees lack it.
-fn repo_with_installed_deps() -> (tempfile::TempDir, GitLanes) {
+fn repo_with_installed_deps(ignore: &str) -> (tempfile::TempDir, GitLanes) {
     let (dir, git) = repo();
-    std::fs::write(git.repo.join(".gitignore"), "deps/\n").unwrap();
+    std::fs::write(git.repo.join(".gitignore"), ignore).unwrap();
     sh(&git.repo, &["add", "-A"]);
     sh(&git.repo, &["commit", "-q", "-m", "ignore deps"]);
     std::fs::create_dir(git.repo.join("deps")).unwrap();
@@ -2980,6 +2984,36 @@ fn deps_items() -> Vec<Item> {
     ]
 }
 
+#[test]
+fn lane_merge_preserves_shared_dependencies_when_a_stage_commits_the_link() {
+    let (_dir, git) = repo_with_installed_deps("/deps/\n");
+    let base = git.head().unwrap();
+    let lane = git.add("test-lane", &base).unwrap();
+    let shared = git.repo.join("deps");
+    std::os::unix::fs::symlink(&shared, lane.join("deps")).unwrap();
+    let links = ["deps".into()];
+
+    // The setup link alone should not cause an empty commit or fail the merge.
+    git.merge("test-lane", "unchanged lane", &links).unwrap();
+    assert_eq!(git.head().unwrap(), base);
+
+    // A stage may commit before the final merge. Git must protect the run checkout.
+    sh(&lane, &["add", "deps"]);
+    sh(&lane, &["commit", "-qm", "accidentally commit setup link"]);
+    sh(&lane, &["checkout", "-q", "--detach", &base]);
+    let error = git.merge("test-lane", "lane changes", &links).unwrap_err();
+    assert!(
+        error.contains("committed shared setup path \"deps\""),
+        "{error}"
+    );
+    assert_eq!(git.head().unwrap(), base);
+    assert!(shared.symlink_metadata().unwrap().is_dir());
+    assert_eq!(
+        std::fs::read_to_string(shared.join("lib.txt")).unwrap(),
+        "lib v1"
+    );
+}
+
 /// #42: fresh lanes get the declared set-up before their first stage, so
 /// the dependency-consuming command passes without manual help; a missing
 /// toolchain blocks only the lanes with a repair hint and a resume after the
@@ -2992,7 +3026,10 @@ async fn fresh_lanes_run_the_declared_setup_before_their_first_stage_issue42() {
     // Linked shared dependency folder, plus a repair that runs in one step.
     for repaired in [false, true] {
         DEPS.lock().unwrap().clear();
-        let (_dir, git) = repo_with_installed_deps();
+        // A directory-only ignore rule follows common dependency conventions.
+        // The repair command creates its own link, which the repo ignores explicitly.
+        let (_dir, git) = repo_with_installed_deps(if repaired { "/deps\n" } else { "/deps/\n" });
+        let repo = git.repo.clone();
         let setup = if repaired {
             json!({ "command": "test -e deps/lib.txt",
                 "repair": format!("ln -s {} deps", git.repo.join("deps").display()) })
@@ -3004,6 +3041,12 @@ async fn fresh_lanes_run_the_declared_setup_before_their_first_stage_issue42() {
         let o = outcome(&pool, &id).await;
         assert_eq!(o.status, "completed", "{setup}: {}", o.summary);
         assert_eq!(lane_peak(&o.history), 2);
+        assert!(repo.join("deps").symlink_metadata().unwrap().is_dir());
+        assert_eq!(
+            std::fs::read_to_string(repo.join("deps/lib.txt")).unwrap(),
+            "lib v1"
+        );
+        assert!(sh(&repo, &["ls-files", "--", "deps"]).is_empty());
         let mut read = DEPS.lock().unwrap().clone();
         read.sort();
         assert_eq!(
@@ -3016,7 +3059,7 @@ async fn fresh_lanes_run_the_declared_setup_before_their_first_stage_issue42() {
 
     // A missing toolchain: the lanes block with the hint, the run does not fail.
     DEPS.lock().unwrap().clear();
-    let (_dir, git) = repo_with_installed_deps();
+    let (_dir, git) = repo_with_installed_deps("/deps\n");
     let deps = git.repo.join("deps");
     let meta = json!({ "maxParallelItems": 2, "needsDeps": true,
         "laneSetup": { "command": "octipus-missing-toolchain-42 install" } });
@@ -6354,7 +6397,7 @@ async fn companion_reservation_boundaries_and_replacement() {
     supervise(&pool, Some(1000)).await;
     let id = reservation_pipeline(&pool).await;
     for (budget, requested, expected) in [
-        (Some(999), None, StageReservation::Wait),
+        (Some(999), None, StageReservation::Exhausted),
         (Some(1000), None, StageReservation::Cap(1000)),
         (Some(1001), Some(1000), StageReservation::Cap(1000)),
         (Some(1000), Some(999), StageReservation::Wait),

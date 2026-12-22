@@ -15,7 +15,7 @@ use crate::routes::{onboarding::summary, settings};
 static DEFINITIONS: LazyLock<Result<Vec<Value>, serde_json::Error>> =
     LazyLock::new(|| serde_json::from_str(include_str!("models_cli_defs.json")));
 
-fn description(adapter: &str) -> String {
+pub(crate) fn description(adapter: &str) -> String {
     let output = if adapter == "Mistral Vibe" {
         "activity reported at completion. Guidance arrives with the next Octipus tool response. Late guidance is reported with the result and needs another message."
     } else {
@@ -177,6 +177,121 @@ async fn compat_models(install: &Install<'_>, provider: &str) -> Option<Vec<Valu
         })
         .collect();
     (!models.is_empty()).then_some(models)
+}
+
+type Catalog =
+    std::collections::HashMap<&'static str, (std::time::Instant, Result<Vec<String>, String>)>;
+
+/// `makeAnthropicCliModelCatalog`: the account's distinct model ids.
+async fn account_models(
+    install: &Install<'_>,
+    provider: &'static str,
+    name: &str,
+) -> Result<Vec<String>, String> {
+    static CACHE: LazyLock<std::sync::Mutex<Catalog>> = LazyLock::new(Default::default);
+    let fresh = |c: &Catalog| {
+        c.get(provider)
+            .filter(|(until, _)| std::time::Instant::now() < *until)
+            .map(|(_, r)| r.clone())
+    };
+    if let Some(r) = fresh(
+        &CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    ) {
+        return r;
+    }
+    let listed = compat_models(install, provider).await;
+    let (ttl, out) = match listed {
+        Some(models) => {
+            let mut ids: Vec<String> = Vec::new();
+            for m in &models {
+                let id = m["id"].as_str().unwrap_or_default().to_owned();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            (Duration::from_mins(5), Ok(ids))
+        }
+        None => (
+            Duration::from_secs(30),
+            Err(format!(
+                "{name} model catalog unavailable. Check this CLI's vendor API key and Anthropic endpoint; coding-plan and pay-as-you-go credentials may differ. Retry after 30 seconds."
+            )),
+        ),
+    };
+    CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(provider, (std::time::Instant::now() + ttl, out.clone()));
+    out
+}
+
+/// `toolConfig.buildEnv(settings)` of the z.ai GLM / Kimi variants: the
+/// Anthropic-compatible endpoint, the vendor key and the account model, as
+/// env pairs for the `claude` binary.
+///
+/// # Errors
+/// No key is configured, or no account model is chosen.
+pub(crate) async fn provider_env(
+    state: &AppState,
+    tool: &octipus_tools::cli_agent::worker::CliTool,
+    settings: &octipus_tools::cli_agent::args::CliSettings,
+) -> Result<Vec<(String, String)>, String> {
+    let install = Install { state };
+    let provider: &'static str = tool.model_provider;
+    let (key_env, vault, model_env, default_model) = if provider == "zai" {
+        (
+            "ZAI_API_KEY",
+            "zai_api_key",
+            "ZAI_CLI_MODEL",
+            Some("glm-4.6"),
+        )
+    } else {
+        ("KIMI_API_KEY", "kimi_api_key", "MOONSHOT_CLI_MODEL", None)
+    };
+    let Some((base, token)) = compat_config(&install, provider).await else {
+        return Err(format!(
+            "{}: no API key configured. Set {key_env} or store {vault} in the vault.",
+            tool.name
+        ));
+    };
+    let env = |v: &str| provider_discovery::env(state, v);
+    // Kimi's legacy Moonshot key keeps its own endpoint and model.
+    let legacy = provider == "moonshot"
+        && provider_discovery::key(&install, "system", key_env, vault)
+            .await
+            .is_none();
+    let legacy_model = (legacy && env("MOONSHOT_ANTHROPIC_BASE_URL").is_none())
+        .then(|| "kimi-k2-0711-preview".to_owned());
+    let pinned = settings.model.clone().filter(|m| !m.is_empty());
+    let model = pinned
+        .clone()
+        .filter(|_| settings.session_model_override)
+        .or_else(|| env(model_env))
+        .or(pinned)
+        .or_else(|| default_model.map(str::to_owned))
+        .or(legacy_model);
+    let model = if let Some(m) = model {
+        m
+    } else {
+        // `listModels()`: one catalog per adapter, cached 5 min (30 s after a failure).
+        let name = tool.name;
+        let models = account_models(&install, provider, name).await?;
+        let [only] = models.as_slice() else {
+            return Err(format!(
+                "{name}: select an account model in Models before running this CLI."
+            ));
+        };
+        only.clone()
+    };
+    Ok(vec![
+        ("ANTHROPIC_BASE_URL".into(), base),
+        ("ANTHROPIC_AUTH_TOKEN".into(), token),
+        ("ANTHROPIC_API_KEY".into(), String::new()),
+        ("API_TIMEOUT_MS".into(), "3000000".into()),
+        ("ANTHROPIC_MODEL".into(), model),
+    ])
 }
 
 async fn compat_usage(install: &Install<'_>, provider: &str) -> Option<Vec<Value>> {

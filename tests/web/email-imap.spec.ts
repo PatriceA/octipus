@@ -227,3 +227,23 @@ test('triage on an IMAP mailbox names the mailbox, offers only what works there,
   await page.getByRole('article').getByRole('group', { name: 'Priority' }).getByRole('button', { name: 'low' }).click();
   await expect.poll(() => s.labels.map(l => [new URL(l.url).pathname, l.body])).toEqual([['/api/email/imap/triage/label/m1', { priority: 'low', category: 'legal' }]]);
 });
+
+test('desktop Mail aliases offer both mailbox types and a narrow reader can return to the list', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 650, height: 900 });
+  await stubAllDefaults(page);
+  await stub(page, [imapRow('m1')], { gmail: [gmailRow('g1')] });
+
+  for (const href of ['/mail', '/email']) {
+    await page.goto(href);
+    await expect(page.getByRole('heading', { name: 'Mail', exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: 'Mailbox', exact: true }).selectOption('all');
+    const messages = page.getByRole('region', { name: 'Messages' });
+    await expect(messages.getByRole('button', { name: /Gmail g1/ })).toBeVisible();
+    await messages.getByRole('button', { name: /Court letter m1/ }).click();
+    await expect(page.getByRole('article', { name: 'Conversation: Court letter m1' })).toBeVisible();
+    await expect(messages).toBeHidden();
+    await page.getByRole('button', { name: 'Back to the list' }).click();
+    await expect(messages).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Mailbox settings' })).toHaveAttribute('href', '/settings?tab=mailboxes');
+  }
+});

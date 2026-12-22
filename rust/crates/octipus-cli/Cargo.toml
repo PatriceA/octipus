@@ -12,13 +12,19 @@ anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
+flate2 = "1"
+# `strip_swarm_scaffolding`: how the agent loop edits a last reply.
+octipus-agent = { path = "../octipus-agent" }
 octipus-core.workspace = true
+# The PII filter the trajectory recorder runs, run again at export.
+octipus-memory = { path = "../octipus-memory" }
 octipus-security = { path = "../octipus-security" }
 reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 sha2.workspace = true
 sqlx = { workspace = true, features = ["derive"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "fs"] }
 tracing.workspace = true
 url = "2"
@@ -28,7 +34,6 @@ yaml-rust2 = "0.13"
 [dev-dependencies]
 octipus-db.workspace = true
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-tempfile.workspace = true
 uuid.workspace = true
 
 [lints]

@@ -3,27 +3,33 @@ import { expect, test } from './fixtures/auth';
 
 const at = (m: number) => new Date(2026, 10, 8, 10, m).toISOString();
 
-test('the sidebar shows runs working now and approvals waiting on Mission control', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/agents/pulse', (route) => json(route, 200, { live: 3, pendingApprovals: 2 }));
+test('the background work dock shows current runs and work waiting for input', async ({ authenticatedPage: page }) => {
+  const running = (id: string, title: string) => ({ id, title, running: true, queued: 0, needsInput: false, pipeline: null });
+  await page.route('**/api/sessions/desk?view=live', route => json(route, 200, {
+    observedAt: at(0), warnings: [],
+    sessions: [
+      running('run-1', 'Prepare release'),
+      running('run-2', 'Verify rollout'),
+      running('run-3', 'Summarize tests'),
+      { ...running('approval-1', 'Review docs'), running: false, needsInput: true },
+      { ...running('approval-2', 'Approve deployment'), running: false, needsInput: true },
+    ],
+  }));
   await page.goto('/agents');
-  await page.locator('aside summary', { hasText: 'Automation' }).click();
-  await expect(page.getByTestId('nav-live-agents')).toHaveText('3');
-  await expect(page.getByTestId('nav-live-agents')).toHaveAttribute('aria-label', '3 working now');
-  await expect(page.getByTestId('nav-needs-you')).toHaveText('2');
-  // Folded, the Agents heading still says so.
-  const heading = page.locator('summary', { hasText: 'Automation' });
-  await heading.click();
-  await expect(heading.getByLabel('3 working now')).toBeVisible();
-  await expect(heading.getByLabel('2 waiting on you')).toBeVisible();
+  await page.getByRole('button', { name: 'Background work, 3 running, 0 queued' }).click();
+  const work = page.getByRole('dialog', { name: 'Background work' });
+  await expect(work).toContainText('3 running · 0 queued · 2 need input');
+  await expect(work.getByRole('region', { name: 'Review docs' })).toContainText('Needs you');
+  await expect(work.getByRole('region', { name: 'Prepare release' })).toContainText('Working');
 });
 
-test('nothing running and nothing waiting shows no counter', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/agents/pulse', (route) => json(route, 200, { live: 0, pendingApprovals: 0 }));
+test('the background work dock reports an empty workspace', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/sessions/desk?view=live', route => json(route, 200, {
+    observedAt: at(0), warnings: [], sessions: [],
+  }));
   await page.goto('/agents');
-  await page.locator('aside summary', { hasText: 'Automation' }).click();
-  await expect(page.getByRole('link', { name: /mission control/ })).toBeVisible();
-  await expect(page.getByTestId('nav-live-agents')).toHaveCount(0);
-  await expect(page.getByTestId('nav-needs-you')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Background work, 0 running, 0 queued' }).click();
+  await expect(page.getByRole('dialog', { name: 'Background work' })).toContainText('No background work in this workspace.');
 });
 
 test('session header omits the repetitive spawned-agent strip', async ({ authenticatedPage: page }) => {
@@ -43,15 +49,14 @@ test('session header omits the repetitive spawned-agent strip', async ({ authent
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
 
-  await expect(page.getByTestId('current-session-title')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Spawned agents' })).toHaveCount(0);
-  await expect(page.getByTestId('session-usage')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Skills/ })).toBeVisible();
-  await expect(page.getByTestId('current-session-title')).toHaveCSS('font-size', '16px');
-  await expect(page.getByTestId('session-usage')).toHaveCSS('font-family', await page.locator('.session-chat-header').evaluate(element => getComputedStyle(element).fontFamily));
-  await page.screenshot({ path: '/tmp/octipus-session-header-dark.png', fullPage: true });
+  const header = page.locator('header[aria-label="Conversation header"]');
+  await expect(header.getByTestId('current-session-title')).toBeVisible();
+  await expect(header.getByRole('button')).toHaveCount(1);
+  await expect(header.getByRole('button', { name: 'Session tools' })).toBeVisible();
+  await expect(page.getByTestId('session-usage')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Agent activity', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('button', { name: /Switch conversation:/ })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Session tools' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/octipus-session-header-mobile.png', fullPage: true });
 });

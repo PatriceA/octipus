@@ -212,7 +212,7 @@ test.describe('user: banner and budgets card', () => {
     await expect(banner).toContainText('Ask an admin to raise it.');
     await expect(banner).toContainText('(+1 more paused)');
     await expect(banner.getByRole('button', { name: /dismiss/i })).toHaveCount(0);
-    await page.getByRole('link', { name: 'Usage & budgets', exact: true }).click();
+    await banner.getByRole('link', { name: /budgets/ }).click();
     await expect(page.getByTestId('budgets-card')).toBeVisible();
     await shot(page, 'budget-banner.png');
 
@@ -232,13 +232,13 @@ test.describe('user: banner and budgets card', () => {
     await expect(banner).toHaveAttribute('data-scope', 'role');
     await expect(banner).toContainText('Agents in role "coder" are paused: daily budget of $10.00/day reached ($10.42 spent).');
     await expect(banner).not.toContainText('Agents are paused');
-    await page.getByRole('link', { name: 'Usage & budgets', exact: true }).click();
+    await banner.getByRole('link', { name: /budgets/ }).click();
     await expect(page.getByTestId('budgets-card')).toBeVisible();
     await shot(page, 'budget-banner-role.png');
     await banner.getByRole('button', { name: 'Dismiss budget notice' }).click();
     await expect(page.getByTestId('spend-budget-banner')).toHaveCount(0);
     await page.goto('/notifications');
-    await expect(page.getByText('inbox').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
     await expect(page.getByTestId('spend-budget-banner')).toHaveCount(0);
   });
 
@@ -272,7 +272,7 @@ test.describe('user: banner and budgets card', () => {
     await expect(page.getByTestId('spend-budget-banner')).toHaveCount(0);
     // Dismissal survives navigation within the session.
     await page.goto('/notifications');
-    await expect(page.getByText('inbox').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Activity', exact: true })).toBeVisible();
     await expect(page.getByTestId('spend-budget-banner')).toHaveCount(0);
   });
 
@@ -280,7 +280,10 @@ test.describe('user: banner and budgets card', () => {
     await stubAllDefaults(page);
     await stubMyBudgets(page, []);
     await page.goto('/');
-    await page.getByRole('link', { name: 'Usage & budgets', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('searchbox').fill('Usage & budgets');
+    await launcher.getByRole('link', { name: 'Usage & budgets', exact: true }).click();
     await expect(page.getByTestId('budgets-card')).toContainText('No spend budget is set for you');
     await expect(page.getByTestId('spend-budget-banner')).toHaveCount(0);
   });
@@ -325,7 +328,7 @@ test.describe('user: banner and budgets card', () => {
     const row = page.getByTestId('notification-row').first();
     await expect(row).toContainText('budget reached · agents paused');
     await expect(row).toContainText('All agents · daily · $10.42 of $10.00');
-    await expect(row.getByRole('link', { name: /open budgets/ })).toHaveAttribute('href', '/#budgets');
+    await expect(row.getByRole('link', { name: /open budgets/ })).toHaveAttribute('href', '/settings?tab=usage#budgets');
   });
 });
 

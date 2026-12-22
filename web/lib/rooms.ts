@@ -3,7 +3,7 @@ import type { InlineUiViewAction } from '../../src/shared/inline-ui/view';
 /**
  * Rooms of a shared space (docs/SPACES.md → Rooms): the wire shapes of the
  * room routes (`src/api/routes/rooms.ts`) and gateway events
- * (`src/core/rooms/*`), and the queries the rooms page, the sidebar and the
+ * (`src/core/rooms/*`), and the queries the rooms page, the launcher and the
  * space header share.
  */
 import { useQuery } from '@tanstack/react-query';
@@ -106,7 +106,7 @@ export const roomsKey = (spaceId: string | null) => ['rooms', spaceId] as const;
 export function useRooms(spaceId: string | null) {
   return useQuery({
     queryKey: roomsKey(spaceId),
-    queryFn: () => api.get<{ rooms: Room[] }>(`/spaces/${spaceId}/rooms`).then((r) => r.rooms),
+    queryFn: () => api.get<{ rooms: Room[] }>(`/spaces/${spaceId}/rooms`).then((r) => r.rooms ?? []),
     enabled: !!spaceId,
     refetchInterval: 30_000,
   });

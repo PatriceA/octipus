@@ -12,6 +12,7 @@ import {
   Workflow,
   XCircle,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -37,7 +38,7 @@ export function IntegrationsTab({ foldersOnly = false }: { foldersOnly?: boolean
   return (
     <div className="space-y-8">
       <h2 className="text-lg font-extrabold tracking-tighter text-on-surface">Integrations</h2>
-      <p className="text-sm text-on-surface-variant">Program and login access lives in <a className="text-primary underline" href="/settings?tab=environments">Environments & Access</a>. Project directories live in <a className="text-primary underline" href="/settings?tab=folders">Workspace folders</a>.</p>
+      <p className="text-sm text-on-surface-variant">Program and login access lives in <Link className="text-primary underline" href="/settings?tab=environments">Environments & Access</Link>. Project directories live in <Link className="text-primary underline" href="/settings?tab=folders">Workspace folders</Link>.</p>
       <OAuthIntegrationsSection />
       <hr className="border-outline-variant/10" />
       <IntegrationSettingsSection />
@@ -317,7 +318,7 @@ function IntegrationSettingsSection() {
       )}
 
       {/* MCP Servers — managed on the dedicated /mcp page */}
-      <a
+      <Link
         href="/mcp"
         className="flex items-center justify-between p-4 bg-surface-container-low rounded-xs hover:bg-surface-container-high transition-colors"
       >
@@ -329,7 +330,7 @@ function IntegrationSettingsSection() {
           </div>
         </div>
         <ChevronRight className="w-5 h-5 text-on-surface-variant" />
-      </a>
+      </Link>
 
       {/* OAuth Settings (publicUrl) */}
       {oauthSettings.length > 0 && (

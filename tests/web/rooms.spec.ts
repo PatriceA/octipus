@@ -693,7 +693,11 @@ test('rooms list unread badges; an editor creates a private room; space memory',
   const alice = await memberPage(browser, relay, ALICE, consoleErrors);
   await openRoom(alice);
   await expect(alice.getByTestId('room-link').filter({ hasText: 'Design' }).getByTestId('room-unread')).toHaveText('3');
-  await expect(alice.getByTestId('nav-unread-rooms')).toHaveText('3');
+  await alice.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = alice.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('Rooms');
+  await expect(launcher.getByRole('link', { name: 'Rooms', exact: true }).getByTestId('nav-unread-rooms')).toHaveText('3');
+  await launcher.getByRole('button', { name: 'Close launcher' }).click();
 
   // New room: private, with Ben.
   await alice.getByRole('button', { name: 'New room' }).click();
@@ -814,5 +818,22 @@ test('shared brainstorm drafts, public progress, working companion, and output i
   await expect(ben.getByTestId('inline-ui-run')).toBeVisible();
   await expect(ben.locator('[data-message-id]').filter({ has: ben.getByTestId('inline-ui-run') })).toBeFocused();
   expect(await ben.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expectNoConsoleErrors(consoleErrors);
+});
+
+test('desktop Rooms switches between the list and selected room in a narrow window', async ({ browser, consoleErrors }) => {
+  const page = await memberPage(browser, new Relay(), ALICE, consoleErrors);
+  await page.setViewportSize({ width: 580, height: 900 });
+  await openRoom(page);
+  const list = page.getByRole('navigation', { name: 'Rooms', exact: true });
+  await expect(list).toBeHidden();
+  await page.getByRole('button', { name: 'Show room list' }).click();
+  await expect(list).toBeVisible();
+  await expect(composer(page)).toBeHidden();
+  await list.getByRole('link', { name: 'Secret' }).click();
+  await expect(page).toHaveURL(new RegExp(`/rooms\\?room=${SECRET}$`));
+  await expect(page.getByTestId('room-title')).toHaveText('Secret');
+  await expect(list).toBeHidden();
+  await expect(composer(page)).toBeVisible();
   expectNoConsoleErrors(consoleErrors);
 });

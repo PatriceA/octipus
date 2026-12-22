@@ -163,8 +163,11 @@ impl Fake {
             .route(
                 "/api/chat",
                 axum::routing::post(move |axum::Json(body): axum::Json<Value>| async move {
-                    DECIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+                    // Only decision questions: other tests share this static.
+                    if user.contains("QUESTION: Passage ") {
+                        DECIDES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
                     let state = user
                         .strip_prefix("STATE:\n")
                         .and_then(|s| s.split("\n\nQUESTION: Passage ").next())
@@ -278,8 +281,10 @@ async fn seed(pool: &PgPool, fake: &Fake, root: &std::path::Path) {
     )
     .await;
     sqlx::query(
-        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
-         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true)",
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools, topics, topic_roles)
+         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true,
+                 ARRAY['build', 'everyday', 'verify', 'research'],
+                 '{\"build\": \"primary\", \"everyday\": \"primary\", \"verify\": \"primary\", \"research\": \"primary\"}')",
     )
     .bind(format!("{}/v1", fake.root))
     .bind(
@@ -933,6 +938,7 @@ async fn lane_stage_tools_work_in_the_lane_worktree_issue32() {
             "pipe-1",
             Some("item-1"),
             Some(&lane.path().to_string_lossy()),
+            None,
         );
         let wrote = run(
             "filesystem__write_file",
@@ -1564,6 +1570,48 @@ async fn swarm_child_follows_session_protection_and_runs_role_tools() {
         .expect("the child's tool result");
     assert!(shell.contains("child-shell"), "{shell}");
     assert!(!shell.starts_with("Tool not found"), "{shell}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `spawn_child` with `fork`: the child's first request is the parent's last
+/// one (same system message, same tools, the conversation so far) plus the
+/// one fork-task message, and it runs to completion on its own node.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn swarm_fork_continues_the_parents_conversation() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "FORK-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "FORK-CHILD check it", "fork": true})),
+        ]}),
+        json!({"when": "FORK-CHILD", "content": "FORK-DONE"}),
+        json!({"when": SPAWNED, "content": "ROOT-DONE"}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "FORK-RUN delegate it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (child, _) = settled_child(&pool, "coding").await;
+    assert_eq!(child, "completed");
+    let chats = fake.chats.lock().unwrap().clone();
+    let fork = chats
+        .iter()
+        .find(|c| c["messages"].to_string().contains("You are now a FORK"))
+        .expect("the fork's request");
+    let parent = &chats[0];
+    assert_eq!(
+        fork["messages"][0], parent["messages"][0],
+        "same system message"
+    );
+    assert_eq!(fork["tools"], parent["tools"], "same tools");
+    let sent = fork["messages"].to_string();
+    assert!(sent.contains("FORK-RUN delegate it"), "{sent}");
+    assert!(sent.contains("FORK-CHILD check it"), "{sent}");
     drop(fake);
     pool.close().await;
     drop(pg);

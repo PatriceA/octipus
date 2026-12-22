@@ -18,15 +18,18 @@
 mod agent_host;
 mod approvals;
 pub mod boot_workers;
+mod cli_host;
 pub mod collab_host;
 pub mod companion_dispatch;
 mod context_turns;
 pub mod cron;
 pub mod data_host;
+mod document_export;
 mod federation;
 pub mod gateway;
 mod host_schema;
 mod install_host;
+pub(crate) mod learning;
 pub mod listen_tick;
 pub(crate) mod meta_tools;
 mod native;
@@ -34,14 +37,19 @@ mod note_embed;
 pub mod notes_tool;
 pub mod oauth;
 pub mod pipeline;
+mod pipeline_tools;
 mod plugin_runtime;
 pub mod plugin_ticks;
 pub mod reminders;
 pub mod repo_graph;
+mod root_tools;
 mod routes;
 pub mod schedule_actions;
 pub mod schedule_fire;
 mod settings_registry;
+mod skill_script;
+mod skill_tools;
+mod swarm_ext;
 mod swarm_host;
 pub use octipus_models::ssrf;
 pub mod task_queue;
@@ -184,6 +192,9 @@ pub struct AppState {
     agents: std::sync::OnceLock<Arc<agent_host::AgentHost>>,
     approvals: approvals::Manager,
     bridge: Arc<gateway::BrowserBridge>,
+    /// The same extension connection as the `browser-ext` and `visual` tools
+    /// see it ([`gateway`] mirrors the socket's frames into it).
+    tool_bridge: Arc<octipus_tools::browser_ext::BrowserBridge>,
     /// The embedded cluster's scratch database, where `csv_query` runs
     /// (never the application database).
     scratch_dsn: Option<Secret>,
@@ -215,6 +226,7 @@ impl AppState {
             agents: std::sync::OnceLock::new(),
             approvals: approvals::Manager::default(),
             bridge: Arc::default(),
+            tool_bridge: Arc::default(),
             scratch_dsn: None,
             plugin_runtime: tokio::sync::OnceCell::new(),
         })
@@ -264,6 +276,12 @@ impl AppState {
     pub(crate) fn federation_visitor(self: &Arc<Self>) -> &Arc<federation::Visitor> {
         self.federation_visitor
             .get_or_init(|| federation::Visitor::new(Arc::downgrade(self)))
+    }
+
+    /// The browser extension connection as the tools drive it.
+    #[must_use]
+    pub fn tool_bridge(&self) -> &Arc<octipus_tools::browser_ext::BrowserBridge> {
+        &self.tool_bridge
     }
 
     /// The browser extension bridge of `/ws/browser-bridge`.

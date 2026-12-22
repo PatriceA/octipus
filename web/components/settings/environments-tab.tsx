@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { workstationAutomationPreset, type ExecutionEnvironment, type EnvironmentReadiness } from '../../../src/shared/execution-environment';
@@ -67,7 +68,7 @@ export function EnvironmentsTab() {
     </section>
     {!!data?.denials?.length && <section role="note" className="rounded border border-outline-variant p-3 text-sm">
       <p>These explicit Deny rules still block automatic work:</p><ul>{data.denials.map(rule => <li key={`${rule.toolId}:${rule.action}`}><code>{rule.toolId}.{rule.action}</code></li>)}</ul>
-      <a href="/permissions" className="text-primary underline">Manage deliberate permission restrictions</a>
+      <Link href="/permissions" className="text-primary underline">Manage deliberate permission restrictions</Link>
     </section>}
     <div className="flex flex-wrap gap-3">{(['host', 'sandbox', 'ssh'] as const).map((backend, i) => <button key={backend} type="button" disabled={busy} className="rounded border border-outline-variant px-3 py-2 text-sm" onClick={() => create(backend)}>{['Add this computer', 'Add isolated workspace', 'Add remote machine'][i]}</button>)}</div>
     {data?.environments.length === 0 && <p className="rounded border border-outline-variant p-3 text-sm">Existing installation settings remain active ({data.legacy.sandbox}). Adding an environment is an explicit choice; no existing access is widened automatically.</p>}
@@ -111,7 +112,7 @@ export function EnvironmentsTab() {
       <div className="flex gap-4"><button type="submit" disabled={busy || !acknowledged} className="rounded bg-primary text-on-primary px-4 py-2">{busy ? 'Saving…' : 'Save environment'}</button><button type="button" disabled={busy} onClick={() => setDraft(null)}>Cancel</button></div>
     </fieldset></form>}
     {message && <p role="status" className="text-sm">{message}</p>}
-    <p className="text-sm">API connections and CLI logins are separate authentication sources. <a className="text-primary underline" href="/secrets">Manage connected accounts and secrets</a>.</p>
+    <p className="text-sm">API connections and CLI logins are separate authentication sources. <Link className="text-primary underline" href="/secrets">Manage connected accounts and secrets</Link>.</p>
     <details onToggle={event => setAdvancedOpen(event.currentTarget.open)}><summary className="cursor-pointer text-sm">Advanced: sandbox programs, kubeconfig and maintenance</summary><div className="mt-4">{advancedOpen && <CliToolsTab />}</div></details>
   </div>;
 }

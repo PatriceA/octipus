@@ -59,8 +59,7 @@ test.describe('bind a group channel to a space room', () => {
       return json(route, 404, { error: 'unexpected' });
     });
 
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'Channels' }).click();
+    await page.goto('/settings?tab=channels');
     await page.getByRole('button', { name: 'Bind to space room' }).click();
     const form = page.getByRole('form', { name: 'Bind #release to a space room' });
     const spaceSelect = form.getByRole('combobox').first();

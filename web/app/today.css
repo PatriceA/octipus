@@ -3,7 +3,7 @@
    the calendar, then the note). Reuses the to-do rows and the note sheet;
    colours are the shared tokens only. */
 
-.today-page { position: relative; display: flex; height: 100%; min-height: 0; background: var(--color-background); font-family: var(--font-sans); }
+.today-page { container: today-window / inline-size; position: relative; display: flex; height: 100%; min-height: 0; background: var(--color-background); font-family: var(--font-sans); }
 .today-scroll { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
 .today-inner { max-width: 1240px; margin: 0 auto; padding: 28px 32px 96px; }
 .today-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 22px; }
@@ -55,16 +55,15 @@
 .today-jot input { flex: 1; min-width: 0; height: 36px; background: transparent; font-size: 14px; color: var(--color-on-surface); }
 .today-jot input:focus { outline: none; }
 
-@media (max-width: 1100px) {
+@container today-window (max-width: 950px) {
   .today-grid { grid-template-columns: minmax(0, 1fr); }
   .today-note-col { position: static; }
-  .today-note-frame { height: 70vh; }
+  .today-note-frame { height: min(70vh, 500px); min-height: 320px; }
 }
-@media (max-width: 760px) {
-  .today-inner { padding: 16px 16px 96px; }
+@container today-window (max-width: 620px) {
+  .today-inner { padding: 16px 16px 64px; }
   .today-head h1 { font-size: 22px; }
   .today-event-time { width: 84px; }
-  .today-note-frame { height: 72vh; min-height: 360px; }
   .today-note-frame .notes-sheet { padding: 18px 16px; }
   .today-note-frame .notes-scroll { padding: 0 6px; }
   .today-note-frame .notes-format { display: none; }

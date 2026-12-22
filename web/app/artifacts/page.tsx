@@ -1,11 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, Trash2 } from 'lucide-react';
+import { Columns2, ExternalLink, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { useDesktopPanes } from '@/components/desktop/panes';
 import { api } from '@/lib/api';
-import { useWorkspaceId } from '@/lib/workspace-context';
+import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
 
 interface Artifact {
   id: string;
@@ -26,6 +27,8 @@ interface HostMeta {
 
 export default function ArtifactsPage() {
   const workspaceId = useWorkspaceId();
+  const panes = useDesktopPanes();
+  const { canWrite } = useWorkspaceAccess();
   const qc = useQueryClient();
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
@@ -54,14 +57,9 @@ export default function ArtifactsPage() {
 
   return (
     <div className="p-6">
-      <header className="mb-6 flex items-center justify-between">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-base font-semibold lowercase">
-            <span><span className="text-outline">octi:</span><span className="text-on-surface">~/artifacts</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></span>
-            <span className="rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
-              BETA
-            </span>
-          </h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Prototypes &amp; apps</h1>
           {mode && (
             <p className="mt-1 text-xs text-on-surface-variant">
               {mode.mode === 'subdomain'
@@ -70,12 +68,12 @@ export default function ArtifactsPage() {
             </p>
           )}
         </div>
-        <Link
+        {canWrite && <Link
           href="/artifacts/new"
           className="rounded-xs bg-primary px-4 py-2 text-sm text-on-primary hover:bg-primary-dim"
         >
           New artifact
-        </Link>
+        </Link>}
       </header>
 
       {items.length === 0 ? (
@@ -104,6 +102,9 @@ export default function ArtifactsPage() {
               <span className="text-xs text-on-surface-variant">
                 {new Date(a.updatedAt).toLocaleString()}
               </span>
+              {panes?.canOpen(`/artifacts/view?id=${a.id}`) && <button type="button"
+                aria-label={`Open ${a.title} beside`} title="Open beside" onClick={() => panes.open(`/artifacts/view?id=${a.id}`)}
+                className="rounded p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"><Columns2 size={16} aria-hidden /></button>}
               <a
                 href={a.outerUrl}
                 target="_blank"
@@ -113,7 +114,7 @@ export default function ArtifactsPage() {
               >
                 <ExternalLink className="h-4 w-4" />
               </a>
-              {confirmId === a.id ? (
+              {canWrite && (confirmId === a.id ? (
                 <span className="flex items-center gap-2 text-xs">
                   <span className="text-error">Delete?</span>
                   <button
@@ -137,7 +138,7 @@ export default function ArtifactsPage() {
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
-              )}
+              ))}
             </li>
           ))}
         </ul>

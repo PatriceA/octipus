@@ -568,8 +568,20 @@ pub async fn observe(
 /// label; Rust has only the row, so the caller must not run the read.
 #[must_use]
 pub async fn observe_private(db: &PgPool, session_id: &str, tool_id: &str, action: &str) -> bool {
+    observe_taints(db, session_id, tool_id, action, vec!["private"]).await
+}
+
+/// `observeFlow(sessionId, call, { taints })`: the taints a read put on the session.
+#[must_use]
+pub async fn observe_taints(
+    db: &PgPool,
+    session_id: &str,
+    tool_id: &str,
+    action: &str,
+    taints: Vec<&'static str>,
+) -> bool {
     let contract = Contract {
-        taints: vec!["private"],
+        taints,
         egress: None,
     };
     let gained = with_call(&Map::new(), &contract, tool_id, action);

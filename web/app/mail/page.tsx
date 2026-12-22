@@ -1,8 +1,12 @@
 'use client';
 
 import { EmailClient } from '@/components/mail/email-client';
+import { usePageOn } from '@/lib/modules';
+import { useWorkspace } from '@/lib/workspace-context';
 
-/** IMAP / POP3 mailboxes in the same mail window as the Email page; there for installs with the Mail module alone. */
+/** Shared spaces and Mail-only installs show IMAP / POP3. A personal workspace can also show its connected accounts. */
 export default function MailPage() {
-  return <EmailClient imapOnly />;
+  const pageOn = usePageOn();
+  const { activeWorkspace } = useWorkspace();
+  return <EmailClient imapOnly={activeWorkspace?.kind !== 'personal' || !pageOn('/email')} />;
 }

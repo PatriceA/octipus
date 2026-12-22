@@ -22,6 +22,25 @@ use super::worker::{CliTool, CredentialOwner, cli_env_for, discover_codex_mcp_se
 
 type Env = Vec<(String, String)>;
 
+/// `acquireCliSlot`: at most `OCTIPUS_CLI_MAX_CONCURRENT` (default 2) one-shot
+/// completions and compaction passes run at once; the rest queue.
+#[allow(clippy::expect_used, clippy::missing_panics_doc)] // the semaphore is never closed
+pub async fn acquire_cli_slot() -> tokio::sync::OwnedSemaphorePermit {
+    static SLOTS: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::LazyLock::new(|| {
+            let max = std::env::var("OCTIPUS_CLI_MAX_CONCURRENT")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .map_or(2, |n| n.max(1));
+            std::sync::Arc::new(tokio::sync::Semaphore::new(max))
+        });
+    // The semaphore is never closed.
+    std::sync::Arc::clone(&SLOTS)
+        .acquire_owned()
+        .await
+        .expect("CLI slot semaphore is never closed")
+}
+
 /// How long one completion may run (`execCli`'s default timeout).
 pub const COMPLETION_TIMEOUT: Duration = Duration::from_mins(5);
 
@@ -37,6 +56,8 @@ pub struct OneShot<'a> {
     /// The row's `cliAgent.inheritApiKeys`.
     pub inherit_api_keys: bool,
     pub owner: Option<&'a CredentialOwner>,
+    /// `toolConfig.buildEnv(settings)`: the z.ai GLM / Kimi account and model.
+    pub provider_env: Env,
     /// The server's environment.
     pub process_env: &'a Env,
     /// `os.tmpdir()`.
@@ -260,6 +281,15 @@ fn claude_launch(req: &OneShot<'_>) -> Result<(PathBuf, Vec<String>), String> {
     Ok((cwd, args.map(str::to_owned).to_vec()))
 }
 
+/// `text` with every secret (and its encodings) masked.
+#[must_use]
+pub fn mask_secrets(text: String, secrets: &[String]) -> String {
+    match crate::credential_redaction::redact_credential_data(&Value::String(text), secrets) {
+        Value::String(s) => s,
+        _ => String::new(),
+    }
+}
+
 /// `CLIProvider.complete` for one CLI: launch, stdin prompt, parsed answer.
 ///
 /// # Errors
@@ -267,21 +297,23 @@ fn claude_launch(req: &OneShot<'_>) -> Result<(PathBuf, Vec<String>), String> {
 /// CLI), a launch failure, a timeout, or a non-zero exit with its stderr.
 pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
     let tool = req.tool;
-    let mut tool_env: Env = vec![];
+    let mut tool_env: Env = req.provider_env.clone();
     let mut fresh = None;
     let (cwd, args, label): (PathBuf, Vec<String>, &'static str) = match tool.adapter {
-        // `toolLessArgs`, prompt on stdin. Its variants (z.ai GLM, Kimi) read
-        // their account and model from `buildEnv`, which this path does not
-        // resolve: they answer as Node's argv-only CLIs do.
-        "Claude Code" if tool.name == "Claude Code" => {
+        // `toolLessArgs`, prompt on stdin. Its variants (z.ai GLM, Kimi) run
+        // the same arguments against the account `buildEnv` resolved.
+        "Claude Code" if tool.name == "Claude Code" || !req.provider_env.is_empty() => {
             let (cwd, args) = claude_launch(&req)?;
-            (cwd, args, "cli/claude-code")
+            let label = match tool.model_provider {
+                "zai" => "cli/glm",
+                "moonshot" => "cli/kimi",
+                _ => "cli/claude-code",
+            };
+            (cwd, args, label)
         }
-        // ponytail: the z.ai GLM / Kimi variants need their `buildEnv` account
-        // (secrets, model list); add it here when a lane binds one.
         "Claude Code" => {
             return Err(format!(
-                "{} reads its account from the model's settings, which one-shot completions do not resolve; bind Claude Code or an API model to the lane.",
+                "{}: no account is configured for this CLI.",
                 tool.name
             ));
         }
@@ -335,9 +367,20 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
         req.process_env,
         req.workspace_root,
     )?;
+    let slot = acquire_cli_slot().await;
     let stdout = exec(req.binary, &args, &env, &cwd, &req.prompt, req.timeout).await;
+    drop(slot);
     drop(fresh);
     let stdout = stdout.map_err(|e| {
+        // The CLI's stderr can echo the account token it was launched with.
+        let secrets: Vec<String> = req
+            .owner
+            .map(|o| o.token.clone())
+            .into_iter()
+            .chain(req.provider_env.iter().map(|(_, v)| v.clone()))
+            .filter(|v| !v.is_empty())
+            .collect();
+        let e = mask_secrets(e, &secrets);
         if tool.is_quota_error(&e) {
             format!("Quota exhausted for {}: {e}", tool.name)
         } else {
@@ -355,7 +398,7 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
 }
 
 /// `execCli`: spawn with the given env only, prompt on stdin, killed on timeout.
-async fn exec(
+pub(super) async fn exec(
     binary: &Path,
     args: &[String],
     env: &Env,
@@ -433,6 +476,37 @@ mod tests {
             (a.content.as_str(), a.input_tokens, a.output_tokens),
             ("one", 7, 2)
         );
+    }
+
+    #[tokio::test]
+    async fn a_tool_less_call_on_a_vendor_without_that_mode_errors() {
+        let tool = super::super::worker::cli_tool_for("cli/codex").unwrap();
+        let none = Vec::new();
+        let err = complete(OneShot {
+            tool,
+            binary: Path::new("/nonexistent"),
+            prompt: "hi".into(),
+            allow_cli_tools: false,
+            inherit_api_keys: false,
+            owner: None,
+            provider_env: Vec::new(),
+            process_env: &none,
+            tmp_dir: Path::new("/tmp"),
+            workspace_root: Path::new("/tmp"),
+            timeout: Duration::from_secs(1),
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("no mode without its own tools"), "{err}");
+    }
+
+    #[test]
+    fn secrets_are_masked_out_of_error_text() {
+        let m = mask_secrets(
+            "401 for token sk-secret-123 here".into(),
+            &["sk-secret-123".into()],
+        );
+        assert!(!m.contains("sk-secret-123"), "{m}");
     }
 
     #[test]

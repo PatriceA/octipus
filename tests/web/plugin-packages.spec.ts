@@ -129,7 +129,7 @@ test.describe('plugin packages', () => {
     });
 
     await page.goto('/admin/plugins');
-    await expect(page.getByRole('link', { name: 'Plugin packages' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'plugin packages', exact: true })).toBeVisible();
     const finapi = page.locator('[data-testid="plugin-package"][data-name="finapi"]');
     const review = finapi.getByRole('group', { name: 'Content review for finapi' });
     await expect(review.getByTestId('recorded-hash')).toHaveText(RECORDED);

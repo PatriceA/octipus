@@ -47,6 +47,7 @@ pub mod plan;
 pub mod product_docs;
 pub mod profiles;
 pub mod pseudonymize;
+pub mod read_only_turn;
 pub mod recovery;
 pub mod remote_fs;
 pub mod repos;
@@ -157,6 +158,9 @@ pub struct ToolContext {
     pub egress_role_chain: Vec<String>,
     /// `trigger === 'remote'`: a turn started by a remote (federated) caller.
     pub remote_trigger: bool,
+    /// `AgentContext.trigger` (`user` for an owner turn, else `schedule`,
+    /// `remote`, …); empty when the call has no turn.
+    pub trigger: String,
     /// `audienceFederated`: the turn's audience includes a federated peer.
     pub audience_federated: bool,
     /// `authorizationSource`: what authorized this call (`approval:<id>`,

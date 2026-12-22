@@ -21,6 +21,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`octipus trajectories export` replaces `scripts/trajectories/export.ts`.** It
+  writes recorded runs as training JSONL: `chat` as the script did, and from full
+  traces `tools` (conversations with tool calls and schemas, for TRL's SFT
+  trainer) and `rollout` (prompt, completion and the checks' result). New filters:
+  `--verified`, `--model` and `--dir`. A `--to` date now includes that whole day.
+  See [Observability](docs/OBSERVABILITY.md#trajectory-export).
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it
@@ -35,6 +42,11 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **The PII filter no longer stalls on long unbroken text.** Its e-mail pattern
+  took time quadratic in the length of a run of letters or digits: 80 KB of hex
+  or base64 kept a CPU core busy for about ten seconds. The time is now linear,
+  and what is redacted has not changed.
 
 - **Dependency audit** uses patched Vite in the root tooling and patched
   semver in the web tooling.
@@ -58,6 +70,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Rust port
 
+- **Pipeline stage roles:** Run each stage as the role its recipe step names in
+  `topic`. The Rust backend read a `role` field that recipes do not have, so
+  every stage, including those of the shipped presets, ran as `general`. A
+  read-only role no longer pauses a stage that changes files unless the stage
+  itself is `readOnly`, so the `qa` Testing stage can write tests. Runs created
+  before this fix keep the role stored on their stages; start a new run.
 - **Rust CLI shell guard:** Reject empty or whitespace-only hook commands
   before launching guarded Claude Code or Codex CLI runs.
 - **Rust CLI session compatibility:** Use the legacy clear marker when the

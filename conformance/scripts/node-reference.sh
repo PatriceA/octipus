@@ -18,12 +18,18 @@
 # `npm ci --ignore-scripts`. Prints the reference path on stdout.
 set -euo pipefail
 
-PINNED=13750582
+PINNED=1375058221fc9d4b766ced6450cf7d1bac20226f
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 default="$repo/conformance/node-reference"
 ref=${OCTIPUS_NODE_REFERENCE:-$default}
-commit=$(git -C "$repo" rev-parse --verify "${OCTIPUS_NODE_REFERENCE_REF:-$PINNED}^{commit}")
+reference_commit=${OCTIPUS_NODE_REFERENCE_REF:-$PINNED}
+
+# The cutover was squash-merged, so the pinned commit is outside main's history.
+if [[ "$reference_commit" == "$PINNED" ]] && ! git -C "$repo" cat-file -e "$PINNED^{commit}" 2>/dev/null; then
+  git -C "$repo" fetch --no-tags origin "$PINNED" >&2
+fi
+commit=$(git -C "$repo" rev-parse --verify "$reference_commit^{commit}")
 
 step() { echo "node-reference: $*" >&2; }
 

@@ -21,12 +21,14 @@ import {
 } from 'lucide-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { PipelineGraph, validatePipelineStages } from '@/components/pipeline-graph';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
 import { describePlanLoops, type PlanLoopInfo, reorderStages } from '../../../src/shared/pipeline-validation';
 import { api } from '@/lib/api';
 import { WORKER_ROLES } from '@/lib/types/models';
+import { PipelineRun } from './pipeline-run';
 
 interface PipelineStep {
   name: string;
@@ -57,6 +59,11 @@ interface PipelineTemplate {
 
 
 export default function PipelinesPage() {
+  const pipelineId = useSearchParams().get('pipeline');
+  return pipelineId ? <PipelineRun id={pipelineId} /> : <PipelineTemplates />;
+}
+
+function PipelineTemplates() {
   const queryClient = useQueryClient();
   const [showEditor, setShowEditor] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<PipelineTemplate | null>(null);

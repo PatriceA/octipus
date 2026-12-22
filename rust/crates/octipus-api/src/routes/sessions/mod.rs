@@ -1468,7 +1468,7 @@ pub(crate) async fn monitor_control(
 // ── model controls ───────────────────────────────────────────────────────
 
 /// `cliEfforts(adapter)`.
-fn cli_efforts(adapter: &str) -> &'static [&'static str] {
+pub(crate) fn cli_efforts(adapter: &str) -> &'static [&'static str] {
     match adapter {
         "Codex CLI" => &["minimal", "low", "medium", "high", "xhigh"],
         "Claude Code" | "Antigravity" => &["low", "medium", "high", "xhigh", "max"],
@@ -1480,7 +1480,7 @@ fn cli_efforts(adapter: &str) -> &'static [&'static str] {
 }
 
 /// `validCliModel`: `/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,199}$/`.
-fn valid_cli_model(v: &str) -> bool {
+pub(crate) fn valid_cli_model(v: &str) -> bool {
     let b = v.as_bytes();
     !b.is_empty()
         && b.len() <= 200
@@ -2180,7 +2180,7 @@ pub(crate) async fn turn_environment(
 }
 
 /// `executionEnvironmentDescription`.
-fn environment_description(profile: Option<&Value>) -> Value {
+pub(crate) fn environment_description(profile: Option<&Value>) -> Value {
     let Some(p) = profile else {
         return json!({ "backend": "legacy", "note": "No environment selected. Existing sandbox, CLI and credential settings apply. Configure Settings → Environments & Access for a consistent runtime." });
     };
@@ -2426,11 +2426,15 @@ pub(crate) async fn set_execution_environment(
 pub(crate) async fn desk(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     done(
         async {
             let user = user_of(&p)?.id.clone();
             let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
+            if query_map(raw.as_deref()).get("view").is_some_and(|view| view == "live") {
+                return live_desk(&state, &p, &user, &now).await;
+            }
             if space_of(&p).is_some() {
                 return Ok(Reply::ok(json!({ "observedAt": now, "sessions": [], "total": 0, "warnings": [] })));
             }
@@ -2580,6 +2584,108 @@ pub(crate) async fn desk(
         }
         .await,
     )
+}
+
+/// Compact workspace view for the dock. Runtime candidates and pipeline rows
+/// both pass the same owner and workspace filter as the session list.
+async fn live_desk(state: &AppState, p: &Principal, user: &str, observed_at: &str) -> Out<Reply> {
+    let db = state.db()?;
+    let (owner, workspace, shared) = binds(p, false);
+    // The agent service owns chat reservations. The gateway dispatcher also
+    // has a queue, but socket and HTTP chat execution use the service's.
+    let mut activity = state
+        .agents
+        .get()
+        .map(|host| host.service.turns.activity_for(user))
+        .unwrap_or_default();
+    if let Some(manager) = crate::agent_host::live_manager(state) {
+        for agent in manager.get_by_user(user) {
+            if agent.status() == octipus_agent::agent_manager::AgentStatus::Running
+                && !agent.context().companion_briefing
+            {
+                activity
+                    .entry(agent.context().session_id.clone())
+                    .or_default()
+                    .0 = true;
+            }
+        }
+    }
+
+    let mut warnings = Vec::new();
+    let mut pending: HashSet<String> =
+        match octipus_agent::permissions::PermissionManager::new(db.clone())
+            .pending_requests(user)
+            .await
+        {
+            Ok(requests) => requests
+                .into_iter()
+                .filter_map(|request| request.session_id)
+                .collect(),
+            Err(err) => {
+                tracing::warn!(%err, "Live workspace: pending requests unavailable");
+                warnings.push("Pending requests could not be checked.");
+                HashSet::new()
+            }
+        };
+    match sqlx::query_scalar::<_, String>(
+        "SELECT DISTINCT session_id::text FROM agent_approvals
+         WHERE user_id = $1::uuid AND status = 'pending' AND session_id IS NOT NULL",
+    )
+    .bind(user)
+    .fetch_all(db)
+    .await
+    {
+        Ok(ids) => pending.extend(ids),
+        Err(err) => {
+            tracing::warn!(%err, "Live workspace: pending approvals unavailable");
+            warnings.push("Pending approvals could not be checked.");
+        }
+    }
+    let ids: Vec<&str> = activity
+        .keys()
+        .chain(pending.iter())
+        .map(String::as_str)
+        .collect();
+    let rows: Vec<(String, Option<String>, Option<String>, Option<String>, bool)> =
+        sqlx::query_as(AssertSqlSafe(format!(
+            "WITH active_pipelines AS (
+                 SELECT DISTINCT ON (p.session_id) p.session_id, p.id::text, p.status::text,
+                     coalesce(p.metadata->'pauseRequested' = 'true'::jsonb, false) AS pausing
+                 FROM pipelines p
+                 JOIN sessions linked ON linked.id = p.session_id AND linked.user_id = p.user_id
+                     AND linked.workspace_id IS NOT DISTINCT FROM p.workspace_id
+                 WHERE p.user_id = $2::uuid AND p.status IN ('running', 'awaiting_approval', 'paused')
+                 ORDER BY p.session_id, (p.status = 'paused'), p.updated_at DESC, p.id
+             )
+             SELECT s.id::text, s.title, p.id, p.status, coalesce(p.pausing, false)
+             FROM sessions s
+             LEFT JOIN active_pipelines p ON p.session_id = s.id
+             WHERE ({SCOPED}) AND (s.id::text = ANY($1::text[]) OR p.id IS NOT NULL)
+             ORDER BY s.updated_at DESC, s.id"
+        )))
+        .bind(&ids)
+        .bind(owner)
+        .bind(workspace)
+        .bind(shared)
+        .fetch_all(db)
+        .await?;
+    let sessions: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, title, pipeline_id, pipeline_state, pausing)| {
+            let (running, queued) = activity.get(&id).copied().unwrap_or_default();
+            let needs_input = pending.contains(&id) || pipeline_state.as_deref() == Some("awaiting_approval");
+            let pipeline = pipeline_id.zip(pipeline_state).map(|(id, status)| {
+                json!({ "id": id, "status": status, "pausing": pausing })
+            });
+            json!({
+                "id": id, "title": title.filter(|t| !t.is_empty()).unwrap_or_else(|| "Untitled session".into()),
+                "running": running, "queued": queued, "needsInput": needs_input, "pipeline": pipeline,
+            })
+        })
+        .collect();
+    Ok(Reply::ok(json!({
+        "observedAt": observed_at, "sessions": sessions, "warnings": warnings,
+    })))
 }
 
 /// `projectDeskSession`.

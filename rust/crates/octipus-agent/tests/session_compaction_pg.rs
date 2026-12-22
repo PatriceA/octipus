@@ -179,7 +179,7 @@ impl SummaryModels for Models {
                 .ok_or("No model configured for session compaction")?;
             let provider = Provider::new("custom-openai", Dialect::OpenAi, self.1.clone(), None)
                 .map_err(|e| e.message)?;
-            Result::Ok(SummaryModel { row, provider })
+            Result::Ok(SummaryModel::of(row, provider))
         })
     }
 }

@@ -2,7 +2,7 @@
    Lists rail | list | detail panel; the rail becomes a drawer and the panel
    a full screen below 760px. Colours are the shared tokens only. */
 
-.todo-page { display: flex; height: 100%; min-height: 0; background: var(--color-background); font-family: var(--font-sans); }
+.todo-page { container: todo-window / inline-size; position: relative; display: flex; height: 100%; min-height: 0; background: var(--color-background); font-family: var(--font-sans); }
 
 /* Rail ----------------------------------------------------------------- */
 .todo-rail { width: 264px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0; background: var(--color-surface-container-low); border-right: 1px solid var(--color-outline-variant); }
@@ -107,22 +107,21 @@
 .todo-label { font-size: 12px; font-weight: 600; color: var(--color-on-surface-variant); }
 .todo-detail-footer { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 8px; border-top: 1px solid var(--color-outline-variant); font-size: 12px; color: var(--color-on-surface-variant); }
 
-/* Phone ------------------------------------------------------------------- */
+/* Narrow windows ---------------------------------------------------------- */
 .todo-rail-toggle { display: none; }
 .todo-rail-backdrop { display: none; }
 .todo-detail-top { display: none; }
 .todo-spacer { flex: 1; }
 .todo-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
-@media (max-width: 1100px) {
+@container todo-window (max-width: 1100px) {
   .todo-detail { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; box-shadow: -16px 0 40px #0f2a3026; }
-  .todo-page { position: relative; }
 }
-@media (max-width: 760px) {
-  .todo-rail { position: absolute; top: 0; bottom: 0; left: 0; z-index: 40; width: min(300px, 86vw); transform: translateX(-102%); visibility: hidden; transition: transform 0.2s ease, visibility 0.2s; }
+@container todo-window (max-width: 760px) {
+  .todo-rail { position: absolute; top: 0; bottom: 0; left: 0; z-index: 40; width: min(300px, 86cqw); transform: translateX(-102%); visibility: hidden; transition: transform 0.2s ease, visibility 0.2s; }
   .todo-rail.is-open { transform: none; visibility: visible; box-shadow: 16px 0 40px #0f2a3033; }
   .todo-rail-backdrop.is-open { display: block; position: absolute; inset: 0; z-index: 35; background: #0f232d55; }
   .todo-rail-toggle { display: inline-flex; }
-  .todo-main-inner { padding: 16px 16px 96px; }
+  .todo-main-inner { padding: 16px 16px 64px; }
   .todo-heading h1 { font-size: 22px; }
   .todo-search { width: auto; flex: 1; min-width: 0; }
   .todo-toolbar { flex-wrap: nowrap; }

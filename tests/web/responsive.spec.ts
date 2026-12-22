@@ -31,9 +31,10 @@ test.describe('responsive', () => {
     expect(overflowingElements).toBeLessThan(20);
   });
 
-  test('sidebar collapses or hides on mobile', async ({ authenticatedPage: page }) => {
+  test('the workspace launcher is reachable on a phone', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
     await page.goto('/');
-    // Either the sidebar is collapsed (narrower), or it's hidden behind a hamburger.
-    await expect(page.locator('body')).toBeVisible();
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    await expect(page.getByRole('dialog', { name: 'Octipus launcher' })).toBeVisible();
   });
 });

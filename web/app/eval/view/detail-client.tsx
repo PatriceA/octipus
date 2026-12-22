@@ -146,7 +146,7 @@ export default function EvalDetailPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div>
-              <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/eval/{data.suites.length === 1 ? data.suites[0].suite : 'run'}</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>
+              <h1 className="text-2xl font-semibold tracking-tight">Evaluation result</h1>
               <p className="text-sm text-on-surface-variant" suppressHydrationWarning>
                 {formatDate(data.timestamp)}
               </p>

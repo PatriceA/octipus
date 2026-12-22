@@ -385,7 +385,7 @@ impl Drop for Scratch {
 }
 
 /// `runFfmpegTool(tool, args)`: stdout, or the failure Node words.
-async fn ffmpeg_tool(tool: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+pub(crate) async fn ffmpeg_tool(tool: &str, args: &[&std::ffi::OsStr]) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new(tool);
     if tool == "ffmpeg" {
         cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats"]);

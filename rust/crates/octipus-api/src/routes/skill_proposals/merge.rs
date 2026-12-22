@@ -324,14 +324,14 @@ pub(super) async fn absorb(
 
 /// `mergeIntoProposal`'s outcome: the verdict, whether it degraded, and
 /// the target's status after the write.
-struct Folded {
-    verdict: &'static str,
-    degraded: bool,
-    status: String,
+pub(super) struct Folded {
+    pub(super) verdict: &'static str,
+    pub(super) degraded: bool,
+    pub(super) status: String,
 }
 
 /// `mergeIntoProposal`'s result.
-enum Fold {
+pub(super) enum Fold {
     Done(Folded),
     Distinct,
     /// `target` is no longer open (`ProposalNotOpenError`).
@@ -339,7 +339,7 @@ enum Fold {
 }
 
 /// `mergeIntoProposal(target, incoming, refs, { allowDistinct, exemplars })`.
-async fn merge_into(
+pub(super) async fn merge_into(
     state: &Arc<AppState>,
     db: &PgPool,
     target: &Row,
@@ -536,6 +536,33 @@ pub(super) async fn call_merge_model(
     request_type: &str,
     log_id: &str,
 ) -> Result<Call, Failure> {
+    let system = format!("{}\n\n{prompt}", octipus_agent::prompt::SECURITY_PREAMBLE);
+    call_background(
+        state,
+        db,
+        system,
+        input,
+        user,
+        request_type,
+        log_id,
+        (0.0, None),
+    )
+    .await
+}
+
+/// One JSON-mode call on the `background` topic's model: `(temperature,
+/// output cap)` in `sampling`, the cap bounded by the row's own.
+#[allow(clippy::too_many_arguments)] // one call's whole shape
+pub(super) async fn call_background(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    system: String,
+    input: String,
+    user: &str,
+    request_type: &str,
+    log_id: &str,
+    sampling: (f64, Option<i64>),
+) -> Result<Call, Failure> {
     let Some(model) = ModelRegistry::new(db.clone())
         .get_model_for_topic("background")
         .await?
@@ -543,7 +570,18 @@ pub(super) async fn call_merge_model(
         return Ok(Call::NoModel);
     };
     Ok(
-        match complete(state, db, &model, prompt, input, user, request_type).await {
+        match complete(
+            state,
+            db,
+            &model,
+            system,
+            input,
+            user,
+            request_type,
+            sampling,
+        )
+        .await
+        {
             Ok((content, finish)) => Call::Reply(content, finish),
             Err(err) => {
                 tracing::warn!(%err, id = log_id, model = %model.model_id, request_type, "Merge model call failed");
@@ -554,29 +592,26 @@ pub(super) async fn call_merge_model(
 }
 
 /// `callMergeModel`: one JSON-mode call, stamped as install usage.
+#[allow(clippy::too_many_arguments)] // one call's whole shape
 async fn complete(
     state: &Arc<AppState>,
     db: &PgPool,
     row: &ModelConfigRow,
-    prompt: &str,
+    system: String,
     input: String,
     user: &str,
     request_type: &str,
+    (temperature, cap): (f64, Option<i64>),
 ) -> Result<(String, String), String> {
     let max = row
         .default_max_tokens
         .map_or(DEFAULT_MAX_OUTPUT_TOKENS, i64::from)
-        .min(i64::from(row.max_tokens));
+        .min(i64::from(row.max_tokens))
+        .min(cap.unwrap_or(i64::MAX));
     let req = Request {
         model: row.model_id.clone(),
-        messages: vec![
-            Message::system(format!(
-                "{}\n\n{prompt}",
-                octipus_agent::prompt::SECURITY_PREAMBLE
-            )),
-            Message::user(input),
-        ],
-        temperature: Some(0.0),
+        messages: vec![Message::system(system), Message::user(input)],
+        temperature: Some(temperature),
         max_tokens: u32::try_from(max.max(0)).ok(),
         response_format: Some(json!({ "type": "json_object" })),
         user_id: Some(user.to_owned()),

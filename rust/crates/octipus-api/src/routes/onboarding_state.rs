@@ -144,24 +144,28 @@ async fn models(db: &PgPool, probes: Option<&health_checker::Probes<'_>>, admin:
     view
 }
 
-pub(in crate::routes) async fn cli_binary(
-    ctx: &settings::Ctx<'_>,
+pub(crate) async fn cli_binary(ctx: &settings::Ctx<'_>, name: &str) -> Option<std::path::PathBuf> {
+    let (_, _, setting_key, _) = CLI.iter().find(|(row, _, _, _)| *row == name)?;
+    let path = setting(ctx, "cliModels.path").await;
+    let binary = setting(ctx, setting_key).await;
+    cli_binary_in(name, path.as_str(), binary.as_str())
+}
+
+/// [`cli_binary`] from the two settings' values (no settings store: the
+/// standalone eval run passes none, so `PATH` and the default name apply).
+pub(crate) fn cli_binary_in(
     name: &str,
+    path_setting: Option<&str>,
+    binary_setting: Option<&str>,
 ) -> Option<std::path::PathBuf> {
-    let (_, _, setting_key, fallback) = CLI.iter().find(|(row, _, _, _)| *row == name)?;
-    let configured = setting(ctx, "cliModels.path").await;
-    let path = configured
-        .as_str()
+    let (_, _, _, fallback) = CLI.iter().find(|(row, _, _, _)| *row == name)?;
+    let path = path_setting
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .or_else(|| std::env::var("PATH").ok())
         .unwrap_or_default();
-    let configured = setting(ctx, setting_key).await;
     health_checker::resolve_executable(
-        configured
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .unwrap_or(fallback),
+        binary_setting.filter(|s| !s.is_empty()).unwrap_or(fallback),
         &path,
     )
 }

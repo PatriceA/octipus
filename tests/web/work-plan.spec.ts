@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import type { WorkPlanState } from '../../src/shared/work-plan';
 
@@ -18,8 +18,9 @@ test('plan stays with the conversation, saves feedback, reloads and exposes evid
     state = { ...state, revision: 2, current: { ...state.current!, revision: 2, feedback: [{ id: 'feedback-1', text: input.text, status: 'pending', createdAt: new Date().toISOString() }] } };
     await json(route, 200, state);
   });
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1&tool=plan');
+  await expect(page.getByRole('dialog', { name: 'Session tools' })).toBeVisible();
+  await expect(page).toHaveURL(/\/chat\?session=sess-1$/);
   const panel = page.getByRole('region', { name: 'Work plan' });
   await expect(panel.getByText('1 of 3 steps done')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Open/ })).toHaveAttribute('aria-expanded', 'false');
@@ -31,12 +32,14 @@ test('plan stays with the conversation, saves feedback, reloads and exposes evid
   await panel.getByRole('button', { name: 'Send feedback', exact: true }).click();
   await expect(panel.getByText('Pending', { exact: true }).last()).toBeVisible();
   await page.reload();
+  await openChatTool(page, 'Plan');
   await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
   await panel.getByRole('button', { name: /Open/ }).click();
   await expect(panel.getByText('Keep the public API')).toBeVisible();
   await page.screenshot({ path: '/tmp/deepsea-app-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await openChatTool(page, 'Plan');
   await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
   await expect(panel.getByText('1 of 3 steps done')).toBeVisible();
   await panel.getByRole('button', { name: /Open/ }).click();
@@ -50,6 +53,7 @@ test('failed feedback keeps the draft and never claims it was saved', async ({ a
   await page.route('**/api/sessions/*/plan/feedback', route => json(route, 409, { error: 'Plan changed. Refresh and try again.' }));
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Plan');
   await page.getByRole('region', { name: 'Work plan' }).getByRole('button', { name: /Open/ }).click();
   await page.getByRole('button', { name: 'Adjust plan' }).click();
   await page.getByLabel('What should change?').fill('Use primary sources');
@@ -63,7 +67,9 @@ test('malformed plan data is unavailable without breaking the conversation', asy
   await page.route('**/api/sessions/*/plan', route => json(route, 200, {}));
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Plan');
   await expect(page.getByText('Plan unavailable.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Close session tools' }).click();
   await expect(page.getByPlaceholder('Send a message or change direction...')).toBeVisible();
 });
 
@@ -81,6 +87,7 @@ test('proposed implementation keeps actionable steps pending and its specificati
   }));
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Plan');
   const panel = page.getByRole('region', { name: 'Work plan' });
   await expect(panel.getByText('0 of 2 steps done')).toBeVisible();
   await panel.getByRole('button', { name: /Open/ }).click();
@@ -92,6 +99,7 @@ test('proposed implementation keeps actionable steps pending and its specificati
   await expect(panel.getByRole('button', { name: 'Leave plan mode', exact: true })).toBeVisible();
   await expect(panel.getByText('Leaving plan mode only enables change tools.', { exact: false })).toBeVisible();
   await page.reload();
+  await openChatTool(page, 'Plan');
   await panel.getByRole('button', { name: /Open/ }).click();
   await expect(panel.getByRole('heading', { name: 'Storage migration' })).toBeHidden();
   await panel.getByText('Implementation plan', { exact: true }).click();
@@ -99,6 +107,7 @@ test('proposed implementation keeps actionable steps pending and its specificati
   await expect(panel.getByText('0 of 2 steps done')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
+  await openChatTool(page, 'Plan');
   await panel.getByRole('button', { name: /Open/ }).click();
   await panel.getByText('Implementation plan', { exact: true }).click();
   await expect(panel.getByRole('heading', { name: 'Storage migration' })).toBeVisible();

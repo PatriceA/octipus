@@ -477,8 +477,8 @@ export default function RecallPage() {
   return (
     <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-8">
       <PageHeader
-        title="recall"
-        description="what Octipus puts in front of every agent before it starts — your knowledge base and notes, without the agent having to think of searching them — and how agents use it"
+        title="Recall rules"
+        description="Review and test the knowledge and notes agents receive before they start."
       />
 
       {hooks.data && !hooks.data.enabled && (

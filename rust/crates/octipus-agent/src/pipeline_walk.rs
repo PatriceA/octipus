@@ -550,6 +550,12 @@ pub enum Ask {
         summary: String,
         recovery_action_ids: Vec<String>,
     },
+    /// The permission profile a run was created with: Approve / Deny, once.
+    Profile {
+        node: String,
+        summary: String,
+        question: String,
+    },
     /// QA retries exhausted: Continue Anyway / Abort Pipeline.
     QaEscalation {
         node: String,
@@ -814,6 +820,37 @@ pub struct RunConfig {
     /// environment autonomy (`executionEnvironmentFor` returns nothing for a
     /// space caller, whatever the owner's own environments say).
     pub space: bool,
+}
+
+/// What `createAndRunPipeline` takes besides the run config.
+#[derive(Debug, Clone, Default)]
+pub struct CreateOptions {
+    /// `maxParallelItems`: the lane count the caller asked for (1..=32).
+    pub max_parallel_items: Option<u8>,
+    /// The parsed `permissionProfile`, to be approved once before any stage.
+    pub permission_profile: Option<Value>,
+}
+
+/// `permissionProfileDisclosure`: what approving a profile covers.
+#[must_use]
+pub fn profile_disclosure(profile: &Value) -> &'static str {
+    if profile["executionScope"] == "run" {
+        "Approve shell work for this pipeline in the selected repositories and their subdirectories, across stages, retries and resumes. This includes new commands, scripts, remote deployment, cleanup, privileged commands when policy permits, and network use of credentials and private data, including data read later in the run. This is not a network destination allowlist. No per-command approval is needed within this scope. Existing DENY rules, filesystem boundaries and shared-workspace restrictions still apply. Approval ends when the pipeline ends or the profile is replaced."
+    } else {
+        "Approve the listed commands and command families for this pipeline. New operations outside this legacy scope still require approval; overnight mode denies and records them."
+    }
+}
+
+/// Is the run `status` already (a stop that raced the approval)?
+async fn update_status_is(db: &PgPool, id: &str, status: &str) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT status::text = $2 FROM pipelines WHERE id = $1::uuid")
+            .bind(id)
+            .bind(status)
+            .fetch_optional(db)
+            .await?
+            .unwrap_or(false),
+    )
 }
 
 /// The execution environment whose `pipelineAutonomy` lets the walker sign
@@ -1514,6 +1551,23 @@ impl<E: PipelineEffects> PipelineManager<E> {
         specs: &[StageSpec],
         on_created: impl FnOnce(&str),
     ) -> Result<(String, String)> {
+        self.create_and_run_with(cfg, specs, &CreateOptions::default(), on_created)
+            .await
+    }
+
+    /// [`Self::create_and_run`] with the caller's lane count and the run's
+    /// requested permission profile (`createAndRunPipeline`'s `options`).
+    ///
+    /// # Errors
+    /// As [`Self::create_and_run`].
+    #[allow(clippy::too_many_lines)] // one port of one Node method
+    pub async fn create_and_run_with(
+        &self,
+        cfg: &RunConfig,
+        specs: &[StageSpec],
+        options: &CreateOptions,
+        on_created: impl FnOnce(&str),
+    ) -> Result<(String, String)> {
         if cfg.max_retries.is_some_and(|m| m > 10) {
             return Err(invalid("maxRetries must be an integer between 0 and 10"));
         }
@@ -1527,18 +1581,27 @@ impl<E: PipelineEffects> PipelineManager<E> {
         if let Some(m) = cfg.max_retries {
             metadata["maxRetries"] = json!(m);
         }
-        // Node `createPipeline`: the loop's template default, else 1.
-        let max_parallel = graph
-            .nodes
-            .iter()
-            .filter(|n| n.parent_key.is_some())
-            .find_map(|n| {
-                usize::try_from(n.template_index)
-                    .ok()
-                    .and_then(|i| specs.get(i))
-                    .and_then(|sp| sp.max_parallel_items)
-            })
-            .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1));
+        if let Some(profile) = &options.permission_profile {
+            metadata["requestedPermissionProfile"] = profile.clone();
+        }
+        // Node `createPipeline`: the user's value, else the loop's template
+        // default, else 1.
+        let max_parallel = options.max_parallel_items.map_or_else(
+            || {
+                graph
+                    .nodes
+                    .iter()
+                    .filter(|n| n.parent_key.is_some())
+                    .find_map(|n| {
+                        usize::try_from(n.template_index)
+                            .ok()
+                            .and_then(|i| specs.get(i))
+                            .and_then(|sp| sp.max_parallel_items)
+                    })
+                    .map_or(1, |n| i32::try_from(n.clamp(1, 32)).unwrap_or(1))
+            },
+            i32::from,
+        );
         let id: String = sqlx::query_scalar(
             "INSERT INTO pipelines (root_agent_id, session_id, user_id, workspace_id, title, type,
                  description, status, current_node_key, metadata, max_parallel_items)
@@ -1654,6 +1717,75 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .await;
             cfg.attended = Some(false);
         }
+        let mut approved_run_gates = false;
+        if let (Some(profile), None) = (&options.permission_profile, self.autonomy(&cfg).await?) {
+            let node = graph
+                .nodes
+                .iter()
+                .min_by_key(|n| n.ordinal)
+                .map(|n| n.name.clone())
+                .unwrap_or_default();
+            let answer = self
+                .effects
+                .ask(
+                    &id,
+                    Ask::Profile {
+                        node,
+                        summary: format!(
+                            "Approve this permission profile once for pipeline \"{}\":\n{}",
+                            cfg.title,
+                            serde_json::to_string_pretty(profile).unwrap_or_default()
+                        ),
+                        question: format!(
+                            "{} allowCheckpointReplay permits repeating completed effects from a saved stage; uncertain outcomes still require inspection.",
+                            profile_disclosure(profile)
+                        ),
+                    },
+                )
+                .await;
+            if !answer.approved
+                || crate::pipeline_stops::reply_answer(
+                    answer.response.as_deref().unwrap_or_default(),
+                ) != Some(true)
+            {
+                let stopped = update_status_is(&self.db, &id, "stopped").await?;
+                if stopped {
+                    return Ok((
+                        id,
+                        "Pipeline stopped before its permission profile was approved.".into(),
+                    ));
+                }
+                update_pipeline(
+                    &self.db,
+                    &id,
+                    PipelineUpdate {
+                        status: Some("paused"),
+                        summary: Some("Run permission profile was not approved; no stage has run."),
+                        ..PipelineUpdate::default()
+                    },
+                )
+                .await?;
+                return Ok((id, "Permission profile not approved.".into()));
+            }
+            update_pipeline(
+                &self.db,
+                &id,
+                PipelineUpdate {
+                    status: Some("running"),
+                    merge: Some(json!({ "permissionProfile": {
+                        "profile": profile, "repoPath": profile["repoPath"],
+                        "approvedBy": cfg.user_id,
+                        "approvedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    }})),
+                    ..PipelineUpdate::default()
+                },
+            )
+            .await?;
+            if profile["overnight"] == true {
+                cfg.attended = Some(false);
+            }
+            approved_run_gates = profile["autoApproveGates"] == true;
+        }
         let run = Run {
             id: id.clone(),
             cfg: &cfg,
@@ -1662,7 +1794,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             cancel: CancellationToken::new(),
             recheck_environment: None,
             recheck_policy: None,
-            approved_run_gates: false,
+            approved_run_gates,
         };
         let result = self.run_graph(&run, None).await?;
         Ok((id, result))
@@ -2971,6 +3103,32 @@ impl<E: PipelineEffects> PipelineManager<E> {
         Ok(requested)
     }
 
+    async fn pause_for_exhausted_goal(&self, run: &Run<'_>, node_key: &str) -> Result<()> {
+        let db = &self.db;
+        let id = run.id.as_str();
+        set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
+        let pool = get_pipeline(db, id)
+            .await?
+            .and_then(|p| p.metadata.get("tokenBudget").and_then(Value::as_i64))
+            .unwrap_or(run.cfg.default_token_budget);
+        let spent: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_one(db)
+        .await?;
+        record_run_event(
+            db,
+            &run.cfg.session_id,
+            "pipeline",
+            id,
+            "budget_exhausted",
+            json!({ "pool": pool, "spent": spent, "nodeKey": node_key }),
+        )
+        .await;
+        Ok(())
+    }
+
     /// One visit of a `step` node: compose the prompt, run the stage, gate a
     /// QA verdict and decide the outcome.
     ///
@@ -2997,6 +3155,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
     ) -> Result<StepVisit> {
         let requested = node.max_tokens.map(i64::from);
         let cap = match companion_stage::reserve(&self.db, &run.id, requested).await? {
+            StageReservation::Exhausted => {
+                set_node_status(&self.db, &node.id, "pending").await?;
+                self.pause_for_exhausted_goal(run, &gnode.key).await?;
+                return Ok(StepVisit::Stopped(
+                    companion_stage::BUDGET_EXHAUSTED.to_owned(),
+                ));
+            }
             StageReservation::Wait => {
                 set_node_status(&self.db, &node.id, "pending").await?;
                 set_status(&self.db, &run.id, "paused", companion_stage::BUDGET_WAIT).await?;
@@ -6241,26 +6406,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
             }
             // The supervising goal's budget pauses the whole run, also from a lane (R5).
             if companion_stage::exhausted(db, id).await? {
-                set_status(db, id, "paused", companion_stage::BUDGET_EXHAUSTED).await?;
-                let pool = get_pipeline(db, id)
-                    .await?
-                    .and_then(|p| p.metadata.get("tokenBudget").and_then(Value::as_i64))
-                    .unwrap_or(run.cfg.default_token_budget);
-                let spent: i64 = sqlx::query_scalar(
-                    "SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM pipeline_nodes WHERE pipeline_id = $1::uuid",
-                )
-                .bind(id)
-                .fetch_one(db)
-                .await?;
-                record_run_event(
-                    db,
-                    &run.cfg.session_id,
-                    "pipeline",
-                    id,
-                    "budget_exhausted",
-                    json!({ "pool": pool, "spent": spent, "nodeKey": cursor }),
-                )
-                .await;
+                self.pause_for_exhausted_goal(run, &cursor).await?;
                 return Ok(Some(LaneEnd::Halted));
             }
             s.steps = s.steps.saturating_add(1);
@@ -6539,8 +6685,17 @@ impl<E: PipelineEffects> PipelineManager<E> {
             json!({ "state": "merging", "mergeState": "merging", "queueReason": null }),
         )
         .await?;
+        let lane = lane_of(db, &item.id).await?;
+        // Check the saved setup first. Older lanes have only the setup status.
+        let shared_links = lane["setup"]["sharedLinks"]
+            .as_array()
+            .or_else(|| p.as_ref()?.metadata["laneSetup"]["link"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|path| crate::pipeline_lanes::normalize_touch(path.as_str()?).ok())
+            .collect::<Vec<_>>();
         let (git, iid, title) = (ctx.git.clone(), item.id.clone(), item.title.clone());
-        if let Err(e) = blocking(move || git.merge(&iid, &title)).await? {
+        if let Err(e) = blocking(move || git.merge(&iid, &title, &shared_links)).await? {
             return Ok(LaneEnd::Requeue(format!("merge conflict: {e}")));
         }
         let end = match self.gate_merge(ctx, item).await {
@@ -7199,11 +7354,12 @@ async fn lane_setup(
     let env = crate::lane_teardown::lane_env(item, &path.to_string_lossy());
     let outcome = blocking(move || crate::lane_setup::run(&setup, &repo, &wt, &env)).await?;
     let record = match &outcome {
-        Ok(()) => json!({ "setup": { "state": "done", "time": now_iso() } }),
+        Ok(shared_links) => json!({ "setup": { "state": "done", "time": now_iso(),
+            "sharedLinks": shared_links } }),
         Err(why) => json!({ "setup": { "state": "failed", "error": why, "time": now_iso() } }),
     };
     save_lane(db, item, record).await?;
-    Ok(outcome)
+    Ok(outcome.map(drop))
 }
 
 /// #44: tear down what a lane stage (`at` = `stage`) or the lane (`lane`)

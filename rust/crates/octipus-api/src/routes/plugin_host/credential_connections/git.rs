@@ -5,8 +5,6 @@
 //! repository sharing the work tree's object store, and only the
 //! `refs/remotes/…` / `refs/tags/…` it changed are written back, in one
 //! transaction.
-// ponytail: fetch only (the collector's use); `push` is the same broker with
-// git-receive-pack and the HEAD write, add it with the connections tool.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -39,7 +37,21 @@ static HASH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[a-f0-9]{40,64}$").unwrap_or_else(|e| unreachable!("hash pattern: {e}"))
 });
 
-const SERVICE: &str = "git-upload-pack";
+/// Which Git operation a broker serves (`args.operation`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Op {
+    Fetch,
+    Push,
+}
+
+impl Op {
+    fn service(self) -> &'static str {
+        match self {
+            Self::Fetch => "git-upload-pack",
+            Self::Push => "git-receive-pack",
+        }
+    }
+}
 const MAX_REQUEST: usize = 64 * 1024 * 1024;
 // ponytail: the upstream answer is buffered (Node streams it) up to Node's
 // 512 MiB cap; stream it if audit fetches ever approach that.
@@ -69,13 +81,28 @@ pub(crate) struct Fetch<'a> {
 ///
 /// # Errors
 /// A refusal or a failed Git step, its text masked of every credential used.
-#[allow(clippy::many_single_char_names)] // authenticatedGit's own names
 pub(crate) async fn fetch(
     vault: &dyn Secrets,
     p: &Profile,
     c: &Caller,
     f: &Fetch<'_>,
 ) -> Result<(), String> {
+    transfer(vault, p, c, f, Op::Fetch).await.map(|_| ())
+}
+
+/// `authenticatedGit(p, caller, { operation, … })`: Git's masked
+/// `(stdout, stderr)` of the transfer.
+///
+/// # Errors
+/// A refusal or a failed Git step, its text masked of every credential used.
+#[allow(clippy::many_single_char_names, clippy::too_many_lines)] // authenticatedGit's own names and steps
+pub(crate) async fn transfer(
+    vault: &dyn Secrets,
+    p: &Profile,
+    c: &Caller,
+    f: &Fetch<'_>,
+    op: Op,
+) -> Result<(String, String), String> {
     if !can_use(p, &c.user, c.workspace.as_deref()) {
         return Err("Connection access denied".into());
     }
@@ -109,7 +136,7 @@ pub(crate) async fn fetch(
     {
         return Err("Explicit Git refspecs are required; flags are not allowed".into());
     }
-    if f.refspecs.iter().any(|r| !FETCH_REFSPEC.is_match(r)) {
+    if op == Op::Fetch && f.refspecs.iter().any(|r| !FETCH_REFSPEC.is_match(r)) {
         return Err("Invalid fetch refspec: destinations must be refs/remotes/... or refs/tags/.... For an isolated audit use +refs/heads/*:refs/remotes/pi29-audit/* and +refs/tags/*:refs/tags/pi29-audit/*. refs/pi29-audit/tags/* is unsupported. Correct the arguments before retrying other repositories.".into());
     }
     let ms = f.timeout.as_millis();
@@ -121,6 +148,7 @@ pub(crate) async fn fetch(
         p,
         c,
         prefix: format!("/{}{}", random_hex(16), f.remote_path),
+        service: op.service(),
         remote_path: f.remote_path,
         masks: Mutex::default(),
         failure: Mutex::default(),
@@ -146,7 +174,7 @@ pub(crate) async fn fetch(
         },
     };
     let work = async {
-        tokio::time::timeout(f.timeout, run(&git, &cwd, &roots, &url, f.refspecs))
+        tokio::time::timeout(f.timeout, run(&git, &cwd, &roots, &url, f.refspecs, op))
             .await
             .unwrap_or_else(|_| Err("Git operation failed (cancelled or timed out): ".into()))
     };
@@ -163,18 +191,24 @@ pub(crate) async fn fetch(
             }
         }
     };
-    let done: Result<(), String> = tokio::select! {
+    let done: Result<(String, String), String> = tokio::select! {
         r = work => r,
-        () = serve => Ok(()),
+        () = serve => Ok(Default::default()),
     };
     let origin = format!("{}{}", h.origin, f.remote_path);
-    done.map_err(|e| {
-        let mut text = e.replace(&url, &origin);
-        if let Some(t) = lock(&broker.failure).clone() {
-            let _ = write!(text, "\nGit broker: {t}");
+    match done {
+        Ok((out, err)) => Ok((
+            broker.mask(&out.replace(&url, &origin)),
+            broker.mask(&err.replace(&url, &origin)),
+        )),
+        Err(e) => {
+            let mut text = e.replace(&url, &origin);
+            if let Some(t) = lock(&broker.failure).clone() {
+                let _ = write!(text, "\nGit broker: {t}");
+            }
+            Err(broker.mask(&text))
         }
-        broker.mask(&text)
-    })
+    }
 }
 
 /// The Git steps of a fetch (all with no hooks, no system or global config).
@@ -185,7 +219,8 @@ async fn run(
     roots: &[PathBuf],
     url: &str,
     refspecs: &[String],
-) -> Result<(), String> {
+    op: Op,
+) -> Result<(String, String), String> {
     // Network Git never reads the agent-writable repository configuration.
     let common = git
         .call(
@@ -237,6 +272,26 @@ async fn run(
         git.call(&[&clean, "update-ref", "--stdin"], tmp, Some(&input), env)
             .await?;
     }
+    if op == Op::Push
+        && refspecs
+            .iter()
+            .any(|r| r.strip_prefix('+').unwrap_or(r).starts_with("HEAD:"))
+    {
+        let head = git
+            .call(&["rev-parse", "--verify", "HEAD"], cwd, None, None)
+            .await?
+            .trim()
+            .to_owned();
+        if !HASH.is_match(&head) {
+            return Err("Invalid HEAD".into());
+        }
+        std::fs::write(tmp.join("HEAD"), format!("{head}\n"))
+            .map_err(|e| format!("Git transport HEAD: {e}"))?;
+    }
+    let (verb, flags): (&str, &[&str]) = match op {
+        Op::Fetch => ("fetch", &["--no-tags", "--no-recurse-submodules"]),
+        Op::Push => ("push", &["--no-verify"]),
+    };
     let mut args: Vec<&str> = vec![
         &clean,
         "-c",
@@ -251,14 +306,15 @@ async fn run(
         "http.proxy=",
         "-c",
         "http.extraHeader=",
-        "fetch",
-        "--no-tags",
-        "--no-recurse-submodules",
-        "--",
-        url,
+        verb,
     ];
+    args.extend(flags);
+    args.extend(["--", url]);
     args.extend(refspecs.iter().map(String::as_str));
-    git.call(&args, tmp, None, env).await?;
+    let (stdout, stderr) = git.call_full(&args, tmp, None, env).await?;
+    if op == Op::Push {
+        return Ok((stdout, stderr));
+    }
     let after = ref_map(
         &git.call(&[&clean, listing[0], listing[1]], tmp, None, env)
             .await?,
@@ -287,7 +343,7 @@ async fn run(
         git.call(&["update-ref", "--stdin"], cwd, Some(&input), None)
             .await?;
     }
-    Ok(())
+    Ok((stdout, stderr))
 }
 
 struct Git {
@@ -320,6 +376,19 @@ impl Git {
         input: Option<&str>,
         env: Option<(&str, &str)>,
     ) -> Result<String, String> {
+        self.call_full(args, cwd, input, env)
+            .await
+            .map(|(out, _)| out)
+    }
+
+    /// [`Self::call`] with Git's stderr too (`gitCall`'s `{ stdout, stderr }`).
+    async fn call_full(
+        &self,
+        args: &[&str],
+        cwd: &Path,
+        input: Option<&str>,
+        env: Option<(&str, &str)>,
+    ) -> Result<(String, String), String> {
         use tokio::io::AsyncWriteExt as _;
         let mut cmd = tokio::process::Command::new("git");
         cmd.args([
@@ -373,7 +442,10 @@ impl Git {
                 .collect();
             return Err(format!("Git operation failed: {tail}"));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        Ok((
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ))
     }
 }
 
@@ -410,6 +482,7 @@ struct Broker<'a> {
     p: &'a Profile,
     c: &'a Caller,
     prefix: String,
+    service: &'static str,
     remote_path: &'a str,
     /// Every credential variant a forwarded request used.
     masks: Mutex<Vec<String>>,
@@ -444,6 +517,7 @@ impl Broker<'_> {
             r
         };
         let post = req.method() == hyper::Method::POST;
+        let service = self.service;
         let phase = if post {
             "pack transfer"
         } else {
@@ -451,8 +525,8 @@ impl Broker<'_> {
         };
         let target = req.uri().path_and_query().map_or("", |p| p.as_str());
         let advertise = req.method() == hyper::Method::GET
-            && target == format!("{}/info/refs?service={SERVICE}", self.prefix);
-        let pack = post && target == format!("{}/{SERVICE}", self.prefix);
+            && target == format!("{}/info/refs?service={service}", self.prefix);
+        let pack = post && target == format!("{}/{service}", self.prefix);
         if !advertise && !pack {
             return reply(StatusCode::FORBIDDEN, String::new(), None);
         }
@@ -485,16 +559,16 @@ impl Broker<'_> {
         if pack {
             headers.push((
                 "content-type".into(),
-                format!("application/x-{SERVICE}-request"),
+                format!("application/x-{service}-request"),
             ));
             if let Some(e) = encoding {
                 headers.push(("content-encoding".into(), e));
             }
         }
         let path = if advertise {
-            format!("{}/info/refs?service={SERVICE}", self.remote_path)
+            format!("{}/info/refs?service={service}", self.remote_path)
         } else {
-            format!("{}/{SERVICE}", self.remote_path)
+            format!("{}/{service}", self.remote_path)
         };
         let method = if pack { "POST" } else { "GET" };
         let authed = match authenticated(
@@ -539,7 +613,7 @@ impl Broker<'_> {
             );
         }
         let expected = format!(
-            "application/x-{SERVICE}-{}",
+            "application/x-{service}-{}",
             if advertise { "advertisement" } else { "result" }
         );
         let kind = response
@@ -597,4 +671,15 @@ async fn serve_one(broker: &Broker<'_>, stream: tokio::net::TcpStream) {
     let _ = hyper::server::conn::http1::Builder::new()
         .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
         .await;
+}
+
+#[cfg(test)]
+mod op_tests {
+    use super::Op;
+
+    #[test]
+    fn each_operation_serves_its_own_git_service() {
+        assert_eq!(Op::Fetch.service(), "git-upload-pack");
+        assert_eq!(Op::Push.service(), "git-receive-pack");
+    }
 }

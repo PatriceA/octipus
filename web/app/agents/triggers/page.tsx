@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -74,8 +75,12 @@ export default function TriggersPage() {
       <PageHeader
         title="Triggers"
         description="Background checks and work that starts without you typing: heartbeats, schedules, webhooks, event hooks, session monitors and Companion goals. Each shows what it did today, and a heartbeat says why it did not run."
-        actions={<Link href="/hooks" className="rounded-lg border border-outline-variant px-3 py-2 text-sm hover:bg-surface-container">Edit in Hooks & schedules</Link>}
       />
+      <DesktopPageNav label="Trigger views" links={[
+        { label: 'Trigger overview', href: '/agents/triggers', active: true },
+        { label: 'Schedules & hooks', href: '/hooks' },
+        { label: 'Periodic checks', href: '/settings?tab=heartbeat' },
+      ]} />
       {unavailable && <div role="status" className="flex items-center gap-2 text-sm text-warning">
         {data ? 'Update failed; showing the last loaded state.' : 'Triggers could not be loaded.'}
         <button type="button" disabled={isFetching} onClick={() => void refetch()} className="inline-flex items-center gap-1 underline disabled:opacity-60"><RefreshCw size={14} />Retry</button>

@@ -4,47 +4,72 @@ import { api } from '@/lib/api';
 import { useWorkspaceId } from '@/lib/workspace-context';
 
 interface Stats {
-  totalCost: number; reportedCost?: number; estimatedCost?: number;
-  unknownCostRequests?: number; unknownUsageRequests?: number; requestCount: number;
-  totalInputTokens: number; totalOutputTokens: number;
-  cacheReadTokens?: number; cacheCreationTokens?: number;
+  totalCost: number;
+  reportedCost?: number;
+  estimatedCost?: number;
+  unknownCostRequests?: number;
+  unknownUsageRequests?: number;
+  requestCount: number;
+  totalInputTokens: number;
+  totalOutputTokens: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
 }
+
+const tokens = new Intl.NumberFormat();
+const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
+
 export function SessionCost({ sessionId }: { sessionId: string }) {
   const workspaceId = useWorkspaceId();
-  const { data, isError, errorUpdatedAt, dataUpdatedAt, isFetching, refetch } = useQuery({
+  const { data: stats, isError, errorUpdatedAt, dataUpdatedAt, isFetching, refetch } = useQuery({
     queryKey: ['session-cost', sessionId, workspaceId],
     queryFn: async () => {
       const response = await api.get<{ stats: Stats }>(`/models/usage/session/${encodeURIComponent(sessionId)}`);
       const stats = response?.stats;
-      if (!stats || ![stats.requestCount, stats.totalCost, stats.totalInputTokens, stats.totalOutputTokens].every(value => typeof value === 'number' && Number.isFinite(value))) {
+      if (!stats || ![stats.requestCount, stats.totalCost, stats.totalInputTokens, stats.totalOutputTokens].every(Number.isFinite)) {
         throw new Error('Invalid session usage response');
       }
-      return response;
+      return stats;
     },
-    refetchInterval: 15000, retry: false,
+    refetchInterval: 15000,
+    retry: false,
   });
-  const s = data?.stats;
-  // React Query can return to pending during an initial-error retry. Keep the
-  // error visible until a successful response, and preserve cached totals.
   const unavailable = isError || errorUpdatedAt > dataUpdatedAt;
   const retry = <button type="button" className="ml-2 underline disabled:opacity-60" disabled={isFetching} onClick={() => void refetch()}>
     {isFetching ? 'Retrying…' : 'Retry usage'}
   </button>;
-  if (!s) return <div data-testid="session-usage" className="min-h-7 shrink-0 px-4 py-1 text-xs text-on-surface-variant">
+
+  if (!stats) return <p data-testid="session-usage" role="status" className="text-sm text-on-surface-variant">
     {unavailable ? <>Session usage unavailable{retry}</> : 'Loading session usage…'}
-  </div>;
-  if (!s.requestCount) return <div data-testid="session-usage" className="min-h-7 shrink-0 px-4 py-1 text-xs text-on-surface-variant">
+  </p>;
+  if (!stats.requestCount) return <p data-testid="session-usage" className="text-sm text-on-surface-variant">
     No session usage recorded{unavailable && <> · update unavailable{retry}</>}
+  </p>;
+
+  const rows = [
+    { label: 'Recorded tokens', value: tokens.format(stats.totalInputTokens + stats.totalOutputTokens) },
+    { label: 'Input tokens', value: tokens.format(stats.totalInputTokens) },
+    { label: 'Output tokens', value: tokens.format(stats.totalOutputTokens) },
+    { label: 'Cache reads (in input)', value: tokens.format(stats.cacheReadTokens ?? 0) },
+    { label: 'Cache writes (in input)', value: tokens.format(stats.cacheCreationTokens ?? 0) },
+    { label: 'Model requests', value: tokens.format(stats.requestCount) },
+    {
+      label: 'Recorded cost',
+      value: stats.unknownCostRequests === stats.requestCount ? 'Unavailable' : usd.format(stats.totalCost),
+    },
+    { label: 'Reported cost', value: usd.format(stats.reportedCost ?? 0) },
+    { label: 'Estimated cost', value: usd.format(stats.estimatedCost ?? 0) },
+  ];
+
+  return <div data-testid="session-usage" className="space-y-3 text-sm text-on-surface">
+    <dl className="divide-y divide-outline-variant/50">
+      {rows.map(({ label, value }) => <div key={label} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
+        <dt className="text-on-surface-variant">{label}</dt>
+        <dd className="tabular-nums">{value}</dd>
+      </div>)}
+    </dl>
+    {!!stats.unknownUsageRequests && <p>Missing token usage on {tokens.format(stats.unknownUsageRequests)} model requests.</p>}
+    {!!stats.unknownCostRequests && <p>Missing cost on {tokens.format(stats.unknownCostRequests)} model requests.</p>}
+    {unavailable && <p role="status">Update unavailable. Showing the last recorded usage.{retry}</p>}
   </div>;
-  return <details data-testid="session-usage" className="min-h-7 shrink-0 px-4 py-1 text-xs text-on-surface-variant font-mono">
-    <summary className="cursor-pointer">Session cost ${s.totalCost.toFixed(4)}{s.unknownCostRequests ? ' · incomplete' : (s.estimatedCost ?? 0) > 0 ? ' · includes estimates' : ''}{unavailable && ' · update unavailable'}</summary>
-    {unavailable && <p>Showing the last recorded usage.{retry}</p>}
-    <div className="flex flex-wrap gap-x-4 gap-y-1 py-2">
-      <span>Reported ${(s.reportedCost ?? 0).toFixed(4)}</span><span>Estimated ${(s.estimatedCost ?? 0).toFixed(4)}</span>
-      <span>Unknown cost: {s.unknownCostRequests ?? 0} requests</span>
-      {!!s.unknownUsageRequests && <span>Missing token usage: {s.unknownUsageRequests} requests</span>}
-      <span>Input {s.totalInputTokens.toLocaleString()} · output {s.totalOutputTokens.toLocaleString()}</span>
-      <span>Cache reads {Number(s.cacheReadTokens ?? 0).toLocaleString()} · writes {Number(s.cacheCreationTokens ?? 0).toLocaleString()}</span>
-    </div>
-  </details>;
 }

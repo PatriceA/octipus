@@ -36,6 +36,12 @@ fn active<T>(f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
         .get_or_insert_with(HashSet::new))
 }
 
+/// `ActionRecovery.isActive`: the call `id` is still executing here.
+#[must_use]
+pub fn is_active(id: &str) -> bool {
+    active(|set| set.contains(id))
+}
+
 fn lock_for(key: String) -> Arc<tokio::sync::Mutex<()>> {
     let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
     Arc::clone(

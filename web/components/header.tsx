@@ -168,10 +168,6 @@ export function Header() {
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
       if (e.key === 'Escape') {
         setShowResults(false);
         setActionsOpen(false);
@@ -222,9 +218,9 @@ export function Header() {
   };
 
   return (
-    <header className="h-12 sticky top-0 z-40 bg-surface-container-lowest/95 backdrop-blur-sm border-b border-outline-variant/40 px-3 shrink-0 flex items-center gap-3 font-sans">
-      {/* Workspace search stays available from the keyboard. */}
-      <div className="flex-1 max-w-xl" ref={searchRef}>
+    <header className="workspace-desktop-header sticky top-0 z-40 flex h-12 shrink-0 items-center gap-3 border-b border-outline-variant/40 bg-surface-container-lowest/95 px-3 font-sans backdrop-blur-sm">
+      {/* Search within workspace content. */}
+      <div className="min-w-0 flex-1 max-w-xl" ref={searchRef}>
         <div className="relative">
           <Search aria-hidden="true" className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-on-surface-variant" />
           <input
@@ -233,7 +229,8 @@ export function Header() {
             value={searchQuery}
             onChange={(e) => { setSearchQuery(e.target.value); setActionsOpen(e.target.value.trim().length > 0); }}
             onFocus={() => { if (searchResults.length > 0) setShowResults(true); if (trimmedQuery) setActionsOpen(true); }}
-            placeholder="search, or type a to-do to add…    (ctrl+k)"
+            aria-label="Search workspace content"
+            placeholder="Search workspace content"
             className="w-full h-8 pl-7 pr-9 bg-surface-container-low border border-outline-variant/60 rounded-lg text-[13px] text-on-surface placeholder-on-surface-variant/70 focus:outline-none focus:border-primary focus:ring-0 transition-colors"
           />
           {isSearching ? (
@@ -316,7 +313,7 @@ export function Header() {
       </div>
 
       {/* Right side — who else is in the space, workspace picker, notifications, profile. */}
-      <div className="flex items-center gap-1.5">
+      <div className="ml-auto flex items-center gap-1.5">
         <SpacePresence />
         <WorkspacePicker />
         <button type="button" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} title={dark ? 'Switch to light mode' : 'Switch to dark mode'} className="p-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high cursor-pointer" onClick={() => {

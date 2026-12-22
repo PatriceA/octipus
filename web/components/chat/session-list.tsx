@@ -1,9 +1,9 @@
 'use client';
 
-import { Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Smartphone, Trash2, X } from 'lucide-react';
-import { useEffect, useRef, useState, } from 'react';
-import { CompanionChatEntry } from '@/components/companion/chat-entry';
+import { Code2, Globe, Hash, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Smartphone, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 export interface SessionInfo {
   id: string;
@@ -19,18 +19,31 @@ export interface SessionInfo {
   pinned?: boolean;
 }
 
+const SESSION_FILTERS = {
+  all: 'All sessions',
+  working: 'Working',
+  needsYou: 'Needs you',
+  blocked: 'Blocked',
+  paused: 'Paused',
+  queued: 'Queued',
+  failed: 'Failed',
+  saved: 'Saved',
+} as const;
+
+type SessionFilter = keyof typeof SESSION_FILTERS;
+export type SessionListStatus = Exclude<SessionFilter, 'all' | 'saved'>;
+
 interface SessionListProps {
   sessions: SessionInfo[];
-  companion?: { sessionId: string | null };
   activeSessionId: string | null;
+  statuses?: ReadonlyMap<string, SessionListStatus>;
   onSelect: (id: string) => void;
-  onCreate: () => void;
-  onDelete: (id: string) => void;
-  onRename: (id: string, title: string) => void;
+  onCreate?: () => void;
+  onDelete?: (id: string) => void;
+  onRename?: (id: string, title: string) => void;
   onTogglePin?: (id: string, pinned: boolean) => void;
   /** Idle days before an unkept session is auto-deleted (0 = never). */
   retentionDays?: number;
-  onClose?: () => void;
 }
 
 function getTimeGroup(dateStr: string): string {
@@ -72,21 +85,24 @@ const GROUP_ORDER = [KEPT_GROUP, 'Today', 'Yesterday', 'This Week', 'Older'];
 
 export function SessionList({
   sessions,
-  companion,
   activeSessionId,
+  statuses,
   onSelect,
   onCreate,
   onDelete,
   onRename,
   onTogglePin,
   retentionDays,
-  onClose,
 }: SessionListProps) {
+  const density = useWorkspaceLayout(state => state.sessionDensity);
+  const compact = density === 'compact';
+  const [filter, setFilter] = useState<SessionFilter>('all');
   const [search, setSearch] = useState('');
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -102,6 +118,8 @@ export function SessionList({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  useEffect(() => { searchInputRef.current?.focus(); }, []);
+
   // Focus rename input when entering rename mode
   useEffect(() => {
     if (renamingId && renameInputRef.current) {
@@ -110,9 +128,13 @@ export function SessionList({
     }
   }, [renamingId]);
 
-  const filtered = sessions.filter((s) =>
-    s.id !== companion?.sessionId && s.title.toLowerCase().includes(search.toLowerCase())
-  );
+  const query = search.trim().toLowerCase();
+  const filtered = sessions.filter(session => {
+    const matchesText = session.title.toLowerCase().includes(query)
+      || [session.projectName, session.channelType].some(value => value?.toLowerCase().includes(query));
+    return matchesText && (filter === 'all'
+      || (filter === 'saved' ? session.pinned : statuses?.get(session.id) === filter));
+  });
 
   const grouped = GROUP_ORDER.reduce<Record<string, SessionInfo[]>>((acc, group) => {
     const items = filtered.filter((s) =>
@@ -130,7 +152,7 @@ export function SessionList({
 
   const handleFinishRename = () => {
     if (renamingId && renameValue.trim()) {
-      onRename(renamingId, renameValue.trim());
+      onRename?.(renamingId, renameValue.trim());
     }
     setRenamingId(null);
     setRenameValue('');
@@ -138,7 +160,7 @@ export function SessionList({
 
   const handleDeleteClick = (id: string) => {
     if (confirmDeleteId === id) {
-      onDelete(id);
+      onDelete?.(id);
       setConfirmDeleteId(null);
       setMenuOpenId(null);
     } else {
@@ -149,46 +171,35 @@ export function SessionList({
   return (
     <div className="flex h-full flex-col bg-surface-container-lowest font-sans">
       <div className="flex items-center justify-between border-b border-outline-variant/60 px-3 py-2">
-        <h2 className="text-[12px] uppercase tracking-wider text-on-surface flex items-center gap-1.5">
-          <span aria-hidden className="text-primary font-bold">&gt;</span>
-          session chats
-        </h2>
+        <h2 className="text-sm font-semibold">Sessions</h2>
         <div className="flex items-center gap-1">
-          <button
+          {onCreate && <button type="button"
             onClick={onCreate}
             className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-[11px] border border-primary/60 bg-primary-container/40 text-primary hover:bg-primary-container transition-colors cursor-pointer"
           >
             <Plus className="h-3 w-3" />
-            new
-          </button>
-          {onClose && (
-            <button
-              type="button"
-              aria-label="Close conversations"
-              onClick={onClose}
-              className="rounded-xs p-1 text-on-surface-variant hover:bg-surface-container hover:text-on-surface"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
+            New session
+          </button>}
         </div>
       </div>
-
-      {companion && <div className="border-b border-outline-variant/60 p-2">
-        <CompanionChatEntry sessionId={companion.sessionId} active={!!companion.sessionId && activeSessionId === companion.sessionId} onOpen={onSelect} compact />
-      </div>}
 
       <div className="px-2 py-2 border-b border-outline-variant/60">
         <div className="relative">
           <Search className="absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-on-surface-variant" />
           <input
-            type="text"
+            type="search" ref={searchInputRef}
+            aria-label="Search sessions"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="search…"
             className="w-full rounded-xs py-1 pl-7 pr-2 text-[12px] bg-surface-container-low border border-outline-variant/60 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary transition-colors"
           />
         </div>
+        <select aria-label="Filter sessions" value={filter}
+          onChange={event => setFilter(event.target.value as SessionFilter)}
+          className="mt-2 w-full rounded-md border border-outline-variant/60 bg-surface-container-low px-2 py-1 text-xs">
+          {Object.entries(SESSION_FILTERS).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        </select>
       </div>
 
       {retentionDays != null && retentionDays > 0 && (
@@ -201,27 +212,29 @@ export function SessionList({
       <div className="flex-1 overflow-y-auto px-2 pb-2">
         {Object.keys(grouped).length === 0 && (
           <div className="px-3 py-8 text-center text-xs text-on-surface-variant">
-            No sessions found
+            {(filter !== 'all' || query) ? 'No sessions match your search or filter.' : 'No sessions found'}
           </div>
         )}
 
         {GROUP_ORDER.filter((g) => grouped[g]).map((group) => (
           <div key={group} className="mt-1 first:mt-0">
             <div className="px-2 py-1 text-[10px] uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-              <span aria-hidden>&gt;</span>
-              {group.toLowerCase()}
+              {group}
             </div>
 
             <div>
               {grouped[group].map((session) => {
                 const isActive = session.id === activeSessionId;
                 const isRenaming = renamingId === session.id;
+                const status = statuses?.get(session.id);
 
                 return (
                   <div
                     key={session.id}
+                    data-session-density={density}
                     className={cn(
-                      'group relative rounded-lg px-2 py-2 my-1 cursor-pointer transition-colors border-l-2',
+                      'group relative rounded-lg px-2 cursor-pointer transition-colors border-l-2',
+                      compact ? 'my-0.5 py-1' : 'my-1 py-2.5',
                       isActive
                         ? 'border-l-primary bg-primary-container/30'
                         : 'border-l-transparent hover:border-l-outline-variant hover:bg-surface-container-low'
@@ -253,7 +266,6 @@ export function SessionList({
                           data-session-id={session.id}
                           aria-current={isActive ? 'page' : undefined}
                           onClick={() => onSelect(session.id)}
-                          onDoubleClick={() => handleStartRename(session)}
                           className="min-w-0 flex-1 rounded-xs text-left focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-2"
                         >
                           <span className="sr-only">Open conversation </span>
@@ -266,8 +278,11 @@ export function SessionList({
                             {session.title}
                           </p>
 
-                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-on-surface-variant">
-                          {session.channelType && session.channelType !== 'webchat' && session.channelType !== 'api' && (
+                          <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-on-surface-variant", !compact && "mt-0.5")}>
+                          {status && <span className={status === 'failed' || status === 'blocked' || status === 'needsYou' ? 'font-medium text-warning' : 'font-medium text-primary'}>
+                            {SESSION_FILTERS[status]}
+                          </span>}
+                          {!compact && session.channelType && session.channelType !== 'webchat' && session.channelType !== 'api' && (
                             <span className="inline-flex items-center gap-0.5 text-primary" title={session.channelType}>
                               {session.channelType === 'telegram' ? <Smartphone className="h-2.5 w-2.5" /> :
                                session.channelType === 'slack' ? <Hash className="h-2.5 w-2.5" /> :
@@ -275,16 +290,16 @@ export function SessionList({
                               {session.channelType}
                             </span>
                           )}
-                          {session.devMode && (
+                          {!compact && session.devMode && (
                             <span className="inline-flex items-center gap-0.5 text-tertiary" title={session.projectName}>
                               <Code2 className="h-2.5 w-2.5" />
                               {session.projectName || 'dev'}
                             </span>
                           )}
-                          <span className="inline-flex items-center gap-0.5 tabular-nums">
+                          {!compact && <span className="inline-flex items-center gap-0.5 tabular-nums">
                             <MessageSquare className="h-2.5 w-2.5" />
                             {session.messageCount}
-                          </span>
+                          </span>}
                           <span>· {timeAgo(session.updatedAt)}</span>
                           {session.pinned && (
                             <span className="inline-flex items-center text-primary" title="Kept — never auto-deleted">
@@ -295,7 +310,7 @@ export function SessionList({
                         </button>
                       )}
 
-                      {!isRenaming && (
+                      {!isRenaming && (onRename || onTogglePin || onDelete) && (
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -305,7 +320,7 @@ export function SessionList({
                           aria-label="Session actions"
                           className={cn(
                             'mt-0.5 rounded-xs p-0.5 text-on-surface-variant transition-opacity hover:bg-surface-container hover:text-on-surface',
-                            menuOpenId === session.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            menuOpenId === session.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
                           )}
                         >
                           <MoreHorizontal className="h-3 w-3" />
@@ -319,7 +334,7 @@ export function SessionList({
                         ref={menuRef}
                         className="absolute right-2 top-8 z-10 min-w-[120px] rounded-xs py-1 bg-surface-container border border-outline-variant shadow-xl"
                       >
-                        <button
+                        {onRename && <button type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleStartRename(session);
@@ -328,7 +343,7 @@ export function SessionList({
                         >
                           <Pencil className="h-3 w-3" />
                           rename
-                        </button>
+                        </button>}
                         {onTogglePin && (
                           <button
                             onClick={(e) => {
@@ -343,7 +358,7 @@ export function SessionList({
                             {session.pinned ? 'unkeep' : 'keep'}
                           </button>
                         )}
-                        <button
+                        {onDelete && <button type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleDeleteClick(session.id);
@@ -355,7 +370,7 @@ export function SessionList({
                         >
                           <Trash2 className="h-3 w-3" />
                           {confirmDeleteId === session.id ? '! confirm?' : 'delete'}
-                        </button>
+                        </button>}
                       </div>
                     )}
                   </div>

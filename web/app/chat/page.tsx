@@ -6,19 +6,21 @@ import { CHAT_INBOX_RESOURCE, CHAT_MESSAGE_MAX_CHARS, EXTERNAL_CHANNEL_TYPES } f
 import { SessionCost } from '@/components/chat/session-cost';
 import { SkillUsage } from '@/components/skills/skill-usage';
 
-import { PanelRight, PanelRightClose, Paperclip, Sparkles, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { Ellipsis, Paperclip, X } from 'lucide-react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { useRouter, useSearchParams } from 'next/navigation';
 import type { ResolvedPersona } from '../../../src/shared/persona-types';
 import { usePermissions } from '@/lib/permission-context';
 import FileViewer from '@/components/chat/file-viewer';
+import { SessionFiles } from '@/components/chat/session-files';
+import ChangesTab from '@/components/chat/changes-tab';
 import MessageTimeline, {
   type ChatMessageData,
   type MessageMetadata,
-  type TeamState,
   type TrackedAgent,
 } from '@/components/chat/message-timeline';
 import { NewSessionDialog, type NewSessionOptions } from '@/components/chat/new-session-dialog';
@@ -27,33 +29,37 @@ import { type InlineUiBlockData, type InlineUiHost, InlineUiProvider, type Inlin
 import { inlineUiMarkerIds } from '../../../src/shared/inline-ui/fence';
 import type { InlineUiReport } from '../../../src/shared/inline-ui/bridge';
 import type { InlineUiViewAction } from '../../../src/shared/inline-ui/view';
-import { type SessionInfo, SessionList } from '@/components/chat/session-list';
-import SidePanel from '@/components/chat/side-panel';
+import type { SessionInfo } from '@/components/chat/session-list';
+import { SessionTools, type SessionTool } from '@/components/chat/session-tools';
+import { useChatWindowHeader, useChatWindowVisible } from '@/components/desktop/chat-window-header';
+import { PaneControl } from '@/components/desktop/pane-control';
+import { randomId } from '@/lib/random-id';
+import { PaneNavigation } from '@/compat/next/pane-navigation';
+import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
 import DistillNudge from '@/components/chat/distill-nudge';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
 import ContextPanel from '@/components/chat/context-panel';
+import { ChatActivityDetails, ChatActivityStrip, type SessionActivity } from '@/components/chat/activity-strip';
+import { deliveryActivity, responseActivity, updateActivity } from '@/components/chat/activity-state';
+import { CLI_QUESTION_TOOL } from '../../../src/shared/cli-questions';
 import { GlobalPermissionBanner } from '@/components/global-permission-banner';
-import type { SwarmTreeEvent } from '@/components/swarm-tree';
 import { useVoiceRealtime } from '@/hooks/useVoiceRealtime';
 import type { VoiceStatus } from '@/lib/types/voice';
 import { fetchPersistedAgentEvents } from '@/hooks/useAgentEvents';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
 import { useModuleOn, usePageOn } from '@/lib/modules';
-import type { ClientMessage, GatewayEvent, GatewayMessage } from '@/lib/gateway';
+import type { ClientMessage, GatewayEvent, GatewayMessage, WebGateway } from '@/lib/gateway';
 import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
+import SessionModelControlsPanel from '@/components/chat/session-model-controls';
+import { useSessionValue } from '@/components/chat/use-session-value';
+import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
-/**
- * `error` frame codes that refuse a `chat.send` before any turn starts: too
- * long or malformed, rate-limited, or a session that is gone. No `chat.error`
- * follows them.
- */
-const REFUSED_SEND_CODES: ReadonlySet<string> = new Set(['INVALID_MESSAGE', 'RATE_LIMITED', 'SESSION_NOT_FOUND']);
 const EXTERNAL_CHANNELS: ReadonlySet<string> = new Set(EXTERNAL_CHANNEL_TYPES);
 
 interface ToolCallInfo {
@@ -92,10 +98,7 @@ export interface FileChange {
 interface SessionState {
   messages: ChatMessageData[];
   trackedAgents: Map<string, TrackedAgent>;
-  teams: Map<string, TeamState>;
-  totalTokens: number;
   /** Cumulative wall-clock across all completed swarm nodes (ms). */
-  swarmDurationMs: number;
   fileChanges: FileChange[];
 }
 
@@ -153,9 +156,6 @@ function newSessionState(): SessionState {
   return {
     messages: [welcomeMessage()],
     trackedAgents: new Map(),
-    teams: new Map(),
-    totalTokens: 0,
-    swarmDurationMs: 0,
     fileChanges: [],
   };
 }
@@ -171,10 +171,44 @@ function latestUserMessageTime(messages: ChatMessageData[]): number {
 }
 
 
+const NO_FILE_REFS: Array<{ path: string; version: string }> = [];
+const NO_TRANSCRIPT_POSITIONS = new Map<string, TranscriptPosition>();
+const chatInboxUsers = new WeakMap<WebGateway, number>();
+
 export default function ChatPage() {
-  const { activeWorkspace } = useWorkspace();
+  const { activeWorkspace, isLoading: workspaceLoading } = useWorkspace();
+  const remoteWorkspace = activeWorkspace?.kind === 'remote';
+  const workspaceLoadingRef = useRef(workspaceLoading || remoteWorkspace);
+  workspaceLoadingRef.current = workspaceLoading || remoteWorkspace;
+  const headerSlot = useChatWindowHeader();
+  const paneVisible = useChatWindowVisible();
+  const workspaceId = activeWorkspace?.id ?? null;
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const list = useLauncherSessions(workspaceId, !remoteWorkspace);
+  const isSidePane = !!useContext(PaneNavigation);
+  const search = useSearchParams();
+  const sessionParam = search.get('session');
+  const newSessionParam = search.get('new');
+  const requestedTool = search.get('tool');
   const companionChat = useCompanionChat();
+  const [motionPaused, setMotionPaused] = useState(false);
+  const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
+  const toolsOpener = useRef<HTMLElement | null>(null);
+  const reviewRequestRef = useRef<HTMLDivElement>(null);
+  const reviewActiveRequest = useCallback(() => reviewRequestRef.current?.focus(), []);
+  const [activityBySession, setActivityBySession] = useState<Record<string, SessionActivity>>({});
+  const changeActivity = (id: string, change: (previous?: SessionActivity) => SessionActivity | undefined) => {
+    setActivityBySession(previous => {
+      const current = previous[id];
+      const next = change(current);
+      if (next === current) return previous;
+      const activities = { ...previous };
+      if (next) activities[id] = next;
+      else delete activities[id];
+      return activities;
+    });
+  };
   const companionSessionId = activeWorkspace?.kind === 'personal' ? companionChat.data?.supervisorSessionId : null;
   // The tab's one gateway connection, shared with the permission prompts and
   // the rest of the app (lib/gateway.ts).
@@ -189,7 +223,15 @@ export default function ChatPage() {
     gatewayStatus === 'connected' ? 'connected' : gatewayStatus === 'connecting' || gatewayStatus === 'idle' ? 'connecting' : 'disconnected';
   const [mounted, setMounted] = useState(false);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  // Gateway request snapshots are user-wide. Link to a session only when
+  // the workspace-scoped HTTP list has confirmed that it belongs here.
+  const [knownSessionScope, setKnownSessionScope] = useState<{ workspaceId: string | null; ids: Set<string> }>();
+  const [knownHistoryScope, setKnownHistoryScope] = useState<{ workspaceId: string | null; ids: Set<string> }>();
   const [sessionListError, setSessionListError] = useState<string | null>(null);
+  const [positions, setTranscriptPositions] = useSessionValue('transcript-positions', null, NO_TRANSCRIPT_POSITIONS);
+  useEffect(() => {
+    if (positions === NO_TRANSCRIPT_POSITIONS) setTranscriptPositions(new Map());
+  }, [positions, setTranscriptPositions]);
   const [historyErrors, setHistoryErrors] = useState<Record<string, string>>({});
   /** Sessions whose agents' durable history is still being paged in, a page per load. */
   const [historyBackfill, setHistoryBackfill] = useState<ReadonlySet<string>>(() => new Set());
@@ -197,15 +239,48 @@ export default function ChatPage() {
   const messageLoadsRef = useRef(new Map<string, number>());
   const historyInFlightRef = useRef(new Set<string>());
   const historyPauseUntilRef = useRef(new Map<string, number>());
-  const deletedSessionsRef = useRef<Set<string>>(new Set());
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const clearActiveSelection = useCallback(() => {
-    setActiveSessionId(null);
-    localStorage.removeItem(STORAGE_KEY_ACTIVE);
-    const params = new URLSearchParams(window.location.search);
-    params.delete('session');
-    router.replace(`/chat${params.size ? `?${params.toString()}` : ''}`);
-  }, [router]);
+  const [selectedSessionId, setActiveSessionId] = useState<string | null>(newSessionParam === '1' ? null : sessionParam);
+  const [selectionWorkspaceId, setSelectionWorkspaceId] = useState<string | null | undefined>();
+  const switchingWorkspace = selectionWorkspaceId !== undefined && selectionWorkspaceId !== workspaceId;
+  const activeSessionId = switchingWorkspace || remoteWorkspace ? null : selectedSessionId;
+  const paneRoot = useRef<HTMLDivElement>(null);
+  const activityRequests = useMemo(() => {
+    const workspaceId = activeWorkspace?.id ?? null;
+    const listed = knownSessionScope?.workspaceId === workspaceId ? knownSessionScope.ids : undefined;
+    const confirmedHistory = knownHistoryScope?.workspaceId === workspaceId ? knownHistoryScope.ids : undefined;
+    return [
+      ...permissions.map(request => ({ sessionId: request.sessionId, input: request.skillId === CLI_QUESTION_TOOL })),
+      ...approvals.map(request => ({ sessionId: request.sessionId, input: !!request.question })),
+    ].filter(({ sessionId }) => sessionId && (listed?.has(sessionId)
+      || (sessionId === activeSessionId && confirmedHistory?.has(sessionId))));
+  }, [permissions, approvals, knownSessionScope, knownHistoryScope, activeSessionId, activeWorkspace?.id]);
+  const selectionVersion = useRef(0);
+
+  // The pane router has its own search parameters. Only intentional internal
+  // selections write them back so an incoming launcher/browser link wins.
+  function writeSession(id: string | null) {
+    if (!isSidePane) {
+      if (id) localStorage.setItem(STORAGE_KEY_ACTIVE, id);
+      else localStorage.removeItem(STORAGE_KEY_ACTIVE);
+    }
+    const next = new URLSearchParams(search);
+    next.delete('new');
+    if (id) next.set('session', id);
+    else next.delete('session');
+    if (next.toString() !== search.toString()) router.replace(next.size ? `/chat?${next}` : '/chat');
+  }
+
+  function activateSession(id: string, write = false) {
+    selectionVersion.current++;
+    setSelectionWorkspaceId(workspaceId);
+    setActiveSessionId(id);
+    setToolSelection(null);
+    setIsLoading(false);
+    setStatusMessage(null);
+    if (write) writeSession(id);
+    else if (!isSidePane) localStorage.setItem(STORAGE_KEY_ACTIVE, id);
+  }
+
   /** The open session, for callbacks registered once (the reconnect reload). */
   const activeSessionIdRef = useRef<string | null>(null);
   useEffect(() => { activeSessionIdRef.current = activeSessionId; }, [activeSessionId]);
@@ -232,49 +307,25 @@ export default function ChatPage() {
   };
   /** Root reply text streamed so far for one session/iteration; superseded by chat_response. */
   const [streaming, setStreaming] = useState<{ sessionId: string; iteration: number; text: string } | null>(null);
-  const [showSidePanel, setShowSidePanel] = useState(true);
-  const [showCompactSessions, setShowCompactSessions] = useState(false);
-  const compactSessionButtonRef = useRef<HTMLButtonElement>(null);
-  const compactSessionDrawerRef = useRef<HTMLDivElement>(null);
   // In-chat file view (Thread 2): the path currently open in the FileViewer.
-  const [openFilePath, setOpenFilePath] = useState<string | null>(null);
+  const [openFilePath, setOpenFilePath] = useSessionValue<string | null>('open-file', activeSessionId, null);
   // Edit-and-continue: files attached to the NEXT chat turn. The agent re-reads
   // each at send time and sees its current contents (no copy-paste). Deduped by
   // path so re-attaching just refreshes the version.
-  const [attachedFiles, setAttachedFiles] = useState<Array<{ path: string; version: string }>>([]);
+  const [attachedFiles, setAttachedFiles] = useSessionValue('file-refs', activeSessionId, NO_FILE_REFS);
   const attachFile = useCallback((ref: { path: string; version: string }) => {
     setAttachedFiles((prev) => [...prev.filter((f) => f.path !== ref.path), ref].slice(-10));
-  }, []);
+  }, [setAttachedFiles]);
   // Chat/work split (Thread 3): per-message deliverable override. 'auto' lets
   // the classifier/root agent decide; 'chat' forces inline; 'file' forces a
   // file deliverable. Sticky across messages until the user changes it.
-  const [outputMode, setOutputMode] = useState<'auto' | 'chat' | 'file'>('auto');
-  // When the file panel opens, auto-collapse the right sidebar to make room
-  // (FHD assumption) and restore its previous state on close. The user can
-  // still toggle the sidebar manually while a file is open.
-  const fileOpenRef = useRef<string | null>(null);
-  const sidebarRestoreRef = useRef(true);
-  useEffect(() => {
-    const wasOpen = fileOpenRef.current;
-    if (!wasOpen && openFilePath) {
-      sidebarRestoreRef.current = showSidePanel;
-      setShowSidePanel(false);
-    } else if (wasOpen && !openFilePath) {
-      setShowSidePanel(sidebarRestoreRef.current);
-    }
-    fileOpenRef.current = openFilePath;
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- run on file open/close only; capture the sidebar state at open time
-  }, [openFilePath]);
+  const [outputMode, setOutputMode] = useSessionValue<'auto' | 'chat' | 'file'>('output-mode', activeSessionId, 'auto');
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
-  const [maxTokenBudget, setMaxTokenBudget] = useState(0);
-  const [retentionDays, setRetentionDays] = useState<number | undefined>(undefined);
-  // Append-only queue of swarm events from the WS stream. We used to hold the
-  // single "latest" event in state, but React 18 batches multiple state
-  // updates inside an onmessage burst — when two swarm events arrived in the
-  // same render, only the most recent one survived, so the first spawn went
-  // unrendered. The SwarmTree consumer tracks its own processed index, so a
-  // queue never loses events even under batching.
-  const [swarmEvents, setSwarmEvents] = useState<SwarmTreeEvent[]>([]);
+  const [pendingDraft, setPendingDraft] = useSessionValue<string | null>('pending-draft', null, null);
+  const clearPendingDraft = useCallback((id: string) => {
+    setPendingDraft(current => current === id ? null : current);
+  }, [setPendingDraft]);
+  const creatingSession = useRef(false);
   /** isLoading before the last send: a steered message joins a run, it doesn't start one. */
   const loadingBeforeSendRef = useRef(false);
   /**
@@ -282,7 +333,7 @@ export default function ChatPage() {
    * shows the server took it. A send refused before its turn starts gets an
    * `error` frame only (no `chat.error`); this is where it is reported.
    */
-  const pendingSendRef = useRef<string | null>(null);
+  const pendingSendRef = useRef<{ sid: string; turnId: string } | null>(null);
   /** A view's answer in that send: told when the server refuses it, so the block says why and opens again. */
   const pendingActionRef = useRef<{ sid: string; refused: (message: string) => void } | null>(null);
   /** Sessions this tab created: the only ones an event may open while no session is. */
@@ -293,11 +344,26 @@ export default function ChatPage() {
 
   // Active session state
   const activeState = activeSessionId ? sessionStates.get(activeSessionId) : null;
+  const destinationReady = !workspaceLoading && !switchingWorkspace && !!activeSessionId && (
+    list.data?.sessions.some(session => session.id === activeSessionId)
+    || (knownSessionScope?.workspaceId === workspaceId && knownSessionScope.ids.has(activeSessionId))
+    || ownSessionsRef.current.has(activeSessionId)
+    || (knownHistoryScope?.workspaceId === workspaceId && knownHistoryScope.ids.has(activeSessionId))
+  );
+  const destinationRef = useRef({ workspaceId, activeSessionId, paneVisible, destinationReady, revision: 0 });
+  const previousDestination = destinationRef.current;
+  destinationRef.current = { workspaceId, activeSessionId, paneVisible, destinationReady,
+    revision: previousDestination.revision + (previousDestination.workspaceId !== workspaceId
+      || previousDestination.activeSessionId !== activeSessionId || previousDestination.paneVisible !== paneVisible ? 1 : 0) };
+  function visibleCurrentPane() {
+    // The DOM check also covers a pane removed before its effects are cleaned up.
+    return !!paneRoot.current?.isConnected && !paneRoot.current.closest('[data-desktop-pane][hidden]');
+  }
   const messages = activeState?.messages || [welcomeMessage()];
+  const activityUpdates = useMemo(() => activeState?.messages.filter(message =>
+    message.activityOnly || message.role === 'narration'
+  ) ?? [], [activeState?.messages]);
   const trackedAgents = activeState?.trackedAgents || new Map();
-  const teams = activeState?.teams || new Map();
-  const sessionTotalTokens = activeState?.totalTokens || 0;
-  const swarmDurationMs = activeState?.swarmDurationMs || 0;
 
   // Update a session's state
   const updateSessionState = useCallback((sessionId: string, updater: (prev: SessionState) => SessionState) => {
@@ -335,43 +401,16 @@ export default function ChatPage() {
 
   // Load sessions from backend
   const loadSessions = useCallback(async () => {
+    if (workspaceLoadingRef.current) return [];
+    const workspaceId = api.getWorkspaceId();
     try {
-      const data = await api.get<{ sessions: Array<{ id: string; title: string; updatedAt: string; messageCount: number; tokenCount?: number; status: string; channelType?: string; pinned?: boolean; context?: { devMode?: boolean; projectName?: string } }>; maxTokenBudget?: number; retentionDays?: number }>('/sessions');
+      const { sessions: items } = await queryClient.fetchQuery(launcherSessionsQuery(workspaceId));
+      if (api.getWorkspaceId() !== workspaceId) return [];
       setSessionListError(null);
-      if (data?.sessions?.length === 0) setSessions([]);
-      if (data?.maxTokenBudget != null) setMaxTokenBudget(data.maxTokenBudget);
-      if (data?.retentionDays != null) setRetentionDays(data.retentionDays);
-      if (data?.sessions?.length) {
-        const items: SessionInfo[] = data.sessions
-          .filter(s => s.status === 'active')
-          .filter(s => !deletedSessionsRef.current.has(s.id))
-          .slice(0, 50)
-          .map(s => ({
-            id: s.id,
-            title: s.title || 'Untitled',
-            updatedAt: s.updatedAt,
-            messageCount: s.messageCount,
-            tokenCount: s.tokenCount || 0,
-            status: s.status,
-            devMode: s.context?.devMode,
-            projectName: s.context?.projectName,
-            channelType: s.channelType,
-            pinned: s.pinned,
-          }));
-        setSessions(items);
-
-        // Sync token counts into session states
-        for (const s of items) {
-          if (s.tokenCount > 0) {
-            updateSessionState(s.id, (prev) => ({
-              ...prev,
-              totalTokens: Math.max(prev.totalTokens, s.tokenCount),
-            }));
-          }
-        }
-
-        return items;
-      }
+      setKnownSessionScope({ workspaceId, ids: new Set(items.map(session => session.id)) });
+      setSessions(items);
+      setPendingDraft(current => items.some(item => item.id === current && item.messageCount > 0) ? null : current);
+      return items.filter(item => item.status === 'active');
     } catch (error) {
       // History shows the shared rate-limit pause; avoid a second overlay.
       if (!(error instanceof ApiError && error.status === 429)) {
@@ -379,24 +418,38 @@ export default function ChatPage() {
       }
     }
     return [];
-  }, [updateSessionState]);
+  }, [queryClient, setPendingDraft]);
 
   // Load messages for a session
   const loadSessionMessages = useCallback(async (sessionId: string) => {
-    if (historyInFlightRef.current.has(sessionId) || Date.now() < (historyPauseUntilRef.current.get(sessionId) ?? 0)) return;
-    historyInFlightRef.current.add(sessionId);
+    const workspaceId = api.getWorkspaceId();
+    const scope = JSON.stringify([workspaceId, sessionId]);
+    const destination = destinationRef.current;
+    if (destination.workspaceId !== workspaceId || destination.activeSessionId !== sessionId) return;
+    if (workspaceLoadingRef.current || historyInFlightRef.current.has(scope) || Date.now() < (historyPauseUntilRef.current.get(scope) ?? 0)) return;
+    historyInFlightRef.current.add(scope);
     const revision = (messageLoadsRef.current.get(sessionId) ?? 0) + 1;
     messageLoadsRef.current.set(sessionId, revision);
     try {
-      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
+      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
         `/sessions/${sessionId}/messages?roles=user,assistant,system&limit=10000`, { retryRateLimit: false }
-      );
+      ).catch((error: unknown) => {
+        if (api.getWorkspaceId() === workspaceId && error instanceof ApiError && (error.status === 404 || error.status === 410)) clearPendingDraft(sessionId);
+        throw error;
+      });
+      if (api.getWorkspaceId() !== workspaceId) return;
+      if (Array.isArray(data?.messages)) setKnownHistoryScope(previous => {
+        const ids = previous?.workspaceId === workspaceId ? previous.ids : undefined;
+        return ids?.has(sessionId) ? previous : { workspaceId, ids: new Set([...(ids ?? []), sessionId]) };
+      });
+      if (data?.messages?.some(message => message.role === 'user' || message.role === 'assistant')) clearPendingDraft(sessionId);
       const msgs = data?.messages?.length
         ? data.messages.map((m) => ({
             id: m.id,
             role: m.role as ChatMessageData['role'],
             content: m.content,
             timestamp: new Date(m.createdAt),
+            ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
             // A turn refused by a spend budget keeps its card after a reload.
             ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
             // Sent from an interactive answer's suggestion: its chip.
@@ -435,6 +488,7 @@ export default function ChatPage() {
           eventRequests++;
           return fetchPersistedAgentEvents(a.id, cachedHistory?.cursor ?? 0, 1);
         }));
+        if (api.getWorkspaceId() !== workspaceId) return;
         for (const [agentIndex, a] of sessionAgents.entries()) {
           const cachedHistory = agentHistoryCacheRef.current.get(a.id);
           const toolCalls: ToolCallInfo[] = cachedHistory?.toolCalls.map((toolCall) => ({ ...toolCall })) ?? [];
@@ -566,6 +620,7 @@ export default function ChatPage() {
         }
       }
 
+      if (api.getWorkspaceId() !== workspaceId) return;
       updateSessionState(sessionId, (prev) => {
         if (revision < (appliedMessageLoadsRef.current.get(sessionId) ?? 0)) return prev;
         // Merge by tool-call id. Durable history supplies the complete list;
@@ -616,78 +671,81 @@ export default function ChatPage() {
       });
       setHistoryErrors(prev => ({ ...prev, [sessionId]: '' }));
     } catch (error) {
+      if (api.getWorkspaceId() !== workspaceId || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return;
       if (error instanceof ApiError && error.status === 429) {
-        historyPauseUntilRef.current.set(sessionId, Date.now() + error.retryAfterMs);
+        historyPauseUntilRef.current.set(scope, Date.now() + error.retryAfterMs);
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is taking a short pause because the server limited automatic refreshes. Your agent continues working. Sync resumes automatically.' }));
       } else {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
       }
-    } finally { historyInFlightRef.current.delete(sessionId); }
-  }, [updateSessionState]);
+    } finally { historyInFlightRef.current.delete(scope); }
+  }, [updateSessionState, clearPendingDraft]);
 
-  // Initialize
   useEffect(() => {
-    if (!mounted) {
-      setMounted(true);
-      // `?session=<id>` opens that chat (a room's "Ask privately"), else the last one.
-      const requestedSession = new URLSearchParams(window.location.search).get('session');
-      const savedActive = localStorage.getItem(STORAGE_KEY_ACTIVE);
+    setMounted(true);
+  }, []);
 
-      loadSessions().then((items) => {
-        // Explicit links also work when the controller is outside the recent
-        // sessions page. The messages endpoint still enforces ownership.
-        const target = requestedSession ?? (savedActive && items.some(t => t.id === savedActive) ? savedActive : items[0]?.id);
-        if (target) {
-          setActiveSessionId(target);
-          loadSessionMessages(target);
-        }
-      });
-
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mounted]);
-
-  // Persist active session
+  // Resolve the recent list in the selected workspace. A direct link can open
+  // a conversation outside that list, but a workspace switch must leave a
+  // conversation that is absent from the newly selected space.
   useEffect(() => {
-    if (activeSessionId) {
+    if (!mounted || workspaceLoading) return;
+    if (selectionWorkspaceId === undefined) setSelectionWorkspaceId(workspaceId);
+    if (switchingWorkspace) {
+      setSessionStates(new Map());
+      setHistoryBackfill(new Set());
+      setHistoryErrors({});
+      setActivityBySession({});
+      setToolSelection(null);
+      setIsLoading(false);
+      setStatusMessage(null);
+      setStreaming(null);
+      setRealtimeMode(false);
+      agentHistoryCacheRef.current.clear();
+      appliedMessageLoadsRef.current.clear();
+      inlineUiReportsRef.current.clear();
+      liveInlineUiRef.current.clear();
+      ownSessionsRef.current.clear();
+      pendingSendRef.current = null;
+      pendingActionRef.current = null;
+    } else if (activeSessionId && !isSidePane) {
       localStorage.setItem(STORAGE_KEY_ACTIVE, activeSessionId);
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('session') !== activeSessionId) {
-        params.set('session', activeSessionId);
-        router.replace(`/chat?${params.toString()}`);
-      }
     }
-  }, [activeSessionId, router]);
-
-  // Refresh sessions when the active workspace changes.
-  // Sessions are workspace-scoped via the X-Octipus-Workspace header; without
-  // re-loading here the user has to navigate away and back to see the list
-  // for the newly selected workspace.
-  const resolvedChatWorkspace = useRef<string | null>(null);
-  useEffect(() => {
-    if (!mounted || !activeWorkspace?.id) return;
-    const previousWorkspace = resolvedChatWorkspace.current;
-    resolvedChatWorkspace.current = activeWorkspace.id;
-    const changedWorkspace = previousWorkspace !== null && previousWorkspace !== activeWorkspace.id;
-    loadSessions().then((items) => {
-      // Initial scope resolution is not a switch: a valid explicit link can
-      // be outside the recent list. Only a real workspace change discards it.
-      if (changedWorkspace && activeSessionId && !items.find(s => s.id === activeSessionId)) {
-        if (items[0]?.id) {
-          setActiveSessionId(items[0].id);
-          loadSessionMessages(items[0].id);
-        } else clearActiveSelection();
+    const version = selectionVersion.current;
+    void loadSessions().then(items => {
+      if (api.getWorkspaceId() !== workspaceId || selectionVersion.current !== version || newSessionParam === '1') return;
+      if (switchingWorkspace) {
+        const target = items.find(session => session.id === selectedSessionId)?.id ?? items[0]?.id;
+        if (target) activateSession(target, true);
+        else {
+          selectionVersion.current++;
+          setActiveSessionId(null);
+          setSelectionWorkspaceId(workspaceId);
+          writeSession(null);
+        }
+        return;
+      }
+      if (!activeSessionId && !sessionParam) {
+        const saved = !isSidePane ? localStorage.getItem(STORAGE_KEY_ACTIVE) : null;
+        const target = items.find(session => session.id === saved)?.id ?? items[0]?.id;
+        if (target) activateSession(target, true);
       }
     });
+  // Navigate only when resolving the workspace, never on a background list refresh.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeWorkspace?.id, mounted]);
+  }, [workspaceId, mounted, workspaceLoading]);
+
+  useEffect(() => {
+    if (activeSessionId && !workspaceLoading) void loadSessionMessages(activeSessionId);
+  }, [activeSessionId, activeWorkspace?.id, workspaceLoading, loadSessionMessages]);
 
   // Poll the open session's history only when the gateway can't deliver it:
   // the connection is down, or the session belongs to an external channel
   // (Telegram, Slack…) whose turns run outside any gateway connection. A
   // live web session gets its messages as events, and a reconnect reloads;
   // it polls only until its agents' earlier history is paged in.
-  const activeChannelType = sessions.find((s) => s.id === activeSessionId)?.channelType;
+  const activeRecord = list.data?.sessions.find(session => session.id === activeSessionId) ?? sessions.find(session => session.id === activeSessionId);
+  const activeChannelType = activeRecord?.channelType;
   const pollHistory = gatewayStatus !== 'connected' || EXTERNAL_CHANNELS.has(activeChannelType ?? '')
     || (!!activeSessionId && historyBackfill.has(activeSessionId));
   useEffect(() => {
@@ -695,21 +753,20 @@ export default function ChatPage() {
     const interval = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       void loadSessionMessages(activeSessionId);
-      void loadSessions();
     }, 10_000); // Every 10 seconds
     return () => clearInterval(interval);
-  }, [activeSessionId, pollHistory, loadSessionMessages, loadSessions]);
+  }, [activeSessionId, pollHistory, loadSessionMessages]);
 
   // The list still changes without this tab (a channel opens a session, a
   // title is set): refresh it on its own, less often, while history is live.
   useEffect(() => {
-    if (pollHistory) return;
+    if (isSidePane) return;
     const interval = setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       void loadSessions();
     }, 60_000);
     return () => clearInterval(interval);
-  }, [pollHistory, loadSessions]);
+  }, [isSidePane, loadSessions]);
 
   // On every (re)connect: the session list and the open session may have
   // moved while this tab was offline.
@@ -728,24 +785,36 @@ export default function ChatPage() {
     } else if (message.type === 'replay' && message.gap) {
       // More was missed than the server kept (or this tab saw nothing of the
       // session live): reload the transcript.
-      void loadSessionMessages(message.sessionId);
+      if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
+      if (message.sessionId === activeSessionId) changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+      clearPendingDraft(message.sessionId);
       // The server took this tab's send (steered, queued, started): a later
       // error frame is not its refusal. Other events of the session are not
       // this answer — a running turn's stream can arrive before the refusal.
-      if (message.sessionId === pendingSendRef.current) pendingSendRef.current = null;
+      const pending = pendingSendRef.current;
+      if (message.sessionId === pending?.sid && message.turnId === pending.turnId) pendingSendRef.current = null;
       if (message.sessionId === pendingActionRef.current?.sid) pendingActionRef.current = null;
     } else if (message.type === 'error') {
-      handleSendRefused(message.code, message.message);
+      handleSendRefused(message);
     }
   });
 
-  // While this page is open the connection says so (`chat:inbox`): an in-app
-  // delivery counts as delivered only when a chat page can show it.
+  // A notification is delivered in-app while any conversation is open in
+  // this tab. The last closing pane releases the shared inbox registration.
   useEffect(() => {
     if (gatewayStatus !== 'connected') return;
-    gateway.send({ type: 'subscribe', resources: [CHAT_INBOX_RESOURCE] });
-    return () => { gateway.send({ type: 'unsubscribe', resources: [CHAT_INBOX_RESOURCE] }); };
+    const count = chatInboxUsers.get(gateway) ?? 0;
+    chatInboxUsers.set(gateway, count + 1);
+    if (!count) gateway.send({ type: 'subscribe', resources: [CHAT_INBOX_RESOURCE] });
+    return () => {
+      const remaining = (chatInboxUsers.get(gateway) ?? 1) - 1;
+      if (remaining > 0) chatInboxUsers.set(gateway, remaining);
+      else {
+        chatInboxUsers.delete(gateway);
+        gateway.send({ type: 'unsubscribe', resources: [CHAT_INBOX_RESOURCE] });
+      }
+    };
   }, [gateway, gatewayStatus]);
 
   /**
@@ -766,10 +835,15 @@ export default function ChatPage() {
    * is gone), so no `chat.error` follows. Stop waiting and say why. A
    * `CHAT_ERROR` is a turn that failed: its `chat.error` event reports it.
    */
-  const handleSendRefused = (code: string, text: string) => {
-    const sid = pendingSendRef.current;
-    if (!sid || !REFUSED_SEND_CODES.has(code)) return;
+  const handleSendRefused = (message: Extract<GatewayMessage, { type: 'error' }>) => {
+    const pending = pendingSendRef.current;
+    if (!pending) return;
+    const { sid, turnId } = pending;
+    // A send's correlation ID distinguishes it from refusals for other turns.
+    if (message.sessionId !== sid || message.turnId !== turnId) return;
+    const text = message.message;
     pendingSendRef.current = null;
+    changeActivity(sid, () => ({ status: message.code === 'CHAT_CANCELLED' ? 'stopped' : 'failed', detail: text }));
     if (pendingActionRef.current?.sid === sid) {
       pendingActionRef.current.refused(text);
       pendingActionRef.current = null;
@@ -832,9 +906,6 @@ export default function ChatPage() {
           },
         ],
         trackedAgents: new Map(),
-        teams: new Map(),
-        totalTokens: 0,
-        swarmDurationMs: 0,
         fileChanges: [],
       }));
       return;
@@ -887,9 +958,6 @@ export default function ChatPage() {
             ...withMedia(mediaFromResult(data.media)),
             arrivedLiveAt: now,
           }],
-          totalTokens: data.metadata?.sessionTotalTokens != null
-            ? data.metadata.sessionTotalTokens
-            : prev.totalTokens + (meta?.tokens || 0),
         };
       });
 
@@ -906,7 +974,7 @@ export default function ChatPage() {
 
   /** A swarm lifecycle event (`swarm.*`). */
   const handleSwarmEvent = (data: { event: string; payload: unknown; timestamp?: number }, eventSessionId: string | undefined) => {
-    // Persona narration: render as inline chat bubble so the root agent
+    // Persona narration: retain as a live activity update so the root agent
     // appears to "speak" while subagents work. Without this the bridge
     // emits but no surface displays it, which manifests as "narration
     // never fires" in the UI.
@@ -921,34 +989,8 @@ export default function ChatPage() {
       return;
     }
 
-    // Swarm lifecycle events — funnel into the SwarmTree component AND
-    // into the per-session trackedAgents map so the sidepanel's agent
-    // count / duration / iteration / token columns populate live.
-    // Previously only `worker_spawned` (root agent → pipeline worker
-    // path) touched trackedAgents, so swarm-spawned children were
-    // invisible to the sidepanel until a page reload re-hydrated the
-    // agent log from REST.
-    if (
-      typeof data.event === 'string' &&
-      (data.event === 'swarm.node_spawned' || data.event === 'swarm.node_completed')
-    ) {
-      // First spawn often arrives BEFORE chat_response, when activeSessionId
-      // is still null. SwarmTree keys off activeSessionId — without
-      // adopting the event's session id now, the live tree stays empty
-      // until the user reloads the page. Adopt it eagerly here — only a
-      // session this tab created, never another tab's.
+    if (data.event === 'swarm.node_spawned' || data.event === 'swarm.node_completed') {
       if (eventSessionId) adoptOwnSession(eventSessionId);
-      setSwarmEvents((prev) => {
-        const next = prev.concat({
-          type: data.event,
-          payload: data.payload,
-        } as SwarmTreeEvent);
-        // Cap so a long-running session doesn't grow the array forever.
-        // SwarmTree tracks its consumed index relative to length, so we
-        // only trim when well past anything still relevant.
-        return next.length > 1000 ? next.slice(-500) : next;
-      });
-
       const p = data.payload as {
         nodeId: string;
         parentNodeId?: string | null;
@@ -958,6 +1000,7 @@ export default function ChatPage() {
         status?: string;
         usedTokens?: number;
         durationMs?: number;
+        error?: string;
       };
       // Use client-receipt time (Date.now()) — not the server-stamped
       // `data.timestamp` — for agent `startTime`. User messages are
@@ -988,7 +1031,6 @@ export default function ChatPage() {
       if (data.event === 'swarm.node_completed' && eventSessionId) {
         const tokens = typeof p.usedTokens === 'number' ? p.usedTokens : 0;
         const duration = typeof p.durationMs === 'number' ? p.durationMs : 0;
-        // Session-level aggregates — drive Session Stats badges.
         updateSessionState(eventSessionId, (prev) => {
           const nextAgents = new Map(prev.trackedAgents);
           // Only finalize non-root agent nodes in the sidepanel agent
@@ -1014,22 +1056,12 @@ export default function ChatPage() {
               endTime: startTime + duration,
               durationMs: duration,
               totalTokens: tokens,
+              error: p.error,
               iterations: existing?.iterations,
               parentAgentId: p.parentNodeId ?? existing?.parentAgentId,
             });
           }
-          // Swarm duration represents wall-clock time of each swarm
-          // (the root agent's runtime). Sub-agent durations should NOT
-          // be added — those are nested inside the root agent's time.
-          // Total across multiple swarms in a session = sum of each
-          // root agent's duration.
-          const swarmDurationDelta = p.kind === 'root' ? duration : 0;
-          return {
-            ...prev,
-            trackedAgents: nextAgents,
-            totalTokens: (prev.totalTokens || 0) + tokens,
-            swarmDurationMs: (prev.swarmDurationMs || 0) + swarmDurationDelta,
-          };
+          return { ...prev, trackedAgents: nextAgents };
         });
       }
     }
@@ -1041,7 +1073,11 @@ export default function ChatPage() {
    * belong to.
    */
   const handleGatewayEvent = (event: GatewayEvent) => {
+    if (switchingWorkspace || api.getWorkspaceId() !== workspaceId) return;
     const eventSessionId = event.sessionId;
+    if (eventSessionId && eventSessionId !== activeSessionId && !(activeSessionId === null && ownSessionsRef.current.has(eventSessionId))) return;
+    if (!eventSessionId && isSidePane) return;
+    if (eventSessionId) changeActivity(eventSessionId, previous => updateActivity(previous, event));
     const sid = eventSessionId || activeSessionId;
     const payload = (event.payload ?? {}) as Record<string, any>;
 
@@ -1052,7 +1088,7 @@ export default function ChatPage() {
         refreshDistillNudge(eventSessionId ?? result.sessionId);
         // The turn set the session's title and counts; the list isn't polled
         // as often while the gateway is live.
-        void loadSessions();
+        void queryClient.invalidateQueries({ queryKey: launcherSessionsKey(api.getWorkspaceId()), refetchType: 'none' }).then(loadSessions);
         break;
       }
 
@@ -1074,6 +1110,7 @@ export default function ChatPage() {
             messages: [...prev.messages, {
               id: `err-${event.id}`,
               role: 'assistant',
+              activityOnly: true,
               content: `Error: ${String(payload.error ?? 'the turn failed')}`,
               timestamp: new Date(),
             }],
@@ -1123,13 +1160,6 @@ export default function ChatPage() {
       case 'pipeline.event':
         handleTurnEvent({ event: 'pipeline_event', data: payload }, sid);
         break;
-      case 'team.started':
-        handleTurnEvent({ event: 'team_started', data: payload }, sid);
-        break;
-      case 'team.completed':
-        handleTurnEvent({ event: 'team_completed', data: payload }, sid);
-        break;
-
       case 'chat.delta':
         handleAgentEvent({ event: 'thought', agentId: payload.agentId, data: { type: 'text_delta', delta: payload.delta, iteration: payload.iteration } }, sid);
         break;
@@ -1162,7 +1192,7 @@ export default function ChatPage() {
           updateSessionState(sessionId, prev => ({
             ...prev,
             messages: prev.messages.some(m => m.id === update.messageId) ? prev.messages : [...prev.messages, {
-              id: update.messageId, role: 'assistant', content: update.message,
+              id: update.messageId, role: 'assistant', content: update.message, activityOnly: true,
               timestamp: new Date(update.createdAt),
             }],
           }));
@@ -1301,34 +1331,12 @@ export default function ChatPage() {
           return {
             ...prev,
             trackedAgents: next,
-            totalTokens: d.totalTokens ? prev.totalTokens + d.totalTokens : prev.totalTokens,
           };
         });
         break;
       }
 
-      case 'team_started': {
-        const d = data.data as any;
-        updateSessionState(sessionId, (prev) => {
-          const next = new Map(prev.teams);
-          next.set(d.teamId, { id: d.teamId, memberIds: [], status: 'running' });
-          return { ...prev, teams: next };
-        });
-        break;
-      }
 
-      case 'team_completed': {
-        const d = data.data as any;
-        updateSessionState(sessionId, (prev) => {
-          const next = new Map(prev.teams);
-          const existing = next.get(d.teamId);
-          if (existing) {
-            next.set(d.teamId, { ...existing, status: 'completed', durationMs: d.durationMs });
-          }
-          return { ...prev, teams: next };
-        });
-        break;
-      }
     }
   };
 
@@ -1575,12 +1583,12 @@ export default function ChatPage() {
   };
 
   // Session management
-  const createSession = () => {
-    setShowNewSessionDialog(true);
-  };
-
   const handleCreateSession = async (opts: NewSessionOptions) => {
-    setShowNewSessionDialog(false);
+    if (creatingSession.current || workspaceLoading || remoteWorkspace || switchingWorkspace || !paneVisible || !visibleCurrentPane()) return;
+    const creatingWorkspace = workspaceId;
+    if (api.getWorkspaceId() !== creatingWorkspace) return;
+    const revision = destinationRef.current.revision;
+    creatingSession.current = true;
     try {
       const title = opts.devMode ? `Dev: ${opts.projectName || 'project'}` : 'New Chat';
       const context = opts.devMode
@@ -1593,7 +1601,12 @@ export default function ChatPage() {
         title,
         context,
       });
-      if (result?.id) {
+      if (result?.id) void queryClient.invalidateQueries({
+        queryKey: launcherSessionsKey(creatingWorkspace),
+        refetchType: api.getWorkspaceId() === creatingWorkspace ? 'active' : 'none',
+      });
+      if (result?.id && api.getWorkspaceId() === creatingWorkspace
+        && destinationRef.current.revision === revision && visibleCurrentPane()) {
         const item: SessionInfo = {
           id: result.id,
           title: result.title || title,
@@ -1605,8 +1618,12 @@ export default function ChatPage() {
           projectName: opts.projectName,
         };
         ownSessionsRef.current.add(item.id);
+        setPendingDraft(item.id);
+        selectionVersion.current++;
         setSessions(prev => [item, ...prev]);
+        setSelectionWorkspaceId(creatingWorkspace);
         setActiveSessionId(item.id);
+        writeSession(item.id);
         updateSessionState(item.id, () => newSessionState());
         setIsLoading(false);
         setStatusMessage(null);
@@ -1614,94 +1631,30 @@ export default function ChatPage() {
       }
     } catch (error) {
       console.error('Failed to create session:', error);
+    } finally {
+      creatingSession.current = false;
+      setShowNewSessionDialog(false);
     }
   };
 
-  const selectSession = (id: string) => {
-    if (id === activeSessionId) return;
-    setActiveSessionId(id);
-    loadSessionMessages(id);
-    setIsLoading(false);
-    setStatusMessage(null);
-
-    if (!sessionStates.has(id)) {
-      updateSessionState(id, () => newSessionState());
-      loadSessionMessages(id);
-    }
-  };
-
-  // A companion notification opens its conversation with `?session=`; on an
-  // already-open chat page that changes the query without a remount.
-  const sessionParam = useSearchParams().get('session');
-  const newSessionParam = useSearchParams().get('new');
-  useEffect(() => { if (mounted && newSessionParam === '1') { setShowNewSessionDialog(true); const params = new URLSearchParams(window.location.search); params.delete('new'); router.replace(`/chat?${params.toString()}`); } }, [mounted, newSessionParam, router]);
+  // The launcher opens the draft flow by route. Session windows have no
+  // embedded navigation, and pane URL changes select only this conversation.
   useEffect(() => {
-    if (mounted && sessionParam) selectSession(sessionParam);
+    if (!mounted || remoteWorkspace || newSessionParam !== '1') return;
+    selectionVersion.current++;
+    if (pendingDraft) {
+      activateSession(pendingDraft, true);
+      return;
+    }
+    if (!creatingSession.current) setShowNewSessionDialog(true);
+    writeSession(null);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionParam]);
+  }, [mounted, newSessionParam, pendingDraft, remoteWorkspace]);
 
-  const deleteSession = async (id: string) => {
-    // Track locally so polling doesn't resurrect the session
-    deletedSessionsRef.current.add(id);
-
-    try {
-      await api.delete(`/sessions/${id}`);
-    } catch (err) {
-      console.error('Failed to delete session:', err);
-    }
-
-    setSessions(prev => prev.filter(s => s.id !== id));
-    setSessionStates(prev => {
-      const next = new Map(prev);
-      next.delete(id);
-      return next;
-    });
-
-    if (activeSessionId === id) {
-      const remaining = sessions.filter(s => s.id !== id);
-      if (remaining.length > 0) selectSession(remaining[0].id);
-      else clearActiveSelection();
-    }
-  };
-
-  const renameSession = async (id: string, title: string) => {
-    try {
-      await api.patch(`/sessions/${id}`, { title });
-      setSessions(prev => prev.map(s => s.id === id ? { ...s, title } : s));
-    } catch {}
-  };
-
-  const togglePinSession = async (id: string, pinned: boolean) => {
-    try {
-      await api.patch(`/sessions/${id}`, { pinned });
-      setSessions(prev => prev.map(s => s.id === id ? { ...s, pinned } : s));
-    } catch (err) {
-      console.error('Failed to update keep flag:', err);
-    }
-  };
-
-  /** Create a chat of this tab's own and open it. Returns its id (null when the server answered without one). */
-  const createOwnSession = async (title: string): Promise<string | null> => {
-    const result = await api.post<{ id: string; title: string; updatedAt: string; messageCount: number; status: string }>('/sessions', {
-      channelType: 'webchat',
-      channelId: `chat-${Date.now().toString(36)}`,
-      title,
-    });
-    if (!result?.id) return null;
-    ownSessionsRef.current.add(result.id);
-    const item: SessionInfo = {
-      id: result.id,
-      title: result.title || 'New Chat',
-      updatedAt: result.updatedAt || new Date().toISOString(),
-      messageCount: 0,
-      tokenCount: 0,
-      status: 'active',
-    };
-    setSessions(prev => [item, ...prev]);
-    setActiveSessionId(result.id);
-    updateSessionState(result.id, () => newSessionState());
-    return result.id;
-  };
+  useEffect(() => {
+    if (mounted && sessionParam && newSessionParam !== '1' && sessionParam !== activeSessionId) activateSession(sessionParam);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionParam, newSessionParam]);
 
   // Send message
   /**
@@ -1713,34 +1666,38 @@ export default function ChatPage() {
     spoken?: boolean;
     inlineUiProvenance?: string;
     attachmentProtectionLevel?: 1 | 2 | 3 | 4;
+    onUnsent?: () => void;
     inlineUiAction?: { action: InlineUiSendAction; sent: () => void; notSent: (reason: string) => void; refused: (reason: string) => void };
   }) => {
-    let sid = activeSessionId;
+    const sid = activeSessionId;
+    const origin = destinationRef.current;
+    const sameDestination = () => api.getWorkspaceId() === origin.workspaceId
+      && destinationRef.current.activeSessionId === sid;
+    const canDispatch = () => sameDestination() && destinationRef.current.destinationReady
+      && destinationRef.current.paneVisible && destinationRef.current.revision === origin.revision && visibleCurrentPane();
+    const cancelSend = () => {
+      options?.onUnsent?.();
+      options?.inlineUiAction?.notSent('This conversation changed before your answer could be sent.');
+    };
+    if (!sid || !canDispatch()) {
+      cancelSend();
+      return;
+    }
     // Snapshot edit-and-continue attachments for this turn; cleared once sent.
     let fileRefs: Array<{ path: string; version?: string; protectionLevel?: 1 | 2 | 3 | 4 }> | undefined = attachedFiles.length ? attachedFiles : undefined;
     // Chat/work split override: 'auto' → no override (heuristic decides).
     const outputModeOverride = outputMode === 'auto' ? undefined : outputMode === 'chat' ? 'inline' : 'file';
-
-    // Auto-create a session if none is active
-    if (!sid) {
-      try {
-        sid = await createOwnSession(userInput.slice(0, 100) || 'New Chat');
-      } catch (error) {
-        console.error('Failed to create session:', error);
-        return;
-      }
-    }
-
-    if (!sid) return; // Should not happen — session creation above handles this
 
     if (attachments?.length) {
       try {
         if (attachments.length + (fileRefs?.length ?? 0) > 10) throw new Error('Attach at most 10 files per message.');
         const result = await api.upload<{ uploaded: Array<{ path: string; name: string }> }>(
           `/sessions/${sid}/attachments`, attachments.map(attachment => attachment.file));
+        if (!canDispatch()) { cancelSend(); return; }
         fileRefs = [...(fileRefs ?? []), ...result.uploaded.map(file => ({ path: file.path }))];
         userInput = [userInput, ...result.uploaded.map(file => `Attached file: ${file.path}`)].filter(Boolean).join('\n\n');
       } catch (error) {
+        if (!canDispatch()) { cancelSend(); return; }
         updateSessionState(sid, prev => ({ ...prev, messages: [...prev.messages, {
           id: Date.now().toString(), role: 'system', content: `Attachment upload failed: ${error instanceof Error ? error.message : String(error)}. Please attach the files again.`, timestamp: new Date(),
         }] }));
@@ -1774,10 +1731,12 @@ export default function ChatPage() {
       // flicker when the 10s poll later re-hydrated them from the DB.
     }));
 
+    const turnId = randomId();
     const frame: ClientMessage = {
       type: 'chat.send',
       sessionId: sid,
       content: userInput,
+      turnId,
       // A session the server has not seen yet is created in this workspace.
       ...(activeWorkspace ? { workspaceId: activeWorkspace.id } : {}),
       ...(fileRefs ? { fileRefs } : {}),
@@ -1817,6 +1776,7 @@ export default function ChatPage() {
     }
 
     loadingBeforeSendRef.current = isLoading;
+    changeActivity(sid, previous => previous?.status === 'queued' ? previous : { ...previous, status: 'working', detail: undefined });
     setIsLoading(true);
 
     // The gateway is the primary transport. Not signed in yet (reconnecting)
@@ -1826,7 +1786,8 @@ export default function ChatPage() {
     // up while the real answer is still streaming in over the connection that
     // finally came back. Every tab of this user sees the turn's events.
     const chatSend = () => {
-      pendingSendRef.current = sid;
+      if (!canDispatch()) return false;
+      pendingSendRef.current = { sid, turnId };
       if (gateway.send(frame)) return true;
       pendingSendRef.current = null;
       return false;
@@ -1837,6 +1798,19 @@ export default function ChatPage() {
         pendingActionRef.current = { sid, refused: options.inlineUiAction.refused };
         options.inlineUiAction.sent();
       }
+      return;
+    }
+
+    if (!canDispatch()) {
+      if (api.getWorkspaceId() === origin.workspaceId && paneRoot.current?.isConnected) {
+        updateSessionState(sid, previous => ({ ...previous, messages: previous.messages.filter(message => message !== userMessage) }));
+        if (inlineUiReports.length) inlineUiReportsRef.current.set(sid, [...inlineUiReports, ...(inlineUiReportsRef.current.get(sid) ?? [])]);
+        if (sameDestination()) {
+          setIsLoading(isLoading);
+          changeActivity(sid, () => activityBySession[sid]);
+        }
+      }
+      cancelSend();
       return;
     }
 
@@ -1858,15 +1832,22 @@ export default function ChatPage() {
     try {
       const result = await api.post<{
         response: string;
+        outcome?: string;
+        notStarted?: boolean;
         sessionId: string;
         agentId?: string;
         classification?: { type: string };
         metadata?: MessageMetadata;
         media?: unknown;
       }>('/chat', { message: userInput, sessionId: sid, fileRefs, outputMode: outputModeOverride });
+      if (api.getWorkspaceId() !== origin.workspaceId) return;
       if (fileRefs) setAttachedFiles([]);
 
       const responseSid = result.sessionId || sid;
+      if (responseSid) {
+        clearPendingDraft(responseSid);
+        changeActivity(responseSid, () => responseActivity(result));
+      }
       if (responseSid) {
         updateSessionState(responseSid, (prev) => ({
           ...prev,
@@ -1882,13 +1863,6 @@ export default function ChatPage() {
           }],
         }));
 
-        if (result.sessionId && !activeSessionId) {
-          setActiveSessionId(result.sessionId);
-          setSessions(prev => {
-            if (prev.find(s => s.id === result.sessionId)) return prev;
-            return [{ id: result.sessionId, title: 'New Chat', updatedAt: new Date().toISOString(), messageCount: 0, tokenCount: 0, status: 'active' }, ...prev];
-          });
-        }
       }
     } catch (error) {
       // The REST `/chat` request often races a reconnecting gateway. If it
@@ -1919,7 +1893,9 @@ export default function ChatPage() {
         }
       }
 
-      if (sid && !backendReachable) {
+      if (api.getWorkspaceId() !== origin.workspaceId) return;
+      if (!backendReachable) {
+        changeActivity(sid, () => ({ status: 'failed', detail: (error as Error).message }));
         updateSessionState(sid, (prev) => ({
           ...prev,
           messages: [...prev.messages, {
@@ -1932,8 +1908,10 @@ export default function ChatPage() {
       }
     }
 
-    setIsLoading(false);
-    setStatusMessage(null);
+    if (sameDestination()) {
+      setIsLoading(false);
+      setStatusMessage(null);
+    }
   };
 
   // Whether the server can hear (a speech-to-text engine is bound and runs):
@@ -1955,7 +1933,7 @@ export default function ChatPage() {
   // typed message (so agents spawn as usual), marked `spoken`. The server
   // speaks the reply through the same socket: nothing is synthesised here.
   // The socket belongs to one chat, so the conversation needs an open one.
-  const voiceActive = realtimeMode && !!activeSessionId;
+  const voiceActive = realtimeMode && paneVisible && destinationReady;
   const realtime = useVoiceRealtime({
     enabled: voiceActive,
     sessionId: activeSessionId,
@@ -1972,22 +1950,10 @@ export default function ChatPage() {
     }
   }, [voiceActive, realtime.error, realtime.state]);
 
-  const toggleRealtimeMode = async () => {
+  const toggleRealtimeMode = () => {
+    if (!paneVisible || !destinationReady || !visibleCurrentPane()) return;
     setVoiceStartError(null);
-    if (voiceActive) {
-      setRealtimeMode(false);
-      return;
-    }
-    // No chat open yet: the conversation starts one.
-    if (!activeSessionId) {
-      try {
-        await createOwnSession('Voice conversation');
-      } catch (error) {
-        setVoiceStartError(`The voice conversation could not start: ${error instanceof Error ? error.message : String(error)}`);
-        return;
-      }
-    }
-    setRealtimeMode(true);
+    setRealtimeMode(value => !value);
   };
 
   // Tell the backend when this session enters/leaves voice mode, so the
@@ -2001,61 +1967,51 @@ export default function ChatPage() {
   useEffect(() => {
     if (gatewayStatus !== 'connected') return;
     const prev = prevVoiceSessionRef.current;
-    if (prev && (prev !== activeSessionId || !realtimeMode)) {
+    if (prev && (prev !== activeSessionId || !voiceActive)) {
       gateway.send({ type: 'voice.set', on: false, sessionId: prev });
     }
-    if (realtimeMode && activeSessionId) {
+    if (voiceActive && activeSessionId) {
       gateway.send({ type: 'voice.set', on: true, sessionId: activeSessionId });
     }
-    prevVoiceSessionRef.current = realtimeMode ? activeSessionId : null;
-  }, [gateway, gatewayStatus, realtimeMode, activeSessionId]);
-
-  const closeCompactSessions = useCallback(() => {
-    setShowCompactSessions(false);
-    requestAnimationFrame(() => compactSessionButtonRef.current?.focus());
-  }, []);
-
-  useEffect(() => {
-    if (!showCompactSessions) return;
-    const drawer = compactSessionDrawerRef.current;
-    if (!drawer) return;
-
-    const active = activeSessionId
-      ? drawer.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(activeSessionId)}"]`)
-      : null;
-    const first = drawer.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])');
-    requestAnimationFrame(() => (active ?? first)?.focus());
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeCompactSessions();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const focusable = Array.from(drawer.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      )).filter((element) => element.offsetParent !== null);
-      if (focusable.length === 0) return;
-      const firstFocusable = focusable[0];
-      const lastFocusable = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === firstFocusable) {
-        event.preventDefault();
-        lastFocusable.focus();
-      } else if (!event.shiftKey && document.activeElement === lastFocusable) {
-        event.preventDefault();
-        firstFocusable.focus();
-      }
-    };
-
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [activeSessionId, closeCompactSessions, showCompactSessions]);
+    prevVoiceSessionRef.current = voiceActive ? activeSessionId : null;
+  }, [gateway, gatewayStatus, voiceActive, activeSessionId]);
+  useEffect(() => () => {
+    const sessionId = prevVoiceSessionRef.current;
+    if (sessionId) gateway.send({ type: 'voice.set', on: false, sessionId });
+  }, [gateway]);
 
   const isCompanionChat = !!companionSessionId && activeSessionId === companionSessionId;
   const activeSessionTitle = isCompanionChat ? 'Companion chat' : activeSessionId
-    ? sessions.find((session) => session.id === activeSessionId)?.title || 'Untitled work'
+    ? activeRecord?.title || 'Untitled work'
     : 'Choose a conversation';
+
+  const tool = toolSelection?.sessionId === activeSessionId ? toolSelection.tool : null;
+
+  function openTools(tool: SessionTool, opener: HTMLElement | null = null) {
+    if (!activeSessionId) return;
+    toolsOpener.current = opener;
+    setToolSelection({ sessionId: activeSessionId, tool });
+  }
+
+  function closeTools() {
+    setToolSelection(null);
+    requestAnimationFrame(() => toolsOpener.current?.focus());
+  }
+
+  function openFileFromTools(path: string) {
+    closeTools();
+    setOpenFilePath(path);
+  }
+
+  useEffect(() => {
+    if (!destinationReady || !activeSessionId || activeSessionId !== sessionParam || requestedTool !== 'plan') return;
+    openTools('plan');
+    const next = new URLSearchParams(search);
+    next.delete('tool');
+    router.replace(`/chat?${next}`);
+  // React only needs to open the plan when its route explicitly requests it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId, destinationReady, requestedTool, sessionParam]);
 
   // Interactive answers of the open conversation (src/shared/inline-ui):
   // how a block is fetched, and what its buttons do. Stable across renders
@@ -2105,125 +2061,59 @@ export default function ChatPage() {
     };
   }, [activeSessionId, impersonating, isLoading, artifactsOn]);
 
+  const headerContent = <>
+    <h1 className="min-w-0 flex-1 truncate text-base font-semibold" data-testid="current-session-title" title={activeSessionTitle}>
+        {activeSessionTitle}
+    </h1>
+    {destinationReady && <PaneControl aria-label="Session tools" aria-haspopup="dialog"
+        aria-expanded={!!tool} className="rounded-md p-2 text-on-surface-variant hover:bg-surface-container-high"
+        onClick={event => openTools('activity', event.currentTarget)}><Ellipsis size={18} aria-hidden /></PaneControl>}
+  </>;
+
   return (
-    <div className="workspace-chat h-full flex relative">
+    <div ref={paneRoot} className="@container/workspace-chat workspace-chat relative flex h-full" data-chat-session={activeSessionId ?? undefined}>
       {sessionListError && <div role="status" className="absolute z-20 bottom-2 left-2 rounded border border-warning bg-surface p-3 text-sm">
         Sessions unavailable. {sessionListError} <button className="underline" onClick={() => void loadSessions()}>Retry sessions</button>
       </div>}
       {/* New session dialog */}
       <NewSessionDialog
-        open={showNewSessionDialog}
+        open={showNewSessionDialog && paneVisible && !switchingWorkspace && !remoteWorkspace}
         onClose={() => setShowNewSessionDialog(false)}
         onCreate={handleCreateSession}
       />
 
-      {/* Left panel — Session list */}
-      <div className="workspace-sessions w-56 border-r border-outline-variant/10 shrink-0 bg-surface-container-low">
-        <SessionList
-          sessions={sessions}
-          companion={activeWorkspace?.kind === 'personal' && companionChat.data ? { sessionId: companionSessionId ?? null } : undefined}
-          activeSessionId={activeSessionId}
-          onSelect={selectSession}
-          onCreate={createSession}
-          onDelete={deleteSession}
-          onRename={renameSession}
-          onTogglePin={togglePinSession}
-          retentionDays={retentionDays}
-        />
-      </div>
-
-      {showCompactSessions && (
-        <div className="compact-session-drawer fixed inset-0 z-50">
-          <button
-            type="button"
-            aria-label="Close conversations"
-            tabIndex={-1}
-            className="absolute inset-0 bg-black/60"
-            onClick={closeCompactSessions}
-          />
-          <div
-            ref={compactSessionDrawerRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Conversations"
-            className="relative h-full w-[min(20rem,85vw)] border-r border-outline-variant bg-surface-container-low shadow-2xl"
-          >
-            <SessionList
-              sessions={sessions}
-              companion={activeWorkspace?.kind === 'personal' && companionChat.data ? { sessionId: companionSessionId ?? null } : undefined}
-              activeSessionId={activeSessionId}
-              onSelect={(id) => {
-                selectSession(id);
-                closeCompactSessions();
-              }}
-              onCreate={() => {
-                closeCompactSessions();
-                createSession();
-              }}
-              onDelete={deleteSession}
-              onRename={renameSession}
-              onTogglePin={togglePinSession}
-              retentionDays={retentionDays}
-              onClose={closeCompactSessions}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Center — Messages + Input */}
-      <div className="workspace-conversation flex-1 flex flex-col min-w-0 min-h-0">
-        <section className="session-chat-header" aria-label="Conversation header">
-        <div className="session-title-row">
-          <h1
-            className="desktop-session-title min-w-0 flex-1 truncate text-base font-semibold text-on-surface"
-            data-testid="current-session-title"
-            title={activeSessionTitle}
-          >
-            {activeSessionTitle}
-          </h1>
-          <button
-            ref={compactSessionButtonRef}
-            type="button"
-            className="compact-session-button min-w-0 flex-1 truncate text-left text-base font-semibold text-on-surface"
-            aria-label={`Switch conversation: ${activeSessionTitle}`}
-            aria-haspopup="dialog"
-            aria-expanded={showCompactSessions}
-            onClick={() => setShowCompactSessions(true)}
-          >
-            <span className="text-primary" aria-hidden>&gt; </span>
-            {activeSessionTitle}
-          </button>
-          {!isCompanionChat && companionSessionId && <button type="button" onClick={() => selectSession(companionSessionId)} className="session-companion-shortcut inline-flex items-center gap-1 text-xs text-secondary whitespace-nowrap"><Sparkles className="h-3.5 w-3.5" aria-hidden />Companion</button>}
-          <button type="button" onClick={createSession} className="text-xs text-primary whitespace-nowrap">New work</button>
-        </div>
-        <EnvironmentSelector key={`environment-${activeSessionId ?? 'new'}`} sessionId={activeSessionId} running={isLoading} />
-        {isCompanionChat && <section aria-label="Companion chat identity" className="border-b border-secondary/30 bg-secondary-container px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="flex items-center gap-2 text-sm font-medium text-secondary"><Sparkles className="h-4 w-4" aria-hidden />Your cross-project coordinator</p>
-            <Link href="/companion" className="text-xs text-secondary underline">Goals & supervision settings</Link>
-          </div>
-          <p className="mt-1 text-xs text-on-surface-variant">Plan work, follow your projects, or save an idea for later. You can also work directly in any session chat.</p>
-          <p className="mt-1 text-xs text-on-surface-variant">{companionChat.data?.modelName} · {companionChat.data?.enabled ? 'Supervision enabled' : 'Supervision disabled'}</p>
-        </section>}
-        {activeSessionId && <div className="session-tools-row">
-          <SessionCost sessionId={activeSessionId} />
-          <SkillUsage key={`skills-${activeSessionId}`} sessionId={activeSessionId} running={isLoading} />
-        </div>}
-        </section>
+      <div className="@container/chat flex min-h-0 min-w-0 flex-1 flex-col">
+        {headerSlot ? createPortal(headerContent, headerSlot) : (
+          <header className="flex shrink-0 items-center gap-2 border-b border-outline-variant/60 px-4 py-2" aria-label="Conversation header">
+            {headerContent}
+          </header>
+        )}
         {activeSessionId && historyErrors[activeSessionId] && <div role="status" data-testid="chat-sync-status"
           className="mx-4 my-2 rounded border border-outline-variant/30 bg-surface-container px-3 py-2 text-xs text-on-surface-variant">
           <p>{historyErrors[activeSessionId]}</p>
           <button disabled={historyErrors[activeSessionId].startsWith('Chat sync is taking a short pause')}
             className="mt-1 text-primary underline disabled:opacity-50" onClick={() => void loadSessionMessages(activeSessionId)}>Retry sync</button>
         </div>}
+        {activeSessionId && (
+          <ChatActivityStrip
+            key={activeSessionId}
+            sessionId={activeSessionId}
+            connected={connectionStatus === 'connected'}
+            loading={isLoading}
+            listening={voiceActive && realtime.state === 'listening'}
+            agents={trackedAgents}
+            activity={activityBySession[activeSessionId]}
+            requests={activityRequests}
+            onReview={reviewActiveRequest}
+            onShowActivity={() => openTools('activity', document.activeElement instanceof HTMLElement ? document.activeElement : null)}
+          />
+        )}
         {/* Message timeline */}
         <InlineUiProvider host={inlineUiHost}>
           <MessageTimeline
             key={activeSessionId ?? 'new'}
             messages={messages}
             trackedAgents={trackedAgents}
-            teams={teams}
-            fileChanges={activeState?.fileChanges}
             isLoading={isLoading}
             companionName={companionPersona?.name || 'Octipus'}
             companionAppearance={companionPersona?.appearance}
@@ -2234,6 +2124,10 @@ export default function ChatPage() {
             streamingText={isLoading && streaming?.sessionId === activeSessionId ? streaming.text : null}
             onOpenFile={setOpenFilePath}
             sessionId={activeSessionId ?? undefined}
+            transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
+            historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
+            separateActivity
+            avatarMotionPaused={motionPaused}
           />
         </InlineUiProvider>
 
@@ -2243,66 +2137,32 @@ export default function ChatPage() {
             content and the floating banner). The component is inline
             for /chat; other pages still use the floating version via
             app-shell. */}
-        <GlobalPermissionBanner inline />
-
-        {/* After a complex, successful run: the offer to distil it into a skill. */}
-        <DistillNudge key={activeSessionId ?? 'none'} sessionId={activeSessionId}
-          refreshKey={activeSessionId ? distillNudgeRefresh[activeSessionId] ?? 0 : 0} hidden={isLoading} />
+        {activeSessionId && <div ref={reviewRequestRef} role="group" tabIndex={-1} aria-label="Requests for this conversation" className="order-2 shrink-0">
+          <GlobalPermissionBanner inline sessionId={activeSessionId} />
+        </div>}
 
         {/* Prompt input */}
-        <div className="border-t border-outline-variant/10 bg-surface-container p-3">
-          {/* Edit-and-continue attachments (left) + chat/work-split toggle (right). */}
-          <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {attachedFiles.map((f) => (
-              <span
-                key={f.path}
-                title={`${f.path} — the agent's next reply will see this file's current contents`}
-                className="flex items-center gap-1 rounded-full border border-outline-variant/30 bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant"
-              >
-                <Paperclip className="h-3 w-3 shrink-0 text-primary" />
-                <span className="max-w-[12rem] truncate font-mono">{f.path.split(/[/\\]/).pop()}</span>
-                <button
-                  type="button"
-                  onClick={() => setAttachedFiles((prev) => prev.filter((p) => p.path !== f.path))}
-                  title="Remove attachment"
-                  className="rounded-full p-0.5 hover:bg-surface-container-highest hover:text-on-surface"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
-            {/* Chat/work split (Thread 3): force where the next answer lands. */}
-            <div className="ml-auto flex items-center gap-0.5 rounded-md border border-outline-variant/30 p-0.5">
-              {(['auto', 'chat', 'file'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setOutputMode(m)}
-                  title={
-                    m === 'auto'
-                      ? 'Auto — let the assistant choose chat vs a file'
-                      : m === 'chat'
-                        ? 'Always answer in chat'
-                        : 'Always produce an editable file'
-                  }
-                  className={`rounded px-2 py-0.5 text-[11px] capitalize ${outputMode === m ? 'bg-primary text-on-primary' : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'}`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-          </div>
+        <div className="order-3 shrink-0 border-t border-outline-variant/60 bg-surface-container p-3">
+          {attachedFiles.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {attachedFiles.map(file => <span key={file.path} title={file.path}
+              className="flex items-center gap-1 rounded-full border border-outline-variant/30 bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant">
+              <Paperclip className="h-3 w-3 shrink-0 text-primary" aria-hidden />
+              <span className="max-w-48 truncate">{file.path.split(/[\\/]/).pop()}</span>
+              <button type="button" onClick={() => setAttachedFiles(previous => previous.filter(item => item.path !== file.path))}
+                aria-label="Remove attachment" className="rounded-full p-0.5 hover:bg-surface-container-highest">
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            </span>)}
+          </div>}
           <PromptInput
             onSend={sendMessage}
             sessionId={activeSessionId}
             hasAttachedFiles={attachedFiles.length > 0}
             composerRef={composerRef}
-            /* The new-session dialog is a choice that is not yet made: a message
-               sent while it is open auto-creates its own session, and confirming
-               the dialog then adds a second, empty one. A running turn does not
-               block: the server delivers the message to it as guidance. */
+            /* A running turn can still receive guidance through the composer. */
             disabled={showNewSessionDialog}
-            placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : activeSessionId ? 'Send a message or change direction...' : 'Create a session to start chatting'}
+            sendBlocked={!paneVisible || !destinationReady}
+            placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : !activeSessionId ? 'Open a session from the launcher' : !destinationReady ? 'Type while the session loads…' : 'Send a message or change direction...'}
             voiceError={voiceStartError}
             voiceAvailable={voiceAvailable}
             realtimeMode={voiceActive}
@@ -2312,73 +2172,56 @@ export default function ChatPage() {
             realtimeSpeaks={realtime.speaks}
             onInterruptRealtime={realtime.interrupt}
             // Voice is the `voice` module's (docs/MODULES.md): off, no toggle.
-            onToggleRealtimeMode={voiceOn ? () => { void toggleRealtimeMode(); } : undefined}
+            onToggleRealtimeMode={voiceOn && destinationReady ? toggleRealtimeMode : undefined}
           />
         </div>
       </div>
 
-      {/* In-chat file view — split-pane beside the chat (Thread 2). Opens as a
-          third column so the user can watch the agent work in the file while
-          chatting; the right sidebar auto-collapses to make room. reloadSignal
-          bumps when the agent writes this path, so the panel live-refreshes. */}
       {openFilePath && activeSessionId && (
-        <div className="workspace-file-view flex min-h-0 min-w-[24rem] flex-1 flex-col border-l border-outline-variant/10">
+        <div className="workspace-file-view flex min-h-0 min-w-0 flex-1 flex-col border-l border-outline-variant/10">
           <FileViewer
             key={`${activeSessionId}:${openFilePath}`}
             sessionId={activeSessionId}
             path={openFilePath}
             onClose={() => setOpenFilePath(null)}
             onAttach={attachFile}
-            reloadSignal={(activeState?.fileChanges ?? []).filter((fc) => fc.path.replace(/\\/g, '/') === openFilePath.replace(/\\/g, '/')).length}
+            reloadSignal={(activeState?.fileChanges ?? []).filter(file => file.path.replace(/\\/g, '/') === openFilePath.replace(/\\/g, '/')).length}
           />
         </div>
       )}
 
-      {/* Right panel — single SidePanel containing: Connection & Model →
-          Session Stats → Swarm Tree. Agent Activity was removed; SwarmTree
-          replaces it as the canonical live view. */}
-      {(
-        <div className="workspace-inspector w-80 border-l border-outline-variant/50 shrink-0 bg-surface-container-low flex flex-col overflow-y-auto">
-          <MonitorPanel key={`monitors-${activeSessionId ?? 'new'}`} sessionId={activeSessionId} />
+      {paneVisible && tool && activeSessionId && <SessionTools key={activeSessionId} tool={tool}
+        onChange={next => setToolSelection({ sessionId: activeSessionId, tool: next })} onClose={closeTools}>
+        {tool === 'activity' && <ChatActivityDetails
+          activity={activityBySession[activeSessionId]} statusMessage={statusMessage}
+          updates={activityUpdates} agents={trackedAgents} onOpenFile={openFileFromTools} />}
+        {tool === 'usage' && <SessionCost sessionId={activeSessionId} />}
+        {tool === 'context' && <ContextPanel sessionId={activeSessionId} running={isLoading} onCompact={() => { void sendMessage('/compact'); }} />}
+        {tool === 'models' && <div className="space-y-2 p-2">
+          <SessionModelControlsPanel sessionId={activeSessionId} />
+          <Link href="/models" className="text-sm text-primary underline">Model defaults and providers</Link>
+        </div>}
+        {tool === 'environment' && <EnvironmentSelector sessionId={activeSessionId} running={isLoading} />}
+        {tool === 'output' && <div className="space-y-3 p-3">
+          <label className="flex flex-wrap items-center gap-2 text-sm">Response format
+            <select value={outputMode} onChange={event => setOutputMode(event.target.value as typeof outputMode)}
+              className="rounded-md border border-outline-variant bg-surface-container-low px-2 py-1">
+              <option value="auto">Let the assistant choose</option><option value="chat">Reply in chat</option><option value="file">Create an editable file</option>
+            </select>
+          </label>
+          <button type="button" aria-pressed={motionPaused} className="text-sm text-primary hover:underline motion-reduce:hidden"
+            onClick={() => setMotionPaused(value => !value)}>{motionPaused ? 'Resume avatar motion' : 'Pause avatar motion'}</button>
+        </div>}
+        {tool === 'files' && <SessionFiles sessionId={activeSessionId} onOpenFile={openFileFromTools} />}
+        {tool === 'changes' && <ChangesTab sessionId={activeSessionId} />}
+        {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
+        {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
+        {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
+        {tool === 'learning' && <>
+          <DistillNudge key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} hidden={isLoading} />
           <LearningPanel sessionId={activeSessionId} />
-          <WorkPlanPanel key={activeSessionId ?? 'new'} sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />
-          <ContextPanel key={`context-${activeSessionId ?? 'new'}`} sessionId={activeSessionId} running={isLoading} onCompact={() => { void sendMessage('/compact'); }} />
-          {showSidePanel && <details open className="border-t border-outline-variant/50 p-4"><summary className="cursor-pointer text-sm text-on-surface-variant">Activity & settings</summary>
-          <SidePanel
-            totalTokens={sessionTotalTokens}
-            maxTokenBudget={maxTokenBudget}
-            trackedAgents={trackedAgents}
-            teams={teams}
-            sessionFiles={activeState?.fileChanges}
-            onOpenFile={setOpenFilePath}
-            connectionStatus={connectionStatus}
-            swarmSessionId={activeSessionId}
-            swarmEvents={swarmEvents}
-            swarmDurationMs={swarmDurationMs}
-            onSwarmHydratedTotals={(totals) => {
-              if (!activeSessionId) return;
-              // Seed session totals on cold reload: prefer the hydrated sum
-              // (authoritative historical state) over whatever in-memory
-              // counter happened to survive page navigation.
-              updateSessionState(activeSessionId, (prev) => ({
-                ...prev,
-                totalTokens: totals.tokens,
-                swarmDurationMs: totals.durationMs,
-              }));
-            }}
-          />
-          </details>}
-        </div>
-      )}
-
-      {/* Side panel toggle */}
-      <button
-        onClick={() => setShowSidePanel(!showSidePanel)}
-        className="hidden xl:block absolute bottom-3 right-3 p-1.5 rounded-lg bg-surface-container-highest shadow-xs ring-1 ring-outline-variant/10 text-on-surface-variant hover:text-on-surface z-10 cursor-pointer"
-        title={showSidePanel ? 'Hide activity settings' : 'Show activity settings'}
-      >
-        {showSidePanel ? <PanelRightClose className="w-4 h-4" /> : <PanelRight className="w-4 h-4" />}
-      </button>
+        </>}
+      </SessionTools>}
     </div>
   );
 }

@@ -303,6 +303,14 @@ fn entity_on(on: &HashSet<&str>, kind: &str) -> bool {
         .is_none_or(|(_, m)| on.contains(m))
 }
 
+/// The link entity types whose module is on, for the `cases` tool's schema.
+pub(crate) fn entity_types_on(on: &HashSet<&str>) -> Vec<&'static str> {
+    ENTITY_TYPES
+        .into_iter()
+        .filter(|k| entity_on(on, k))
+        .collect()
+}
+
 /// A guest's reach (S6): room ids and note folders in slug form.
 #[derive(Default)]
 struct GuestReach {

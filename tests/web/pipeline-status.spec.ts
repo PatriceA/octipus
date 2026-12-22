@@ -8,11 +8,10 @@ test('companion stays working while a background worker runs after the reply', a
   await selectChatSession(page, 'sess-1');
   await expect.poll(() => gateway.subscribed()).toBe(1);
   gateway.event('agent.spawned', { workerId: 'pipeline-worker', role: 'coding', model: 'test' }, 'sess-1');
-  const activity = page.getByTestId('companion-activity');
-  await expect(activity).toContainText('We’re still working. You can send a message anytime.');
-  await expect(activity).not.toContainText('Ready for your next idea.');
+  const status = page.getByRole('region', { name: 'Chat activity' }).getByRole('status');
+  await expect(status).toContainText('Working');
   gateway.event('agent.completed', { workerId: 'pipeline-worker', role: 'coding' }, 'sess-1');
-  await expect(activity).toContainText('Ready for your next idea.');
+  await expect(status).toHaveCount(0);
 });
 
 test('template preview exposes item loops without model overrides', async ({ authenticatedPage: page }) => {
@@ -26,7 +25,8 @@ test('template preview exposes item loops without model overrides', async ({ aut
 });
 
 test('running pipeline rings fit inside the scroll viewport', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', model: 'test', topic: 'build', status: 'running', createdAt: new Date().toISOString() }));
+  await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', sessionId: 'sess-1', model: 'test', topic: 'build', status: 'running', createdAt: new Date().toISOString() }));
+  await page.route('**/api/verification/sess-1', route => json(route, 200, { sessionId: 'sess-1', verified: false, evidence: [] }));
   await page.route('**/api/agents/root/events**', route => json(route, 200, { events: [] }));
   await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
   await page.route('**/api/pipelines/run', route => json(route, 200, {
@@ -45,7 +45,8 @@ test('running pipeline rings fit inside the scroll viewport', async ({ authentic
 });
 
 test('an explicitly stopped pipeline offers resume', async ({ authenticatedPage: page }) => {
-  await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', model: 'test', topic: 'build', status: 'stopped', createdAt: new Date().toISOString() }));
+  await page.route('**/api/agents/root', route => json(route, 200, { id: 'root', sessionId: 'sess-1', model: 'test', topic: 'build', status: 'stopped', createdAt: new Date().toISOString() }));
+  await page.route('**/api/verification/sess-1', route => json(route, 200, { sessionId: 'sess-1', verified: false, evidence: [] }));
   await page.route('**/api/agents/root/events**', route => json(route, 200, { events: [] }));
   await page.route('**/api/pipelines', route => json(route, 200, { pipelines: [{ id: 'run', rootAgentId: 'root' }] }));
   await page.route('**/api/pipelines/run', route => json(route, 200, {

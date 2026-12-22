@@ -4,7 +4,7 @@ const desk = () => ({ observedAt: new Date().toISOString(), total: 1, warnings: 
 test('unavailable workspace status is not displayed as zero or idle; retry recovers', async ({ authenticatedPage: page }) => {
   let failing = true;
   await page.route('**/api/sessions/desk', route => route.fulfill({ status: failing ? 503 : 200, json: failing ? { error: 'Status unavailable' } : desk() }));
-  await page.goto('/');
+  await page.goto('/?view=project');
   await expect(page.getByText('Workspace status is unavailable.', { exact: true })).toBeVisible();
   await expect(page.getByText('No active run', { exact: true })).toHaveCount(0);
   failing = false;
@@ -15,7 +15,7 @@ test('failed refresh keeps the snapshot but marks its live state unconfirmed', a
   await page.clock.install();
   let failing = false;
   await page.route('**/api/sessions/desk', route => route.fulfill({ status: failing ? 503 : 200, json: failing ? { error: 'Disconnected' } : desk() }));
-  await page.goto('/');
+  await page.goto('/?view=project');
   await page.waitForLoadState('networkidle');
   await expect(page.locator('.desk-session .desk-state')).toHaveText('Working');
   failing = true;
@@ -27,11 +27,11 @@ test('failed refresh keeps the snapshot but marks its live state unconfirmed', a
 test('settings exposes advanced destinations and preserves direct links', async ({ authenticatedPage: page }) => {
   await page.goto('/settings');
   await page.getByRole('searchbox', { name: 'Find a setting' }).fill('permissions');
-  await page.getByRole('link', { name: 'Permissions & exceptions', exact: true }).click();
+  await page.locator('.settings-workspace').getByRole('link', { name: /^Permissions/ }).click();
   await expect(page).toHaveURL(/\/permissions$/);
   await expect(page.getByLabel('Permission action', { exact: true })).toBeVisible();
   await page.goto('/topics');
-  await expect(page.getByRole('heading', { name: /topics/i }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Topic assignments', exact: true })).toBeVisible();
 });
 
 test('project discovery keeps partial results and exposes a retry', async ({ authenticatedPage: page }) => {
@@ -42,8 +42,7 @@ test('project discovery keeps partial results and exposes a retry', async ({ aut
       ? route.fulfill({ status: 403, json: { error: 'Directory access denied' } })
       : route.fulfill({ json: { result: { entries: [{ name: 'good-project', isDirectory: true }] } } });
   });
-  await page.goto('/chat');
-  await page.getByRole('button', { name: 'New work', exact: true }).click();
+  await page.goto('/chat?new=1');
   await page.getByRole('button', { name: /Development/ }).click();
   await expect(page.getByText('Project list may be incomplete.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry loading projects' })).toBeEnabled();

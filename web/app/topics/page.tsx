@@ -8,6 +8,7 @@ import { RootModelNote } from '@/components/models/root-model-note';
 import { LaneRoles, type RoleRow, type ToolOption } from '@/components/topics/lane-roles';
 import { LocalEmbeddingPanel } from '@/components/topics/local-embedding';
 import { PageHeader } from '@/components/ui/page-header';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useModuleOn } from '@/lib/modules';
@@ -301,7 +302,7 @@ export default function TopicsPage() {
   const { user, isLoading: authLoading } = useAuth();
   const queryClient = useQueryClient();
   // Topic routing is install configuration: GET /topics gives a non-admin the
-  // labels only, so the page is an admin's (the sidebar hides it already).
+  // labels only, so the page is an admin's (the launcher hides it already).
   const canEdit = !!user?.isAdmin;
 
   const { data: topicsData, isLoading, isError, error, refetch } = useQuery({
@@ -375,7 +376,7 @@ export default function TopicsPage() {
   if (!canEdit) {
     return (
       <div className="space-y-6">
-        <PageHeader title="topics" badge={<Tags className="w-5 h-5 text-on-surface-variant" />} />
+        <PageHeader title="Topic assignments" badge={<Tags className="w-5 h-5 text-on-surface-variant" />} />
         {!authLoading && (
           <p className="text-sm text-on-surface-variant">
             Topic routing is the install&apos;s configuration and is managed by an admin. Your own models are under Settings → My models.
@@ -388,11 +389,15 @@ export default function TopicsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="topics"
+        title="Topic assignments"
         badge={<Tags className="w-5 h-5 text-on-surface-variant" />}
         description="A topic binds a kind of work to a model, and every role listed under it runs on that binding. Start with one text model everywhere; override a lane when it needs a different one. Only a chat model is required: every other lane is optional, and while one is unbound its feature is off and hidden, not broken."
       />
 
+      <DesktopPageNav label="Model configuration" links={[
+        { label: 'Available models & providers', href: '/models' },
+        { label: 'My models', href: '/settings?tab=my-models' },
+      ]} />
       <RootModelNote />
 
       {canEdit && models.length > 0 && <AssignAllPanel models={models} onApplied={onAssignedAll} />}

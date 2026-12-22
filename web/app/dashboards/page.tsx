@@ -56,7 +56,7 @@ export default function PluginDashboardPage() {
   return (
     <main className="p-4 sm:p-6" data-testid="plugin-dashboard">
       <PageHeader title={d.title} description={`From the plugin ${d.pluginTitle}`} />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="plugin-dashboard-grid grid grid-cols-1 gap-4 lg:grid-cols-3">
         {d.widgets.map((w) => <WidgetCard key={w.id} plugin={d.plugin} dashboard={d.id} widget={w} />)}
       </div>
     </main>

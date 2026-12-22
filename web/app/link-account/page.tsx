@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/components/ui/page-header';
@@ -101,8 +102,9 @@ export default function LinkAccountPage() {
   return (
     <div className="max-w-xl mx-auto p-8 space-y-6 font-mono">
       <PageHeader
-        title="link-account"
+        title="Link account"
         description="connect a telegram chat, slack dm, whatsapp number, or teams account to this user."
+        actions={<Link className="text-sm text-primary hover:underline" href="/">Return to Desktop</Link>}
       />
 
       <div className="term-frame rounded-xs p-5 space-y-4">

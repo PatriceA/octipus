@@ -2038,3 +2038,45 @@ async fn dark_sessions_scope_and_crud_like_node() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn live_desk_shows_only_scoped_work_and_distinguishes_pause_requests() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO pipelines (id, root_agent_id, session_id, user_id, workspace_id, title, type, status, metadata)
+             VALUES ('81000000-0000-4000-8000-000000000001', 'personal-root', '{CHAT}', '{ALICE}', '{WS_A}',
+                     'Personal pipeline', 'general', 'running', '{{\"pauseRequested\":true}}'),
+                    ('81000000-0000-4000-8000-000000000002', 'shared-root', '{SPACE_CHAT}', '{ALICE}', '{SPACE}',
+                     'Team pipeline', 'general', 'paused', '{{}}'),
+                    ('81000000-0000-4000-8000-000000000004', 'old-root', '{CHAT}', '{ALICE}', '{WS_A}',
+                     'Finished pipeline', 'general', 'completed', '{{}}');
+             UPDATE pipelines SET updated_at = now() + interval '1 minute'
+               WHERE id = '81000000-0000-4000-8000-000000000004';
+             INSERT INTO agent_approvals (id, user_id, session_id, agent_id, boot_id, summary, question)
+             VALUES ('81000000-0000-4000-8000-000000000003', '{ALICE}', '{CHAT}', 'personal-root', 'fixture',
+                     'Fixture', 'Approve?');",
+        ),
+    )
+    .await;
+
+    let path = "/api/sessions/desk?view=live";
+    let (status, body) = call(&app, "GET", path, Some("alice")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = body["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{body}");
+    assert_eq!(rows[0]["id"], CHAT);
+    assert_eq!(rows[0]["queued"], 0);
+    assert_eq!(rows[0]["needsInput"], true);
+    assert_eq!(rows[0]["pipeline"]["status"], "running");
+    assert_eq!(rows[0]["pipeline"]["pausing"], true);
+
+    for token in ["bob", "admin"] {
+        let (status, body) = call(&app, "GET", path, Some(token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["sessions"], json!([]));
+    }
+}

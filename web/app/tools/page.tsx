@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/utils';
@@ -514,7 +515,7 @@ export default function ToolsPage() {
   if (!isAdmin) {
     return (
       <div className="space-y-6">
-        <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/tools</span><span className="text-primary font-bold"> $</span></h1>
+        <h1 className="text-2xl font-semibold tracking-tight">Tool inventory</h1>
         <p className="text-sm text-on-surface-variant">The tool inventory is visible to administrators only.</p>
       </div>
     );
@@ -525,7 +526,7 @@ export default function ToolsPage() {
       {/* Header */}
       <div className="flex items-start gap-3">
         <div className="flex-1">
-          <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/tools</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Tool inventory</h1>
           <p className="text-on-surface-variant">
             Executable capabilities available to agents — filesystem, shell, git, browser, email, and more. Each tool has configurable permissions.
           </p>
@@ -545,6 +546,12 @@ export default function ToolsPage() {
           Reload extensions
         </button>
       </div>
+
+      <DesktopPageNav label="Tool configuration" links={[
+        { label: 'MCP servers', href: '/mcp' },
+        { label: 'CLI tools', href: '/settings?tab=cli-tools' },
+        { label: 'Permissions', href: '/permissions' },
+      ]} />
 
       {/* Permission legend */}
       <div className="flex gap-4 text-xs text-on-surface-variant">

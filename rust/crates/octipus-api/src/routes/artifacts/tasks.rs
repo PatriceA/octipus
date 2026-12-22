@@ -323,24 +323,34 @@ pub async fn handle_refresh(state: &Arc<AppState>, task: &Value) -> Res<()> {
     } else if last_view.is_none_or(|v| now - v > idle_ms) {
         tracing::debug!(source_id, artifact_id, "artifact.scheduler.skip_idle");
     } else {
-        let sp = Sp::new(state).await.map_err(|_| "no settings snapshot")?;
-        let policy = sp
-            .setting("security.egressPolicy")
-            .cloned()
-            .map(serde_json::from_value::<EgressPolicy>)
-            .transpose()
-            .map_err(e)?
-            .unwrap_or_default();
-        let judge = PolicyJudge::active(policy, "artifacts", "fetch", Some(db.clone()));
-        super::refresh_source(state, &db, judge.as_ref(), source_id)
-            .await
-            .map_err(|r| match r {
-                super::Refusal::Space(_, m) => m,
-                super::Refusal::Reply(_) => "refresh refused".into(),
-                super::Refusal::Fail(f) => f.to_string(),
-            })?;
+        refresh_source_now(state, source_id).await?;
     }
     schedule_refresh(&db, &artifact_id, source_id, every_ms).await
+}
+
+/// `refreshSource(id)` for the artifacts tool's `ArtifactsHost::refresh_source`,
+/// under the install's egress policy as the scheduled refresh runs.
+///
+/// # Errors
+/// The refusal or failure message.
+pub async fn refresh_source_now(state: &Arc<AppState>, source_id: &str) -> Res<Value> {
+    let db = db(state)?;
+    let sp = Sp::new(state).await.map_err(|_| "no settings snapshot")?;
+    let policy = sp
+        .setting("security.egressPolicy")
+        .cloned()
+        .map(serde_json::from_value::<EgressPolicy>)
+        .transpose()
+        .map_err(e)?
+        .unwrap_or_default();
+    let judge = PolicyJudge::active(policy, "artifacts", "fetch", Some(db.clone()));
+    super::refresh_source(state, &db, judge.as_ref(), source_id)
+        .await
+        .map_err(|r| match r {
+            super::Refusal::Space(_, m) => m,
+            super::Refusal::Reply(_) => "refresh refused".into(),
+            super::Refusal::Fail(f) => f.to_string(),
+        })
 }
 
 /// `scheduleArtifactRefresh(sourceId)`: the first refresh of a new source,

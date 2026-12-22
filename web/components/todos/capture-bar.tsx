@@ -18,9 +18,11 @@ const TOKEN_ICON: Record<QuickAddTokenKind, typeof Clock> = {
 
 /** What a capture line becomes, before the list it was typed in adds its own defaults. */
 export function todoFromCapture(parsed: ParsedQuickAdd): NewTodo {
+  const dueAt = quickAddDueAt(parsed.due, browserTimezone());
   return {
     title: parsed.title,
-    dueAt: quickAddDueAt(parsed.due, browserTimezone()),
+    // Task creation accepts an optional date. Null is reserved for clearing it on update.
+    ...(dueAt ? { dueAt } : {}),
     ...(parsed.priority ? { priority: parsed.priority } : {}),
     ...(parsed.category ? { category: parsed.category } : {}),
     ...(parsed.important ? { important: true } : {}),

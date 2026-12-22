@@ -164,12 +164,16 @@ async fn a_due_plugin_schedule_fires_once_as_the_installing_admin() {
     // An unbound schedule never runs; a late tick catches up at most 5 minutes.
     gone();
     plugin_ticks::reset_schedule_clock();
-    plugin_ticks::run_due_plugin_schedules_with(&pool, at("2026-12-18T02:50:00Z"), &call).await;
+    assert!(
+        plugin_ticks::run_due_plugin_schedules_with(&pool, at("2026-12-18T02:51:00Z"), &call)
+            .await
+            .is_empty()
+    );
     let late =
         plugin_ticks::run_due_plugin_schedules_with(&pool, at("2026-12-18T03:02:00Z"), &call).await;
-    // 02:58-03:02 cover 03:00 (not 02:55): `acme/sync` and `third/hourly` run;
-    // `other/nightly` is refused before it starts.
-    assert_eq!(late.len(), 2);
+    // 02:58-03:02 cover 03:00 (not 02:55). All three due entries spawn
+    // tasks, but `other/nightly` is refused before calling its tool.
+    assert_eq!(late.len(), 3);
     for h in late {
         h.await.unwrap();
     }

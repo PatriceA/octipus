@@ -209,8 +209,21 @@ struct HandleState {
     terminal_emitted: bool,
 }
 
+/// What a cache-parity fork of a run inherits (`ForkSeed`,
+/// `AgentWorker.forkSnapshot`): its conversation up to, not including, the
+/// assistant turn whose tool call is spawning the fork (exactly its last
+/// request), the tools it advertised, and the model that request used.
+#[derive(Debug, Clone)]
+pub struct ForkSeed {
+    pub messages: Arc<[octipus_models::Message]>,
+    pub specs: Arc<[octipus_models::ToolSpec]>,
+    pub model: String,
+}
+
 /// One registered agent: what the worker running it reports through.
 pub struct AgentHandle {
+    /// Refreshed by the loop before it runs each round of tool calls.
+    fork: Mutex<Option<Arc<ForkSeed>>>,
     state: Mutex<HandleState>,
     iteration: AtomicU64,
     total_tokens: AtomicU64,
@@ -231,6 +244,16 @@ impl std::fmt::Debug for AgentHandle {
 }
 
 impl AgentHandle {
+    /// The seed a fork of this run starts from, if it has reached a tool call.
+    #[must_use]
+    pub fn fork_seed(&self) -> Option<Arc<ForkSeed>> {
+        lock(&self.fork).clone()
+    }
+
+    pub(crate) fn set_fork_seed(&self, seed: ForkSeed) {
+        *lock(&self.fork) = Some(Arc::new(seed));
+    }
+
     #[must_use]
     pub fn id(&self) -> String {
         lock(&self.state).context.id.clone()
@@ -427,6 +450,8 @@ impl AgentHandle {
     /// The worker's final `agents` update and audit row (`updateStatus`,
     /// `logAgentCompleted` / `logAgentFailed`; a stop is not audited).
     fn persist_terminal(&self, status: AgentStatus, error: Option<&str>) {
+        // Nothing forks a finished run: free its conversation.
+        lock(&self.fork).take();
         if let Some(persist) = self
             .manager
             .upgrade()
@@ -627,6 +652,7 @@ impl AgentManager {
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
         let now = Utc::now();
         let handle = Arc::new(AgentHandle {
+            fork: Mutex::new(None),
             state: Mutex::new(HandleState {
                 context: AgentContext {
                     id: id.clone(),

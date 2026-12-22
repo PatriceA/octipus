@@ -7,10 +7,10 @@ import { CheckCircle, ChevronDown, ChevronUp, Clock, ListChecks, Shield, Square,
 import { useState } from 'react';
 import { type ApprovalRequest, type PermissionRequest, usePermissions } from '@/lib/permission-context';
 
-export function GlobalPermissionBanner({ inline = false }: { inline?: boolean } = {}) {
+export function GlobalPermissionBanner({ inline = false, sessionId }: { inline?: boolean; sessionId?: string | null } = {}) {
   const {
-    permissions,
-    approvals,
+    permissions: allPermissions,
+    approvals: allApprovals,
     approvePermission,
     denyPermission,
     approveApproval,
@@ -18,6 +18,11 @@ export function GlobalPermissionBanner({ inline = false }: { inline?: boolean } 
     approvalNotice,
     dismissApprovalNotice,
   } = usePermissions();
+
+  const permissions = sessionId === undefined ? allPermissions
+    : allPermissions.filter(request => !request.sessionId || request.sessionId === sessionId);
+  const approvals = sessionId === undefined ? allApprovals
+    : allApprovals.filter(request => !request.sessionId || request.sessionId === sessionId);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showQueue, setShowQueue] = useState(false);
