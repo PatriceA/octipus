@@ -77,10 +77,10 @@ vault cannot be read, no trace is written. Of a credential kept as JSON, as
 `name=value` pairs or as a URL its parts are masked too: a password, secret,
 token or key from 4 characters, any other string or line from 12. Masking finds
 known values and patterns, not every secret: the password in a credential
-stored as `user:password` is masked only together with the user, and one removed from the vault before the turn began
-stays readable in the history the turn loaded. Treat traces as private
-conversations. These vault reads are not audited, as they would bury the real
-accesses.
+stored as `user:password` is masked only together with the user, and one
+removed from the vault before the turn began stays readable in the history the
+turn loaded. Treat traces as private conversations. These vault reads are not
+audited, as they would bury the real accesses.
 
 Traces are gzipped the next day, deleted after `trajectories.traceRetentionDays`
 and deleted with their session or workspace; `/clear` during a turn also removes
