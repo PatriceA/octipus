@@ -1,0 +1,7 @@
+.activity-inbox { container: activity / inline-size; }
+.activity-row-title { overflow-wrap: anywhere; }
+
+@container activity (max-width: 32rem) {
+  .activity-toolbar [role='group'] { flex-basis: 100%; }
+  .activity-row-title > p { flex-basis: 100%; }
+}

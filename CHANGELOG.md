@@ -13,6 +13,8 @@ labels reflect blast radius, not contract guarantees.
   Settings are grouped, Notes responds to its window width, and window placement
   previews show where each view will go. Mail, Calendar, Contacts and Cases
   adapt to split windows. Models can be filtered by provider, name or ID.
+  Administration, Rooms, Run history and Settings adapt to smaller windows.
+  Run history now sends the chosen model with a new agent task.
 
 - **Rust backend on `main` (PR #634).** The `octipus` binary serves HTTP,
   WebSocket traffic and the built web app. The standalone MCP server is

@@ -62,7 +62,7 @@ export function GeneralTab({ section = 'profile' }: { section?: 'profile' | 'hea
             No health data — the backend did not answer /health/detailed.
           </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-2">
             {services.map(([name, svc]) => (
               <div
                 key={name}

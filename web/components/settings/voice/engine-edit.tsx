@@ -139,7 +139,7 @@ function ServerEdit({ engine, onSaved }: { engine: SpeechEngineRow; onSaved: () 
 
   return (
     <form onSubmit={save} className="space-y-3 border-t border-outline-variant/20 pt-3" data-testid="engine-edit">
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 @2xl:grid-cols-2">
         <Field label="Endpoint URL">
           <input className={inputCls} required value={endpoint} placeholder="http://localhost:8000/v1" onChange={(event) => setEndpoint(event.target.value)} />
         </Field>

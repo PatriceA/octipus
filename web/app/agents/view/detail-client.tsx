@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { useDesktopPanes } from '@/components/desktop/panes';
 import { AgentTimeline } from '@/components/agent-timeline';
+import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type StatusVariant } from '@/components/ui/status-badge';
 import { type PipelineBudget, PipelineView } from '@/components/pipeline-view';
 import { PipelinePermissions } from '@/components/pipeline-permissions';
@@ -190,64 +191,26 @@ export default function AgentDetailPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold">Agent details</h1>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-[12px] font-mono">
-            <span>
-              <span className="text-on-surface-variant">model </span>
-              <span className="text-on-surface">{agent.model}</span>
-            </span>
-            <span>
-              <span className="text-on-surface-variant">topic </span>
-              <span className="text-on-surface">{agent.topic}</span>
-            </span>
-            <span>
-              <span className="text-on-surface-variant">created </span>
-              <span className="text-on-surface">{new Date(agent.createdAt).toLocaleString()}</span>
-            </span>
-            <StatusBadge
-              variant={
-                (isRunning
-                  ? 'success'
-                  : agent.status === 'completed'
-                    ? 'info'
-                    : agent.status === 'failed'
-                      ? 'danger'
-                      : 'neutral') satisfies StatusVariant
-              }
-              dot
-              pulse={isRunning}
-            >
-              {agent.status}
-            </StatusBadge>
-            <span className="text-on-surface-variant">{agent.iteration} model turns</span>
-            <span className="text-on-surface-variant">{events.length} recorded events</span>
-            <span className="text-on-surface-variant">{completedToolCalls} completed tool calls</span>
-            {completionLabel && (
-              <span className="text-warning" role="status">{completionLabel}</span>
-            )}
-          </div>
-        </div>
-        {isRunning ? (
-          <button
-            onClick={handleStop}
-            className="flex items-center gap-2 px-3 py-2 bg-error text-on-surface rounded-full hover:bg-error-dim text-sm cursor-pointer font-medium"
-          >
-            <Square className="w-4 h-4" />
-            Stop
-          </button>
-        ) : (
-          <button
-            onClick={handleRemove}
-            className="flex items-center gap-2 px-3 py-2 text-error hover:bg-error/10 rounded-full text-sm cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-            Remove
-          </button>
-        )}
-      </div>
+      <PageHeader title="Agent details" description={agent.topic || undefined}
+        badge={<StatusBadge variant={(isRunning ? 'success' : agent.status === 'completed' ? 'info'
+          : agent.status === 'failed' ? 'danger' : 'neutral') satisfies StatusVariant} dot pulse={isRunning}>
+          {agent.status}
+        </StatusBadge>}
+        actions={isRunning ? <button type="button" onClick={handleStop}
+          className="inline-flex items-center gap-2 rounded-full border border-error/50 px-3 py-2 text-sm text-error hover:bg-error/10">
+          <Square className="size-4" aria-hidden />Stop
+        </button> : <button type="button" onClick={handleRemove}
+          className="inline-flex items-center gap-2 rounded-full px-3 py-2 text-sm text-error hover:bg-error/10">
+          <Trash2 className="size-4" aria-hidden />Remove
+        </button>}
+      />
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-on-surface-variant wrap-anywhere">
+        <li>Model <span className="text-on-surface">{agent.model}</span></li>
+        <li>Started <time className="text-on-surface" dateTime={agent.createdAt}>{new Date(agent.createdAt).toLocaleString()}</time></li>
+        <li>{agent.iteration} model turns</li>
+        <li>{completedToolCalls} completed tool calls</li>
+      </ul>
+      {completionLabel && <p className="text-sm text-warning" role="status">{completionLabel}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
         <DesktopPageNav label="Agent inspection" links={[
@@ -262,7 +225,7 @@ export default function AgentDetailPage() {
 
       {/* Pipeline stepper (if applicable) */}
       {pipelineData?.pipeline && pipelineData.nodes && (
-        <div className="bg-surface-container rounded-xs border border-outline-variant/10 p-4">
+        <div className="bg-surface-container rounded-xl border border-outline-variant/60 p-4">
           <h2 className="section-label mb-3">
             pipeline: {pipelineData.pipeline.title}
             <span className="ml-2 normal-case tracking-normal">({pipelineData.pipeline.type})</span>
@@ -285,7 +248,7 @@ export default function AgentDetailPage() {
             budget={pipelineData.budget}
             onChanged={() => { void refreshPipeline(); }}
           />
-          <div className="mt-3 flex items-center gap-3 text-sm">
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
             {pipelineData.pipeline.status === 'running' && (
               <button
                 onClick={() => handlePause(pipelineData.pipeline.id)}
@@ -318,10 +281,10 @@ export default function AgentDetailPage() {
       <VerificationEvidence sessionId={agent.sessionId} />
 
       {/* Event Timeline */}
-      <div className="bg-surface-container rounded-xs border border-outline-variant/10">
+      <div className="bg-surface-container rounded-xl border border-outline-variant/60">
         <div className="px-4 py-3 border-b border-outline-variant/10">
-          <h2 className="section-label">
-            event timeline
+          <h2 className="text-sm font-semibold">
+            Event timeline
             <span className="ml-2 normal-case tracking-normal font-normal">
               {events.length} recorded events
             </span>

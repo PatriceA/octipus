@@ -1,5 +1,7 @@
 'use client';
 
+import '@/components/ui/responsive-table.css';
+
 import { AlertTriangle, Link2, Plus, RotateCcw, Search, Trash2, } from 'lucide-react';
 import { useState, } from 'react';
 import { ApiConnectionForm } from './api-connection-form';
@@ -90,8 +92,8 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
-        <h2 className="text-base font-extrabold tracking-tighter text-on-surface">
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-4">
+        <h2 className="text-base font-semibold text-on-surface">
           All Vault Entries
         </h2>
         <button
@@ -112,6 +114,7 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          aria-label="Filter vault entries"
           placeholder="Filter by name, type, or tag..."
           className="w-full pl-10 pr-4 py-2 text-sm bg-surface-container-high border border-outline-variant rounded-md text-on-surface placeholder-on-surface-variant focus:ring-1 focus:ring-primary"
         />
@@ -124,8 +127,8 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
             : 'No secrets match your filter.'}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xs bg-surface-container">
-          <table className="w-full text-left">
+        <div className="overflow-x-auto rounded-2xl bg-surface-container">
+          <table className="workspace-table w-full text-left">
             <thead>
               <tr className="border-b border-outline-variant/10">
                 <th className="py-2.5 px-4 text-xs font-bold text-on-surface-variant uppercase tracking-wider">Name</th>
@@ -152,12 +155,12 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
                         <div className="text-xs text-on-surface-variant mt-0.5">{cred.description}</div>
                       )}
                     </td>
-                    <td className="py-2.5 px-4">
+                    <td data-label="Type" className="py-2.5 px-4">
                       <span className={`inline-flex px-2 py-0.5 text-xs font-medium rounded-full ${colors.bg} ${colors.text}`}>
                         {cred.credentialType.replace('_', ' ')}
                       </span>
                     </td>
-                    <td className="py-2.5 px-4">
+                    <td data-label="Tags" className="py-2.5 px-4">
                       <div className="flex flex-wrap gap-1">
                         {cred.tags?.map((tag) => (
                           <span
@@ -169,10 +172,10 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
                         ))}
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 text-sm text-on-surface-variant tabular-nums">
+                    <td data-label="Access" className="py-2.5 px-4 text-sm text-on-surface-variant tabular-nums">
                       {cred.accessCount}
                     </td>
-                    <td className="py-2.5 px-4 text-sm text-on-surface-variant">
+                    <td data-label="Last Used" className="py-2.5 px-4 text-sm text-on-surface-variant">
                       {cred.lastAccessedAt
                         ? new Date(cred.lastAccessedAt).toLocaleDateString()
                         : 'Never'}

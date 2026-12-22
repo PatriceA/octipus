@@ -1,0 +1,13 @@
+.space-studio { container: space-studio / inline-size; overflow-wrap: anywhere; }
+.space-studio > section { border-top: 1px solid var(--color-outline-variant); padding-top: 0.875rem; }
+.space-studio .section-label { color: var(--color-on-surface); font-size: 0.875rem; font-weight: 600; letter-spacing: normal; text-transform: none; }
+.space-studio .term-frame { border-radius: 0.75rem; background: var(--color-surface-container-low); }
+.space-studio :is(input, select, textarea) { max-width: 100%; }
+.space-member-line > span:first-child { flex-basis: 7rem; }
+
+@container space-studio (max-width: 32rem) {
+  .space-member-line > span:nth-child(2) { display: none; }
+  .space-activity-line > time { flex-basis: 100%; }
+  .space-host-details { grid-template-columns: minmax(0, 1fr); }
+  .space-host-details dd + dt { margin-top: 0.25rem; }
+}

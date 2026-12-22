@@ -22,7 +22,7 @@ const TONE: Record<PluginWidgetTone, string> = {
 };
 const toneClass = (tone: PluginWidgetTone | undefined) => (tone ? TONE[tone] : 'text-on-surface');
 
-const SPAN: Record<1 | 2 | 3, string> = { 1: 'lg:col-span-1', 2: 'lg:col-span-2', 3: 'lg:col-span-3' };
+const SPAN: Record<1 | 2 | 3, string> = { 1: '@5xl:col-span-1', 2: '@5xl:col-span-2', 3: '@5xl:col-span-3' };
 
 /**
  * `/dashboards/:name/:id`: a plugin package's dashboard (docs/PLUGIN-PACKAGES.md#dashboards),
@@ -54,9 +54,9 @@ export default function PluginDashboardPage() {
   }
   const d = view.data;
   return (
-    <main className="p-4 sm:p-6" data-testid="plugin-dashboard">
+    <main className="p-3 @2xl:p-5" data-testid="plugin-dashboard">
       <PageHeader title={d.title} description={`From the plugin ${d.pluginTitle}`} />
-      <div className="plugin-dashboard-grid grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <div className="plugin-dashboard-grid grid grid-cols-1 gap-3 @5xl:grid-cols-3">
         {d.widgets.map((w) => <WidgetCard key={w.id} plugin={d.plugin} dashboard={d.id} widget={w} />)}
       </div>
     </main>
@@ -77,7 +77,7 @@ function WidgetCard({ plugin, dashboard, widget }: { plugin: string; dashboard: 
   });
   const error = data.error instanceof ApiError || data.error instanceof Error ? data.error.message : null;
   return (
-    <Card className={cn('flex min-h-40 flex-col p-4', SPAN[widget.width])}>
+    <Card className={cn('flex min-w-0 min-h-40 flex-col p-4 wrap-anywhere', SPAN[widget.width])}>
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 className="truncate text-sm font-medium text-on-surface-variant">{widget.title}</h2>
         <button

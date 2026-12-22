@@ -812,6 +812,8 @@ test('shared brainstorm drafts, public progress, working companion, and output i
   }
   await ben.screenshot({ path: '/tmp/octipus-shared-brainstorm-output.png' });
   await ben.setViewportSize({ width: 390, height: 844 });
+  await expect(ben.getByTestId('room-work-panel')).toHaveCount(0);
+  await ben.getByRole('button', { name: 'Room panel', exact: true }).click();
   const output = ben.getByTestId('room-work-panel').getByRole('region', { name: 'Interactive outputs' }).getByRole('button');
   await output.click();
   await expect(ben.getByTestId('room-work-panel')).toHaveCount(0);
@@ -835,5 +837,33 @@ test('desktop Rooms switches between the list and selected room in a narrow wind
   await expect(page.getByTestId('room-title')).toHaveText('Secret');
   await expect(list).toBeHidden();
   await expect(composer(page)).toBeVisible();
+  const panelButton = page.getByRole('button', { name: 'Room panel', exact: true });
+  await panelButton.click();
+  const inspector = page.getByRole('complementary', { name: 'Room panel' });
+  await expect(inspector.getByRole('tab', { name: 'work' })).toBeVisible();
+  await expect(inspector).toBeFocused();
+  await expect(page.getByTestId('room-view').locator('section[inert]')).toHaveCount(1);
+  // Inert keeps the editor mounted and prevents even programmatic focus.
+  await composer(page).evaluate(editor => (editor as HTMLElement).focus());
+  await expect(inspector).toBeFocused();
+  const roomWidth = (await page.getByTestId('room-view').boundingBox())!.width;
+  expect((await inspector.boundingBox())!.width).toBeCloseTo(roomWidth, 0);
+  await inspector.getByRole('button', { name: 'Close the panel' }).click();
+  await expect(composer(page)).toBeVisible();
+  await expect(panelButton).toBeFocused();
   expectNoConsoleErrors(consoleErrors);
+});
+
+test('Rooms in a personal workspace offers a direct way to select a shared space', async ({ authenticatedPage: page }) => {
+  const relay = new Relay();
+  await stubAllDefaults(page);
+  await page.route('**/api/spaces', route => json(route, 200, { spaces: [relay.spaceSummary(ALICE.id)] }));
+  await page.route(`**/api/spaces/${SPACE_ID}/**`, route => relay.rest(route, ALICE.id));
+  await page.route(`**/api/spaces/${SPACE_ID}`, route => relay.rest(route, ALICE.id));
+  await page.goto('/rooms');
+  const empty = page.getByTestId('rooms-no-space');
+  await expect(empty).toBeVisible();
+  await empty.getByRole('combobox', { name: 'Open rooms in a space' }).selectOption(SPACE_ID);
+  await expect(page.getByTestId('room-title')).toHaveText('General');
+  await expect(empty).toBeHidden();
 });

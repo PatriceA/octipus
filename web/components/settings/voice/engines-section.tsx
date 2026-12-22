@@ -247,7 +247,7 @@ function CatalogRow({ entry, host, job, onChanged }: { entry: SpeechCatalogEntry
       </div>
 
       {entry.sizes && (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-2 @2xl:grid-cols-2">
           <Field label="Model">
             <select className={inputCls} value={size} disabled={running || otherModel.trim() !== ''} onChange={(event) => setSize(event.target.value)}>
               {entry.sizes.map((s) => (
@@ -345,7 +345,7 @@ function OwnServerForm({ direction, onChanged }: { direction: SpeechDirection; o
           Works with any OpenAI-compatible speech server (Speaches, vLLM-Omni, LocalAI, NVIDIA NeMo-Speech, Groq…).
         </p>
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 @2xl:grid-cols-2">
         <Field label="Endpoint URL">
           <input className={inputCls} required value={endpoint} placeholder="http://localhost:8000/v1" onChange={(event) => setEndpoint(event.target.value)} />
         </Field>

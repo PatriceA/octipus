@@ -63,12 +63,13 @@ export default function RosterPage() {
   const unavailable = isError || errorUpdatedAt > dataUpdatedAt;
   const roles = data?.roles ?? [];
   const current = roles.find((r) => r.role === selected) ?? roles[0];
+  const currentState = current && data ? state(current, data.heartbeatEnabled) : null;
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Roster"
-        description="The agents that can work for you. Each is a role with a lane, tools and the ways it starts: delegated to from chat, or woken by its heartbeat to work the to-dos assigned to it."
+        description="Roles, tools and what starts each agent."
         actions={<Link href="/topics" className="rounded-lg border border-outline-variant px-3 py-2 text-sm hover:bg-surface-container">Edit roles and lanes</Link>}
       />
       {unavailable && <div role="status" className="flex items-center gap-2 text-sm text-warning">
@@ -81,8 +82,15 @@ export default function RosterPage() {
         {!data.boardWritesAllowed && <p>Role agents cannot update to-dos until you allow <code className="font-mono text-xs">tasks/write</code> in <Link href="/permissions" className="text-primary underline">permissions</Link>; their heartbeat skips until then.</p>}
       </div>}
 
-      {data && roles.length > 0 && current && <div className="flex flex-wrap items-start gap-6">
-        <ul className="grid min-w-0 flex-[3_1_520px] gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr))]">
+      {data && roles.length > 0 && current && <div className="grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,3fr)_minmax(16rem,2fr)]">
+        <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm @4xl:hidden">
+          <span className="font-medium">Agent role</span>
+          <select value={current.role} onChange={event => selectRole(event.target.value)}
+            className="min-w-0 max-w-full flex-1 rounded-lg border border-outline-variant bg-surface-container px-3 py-2">
+            {roles.map(role => <option key={role.role} value={role.role}>{displayName(role)}</option>)}
+          </select>
+        </label>
+        <ul className="hidden min-w-0 gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr))] @4xl:grid">
           {roles.map((r) => {
             const s = state(r, data.heartbeatEnabled);
             const on = r.role === current.role;
@@ -106,11 +114,15 @@ export default function RosterPage() {
           })}
         </ul>
 
-        <aside aria-label={`${displayName(current)} profile`} className="min-w-0 flex-[2_1_360px] space-y-5 rounded-lg border border-outline-variant bg-surface-container-low p-5">
+        <aside aria-label={`${displayName(current)} profile`} className="min-w-0 space-y-4 rounded-xl border border-outline-variant bg-surface-container-low p-4 wrap-anywhere">
           <div className="flex items-start gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary-container text-base font-bold text-primary">{current.root ? 'O' : current.role.slice(0, 2)}</span>
             <div className="min-w-0">
               <h2 className="text-lg font-bold">{displayName(current)}</h2>
+              <div className="mb-1 flex flex-wrap items-center gap-1.5 text-xs @4xl:hidden">
+                {currentState && <span className={currentState.tone}>{currentState.text}</span>}
+                {!current.known && <span className="rounded-xs border border-warning/50 px-1.5 text-warning">not in the registry</span>}
+              </div>
               <p className="text-xs text-on-surface-variant">{current.root ? 'root agent · ' : ''}lane <span className="font-mono">{current.lane}</span> · {current.toolGroups} tool groups{current.readOnly ? ' · read-only' : ''}</p>
             </div>
           </div>
@@ -121,7 +133,7 @@ export default function RosterPage() {
             <ul className="space-y-2 text-sm">
               <li className="rounded-lg border border-outline-variant/60 bg-surface-container p-3">{current.root ? 'You send a message, in the web app, terminal or a linked channel.' : 'Octipus or another agent delegates a task to it (spawn_child), or a pipeline stage runs it.'}</li>
               <li className="space-y-2 rounded-lg border border-outline-variant/60 bg-surface-container p-3">
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium">{current.root ? 'Personal heartbeat: background checks' : 'Heartbeat: works its to-dos on its own'}</span>
                   <span className="text-xs">{current.heartbeat.enabled && data.heartbeatEnabled ? 'On' : current.heartbeat.enabled ? 'Paused on server' : 'Off'}</span>
                 </div>

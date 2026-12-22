@@ -39,7 +39,7 @@ export default function AdminUsersPage() {
   const [createIsAdmin, setCreateIsAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError } = useQuery({
     queryKey: ['admin', 'users'],
     queryFn: () => api.get<{ users: AdminUser[] }>('/admin/users'),
   });
@@ -66,7 +66,7 @@ export default function AdminUsersPage() {
   });
 
   const handleCreate = () => {
-    if (!createName.trim()) return;
+    if (!createName.trim() || createMutation.isPending) return;
     createMutation.mutate({
       username: createName.trim(),
       email: createEmail.trim() || undefined,
@@ -78,8 +78,8 @@ export default function AdminUsersPage() {
   const users = data?.users ?? [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="admin-section space-y-4">
+      <div className="admin-heading">
         <h2 className="section-label">Users</h2>
         <button
           type="button"
@@ -91,30 +91,30 @@ export default function AdminUsersPage() {
       </div>
 
       {showCreate && (
-        <div className="p-4 term-frame rounded-xs space-y-3 border-primary/40 animate-enter">
-          <h3 className="section-label">create user</h3>
-          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
-            <input
+        <form className="admin-editor term-frame space-y-3" onSubmit={event => { event.preventDefault(); handleCreate(); }}>
+          <h3 className="section-label">Create user</h3>
+          <div className="admin-fields">
+            <label className="admin-field">Username<input
               type="text"
               value={createName}
               onChange={(e) => setCreateName(e.target.value.slice(0, 64))}
               placeholder="Username"
               className="bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
-            />
-            <input
+            /></label>
+            <label className="admin-field">Email (optional)<input
               type="email"
               value={createEmail}
               onChange={(e) => setCreateEmail(e.target.value)}
               placeholder="Email (optional)"
               className="bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
-            />
-            <input
+            /></label>
+            <label className="admin-field">Initial password (optional)<input
               type="password"
               value={createPassword}
               onChange={(e) => setCreatePassword(e.target.value)}
               placeholder="Initial password (≥8 chars, optional)"
               className="@2xl:col-span-2 bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
-            />
+            /></label>
             <label className="flex items-center gap-2 text-sm text-on-surface">
               <input
                 type="checkbox"
@@ -126,8 +126,7 @@ export default function AdminUsersPage() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              type="button"
-              onClick={handleCreate}
+              type="submit"
               disabled={!createName.trim() || createMutation.isPending}
               className="px-3 py-2 bg-primary text-on-primary rounded-xs text-sm font-medium hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
             >
@@ -141,17 +140,17 @@ export default function AdminUsersPage() {
               Cancel
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {error && (
         <div className="p-2 bg-error-container/40 border border-error/60 rounded-xs text-sm text-error">! {error}</div>
       )}
 
-      <div className="overflow-hidden term-frame rounded-xs">
-        <table className="w-full text-sm">
-          <thead className="text-xs uppercase text-on-surface-variant">
-            <tr className="border-b border-outline-variant/10">
+      <div className="admin-table-frame term-frame">
+        <table role="table" aria-label="Users" className="admin-table text-sm">
+          <thead role="rowgroup" className="text-xs uppercase text-on-surface-variant">
+            <tr role="row" className="border-b border-outline-variant/10">
               <th className="text-left px-4 py-2 font-medium">Username</th>
               <th className="text-left px-4 py-2 font-medium">Email</th>
               <th className="text-left px-4 py-2 font-medium">Role</th>
@@ -161,26 +160,29 @@ export default function AdminUsersPage() {
               <th className="text-right px-4 py-2 font-medium">Actions</th>
             </tr>
           </thead>
-          <tbody className="stagger">
+          <tbody role="rowgroup">
             {isLoading && (
-              <tr><td colSpan={7} className="px-4 py-3 text-on-surface-variant">Loading…</td></tr>
+              <tr role="row"><td role="cell" colSpan={7} className="px-4 py-3 text-on-surface-variant">Loading…</td></tr>
             )}
+            {isError && <tr role="row"><td role="cell" colSpan={7} className="px-4 py-3"><p role="alert">Could not load users.</p></td></tr>}
+            {!isLoading && !isError && users.length === 0 &&
+              <tr role="row"><td role="cell" colSpan={7} className="px-4 py-3 text-on-surface-variant">No users found.</td></tr>}
             {!isLoading && users.map((u) => {
               const isSelf = u.id === currentUser?.id;
               return (
-                <tr key={u.id} className="border-b border-outline-variant/5 last:border-0">
-                  <td className="px-4 py-3 text-on-surface font-medium flex items-center gap-2">
-                    {u.username}
-                    {u.isAdmin && <ShieldCheck className="w-4 h-4 text-primary" aria-label="admin" />}
+                <tr role="row" key={u.id} className="border-b border-outline-variant/5 last:border-0">
+                  <td role="cell" className="admin-record-title px-4 py-3 text-on-surface font-medium">
+                    <span className="inline-flex items-center gap-2">{u.username}
+                    {u.isAdmin && <ShieldCheck className="w-4 h-4 text-primary" aria-label="admin" />}</span>
                   </td>
-                  <td className="px-4 py-3 text-on-surface-variant">{u.email ?? '—'}</td>
-                  <td className="px-4 py-3 text-on-surface-variant">{u.isAdmin ? 'Admin' : 'User'}</td>
-                  <td className="px-4 py-3">
+                  <td role="cell" data-label="Email" className="px-4 py-3 text-on-surface-variant">{u.email ?? '—'}</td>
+                  <td role="cell" data-label="Role" className="px-4 py-3 text-on-surface-variant">{u.isAdmin ? 'Admin' : 'User'}</td>
+                  <td role="cell" data-label="Status" className="px-4 py-3">
                     <StatusBadge variant={u.isActive ? 'success' : 'neutral'} dot>
                       {u.isActive ? 'active' : 'disabled'}
                     </StatusBadge>
                   </td>
-                  <td className="px-4 py-3">
+                  <td role="cell" data-label="Models" className="px-4 py-3">
                     {u.isAdmin ? (
                       <span className="text-on-surface-variant">install</span>
                     ) : (
@@ -195,8 +197,8 @@ export default function AdminUsersPage() {
                       </button>
                     )}
                   </td>
-                  <td className="px-4 py-3 text-on-surface-variant">{formatRelative(u.lastLoginAt)}</td>
-                  <td className="px-4 py-3 text-right space-x-2">
+                  <td role="cell" data-label="Last login" className="px-4 py-3 text-on-surface-variant">{formatRelative(u.lastLoginAt)}</td>
+                  <td role="cell" className="admin-record-actions px-4 py-3 text-right"><div className="admin-actions">
                     <button
                       type="button"
                       disabled={isSelf || patchMutation.isPending}
@@ -233,7 +235,7 @@ export default function AdminUsersPage() {
                     >
                       Act as
                     </button>
-                  </td>
+                  </div></td>
                 </tr>
               );
             })}

@@ -142,18 +142,20 @@ export function ApiTokensTab() {
       {/* Create form */}
       <div className="p-4 bg-surface-container-low rounded-lg space-y-3">
         <h3 className="font-medium text-on-surface text-sm">Generate a new token</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 @3xl:grid-cols-3 gap-3">
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value.slice(0, 100))}
+            aria-label="Token name"
             placeholder="Token name (e.g. CI deploy bot)"
-            className="md:col-span-2 bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
+            className="@3xl:col-span-2 bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
           />
           <input
             type="date"
             value={expiresAt}
             onChange={(e) => setExpiresAt(e.target.value)}
+            aria-label="Expires (optional)"
             placeholder="Expires (optional)"
             className="bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
           />

@@ -21,6 +21,13 @@ Settings and Administration let you search directly or browse one group at a tim
   the detail view to get back to the filtered list.
 - On Models, search by name, provider or model ID. Filtering leaves assignments
   and the fallback model unchanged.
+- Rooms opens the Work panel beside the conversation when space allows. In a
+  narrow room, open **Room panel** and press Escape to return to the conversation.
+- Run history lets you hide a pending agent request. Hiding keeps the request
+  running. Reopen **New Agent** to check its status.
+- Filter Topic assignments by topic or assigned model. Clearing the filter
+  restores any edits you have yet to save.
+- In Memory, **Source and history** reveals the original wording and past changes.
 
 ## What the state means
 

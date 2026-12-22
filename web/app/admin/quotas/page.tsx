@@ -110,11 +110,11 @@ export default function AdminQuotasPage() {
   const rows = data?.quotas ?? [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2">
+    <div className="admin-section space-y-4">
+      <div className="admin-heading">
         <h2 className="section-label">Quotas & budgets</h2>
         <span className="text-xs text-on-surface-variant">
-          (* indicates a per-user override; everything else inherits the global default)
+          * indicates an override
         </span>
       </div>
 
@@ -122,10 +122,10 @@ export default function AdminQuotasPage() {
         <div className="p-2 bg-error-container/40 border border-error/60 rounded-xs text-sm text-error">! {error}</div>
       )}
 
-      <div className="overflow-x-auto term-frame rounded-xs">
-        <table className="w-full text-sm">
-          <thead className="text-xs uppercase text-on-surface-variant">
-            <tr className="border-b border-outline-variant/10">
+      <div className="admin-table-frame term-frame">
+        <table role="table" aria-label="Quotas" className="admin-table text-sm">
+          <thead role="rowgroup" className="text-xs uppercase text-on-surface-variant">
+            <tr role="row" className="border-b border-outline-variant/10">
               <th className="text-left px-4 py-2 font-medium">User</th>
               <th className="text-left px-4 py-2 font-medium">Concurrent agents</th>
               <th className="text-left px-4 py-2 font-medium">Tokens today</th>
@@ -133,38 +133,38 @@ export default function AdminQuotasPage() {
               <th className="text-right px-4 py-2 font-medium">Actions</th>
             </tr>
           </thead>
-          <tbody className="stagger">
+          <tbody role="rowgroup">
             {isLoading && (
-              <tr><td colSpan={5} className="px-4 py-3 text-on-surface-variant">Loading…</td></tr>
+              <tr role="row"><td role="cell" colSpan={5} className="px-4 py-3 text-on-surface-variant">Loading…</td></tr>
             )}
             {!isLoading && rows.map((r) => (
-              <tr key={r.userId} className="border-b border-outline-variant/5 last:border-0">
-                <td className="px-4 py-3">
+              <tr role="row" key={r.userId} className="border-b border-outline-variant/5 last:border-0">
+                <td role="cell" className="admin-record-title px-4 py-3">
                   <div className="text-on-surface font-medium">{r.username}</div>
                   <div className="text-xs text-on-surface-variant">{r.userId.slice(0, 8)}…</div>
                 </td>
-                <td className="px-4 py-3 min-w-[160px]">
+                <td role="cell" data-label="Concurrent agents" className="px-4 py-3">
                   <MeterCell
                     current={r.usage.concurrentAgents}
                     max={r.quota.maxConcurrentAgents}
                     ovrd={r.quota.overrides.maxConcurrentAgents}
                   />
                 </td>
-                <td className="px-4 py-3 min-w-[160px]">
+                <td role="cell" data-label="Tokens today" className="px-4 py-3">
                   <MeterCell
                     current={r.usage.tokensToday}
                     max={r.quota.maxTokensPerDay}
                     ovrd={r.quota.overrides.maxTokensPerDay}
                   />
                 </td>
-                <td className="px-4 py-3 min-w-[160px]">
+                <td role="cell" data-label="API calls/min" className="px-4 py-3">
                   <MeterCell
                     current={r.usage.apiCallsLastMinute}
                     max={r.quota.maxApiCallsPerMinute}
                     ovrd={r.quota.overrides.maxApiCallsPerMinute}
                   />
                 </td>
-                <td className="px-4 py-3 text-right">
+                <td role="cell" className="admin-record-actions px-4 py-3 text-right"><div className="admin-actions">
                   <button
                     type="button"
                     onClick={() => {
@@ -182,6 +182,7 @@ export default function AdminQuotasPage() {
                     onClick={() => { setEditing(r); setError(null); }}
                     className="p-2 rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer"
                     title="Edit overrides"
+                    aria-label={`Edit overrides for ${r.username}`}
                   >
                     <Pencil className="w-4 h-4" />
                   </button>
@@ -193,11 +194,12 @@ export default function AdminQuotasPage() {
                       onClick={() => resetAllMutation.mutate(r.userId)}
                       className="p-2 rounded text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface cursor-pointer"
                       title="Clear all overrides for this user"
+                      aria-label={`Clear overrides for ${r.username}`}
                     >
                       <RotateCcw className="w-4 h-4" />
                     </button>
                   )}
-                </td>
+                </div></td>
               </tr>
             ))}
           </tbody>
@@ -261,12 +263,11 @@ function EditModal({
   return (
     <Portal>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="term-frame rounded-xs p-6 max-w-md w-full space-y-4 border-primary/40 animate-enter">
-        <div className="flex items-start justify-between">
-          <div>
-            <h3 className="text-[13px] text-on-surface font-mono">
-              <span aria-hidden className="text-primary font-bold">&gt; </span>
-              quotas — {row.username}
+      <div role="dialog" aria-label="Quota overrides" className="term-frame max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-xl p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="break-words text-base font-semibold text-on-surface">
+              Quota overrides for {row.username}
             </h3>
             <p className="text-sm text-on-surface-variant mt-1">
               Leave a field blank to inherit the global default. Set a positive integer to override.
@@ -313,8 +314,8 @@ function EditModal({
 
 function Field({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
-    <div>
-      <label className="block text-xs uppercase tracking-wide text-on-surface-variant font-bold mb-1">{label}</label>
+    <label className="block">
+      <span className="mb-1 block text-xs font-medium text-on-surface-variant">{label}</span>
       <input
         type="text"
         inputMode="numeric"
@@ -324,6 +325,6 @@ function Field({ label, value, onChange }: { label: string; value: string; onCha
         placeholder="(inherit default)"
         className="w-full bg-surface-container-high border border-outline-variant rounded-md py-2 px-3 text-on-surface text-sm focus:ring-1 focus:ring-primary"
       />
-    </div>
+    </label>
   );
 }

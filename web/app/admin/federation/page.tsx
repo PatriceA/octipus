@@ -55,7 +55,7 @@ export default function AdminFederationPage() {
   const instances = data?.instances ?? [];
 
   return (
-    <div className="space-y-4" data-testid="admin-federation">
+    <div className="admin-section space-y-4" data-testid="admin-federation">
       <div>
         <h2 className="section-label">Federation</h2>
         <p className="mt-1 text-xs text-on-surface-variant">
@@ -69,13 +69,12 @@ export default function AdminFederationPage() {
         <div className="p-8 text-center text-on-surface-variant">Loading…</div>
       ) : instances.length === 0 ? (
         <div className="p-8 text-center text-on-surface-variant border border-outline-variant/40 rounded-xs border-dashed">
-          <p aria-hidden className="text-[16px] text-outline mb-1">[ ]</p>
-          <p className="text-[12px]">no other install has joined a space here</p>
+          No other installation has joined a space here
         </div>
       ) : (
         <ul className="term-frame rounded-xs divide-y divide-outline-variant/10">
           {instances.map((i) => (
-            <li key={i.instanceId} className="px-4 py-2 flex flex-wrap items-center gap-3 text-sm" data-testid="federation-instance">
+            <li key={i.instanceId} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm" data-testid="federation-instance">
               <span className="text-primary shrink-0">{i.badge}</span>
               <span className="text-on-surface break-all flex-1 min-w-0 font-mono text-xs" title="The install's full fingerprint">{grouped(i.instanceId)}</span>
               <span className={cn('text-xs', i.status === 'blocked' ? 'text-error' : i.linkUp ? 'text-tertiary' : 'text-on-surface-variant')}>

@@ -283,7 +283,7 @@ function ProfileForm({ profile, engine, engineVoices, onClose, onSaved }: FormPr
   return (
     <form onSubmit={save} className="rounded-lg bg-surface-container-high/60 p-3 space-y-3" data-testid="voice-profile-form" aria-label={profile ? `Edit voice ${profile.name}` : 'New voice'}>
       <SubHeading>{profile ? `Edit “${profile.name}”` : 'New voice'}</SubHeading>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 @2xl:grid-cols-2">
         <Field label="Name">
           <input className={inputCls} required maxLength={60} value={name} disabled={!!profile} placeholder="Calm narrator" onChange={(event) => setName(event.target.value)} />
         </Field>

@@ -91,7 +91,7 @@ function Card({ p, onOpen }: { p: MarketplacePluginView; onOpen: () => void }) {
         type="button"
         onClick={onOpen}
         aria-label={`${displayText(p.title)}: details`}
-        className="flex h-full w-full flex-col gap-2 rounded-md border border-outline-variant/50 bg-surface-container-low p-3 text-left hover:border-primary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+        className="flex h-full w-full flex-col gap-3 rounded-2xl border border-outline-variant/50 bg-surface-container p-4 text-left hover:border-primary/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
       >
         <span className="flex items-start gap-3">
           <Icon p={p} />
@@ -286,7 +286,7 @@ export default function MarketplacePage() {
   return (
     <div className="space-y-4" data-testid="admin-plugin-marketplace">
       <div>
-        <h2 className="section-label">marketplace</h2>
+        <h1 className="workspace-page-title mb-4 text-2xl font-semibold">Marketplace</h1>
         <p className="mt-1 text-xs text-on-surface-variant">
           Plugins from the Octipus marketplace and the registries in <code>plugins.registries</code>. Each is verified at install
           (signature, listing, content hash) and runs only with what it declares, item by item, once you agree to it.
@@ -311,7 +311,7 @@ export default function MarketplacePage() {
       {message && <p role="status" className="text-xs text-on-surface" data-testid="marketplace-message">{message}</p>}
 
       <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={searchId} className="relative min-w-64 flex-1">
+        <label htmlFor={searchId} className="relative min-w-0 flex-[1_1_16rem]">
           <span className="sr-only">Search plugins</span>
           <Search className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant" aria-hidden />
           <input

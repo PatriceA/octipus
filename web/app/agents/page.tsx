@@ -211,8 +211,8 @@ export default function MissionControlPage() {
               {shown.map(run => {
                 const details = `/agents/view?id=${encodeURIComponent(run.id)}`;
                 const trace = `/runs/view?id=${encodeURIComponent(run.sessionId)}`;
-                return <li key={run.id} className="flex flex-col gap-2 p-3 xl:flex-row xl:items-center xl:justify-between">
-                  <div className="min-w-0 break-words">
+                return <li key={run.id} className="flex flex-col gap-2 p-3 @3xl:flex-row @3xl:items-center @3xl:justify-between">
+                  <div className="min-w-0 wrap-anywhere">
                     <div className="flex flex-wrap items-center gap-2">
                       <Link href={details} className="font-semibold hover:text-primary">{run.title ?? 'Untitled session'}</Link>
                       <StatusBadge variant={STATUS_VARIANT[run.status] ?? 'neutral'} dot pulse={run.status === 'running'}>{run.status}</StatusBadge>

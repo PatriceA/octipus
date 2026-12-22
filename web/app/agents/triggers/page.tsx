@@ -74,7 +74,7 @@ export default function TriggersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Triggers"
-        description="Background checks and work that starts without you typing: heartbeats, schedules, webhooks, event hooks, session monitors and Companion goals. Each shows what it did today, and a heartbeat says why it did not run."
+        description="See what starts automatically and what ran today."
       />
       <DesktopPageNav label="Trigger views" links={[
         { label: 'Trigger overview', href: '/agents/triggers', active: true },
@@ -92,9 +92,39 @@ export default function TriggersPage() {
       </p>}
 
       {data && data.triggers.length > 0 && <>
-        <Timeline data={data} />
+        <section aria-labelledby="all-h" className="space-y-3">
+          <h2 id="all-h" className="text-base font-semibold">All triggers</h2>
+          <div className="rounded-xl border border-outline-variant/60 bg-surface-container">
+            <table role="table" className="block w-full border-collapse text-sm @4xl:table">
+              <thead role="rowgroup" className="hidden @4xl:table-header-group"><tr role="row" className="text-left text-[11px] uppercase tracking-wider text-on-surface-variant">
+                <th className="px-4 py-2.5 font-semibold">Type</th><th className="px-4 py-2.5 font-semibold">Trigger</th>
+                <th className="px-4 py-2.5 font-semibold">Starts</th><th className="px-4 py-2.5 font-semibold">When</th>
+                <th className="px-4 py-2.5 font-semibold">Today</th><th className="px-4 py-2.5 font-semibold">Next</th>
+                <th className="px-4 py-2.5 font-semibold">State</th>
+              </tr></thead>
+              <tbody role="rowgroup" className="block @4xl:table-row-group">{data.triggers.map((t) => {
+                const ran = t.events.filter((e) => e.kind === 'ran').length;
+                const failed = t.events.filter((e) => e.kind === 'failed').length;
+                const skippedCount = t.events.filter((e) => e.kind === 'skipped').length;
+                return <tr role="row" key={t.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline border-b border-outline-variant/40 px-3 py-2.5 last:border-b-0 @4xl:table-row @4xl:border-t @4xl:border-b-0">
+                  <td role="cell" className="order-2 py-1 @4xl:px-3 @4xl:py-2.5"><span className={cn('inline-flex h-6 items-center whitespace-nowrap rounded-xs border px-2 text-[11px] font-semibold', KIND_CHIP[t.kind] ?? 'border-outline-variant text-on-surface-variant')}>{KIND_LABEL[t.kind] ?? t.kind}</span></td>
+                  <td role="cell" className="order-1 min-w-0 py-1 pe-2 font-semibold wrap-anywhere @4xl:px-3 @4xl:py-2.5"><Link href={t.href} className="hover:text-primary">{t.name}</Link></td>
+                  <td role="cell" className="order-3 col-span-full py-0.5 text-xs text-on-surface-variant wrap-anywhere @4xl:px-3 @4xl:py-2.5">{t.kind === 'monitor' ? `its session's agent (${t.action})` : t.role ? `${t.role} (role agent)` : t.action.replace(/_/g, ' ')}</td>
+                  <td role="cell" className="order-4 col-span-full py-0.5 text-xs text-on-surface-variant wrap-anywhere @4xl:px-3 @4xl:py-2.5">{cadence(t)}</td>
+                  <td role="cell" className="order-5 col-span-full py-1 text-xs wrap-anywhere @4xl:px-3 @4xl:py-2.5">
+                    {ran + failed + skippedCount === 0 ? <span className="text-on-surface-variant">nothing yet</span>
+                      : <>{ran > 0 && <span className="text-primary">{ran} ran</span>}{failed > 0 && <span className="ml-2 text-error">{failed} failed</span>}{skippedCount > 0 && <span className="ml-2 text-on-surface-variant">{skippedCount} skipped</span>}</>}
+                    {t.lastError && failed === 0 && <span className="block text-error">last error: {t.lastError}</span>}
+                  </td>
+                  <td role="cell" className="order-6 py-1 font-mono text-xs @4xl:px-3 @4xl:py-2.5">{t.enabled && t.nextRunAt && <span className="@4xl:hidden">Next: </span>}{t.enabled && t.nextRunAt ? hhmm(t.nextRunAt) : '—'}</td>
+                  <td role="cell" className="order-7 py-1 text-xs @4xl:px-3 @4xl:py-2.5">{t.state ? <span className={t.enabled ? 'text-tertiary' : 'text-on-surface-variant'}>{t.state.replace(/_/g, ' ')}</span> : t.enabled ? <span className="text-tertiary">on</span> : <span className="text-on-surface-variant">off</span>}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+        </section>
 
-        <div className="flex flex-wrap items-start gap-6">
+        <div className="flex flex-wrap items-start gap-4">
           <section aria-labelledby="funnel-h" className="min-w-0 flex-[1_1_380px] space-y-3">
             <h2 id="funnel-h" className="text-base font-semibold">Heartbeat checks today</h2>
             {data.funnel.checks === 0
@@ -105,8 +135,8 @@ export default function TriggersPage() {
           <section aria-labelledby="why-h" className="min-w-0 flex-[1_1_380px] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="why-h" className="text-base font-semibold">Why did it run, or not?</h2>
-              {heartbeats.length > 1 && <label className="flex items-center gap-2 text-xs text-on-surface-variant">Heartbeat
-                <select value={explained?.id} onChange={(e) => setExplain(e.target.value)} className="h-8 rounded-lg px-2 text-xs">
+              {heartbeats.length > 1 && <label className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-on-surface-variant">Heartbeat
+                <select value={explained?.id} onChange={(e) => setExplain(e.target.value)} className="h-8 min-w-0 max-w-full rounded-lg px-2 text-xs">
                   {heartbeats.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
                 </select>
               </label>}
@@ -118,43 +148,13 @@ export default function TriggersPage() {
                 {explained.events.slice(-8).reverse().map((e) => <li key={e.at + e.kind} className="flex gap-3 px-4 py-2.5 text-sm">
                   <span className="w-20 shrink-0 whitespace-nowrap font-mono text-xs text-on-surface-variant">{hhmm(e.at)}</span>
                   <span className={cn('h-5 shrink-0 whitespace-nowrap rounded-xs border px-1.5 text-[11px] font-semibold', e.kind === 'ran' ? 'border-primary/50 text-primary' : e.kind === 'failed' ? 'border-error/50 text-error' : 'border-outline-variant text-on-surface-variant')}>{e.kind}</span>
-                  <span className="min-w-0">{reasonText(e, true)}</span>
+                  <span className="min-w-0 wrap-anywhere">{reasonText(e, true)}</span>
                 </li>)}
               </ol>}
           </section>
         </div>
 
-        <section aria-labelledby="all-h" className="space-y-3">
-          <h2 id="all-h" className="text-base font-semibold">All triggers</h2>
-          <div className="overflow-x-auto rounded-lg border border-outline-variant/60 bg-surface-container">
-            <table className="w-full min-w-[820px] border-collapse text-sm">
-              <thead><tr className="text-left text-[11px] uppercase tracking-wider text-on-surface-variant">
-                <th className="px-4 py-2.5 font-semibold">Type</th><th className="px-4 py-2.5 font-semibold">Trigger</th>
-                <th className="px-4 py-2.5 font-semibold">Starts</th><th className="px-4 py-2.5 font-semibold">When</th>
-                <th className="px-4 py-2.5 font-semibold">Today</th><th className="px-4 py-2.5 font-semibold">Next</th>
-                <th className="px-4 py-2.5 font-semibold">State</th>
-              </tr></thead>
-              <tbody>{data.triggers.map((t) => {
-                const ran = t.events.filter((e) => e.kind === 'ran').length;
-                const failed = t.events.filter((e) => e.kind === 'failed').length;
-                const skippedCount = t.events.filter((e) => e.kind === 'skipped').length;
-                return <tr key={t.id} className="border-t border-outline-variant/40">
-                  <td className="px-4 py-2.5"><span className={cn('inline-flex h-6 items-center whitespace-nowrap rounded-xs border px-2 text-[11px] font-semibold', KIND_CHIP[t.kind] ?? 'border-outline-variant text-on-surface-variant')}>{KIND_LABEL[t.kind] ?? t.kind}</span></td>
-                  <td className="px-4 py-2.5 font-medium"><Link href={t.href} className="hover:text-primary">{t.name}</Link></td>
-                  <td className="px-4 py-2.5 text-on-surface-variant">{t.kind === 'monitor' ? `its session's agent (${t.action})` : t.role ? `${t.role} (role agent)` : t.action.replace(/_/g, ' ')}</td>
-                  <td className="px-4 py-2.5 text-on-surface-variant">{cadence(t)}</td>
-                  <td className="px-4 py-2.5 text-xs">
-                    {ran + failed + skippedCount === 0 ? <span className="text-on-surface-variant">nothing yet</span>
-                      : <>{ran > 0 && <span className="text-primary">{ran} ran</span>}{failed > 0 && <span className="ml-2 text-error">{failed} failed</span>}{skippedCount > 0 && <span className="ml-2 text-on-surface-variant">{skippedCount} skipped</span>}</>}
-                    {t.lastError && failed === 0 && <span className="block text-error">last error: {t.lastError}</span>}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs">{t.enabled && t.nextRunAt ? hhmm(t.nextRunAt) : '—'}</td>
-                  <td className="px-4 py-2.5 text-xs">{t.state ? <span className={t.enabled ? 'text-tertiary' : 'text-on-surface-variant'}>{t.state.replace(/_/g, ' ')}</span> : t.enabled ? <span className="text-tertiary">on</span> : <span className="text-on-surface-variant">off</span>}</td>
-                </tr>;
-              })}</tbody>
-            </table>
-          </div>
-        </section>
+        <Timeline data={data} />
       </>}
     </div>
   );
@@ -163,12 +163,13 @@ export default function TriggersPage() {
 function Funnel({ funnel }: { funnel: TriggersResponse['funnel'] }) {
   const rows = HEARTBEAT_SKIP_REASONS.filter((r) => (funnel.skipped[r] ?? 0) > 0);
   const skippedTotal = rows.reduce((n, r) => n + (funnel.skipped[r] ?? 0), 0);
-  const bar = (n: number, color: string) => <span className="h-3.5 flex-1 overflow-hidden rounded-xs bg-background/60"><span className={cn('block h-full', color)} style={{ width: `${Math.max((n / funnel.checks) * 100, n ? 2 : 0)}%` }} /></span>;
+  const row = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm';
+  const bar = (n: number, color: string) => <span aria-hidden className="order-last col-span-full h-2 overflow-hidden rounded-full bg-background/60"><span className={cn('block h-full', color)} style={{ width: `${Math.max((n / funnel.checks) * 100, n ? 2 : 0)}%` }} /></span>;
   return <div className="space-y-2.5 rounded-lg border border-outline-variant/60 bg-surface-container p-4">
     <p className="text-xs text-on-surface-variant">The gate runs its cheapest checks first; only a check that finds work starts a model call.</p>
-    <div className="flex items-center gap-3 text-sm font-semibold"><span className="w-60 shrink-0">Checks</span>{bar(funnel.checks, 'bg-outline-variant')}<span className="w-10 text-right font-mono">{funnel.checks}</span></div>
-    {rows.map((r) => <div key={r} className="flex items-center gap-3 text-sm text-on-surface-variant"><span className="w-60 shrink-0">− {HEARTBEAT_SKIP_LABEL[r]}</span>{bar(funnel.skipped[r] ?? 0, r === 'in_flight' || r === 'tasks_permission_required' ? 'bg-warning' : 'bg-outline')}<span className="w-10 text-right font-mono">{funnel.skipped[r]}</span></div>)}
-    <div className="flex items-center gap-3 text-sm font-semibold text-primary"><span className="w-60 shrink-0">= Handled pending work</span>{bar(funnel.ran, 'bg-primary')}<span className="w-10 text-right font-mono">{funnel.ran}</span></div>
+    <div className={cn(row, 'font-semibold')}><span>Checks</span>{bar(funnel.checks, 'bg-outline-variant')}<span className="text-right font-mono">{funnel.checks}</span></div>
+    {rows.map((r) => <div key={r} className={cn(row, 'text-on-surface-variant')}><span>− {HEARTBEAT_SKIP_LABEL[r]}</span>{bar(funnel.skipped[r] ?? 0, r === 'in_flight' || r === 'tasks_permission_required' ? 'bg-warning' : 'bg-outline')}<span className="text-right font-mono">{funnel.skipped[r]}</span></div>)}
+    <div className={cn(row, 'font-semibold text-primary')}><span>= Handled pending work</span>{bar(funnel.ran, 'bg-primary')}<span className="text-right font-mono">{funnel.ran}</span></div>
     <p className="border-t border-outline-variant/40 pt-2 text-xs text-on-surface-variant">{skippedTotal} skipped check{skippedTotal === 1 ? '' : 's'} used no model tokens.</p>
   </div>;
 }
@@ -193,7 +194,7 @@ function Timeline({ data }: { data: TriggersResponse }) {
         <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full border border-dashed border-on-surface" />next</span>
       </div>
     </div>
-    <div className="overflow-x-auto rounded-lg border border-outline-variant/60 bg-surface-container">
+    <div tabIndex={0} role="region" aria-label="Trigger timeline" className="overflow-x-auto rounded-xl border border-outline-variant/60 bg-surface-container">
       <div className="min-w-[760px] px-4 py-3">
         <div className="flex gap-3 pb-1">
           <span className="w-48 shrink-0" />

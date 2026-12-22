@@ -13,7 +13,6 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useModuleOn } from '@/lib/modules';
 import type { SpeechDirection, SpeechEngineRow, SpeechOverview } from '@/lib/types/voice';
-import { cn } from '@/lib/utils';
 
 interface TopicRow {
   value: string;
@@ -145,17 +144,17 @@ function TopicCard({
     current && !modelNames.includes(current) ? [current, ...modelNames] : modelNames;
 
   const selectCls =
-    'bg-surface-container-low border border-outline-variant/10 rounded text-xs px-2 py-1 text-on-surface disabled:opacity-50 min-w-[9rem]';
+    'bg-surface-container-low border border-outline-variant/10 rounded text-xs px-2 py-1 text-on-surface disabled:opacity-50 min-w-0 w-48 max-w-full';
   // w-28 + right padding so the number-spinner arrows don't overlap the
   // "default" placeholder / typed value (w-20 was too narrow and clipped them).
   const inputCls =
     'bg-surface-container-low border border-outline-variant/10 rounded text-xs pl-2 pr-1.5 py-1 text-on-surface w-28 disabled:opacity-50';
 
   return (
-    <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-4" data-testid={`topic-${topic.value}`}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
+    <div className="bg-surface-container rounded-2xl border border-outline-variant/60 p-4" data-testid={`topic-${topic.value}`}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-[1_1_18rem] wrap-anywhere">
+          <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-medium text-on-surface">{topic.label}</h3>
             <span className="font-mono text-[10px] text-on-surface-variant">{topic.value}</span>
             <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-surface-container-high text-on-surface-variant">
@@ -191,7 +190,7 @@ function TopicCard({
       </div>
 
       <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 items-center text-xs">
-        <label className="flex items-center gap-1.5">
+        <label className="flex min-w-0 max-w-full items-center gap-1.5">
           <span className="text-on-surface-variant w-16">Primary</span>
           <select className={selectCls} value={primary} disabled={!canEdit} onChange={(e) => setPrimary(e.target.value)}>
             <option value="">— none —</option>
@@ -200,7 +199,7 @@ function TopicCard({
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-1.5">
+        <label className="flex min-w-0 max-w-full items-center gap-1.5">
           <span className="text-on-surface-variant w-16">Backup</span>
           <select className={selectCls} value={backup} disabled={!canEdit} onChange={(e) => setBackup(e.target.value)}>
             <option value="">— none —</option>
@@ -210,7 +209,7 @@ function TopicCard({
           </select>
         </label>
         {!speechDirection && (<>
-        <label className="flex items-center gap-1.5" title="Planner→executor split (W9): a swarm child for this topic runs on this model. Empty = same as primary.">
+        <label className="flex min-w-0 max-w-full items-center gap-1.5" title="Planner→executor split (W9): a swarm child for this topic runs on this model. Empty = same as primary.">
           <span className="text-on-surface-variant w-16">Executor</span>
           <select className={selectCls} value={executor} disabled={!canEdit} onChange={(e) => setExecutor(e.target.value)}>
             <option value="">— same as primary —</option>
@@ -219,12 +218,12 @@ function TopicCard({
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-1.5" title="Per-topic temperature override (blank = model default)">
+        <label className="flex min-w-0 max-w-full items-center gap-1.5" title="Per-topic temperature override (blank = model default)">
           <span className="text-on-surface-variant">Temp</span>
           <input className={inputCls} type="number" step="0.1" min="0" max="2" value={temperature} disabled={!canEdit}
             placeholder="default" onChange={(e) => setTemperature(e.target.value)} />
         </label>
-        <label className="flex items-center gap-1.5" title="Per-topic max output tokens override (blank = model default)">
+        <label className="flex min-w-0 max-w-full items-center gap-1.5" title="Per-topic max output tokens override (blank = model default)">
           <span className="text-on-surface-variant">Max tok</span>
           <input className={inputCls} type="number" step="256" min="1" value={maxTokens} disabled={!canEdit}
             placeholder="default" onChange={(e) => setMaxTokens(e.target.value)} />
@@ -257,7 +256,7 @@ function AssignAllPanel({ models, onApplied }: { models: ModelOption[]; onApplie
   });
 
   return (
-    <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-4">
+    <div className="bg-surface-container rounded-2xl border border-outline-variant/60 p-4">
       <div className="flex items-start gap-2 mb-2">
         <Layers className="w-4 h-4 text-primary mt-0.5 shrink-0" />
         <div className="min-w-0">
@@ -270,7 +269,7 @@ function AssignAllPanel({ models, onApplied }: { models: ModelOption[]; onApplie
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select
-          className="bg-surface-container-low border border-outline-variant/10 rounded text-xs px-2 py-1.5 text-on-surface min-w-[12rem]"
+          className="bg-surface-container-low border border-outline-variant/10 rounded text-xs px-2 py-1.5 text-on-surface min-w-0 max-w-full"
           value={model}
           onChange={(e) => setModel(e.target.value)}
           disabled={mutation.isPending}
@@ -352,20 +351,27 @@ export default function TopicsPage() {
   // Only text lanes run agents; OCR/vision/embedding are model classes.
   const lanes = topics.filter((tp) => tp.kind === 'text').map((tp) => ({ value: tp.value, label: tp.label }));
   const onSaved = () => queryClient.invalidateQueries({ queryKey: ['topics-config'] });
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const matches = (topic: TopicRow) => !term || [
+    topic.label, topic.value, topic.description, topic.primaryModel, topic.backupModel, topic.executorModel, topic.effectiveModel,
+  ].some(value => value?.toLowerCase().includes(term));
   const mediaTopics = topics.filter((tp) => MEDIA_KINDS.has(tp.kind));
   const renderCard = (topic: TopicRow) => (
-    <TopicCard
-      key={`${topic.value}:${topic.primaryModel}:${topic.backupModel}:${topic.executorModel}:${topic.temperature}:${topic.maxTokens}`}
-      topic={topic}
-      models={models}
-      speechEngines={speechEngines}
-      speechEnginesError={speechEnginesError}
-      roles={allRoles.filter((r) => r.lane === topic.value)}
-      lanes={lanes}
-      tools={tools}
-      canEdit={canEdit}
-      onSaved={onSaved}
-    />
+    <div key={topic.value} hidden={!matches(topic)}>
+      <TopicCard
+        key={`${topic.value}:${topic.primaryModel}:${topic.backupModel}:${topic.executorModel}:${topic.temperature}:${topic.maxTokens}`}
+        topic={topic}
+        models={models}
+        speechEngines={speechEngines}
+        speechEnginesError={speechEnginesError}
+        roles={allRoles.filter((r) => r.lane === topic.value)}
+        lanes={lanes}
+        tools={tools}
+        canEdit={canEdit}
+        onSaved={onSaved}
+      />
+    </div>
   );
   // Assign-all touches bindings across every model, so refresh both queries.
   const onAssignedAll = () => {
@@ -391,7 +397,7 @@ export default function TopicsPage() {
       <PageHeader
         title="Topic assignments"
         badge={<Tags className="w-5 h-5 text-on-surface-variant" />}
-        description="A topic binds a kind of work to a model, and every role listed under it runs on that binding. Start with one text model everywhere; override a lane when it needs a different one. Only a chat model is required: every other lane is optional, and while one is unbound its feature is off and hidden, not broken."
+        description="Choose the model each kind of work uses. Chat needs a model. Optional features stay hidden until assigned."
       />
 
       <DesktopPageNav label="Model configuration" links={[
@@ -403,7 +409,7 @@ export default function TopicsPage() {
       {canEdit && models.length > 0 && <AssignAllPanel models={models} onApplied={onAssignedAll} />}
 
       {isLoading ? (
-        <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
+        <div className="bg-surface-container rounded-2xl border border-outline-variant/60 p-8 text-center text-on-surface-variant">
           <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
           Loading...
         </div>
@@ -421,11 +427,15 @@ export default function TopicsPage() {
         </div>
       ) : (
         <>
-          <div className={cn('space-y-3')}>
+          <input type="search" aria-label="Filter topic assignments" placeholder="Find a topic or assigned model"
+            className="w-full rounded-xl border border-outline-variant bg-surface-container px-3 py-2 text-sm"
+            value={query} onChange={event => setQuery(event.target.value)} />
+          {term && !topics.some(matches) && <p role="status" className="text-sm text-on-surface-variant">No matching assignments.</p>}
+          <div className="space-y-3">
             {topics.filter((topic) => !MEDIA_KINDS.has(topic.kind)).map(renderCard)}
           </div>
           {mediaTopics.length > 0 && (
-            <section className="space-y-3" data-testid="media-lanes" aria-labelledby="media-lanes-heading">
+            <section hidden={!mediaTopics.some(matches)} className="space-y-3" data-testid="media-lanes" aria-labelledby="media-lanes-heading">
               <div className="flex items-start gap-2">
                 <ImageIcon className="w-4 h-4 text-primary mt-0.5 shrink-0" />
                 <div className="min-w-0">

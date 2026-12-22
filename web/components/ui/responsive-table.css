@@ -1,0 +1,35 @@
+/* Keep the same rows and controls when a workspace pane becomes a single column. */
+.workspace-table { overflow-wrap: anywhere; }
+.workspace-table th { font-size: .75rem; font-weight: 500; text-transform: none; letter-spacing: normal; }
+
+@container (width < 56rem) {
+  .workspace-table, .workspace-table tbody { display: block; }
+  .workspace-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .workspace-table tbody tr {
+    display: grid;
+    gap: .5rem;
+    padding: 1rem;
+    border-bottom: 1px solid var(--color-outline-variant);
+  }
+  .workspace-table tbody td { display: block; padding: 0; min-width: 0; }
+  .workspace-table td[data-label] {
+    display: grid;
+    grid-template-columns: minmax(4rem, 26%) minmax(0, 1fr);
+    gap: .25rem .75rem;
+    align-items: center;
+    justify-items: start;
+  }
+  .workspace-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--color-on-surface-variant);
+    font-size: .75rem;
+  }
+  .workspace-table td[data-label] > * { grid-column: 2; max-width: 100%; }
+  .workspace-table td:last-child > div { flex-wrap: wrap; }
+}

@@ -108,7 +108,7 @@ export function SpendBudgetsSection({
   return (
     <section className="space-y-3" id="spend-budgets" data-testid="spend-budgets-section">
       <div className="flex items-center gap-2 flex-wrap">
-        <h2 className="section-label">spend budgets</h2>
+        <h2 className="section-label">Spend budgets</h2>
         <span className="text-xs text-on-surface-variant">
           (USD caps per UTC day or month — warn at a ratio, pause every agent run at 100%)
         </span>
@@ -262,12 +262,11 @@ function BudgetModal({
   return (
     <Portal>
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-        <div className="term-frame rounded-xs p-6 max-w-md w-full space-y-4 border-primary/40 animate-enter" role="dialog" aria-label="Spend budget">
-          <div className="flex items-start justify-between">
-            <div>
-              <h3 className="text-[13px] text-on-surface font-mono">
-                <span aria-hidden className="text-primary font-bold">&gt; </span>
-                {existing ? 'edit' : 'new'} spend budget — {username}
+        <div className="term-frame max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-xl p-4 sm:p-5" role="dialog" aria-label="Spend budget">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="break-words text-base font-semibold text-on-surface">
+                {existing ? 'Edit' : 'New'} spend budget for {username}
               </h3>
               <p className="text-sm text-on-surface-variant mt-1">
                 {existing
@@ -330,7 +329,7 @@ function BudgetModal({
               </select>
             </Labeled>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 min-[400px]:grid-cols-2">
               <Labeled label="Limit (USD)" htmlFor="budget-limit">
                 <input
                   id="budget-limit"
