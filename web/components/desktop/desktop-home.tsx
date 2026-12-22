@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, MessageSquare, Plus, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { SessionLink } from './session-link';
+import { openSessionsLauncher } from './launcher-navigation';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { OnboardingGuide } from '@/components/onboarding/onboarding-guide';
 import { browserTimezone, type Todo } from '@/components/todos/model';
@@ -60,6 +61,9 @@ export function DesktopHome() {
         {canChat && access.canWrite && <SessionLink className="workspace-home-action primary" href={pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : "/chat?new=1"}>
           <Plus size={19} aria-hidden />{pendingDraft ? 'Continue your draft' : 'Start a session'}<ArrowRight size={17} aria-hidden />
         </SessionLink>}
+        {canChat && <button type="button" className="workspace-home-action" onClick={openSessionsLauncher}>
+          <MessageSquare size={19} aria-hidden />Browse sessions<ArrowRight size={17} aria-hidden />
+        </button>}
         {canSeeToday && <Link className="workspace-home-action" href="/today">
           <Sun size={19} aria-hidden />Today
           {remaining !== undefined && <span className="text-sm text-[#c2e0db]">{remaining} {remaining === 1 ? 'to-do' : 'to-dos'} left</span>}
