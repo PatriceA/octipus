@@ -31,9 +31,13 @@
 //! ([`route_groups`]).
 //!
 //! A name no group here serves keeps answering that it is not available
-//! ([`octipus_agent::service::executed_tools`]). Node groups without a Rust
-//! port yet: `companion` beyond its four read tools
-//! (`list`, `read`, `read_part`, `inspect_session`).
+//! ([`octipus_agent::service::executed_tools`]). Node tools without a Rust
+//! port yet, all of `companion`'s controller side: the incident tools
+//! (`detect_incident`, `advance_incident`, `reopen_incident`,
+//! `verify_incident`), the maintenance tools (`start_maintenance`,
+//! `maintenance_run`, `maintenance_inspect`, `maintenance_check`,
+//! `maintenance_review`, `activate`, `reconcile_activation`),
+//! `request_briefing`, `report` and `heartbeat_status`.
 //!
 //! Public for the crate's integration tests only.
 
@@ -817,7 +821,11 @@ fn route_groups(
             front.clone(),
             Arc::clone(&levels),
         )),
-        Arc::new(tool_hosts::companion::Companion::new(front.clone(), levels)),
+        Arc::new(tool_hosts::companion::Companion::new(
+            front.clone(),
+            levels,
+            crate::routes::tools::workspace_config(&settings.service),
+        )),
         Arc::new(tool_hosts::mcp_admin::McpAdmin::new(front.clone())),
         Arc::new(tool_hosts::repo_registry::RepoRegistry::new(front.clone())),
         Arc::new(tool_hosts::connections::Connections::new(front)),
@@ -1222,7 +1230,7 @@ pub(crate) async fn executor_with_mode(
             }
             let (id, handler) = name.split_once("__")?;
             // Only a handler the group registers: a partly ported group
-            // (companion) leaves its other names to the not-available stub.
+            // (companion's controller side) leaves its other names to the not-available stub.
             let group = tools
                 .groups
                 .iter()
@@ -1933,6 +1941,7 @@ impl Tools {
             // worker has no ancestors; a spawned worker judges under all.
             egress_role_chain,
             remote_trigger: t.trigger == "remote",
+            trigger: t.trigger.clone(),
             // A personal turn has no federated audience.
             audience_federated: false,
             account_authority: selected

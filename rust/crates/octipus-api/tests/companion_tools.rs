@@ -1,0 +1,501 @@
+//! The `companion` tool group beyond its four reads: an owner turn's goal,
+//! session and instruction writes record the owner's quoted basis; a
+//! supervisor turn passes `mutationService`'s checks and its actions carry
+//! the authority they were queued under; session discovery is for owner
+//! turns only and carries the session's labels. Needs Docker.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+
+mod common;
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use octipus_api::AppState;
+use octipus_api::pipeline::Native;
+use octipus_api::turn_tools::{AgentRef, Turn, executor};
+use serde_json::{Value, json};
+use sqlx::PgPool;
+
+const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+const CHAT: &str = "cccccccc-0000-4000-8000-000000000001";
+const OTHER: &str = "cccccccc-0000-4000-8000-000000000003";
+const ASKED: &str = "Please create a goal to ship the release notes tonight";
+
+async fn sql(pool: &PgPool, q: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(q.to_owned()))
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn seed(pool: &PgPool, root: &std::path::Path) {
+    sql(
+        pool,
+        &format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false);
+             INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+               ('{WS}', '{ALICE}', 'default', 'Default', 'default', true, 'personal');
+             INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title) VALUES
+               ('{CHAT}', '{ALICE}', '{WS}', 'webchat', 'c1', 'chat', 'Owner chat'),
+               ('{OTHER}', '{ALICE}', '{WS}', 'webchat', 'c3', 'chat', 'Life2 notes');
+             INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'user', '{ASKED}');
+             INSERT INTO settings (key, value, value_type, category) VALUES
+               ('workspace.rootPath', '{}', 'string', 'test'),
+               ('permissions.rules', '{{\"allow\": [\"companion(*)\"]}}', 'json', 'test');",
+            root.to_string_lossy()
+        ),
+    )
+    .await;
+}
+
+fn turn(session: &str, trigger: &str) -> Turn {
+    Turn {
+        agent: AgentRef::Fixed("agent-1".into()),
+        user_id: ALICE.into(),
+        session_id: session.into(),
+        workspace_id: Some(WS.into()),
+        role: "general".into(),
+        root: false,
+        topic: Some("general".into()),
+        model_name: None,
+        funding: Some("own".into()),
+        trigger: trigger.into(),
+    }
+}
+
+/// A tool's result as JSON, or the refusal text.
+async fn run(
+    state: &Arc<AppState>,
+    session: &str,
+    trigger: &str,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let tool = executor(state, turn(session, trigger)).await.unwrap();
+    let out = tool(name, args)
+        .unwrap_or_else(|| panic!("{name} is not served"))
+        .await?;
+    Ok(serde_json::from_str(&out).unwrap_or(Value::String(out)))
+}
+
+/// A fresh Companion controller session: a plain refusal journals an unknown
+/// outcome against its session (as Node), which blocks that session's next write.
+async fn controller(pool: &PgPool, n: u8) -> String {
+    let id = format!("cccccccc-0000-4000-8000-0000000001{n:02}");
+    sql(pool, &format!("INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, context) VALUES
+        ('{id}', '{ALICE}', '{WS}', 'webchat', 'sup{n}', 'chat', '{{\"companionSupervisor\": {{\"modelName\": \"m\"}}}}')")).await;
+    id
+}
+
+fn goal_args(key: &str, quote: &str) -> Value {
+    json!({
+        "requestKey": key, "title": "Release notes", "request": "Ship the release notes tonight",
+        "outcome": "Notes published", "acceptanceCriteria": ["Notes are live"],
+        "basis": { "source": "owner_message", "quote": quote },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn owner_turn_writes_record_the_quoted_basis() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pool, root.path()).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    let k1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+    // A quote that is not in the owner's message is a refusal and no goal.
+    let refused = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__create",
+        goal_args(k1, "deploy everything now please"),
+    )
+    .await;
+    let message = refused.expect_err("an unquoted goal is refused");
+    assert!(
+        message.contains("not in the owner's current message"),
+        "{message}"
+    );
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM companion_goals")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+
+    // A background turn cannot cite a chat message at all.
+    let background = run(
+        &state,
+        CHAT,
+        "schedule",
+        "companion__create",
+        goal_args(k1, "ship the release notes tonight"),
+    )
+    .await;
+    assert!(
+        background
+            .expect_err("no chat quote")
+            .contains("Background work cannot cite a chat message")
+    );
+
+    // The owner's words create the goal and are what a later goal basis quotes.
+    let goal = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__create",
+        goal_args(k1, "create a goal to ship the release notes"),
+    )
+    .await
+    .unwrap();
+    let id = goal["id"].as_str().unwrap().to_owned();
+    let inputs: Value = sqlx::query_scalar::<_, String>(
+        "SELECT owner_inputs::text FROM companion_goals WHERE id = $1::uuid",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .map(|t| serde_json::from_str(&t).unwrap())
+    .unwrap();
+    assert_eq!(inputs[0]["origin"], "message");
+    assert_eq!(inputs[0]["text"], ASKED);
+
+    // start_session needs a basis, and the queued action records it.
+    let start = json!({ "requestKey": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "expectedRevision": goal["revision"] });
+    let missing = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__start_session",
+        json!({ "id": id, "input": start }),
+    )
+    .await;
+    assert!(
+        missing.unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("basis")
+    );
+    let empty = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__start_session",
+        json!({ "id": id, "input": start, "basis": {} }),
+    )
+    .await;
+    assert!(empty.expect_err("empty basis").contains("Give a basis"));
+    let basis = json!({ "source": "goal", "quote": "ship the release notes tonight" });
+    let started = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__start_session",
+        json!({ "id": id, "input": start, "basis": basis }),
+    )
+    .await
+    .unwrap();
+    let recorded: String =
+        sqlx::query_scalar("SELECT basis->>'quote' FROM companion_actions WHERE id = $1::uuid")
+            .bind(started["id"].as_str().unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(recorded, "ship the release notes tonight");
+    let session = started["sessionId"].as_str().unwrap().to_owned();
+
+    // Continuing a paused session needs the owner's own message, not a goal quote.
+    let paused = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__control_session",
+        json!({ "id": id, "sessionId": session, "state": "paused" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(paused["state"], "paused");
+    let goal_quote = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__control_session",
+        json!({ "id": id, "sessionId": session, "state": "active", "basis": basis }),
+    )
+    .await;
+    assert!(
+        goal_quote
+            .expect_err("owner words only")
+            .contains("source \"owner_message\"")
+    );
+    let resumed = run(
+        &state,
+        CHAT,
+        "schedule",
+        "companion__control_session",
+        json!({ "id": id, "sessionId": session, "state": "active" }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        resumed["error"]
+            .as_str()
+            .unwrap()
+            .contains("Only the owner can resume"),
+        "{resumed}"
+    );
+
+    // Standing instructions: the quote must be in the owner's message.
+    let bad = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__remember_instruction",
+        json!({ "text": "ask first", "quote": "never deploy on fridays at all" }),
+    )
+    .await;
+    assert!(
+        bad.expect_err("not said")
+            .contains("not in the owner's current message")
+    );
+    sql(&pool, &format!("INSERT INTO messages (session_id, role, content) VALUES ('{CHAT}', 'user', 'Always ask me before any deploy to production')")).await;
+    let saved = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__remember_instruction",
+        json!({ "text": "ask before deploys", "quote": "ask me before any deploy" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved["state"], "active");
+    let retired = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__retire_instruction",
+        json!({ "id": saved["id"], "quote": "ask me before any deploy" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(retired["state"], "retired");
+
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn supervisor_turns_pass_the_mutation_checks_and_stamp_their_authority() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pool, root.path()).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    let gid = "77777777-7777-4777-8777-777777777777";
+    sql(
+        &pool,
+        &format!(
+            "INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome, acceptance_criteria, state, owner_inputs)
+               VALUES ('{gid}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active',
+                 '[{{\"text\": \"Keep the release notes moving\", \"origin\": \"message\", \"at\": \"2026-01-01T00:00:00.000Z\"}}]');
+             INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{gid}', '{OTHER}', 'work', 'owner');"
+        ),
+    )
+    .await;
+    let message = |key: &str| {
+        json!({ "id": gid, "input": { "requestKey": key, "sessionId": OTHER, "message": "Run the tests again" },
+                "basis": { "source": "goal", "quote": "Keep the release notes moving" } })
+    };
+    let k = |n: u8| format!("dddddddd-dddd-4ddd-8ddd-{n:012}");
+
+    // Observation mode (the default) dispatches nothing.
+    let observe = run(
+        &state,
+        &controller(&pool, 1).await,
+        "schedule",
+        "companion__message_session",
+        message(&k(1)),
+    )
+    .await;
+    assert!(observe.expect_err("observe").contains("observation mode"));
+    sql(&pool, &format!("INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision) VALUES ('{ALICE}', '{WS}', true, 'repair', 4)")).await;
+
+    // Background coordination cannot create goals; owner turns of the supervisor can only with a basis.
+    let create = run(
+        &state,
+        &controller(&pool, 2).await,
+        "schedule",
+        "companion__create",
+        goal_args(&k(2), "ship the release notes"),
+    )
+    .await;
+    let create = create.expect_err("background create");
+    assert!(create.contains("requires an owner request"), "{create}");
+
+    // A goal quote in a background turn queues the steer under the settings' authority.
+    let sup = controller(&pool, 3).await;
+    let sent = run(
+        &state,
+        &sup,
+        "schedule",
+        "companion__message_session",
+        message(&k(3)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        sent["deliveryNote"]
+            .as_str()
+            .is_some_and(|n| n.contains("not proof")),
+        "{sent}"
+    );
+    let (rev, basis, settings): (Option<i64>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT authority_revision::int8, basis->>'source', authority_settings_id::text FROM companion_actions WHERE id = $1::uuid",
+    )
+    .bind(sent["id"].as_str().unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((rev, basis.as_deref()), (Some(4), Some("goal")));
+    assert!(settings.is_some());
+
+    // The owner's pause binds background turns, and a changed quote is refused.
+    let wrong = run(&state, &sup, "schedule", "companion__message_session", json!({ "id": gid,
+        "input": { "requestKey": k(4), "sessionId": OTHER, "message": "x" }, "basis": { "source": "goal", "quote": "never said this" } })).await;
+    assert!(
+        wrong
+            .expect_err("not saved")
+            .contains("not in the owner's words saved with this goal")
+    );
+    sql(
+        &pool,
+        &format!("UPDATE companion_goals SET state = 'paused' WHERE id = '{gid}'"),
+    )
+    .await;
+    let paused = run(
+        &state,
+        &controller(&pool, 4).await,
+        "schedule",
+        "companion__message_session",
+        message(&k(5)),
+    )
+    .await;
+    assert!(
+        paused
+            .expect_err("paused")
+            .contains("automatic coordination cannot resume it")
+    );
+    sql(
+        &pool,
+        &format!("UPDATE companion_goals SET state = 'active' WHERE id = '{gid}'"),
+    )
+    .await;
+
+    // Cancelling is the owner's, with a basis from this turn.
+    let cancel = run(
+        &state,
+        &sup,
+        "schedule",
+        "companion__update",
+        json!({ "id": gid, "input": { "expectedRevision": 0, "state": "cancelled" } }),
+    )
+    .await;
+    assert!(
+        cancel
+            .expect_err("owner only")
+            .contains("Only the owner can cancel or resume")
+    );
+
+    // Observe mode again: even an owner turn of the supervisor session is refused.
+    sql(&pool, "UPDATE companion_settings SET autonomy = 'observe'").await;
+    let again = run(
+        &state,
+        &controller(&pool, 5).await,
+        "user",
+        "companion__message_session",
+        message(&k(6)),
+    )
+    .await;
+    assert!(again.expect_err("observe").contains("observation mode"));
+
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_discovery_is_for_owner_turns_and_carries_the_session_labels() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pool, root.path()).await;
+    sql(&pool, &format!("UPDATE sessions SET protection_level = 3, flow_label = '{{\"secret\": \"vault\"}}' WHERE id = '{OTHER}';
+        INSERT INTO messages (session_id, role, content, created_at) VALUES
+          ('{OTHER}', 'user', 'Life2 plan is ready', now() - interval '1 minute'), ('{OTHER}', 'assistant', 'Noted', now())")).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    let background = run(
+        &state,
+        CHAT,
+        "schedule",
+        "companion__find_sessions",
+        json!({ "query": "life2" }),
+    )
+    .await;
+    assert!(
+        background
+            .expect_err("owner only")
+            .contains("requires an owner-requested turn")
+    );
+    let found = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__find_sessions",
+        json!({ "query": "LIFE2" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found["sessions"][0]["id"], OTHER);
+    assert_eq!(found["hasMore"], false);
+    let read = run(
+        &state,
+        CHAT,
+        "user",
+        "companion__read_session",
+        json!({ "sessionId": OTHER }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(read["protectionLevel"], 3);
+    assert_eq!(read["messages"][0]["content"], "Life2 plan is ready");
+    let label: String =
+        sqlx::query_scalar("SELECT flow_label::text FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let label: Value = serde_json::from_str(&label).unwrap();
+    assert!(
+        label["secret"].is_string() && label["private"].is_string(),
+        "{label}"
+    );
+
+    pool.close().await;
+    drop(pg);
+}
