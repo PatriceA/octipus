@@ -514,13 +514,16 @@ impl<M: ChatModel> Agent<M> {
         completion: Completion,
     ) -> Result<(usize, Vec<String>), AgentError> {
         let calls = completion.tool_calls;
-        // A fork of this run starts from the request that produced these calls.
-        // ponytail: copies the conversation once per tool round; share it
-        // behind an Arc if that shows up next to the model call it follows.
-        if let Some(handle) = &self.handle {
+        // A fork of this run starts from the request that produced these
+        // calls; only a run that can delegate keeps one.
+        // ponytail: copies the conversation once per tool round of such a
+        // run; keep it behind an Arc shared with `complete` if that shows.
+        if let Some(handle) = &self.handle
+            && self.tools.iter().any(|t| t.spec.name == "spawn_child")
+        {
             handle.set_fork_seed(ForkSeed {
-                messages: self.messages.clone(),
-                specs: self.tool_specs(),
+                messages: self.messages.as_slice().into(),
+                specs: self.tool_specs().into(),
                 model: self.config.model.clone(),
             });
         }

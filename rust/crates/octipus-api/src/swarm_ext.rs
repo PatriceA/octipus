@@ -336,12 +336,26 @@ pub(crate) fn fork_task_message(brief: &str, shape: &str, max_tokens: f64) -> St
 /// with no tool group that are not one of the process-wide tools every worker
 /// registers.
 pub(crate) fn fork_refused(names: &[String], globals: &HashSet<&str>) -> Vec<String> {
+    // What the swarm executor serves for the turn itself, whether or not the
+    // catalog lists it; group tools (`filesystem__*`, `shell__*`) are not
+    // bound to the parent and stay.
+    const PARENT_BOUND: [&str; 6] = [
+        "spawn_child",
+        "collect_children",
+        "steer_child",
+        "remember_this",
+        "get_work_plan",
+        "update_work_plan",
+    ];
     names
         .iter()
         .filter(|n| {
             !globals.contains(n.as_str())
-                && octipus_agent::service::compose::catalog_tool(n)
-                    .is_none_or(|t| t.tool_id.is_none())
+                && (PARENT_BOUND.contains(&n.as_str())
+                    || crate::root_tools::SERVED.contains(&n.as_str())
+                    || crate::pipeline_tools::TOOLS.contains(&n.as_str())
+                    || octipus_agent::service::compose::catalog_tool(n)
+                        .is_some_and(|t| t.tool_id.is_none()))
         })
         .cloned()
         .collect()
@@ -428,7 +442,12 @@ mod tests {
         let m = fork_task_message("do it", "summary", 2000.0);
         assert!(m.starts_with("SYSTEM: You are now a FORK"));
         assert!(m.ends_with("Return it as summary, at most about 2000 tokens.\n\ndo it"));
-        let names = ["spawn_child".to_owned(), "list_tools".to_owned()];
+        let names = [
+            "spawn_child".to_owned(),
+            "list_tools".to_owned(),
+            "filesystem__read_file".to_owned(),
+            "shell__run".to_owned(),
+        ];
         let globals = HashSet::from(["list_tools"]);
         assert_eq!(fork_refused(&names, &globals), ["spawn_child"]);
     }

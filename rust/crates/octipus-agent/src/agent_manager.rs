@@ -215,8 +215,8 @@ struct HandleState {
 /// request), the tools it advertised, and the model that request used.
 #[derive(Debug, Clone)]
 pub struct ForkSeed {
-    pub messages: Vec<octipus_models::Message>,
-    pub specs: Vec<octipus_models::ToolSpec>,
+    pub messages: Arc<[octipus_models::Message]>,
+    pub specs: Arc<[octipus_models::ToolSpec]>,
     pub model: String,
 }
 
@@ -450,6 +450,8 @@ impl AgentHandle {
     /// The worker's final `agents` update and audit row (`updateStatus`,
     /// `logAgentCompleted` / `logAgentFailed`; a stop is not audited).
     fn persist_terminal(&self, status: AgentStatus, error: Option<&str>) {
+        // Nothing forks a finished run: free its conversation.
+        lock(&self.fork).take();
         if let Some(persist) = self
             .manager
             .upgrade()

@@ -692,12 +692,25 @@ async fn spawn(caller: Caller, args: Value) -> String {
         topic: params.topic.clone(),
         subtopic: Some(params.subtopic.clone()),
     };
+    // Node reads the snapshot synchronously: the parent moves on once the
+    // spawn is detached.
+    let fork_seed = params
+        .fork
+        .then(|| {
+            state
+                .agents
+                .get()
+                .and_then(|h| h.manager().get(&parent.node.id))
+                .and_then(|h| h.fork_seed())
+        })
+        .flatten();
     let run = run_child(
         state,
         caller,
         Arc::clone(&parent),
         levels,
         params,
+        fork_seed,
         dispatch.clone(),
     );
     match parent.detached.detach(&dispatch, info, cap, run) {
@@ -757,6 +770,7 @@ async fn run_child(
     parent: Arc<Parent>,
     levels: LevelDefaults,
     params: Params,
+    fork_seed: Option<Arc<octipus_agent::agent_manager::ForkSeed>>,
     dispatch: String,
 ) -> ChildResult {
     let depth = parent.node.depth + 1;
@@ -775,20 +789,31 @@ async fn run_child(
     // chosen (what they show raises the session's level first). The block
     // goes in the child's first message, never its system prompt; the
     // passages count as read once an attempt starts.
-    let hooks = crate::context_turns::context_for_agent_start(
-        &state,
-        crate::context_turns::Start {
-            event: "worker_start",
-            user_id: caller.user_id.clone(),
-            workspace_id: caller.workspace_id.clone(),
-            session_id: caller.session_id.clone(),
-            query: params.task_brief.clone(),
-            role: Some(params.role.to_owned()),
-            channel: None,
-            access_on_start: true,
-        },
-    )
-    .await;
+    // A maintenance session's children are independent reviewers: no
+    // context hooks, no backup model, a scoped API or local model only.
+    let maintenance = maintenance_review(&caller.db, &caller.session_id).await;
+    if maintenance && params.role != "review" {
+        return denied("Maintenance delegation supports an independent review role only.".into());
+    }
+    let hooks = if maintenance {
+        crate::context_turns::Outcome::default()
+    } else {
+        crate::context_turns::context_for_agent_start(
+            &state,
+            crate::context_turns::Start {
+                event: "worker_start",
+                user_id: caller.user_id.clone(),
+                workspace_id: caller.workspace_id.clone(),
+                session_id: caller.session_id.clone(),
+                query: params.task_brief.clone(),
+                role: Some(params.role.to_owned()),
+                channel: None,
+                access_on_start: true,
+            },
+        )
+        .await
+    };
+    let allow_backup = params.allow_backup && !maintenance;
     let block = hooks.text.trim().to_owned();
     let pending = crate::context_turns::Pending::new(&caller.db, hooks.turn);
     // `resolveChildModel`: the lane's binding (its executor for a planned
@@ -810,22 +835,31 @@ async fn run_child(
         .agents
         .get()
         .and_then(|h| h.manager().get(&parent.node.id));
-    let fork_seed = if params.fork {
-        let maintenance = maintenance_review(&caller.db, &caller.session_id).await;
-        let seed = fork_allowed(params.role, &params.topic, maintenance)
-            .then(|| parent_handle.as_ref().and_then(|h| h.fork_seed()))
-            .flatten();
-        if seed.is_none() {
-            tracing::info!(
-                parent_agent_id = %parent.node.id,
-                role = params.role,
-                "spawn_child fork: not forkable here; starting an ordinary child"
-            );
+    let fork_seed = fork_seed.filter(|_| fork_allowed(params.role, &params.topic, maintenance));
+    // The fork's own row: the model its seed was sent on.
+    let fork_row = match (&fork_seed, &parent_handle) {
+        (Some(seed), Some(h)) => {
+            let choice = ModelChoice {
+                model_id: seed.model.clone(),
+                name: h.context().model_name.unwrap_or_default(),
+            };
+            match row_for(&registry, &host, &who, &caller.user_id, &choice).await {
+                Ok(r) => protect_row(&state, &caller, r)
+                    .await
+                    .ok()
+                    .filter(|r| r.model_id == seed.model),
+                Err(_) => None,
+            }
         }
-        seed
-    } else {
-        None
+        _ => None,
     };
+    if params.fork && fork_row.is_none() {
+        tracing::info!(
+            parent_agent_id = %parent.node.id,
+            role = params.role,
+            "spawn_child fork: not forkable here; starting an ordinary child"
+        );
+    }
     let route = match resolve_child_model(
         &registry,
         &host,
@@ -834,8 +868,8 @@ async fn run_child(
         !params.plan.is_empty(),
         Some(&params.topic),
         PreSpawn {
-            allow_backup: params.allow_backup,
-            skip: fork_seed.is_some(),
+            allow_backup,
+            skip: fork_row.is_some(),
         },
     )
     .await
@@ -862,23 +896,9 @@ async fn run_child(
         Ok(r) => r,
         Err(e) => return refused(e),
     };
-    // The fork's own row: the model its seed was sent on.
-    let fork_row = match (&fork_seed, &parent_handle) {
-        (Some(seed), Some(h)) => {
-            let choice = ModelChoice {
-                model_id: seed.model.clone(),
-                name: h.context().model_name.unwrap_or_default(),
-            };
-            match row_for(&registry, &host, &who, &caller.user_id, &choice).await {
-                Ok(r) => protect_row(&state, &caller, r)
-                    .await
-                    .ok()
-                    .filter(|r| r.model_id == seed.model),
-                Err(_) => None,
-            }
-        }
-        _ => None,
-    };
+    if maintenance && octipus_tools::cli_agent::worker::cli_tool_for(&row.model_id).is_some() {
+        return denied("Maintenance reviewers require a scoped API or local model.".into());
+    }
     let settings = AgentSettings::read(&state).await;
     let caps = capabilities(&state, &caller.db).await;
     let caps_ref: Vec<&str> = caps.iter().map(String::as_str).collect();
@@ -987,7 +1007,15 @@ async fn run_child(
         .collect();
     let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
     let registered = scoped_tools(
-        role_tools(&caller.db, params.role, lite, &modules, &caps_ref).await,
+        role_tools(
+            &caller.db,
+            params.role,
+            lite,
+            &modules,
+            &caps_ref,
+            maintenance,
+        )
+        .await,
         parent.allowed.as_ref(),
         scope,
     );
@@ -1082,7 +1110,7 @@ async fn run_child(
         subtopic: params.subtopic.clone(),
         ancestry: parent.ancestry.clone(),
         mode: SpawnMode::Detach,
-        fork: params.fork,
+        fork: fork_run.is_some(),
         ..SpawnBrief::default()
     };
     let cfg = match state.native.as_ref() {
@@ -1122,7 +1150,7 @@ async fn run_child(
         requested_model: route.routed.model_id.clone(),
         start_model: start_row.model_id.clone(),
         fork: fork_run,
-        allow_backup: params.allow_backup,
+        allow_backup,
         inherited_tree: parent.tree.clone(),
         worktree_wanted: params.role == "coding",
         cfg: &cfg,
@@ -1197,7 +1225,7 @@ async fn run_child(
         reason: SpawnReason::Normal,
         requested_model: route.routed.model_id.clone(),
         lane: route.lane.clone(),
-        allow_backup: params.allow_backup,
+        allow_backup,
         backup: Some(&backup),
         // A fork's one new message; the ordinary child's (with the context
         // block) is what an attempt on another model runs instead.
@@ -1241,13 +1269,14 @@ async fn run_child(
     // merged when safe, also when the spawn failed (`runChildWithRetry`'s
     // `finally`).
     let own_tree = child.worktree.get().and_then(Option::as_ref);
-    child.settled.store(true, Ordering::SeqCst);
     let mut result = match result {
         Ok(r) => r,
         Err(e) => {
             if let Some(wt) = own_tree {
                 settle_worktree(wt, None).await;
             }
+            // Set only once settled: a spawn dropped mid-settle settles again.
+            child.settled.store(true, Ordering::SeqCst);
             return refused(e.0);
         }
     };
@@ -1255,6 +1284,7 @@ async fn run_child(
     if let Some(wt) = own_tree {
         settle_worktree(wt, Some(&mut result)).await;
     }
+    child.settled.store(true, Ordering::SeqCst);
     // Closed on every way the child ends: answered, failed or cancelled.
     pending.finish(
         (!result.node_id.is_empty()).then(|| result.node_id.clone()),
@@ -1709,14 +1739,16 @@ impl ChildRun<'_> {
         };
         let counted = counters.wrap(executor);
         let tools = octipus_agent::service::executed_tools(
-            fork.map_or(self.specs, |f| &f.seed.specs),
+            fork.map_or(self.specs, |f| &f.seed.specs[..]),
             Some(&counted),
         );
         let registered = self.registered.clone();
         let cli_executor = counted.clone();
         let is_fork = fork.is_some();
         let fallback: ToolExecutor = Arc::new(move |name, args| {
-            if is_fork || registered.iter().any(|n| n == name) {
+            // A fork runs only the tools its seed advertised: nothing named
+            // by hand reaches the turn executor past the parent's own set.
+            if !is_fork && registered.iter().any(|n| n == name) {
                 counted(name, args)
             } else {
                 None
@@ -1904,7 +1936,20 @@ async fn role_tools(
     lite: bool,
     modules: &[&str],
     caps: &[&str],
+    maintenance: bool,
 ) -> Vec<CatalogTool> {
+    // A maintenance review holds the two companion tools and nothing else.
+    if maintenance {
+        return registered_root_tools(lite, modules)
+            .into_iter()
+            .filter(|t| {
+                matches!(
+                    t.name.as_str(),
+                    "companion__maintenance_inspect" | "companion__maintenance_review"
+                )
+            })
+            .collect();
+    }
     let ids: Vec<String> = match sqlx::query_scalar::<_, String>(
         "SELECT tool_ids::text FROM roles WHERE role = $1",
     )
