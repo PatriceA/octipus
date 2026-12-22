@@ -21,6 +21,14 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
+  turn's root agent on the named model, or answers 400 `model_unavailable`
+  before a session is created. `toolsUsed` and `routedRoles` are answered again,
+  and `usage: true` adds token, model call and tool call counts, child agents
+  included. `octipus eval --integration --model X` therefore tests X; before, it
+  ran the default model whatever X was. The row of a failed tool call carries
+  `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
+
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,
   no content.
@@ -54,6 +62,12 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **`/model` takes effect.** In the Rust backend the command confirmed the switch
+  but every turn still ran on the configured model. The session's choice now
+  applies on the socket and over REST, until `/model clear`, the end of the
+  session (completed, archived or deleted) or a server restart. An embedding or
+  media model, or one bound to no text topic, is refused.
 
 - **The PII filter no longer stalls on long unbroken text.** Its e-mail pattern
   took time quadratic in the length of a run of letters or digits: 80 KB of hex

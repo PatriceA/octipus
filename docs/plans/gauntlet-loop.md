@@ -31,7 +31,7 @@ with the reasons, and the loop repeats until the build wins.
 ### PR #380: acceptance criteria, independent review, best attempt
 
 - **Independent review.** The Bug Fix recipe's *Verify Fix* stage moved from
-  `coding` to `qa` (the Verify lane). When a QA stage resolves to the model an
+  `coding` to `qa` (the Verify lane). When a review or QA stage resolves to the model an
   implementation stage used, the run posts a one-time `qa_same_model` notice.
 - **Acceptance criteria per plan item.**
   - Plan items carry `acceptance` (migration 0119).
@@ -63,7 +63,7 @@ complies.
 
 **Setup**
 - On the Topics page, bind a **different** model to **Verify** than to
-  **Build**. Until they differ, every QA run reviews with the model that wrote
+  **Build**. Until they differ, every review and QA run works with the model that wrote
   the code, and the `qa_same_model` notice will fire.
 
 **Pipeline run**

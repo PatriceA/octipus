@@ -1620,6 +1620,140 @@ async fn swarm_fork_continues_the_parents_conversation() {
     drop(pg);
 }
 
+/// `toolsUsed`, `routedRoles` and `usage` count the turn's root and its child,
+/// nothing else of the session, and only when asked. The request's `model`
+/// is the root's: the child runs on its lane's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one database: the counted turn, then what is left out
+async fn turn_diagnostics_cover_the_root_and_its_children() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "content": "", "tool_calls": [
+            call("cs", "shell__run", &json!({"command": "echo child-shell"})),
+        ]}),
+        json!({"when": "child-shell", "content": "CHILD-DONE"}),
+        json!({"when": "DIAG-RUN", "content": "", "tool_calls": [
+            call("ok", "tasks__list_tasks", &json!({})),
+            call("bad", "filesystem__read_file", &json!({"path": "missing.txt"})),
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD run it"})),
+        ]}),
+        json!({"when": SPAWNED, "content": "", "tool_calls": [
+            call("col", "collect_children", &json!({})),
+        ]}),
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+         SELECT 'root-model', provider, 'root-model', endpoint, metadata, true, true
+           FROM model_config WHERE name = 'chat-model'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    // Another agent at work in the session after this turn began.
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO messages (session_id, role, content, tool_name, agent_id, created_at)
+               VALUES ('{CHAT}', 'tool', 'x', 'other__tool', 'other', now() + interval '1 hour');
+             INSERT INTO cost_log (user_id, session_id, agent_id, model_name, input_tokens, output_tokens, total_cost, created_at)
+               VALUES ('{ALICE}', '{CHAT}', 'other', 'other-model', 1000, 1000, 0, now() + interval '1 hour');"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+    let ask = |message: &str| {
+        json!({"message": message, "sessionId": CHAT, "model": "root-model",
+               "toolsUsed": true, "routedRoles": true, "usage": true})
+    };
+
+    let (status, body) = request(&app, "POST", "/api/chat", ask("DIAG-RUN delegate it")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["routedRoles"], json!(["coding"]), "{body}");
+    assert_eq!(
+        body["toolsUsed"],
+        json!([
+            "tasks__list_tasks",
+            "filesystem__read_file",
+            "spawn_child",
+            "shell__run",
+            "collect_children"
+        ]),
+        "{body}"
+    );
+    assert_eq!(
+        body["usage"],
+        json!({"inputTokens": 50, "outputTokens": 10, "totalTokens": 60, "modelCalls": 5,
+               "toolCalls": 5, "toolErrors": 1, "models": ["root-model", "chat-model"]}),
+        "{body}"
+    );
+    let failed: Vec<String> = sqlx::query_scalar(
+        "SELECT tool_name FROM messages WHERE role = 'tool' AND metadata->>'isError' = 'true'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed, ["filesystem__read_file"]);
+
+    // Counts of the second turn alone, without the calls its tools make to
+    // other models (a `vision` row of the same agent); a command used nothing.
+    exec(
+        &pool,
+        "CREATE FUNCTION look() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN INSERT INTO cost_log (user_id, session_id, agent_id, model_name, input_tokens, output_tokens, total_cost, request_type)
+             VALUES (NEW.user_id, NEW.session_id, NEW.agent_id, 'eyes', 500, 500, 0, 'vision'); RETURN NULL; END $$;
+         CREATE TRIGGER look AFTER INSERT ON cost_log FOR EACH ROW WHEN (NEW.request_type = 'chat') EXECUTE FUNCTION look();",
+    )
+    .await;
+    let (_, body) = request(&app, "POST", "/api/chat", ask("thanks")).await;
+    exec(&pool, "DROP TRIGGER look ON cost_log").await;
+    assert_eq!(body["usage"]["models"], json!(["root-model"]), "{body}");
+    assert_eq!(
+        (&body["toolsUsed"], &body["routedRoles"]),
+        (&json!([]), &json!([]))
+    );
+    assert_eq!(body["usage"]["modelCalls"], 1, "{body}");
+    let (_, body) = request(&app, "POST", "/api/chat", ask("/help")).await;
+    assert_eq!(
+        body["usage"],
+        json!({"inputTokens": 0, "outputTokens": 0, "totalTokens": 0, "modelCalls": 0,
+               "toolCalls": 0, "toolErrors": 0, "models": []}),
+        "{body}"
+    );
+    let (_, body) = chat(&app, "nothing asked").await;
+    for field in ["toolsUsed", "routedRoles", "usage"] {
+        assert!(body.get(field).is_none(), "{body}");
+    }
+
+    // A provider that reports no tokens, a vendor CLI's own tools: left out.
+    exec(
+        &pool,
+        "CREATE FUNCTION mark() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN NEW.metadata := NEW.metadata || '{\"usageAvailable\": false}'; RETURN NEW; END $$;
+         CREATE TRIGGER mark BEFORE INSERT ON cost_log FOR EACH ROW EXECUTE FUNCTION mark();",
+    )
+    .await;
+    let (_, body) = request(&app, "POST", "/api/chat", ask("no counts")).await;
+    assert!(body.get("usage").is_none(), "{body}");
+    assert_eq!(body["toolsUsed"], json!([]), "{body}");
+    exec(
+        &pool,
+        "CREATE OR REPLACE FUNCTION mark() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN NEW.metadata := NEW.metadata || '{\"provider\": \"cli\"}'; RETURN NEW; END $$;",
+    )
+    .await;
+    let (_, body) = request(&app, "POST", "/api/chat", ask("own tools")).await;
+    assert!(body.get("usage").is_none(), "{body}");
+    assert!(body.get("toolsUsed").is_none(), "{body}");
+    assert_eq!(body["routedRoles"], json!([]), "{body}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Review KI-C #1 (KI #67): a root turn of a level-2 session on a remote
 /// model sends personal data as placeholders (instrumented.ts `prepare`) and
 /// stores the reply with the real values back; at level 3 the remote call is

@@ -8,7 +8,8 @@
 #   rust/scripts/install-fresh.sh        exit 0 = install works
 #
 # OCTIPUS_RUST_IMAGE (default octipus-rust:local) names the image;
-# OCTIPUS_SKIP_BUILD=1 reuses it as built.
+# OCTIPUS_SKIP_BUILD=1 reuses it as built. OCTIPUS_CARGO_PROFILE=smoke builds
+# without optimisation (default release).
 set -euo pipefail
 # shellcheck source=install-lib.sh
 source "$(dirname "$0")/install-lib.sh" octipus-fresh

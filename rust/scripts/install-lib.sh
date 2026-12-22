@@ -60,10 +60,11 @@ build_image() {
     docker image inspect "$image" >/dev/null || fail "OCTIPUS_SKIP_BUILD=1 but $image does not exist"
     return
   fi
-  log "building $image"
+  local profile=${OCTIPUS_CARGO_PROFILE:-release}
+  log "building $image ($profile)"
   (cd "$repo" && git ls-files -co --exclude-standard -z \
     | tar --null --ignore-failed-read -T - -c 2>/dev/null) \
-    | docker build -f rust/Dockerfile -t "$image" - >"$work/build.log" 2>&1 \
+    | docker build -f rust/Dockerfile --build-arg "CARGO_PROFILE=$profile" -t "$image" - >"$work/build.log" 2>&1 \
     || { tail -60 "$work/build.log" >&2; fail "docker build failed"; }
 }
 

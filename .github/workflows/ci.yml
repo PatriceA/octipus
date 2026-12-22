@@ -131,6 +131,10 @@ jobs:
 
       - name: Fresh install
         run: rust/scripts/install-fresh.sh
+        # The optimiser is over half of the backend build and this job checks
+        # the install, not speed. main still builds the image as shipped.
+        env:
+          OCTIPUS_CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'smoke' || 'release' }}
 
   clients:
     name: TypeScript clients (typecheck · lint · test)

@@ -932,6 +932,45 @@ async fn commands_answer_with_node_texts() {
     );
 }
 
+/// `/model` on the socket sets the override the root turn reads (the REST
+/// command port runs on the same handler), for its session and user only.
+#[tokio::test]
+async fn model_command_sets_the_override_turns_read() {
+    let (_pg, pool) = world().await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, is_enabled) VALUES ('Mine', 'ollama', 'llama3:8b', true)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let f = front(&pool, &[]).await;
+    let mut ws = open(&f, "admin-token", &mut vec![]).await;
+    let seen = |user: &str| {
+        f.state
+            .gateway_handler()
+            .unwrap()
+            .session_model(SESSION, user)
+    };
+    let r = command(
+        &mut ws,
+        json!({"name": "model", "sessionId": SESSION, "args": {"a": "mine"}}),
+    )
+    .await;
+    assert!(
+        result(&r).starts_with("Root agent model switched to `llama3:8b`"),
+        "{r}"
+    );
+    assert_eq!(seen(ADMIN).as_deref(), Some("Mine"));
+    assert_eq!(seen(BOB), None);
+    command(
+        &mut ws,
+        json!({"name": "model", "sessionId": SESSION, "args": {"a": "clear"}}),
+    )
+    .await;
+    assert_eq!(seen(ADMIN), None);
+    pool.close().await;
+}
+
 const FRESH: &str = "77777777-7777-4777-8777-777777777777";
 
 /// The fixed state the stateful commands start from: two learned skills

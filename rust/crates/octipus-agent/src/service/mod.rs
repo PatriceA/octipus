@@ -200,6 +200,9 @@ pub struct TurnPlan<'a> {
     /// A read-only hook turn (`security/read-only-turn.ts`): the factory
     /// marks the session for the turn's length.
     pub read_only: bool,
+    /// The `model_config.name` the caller asked for, over the session's
+    /// `/model` and the lane's binding. The factory runs it or fails.
+    pub model: Option<&'a str>,
     /// The saved generation of an unattended monitor continuation.
     pub monitor_generation: Option<&'a str>,
     /// `AgentTrigger` of the turn (`user`, `monitor`, `room`).
@@ -395,6 +398,8 @@ pub struct MessageOptions {
     pub group_context: Option<String>,
     /// The turn may only read (a `readOnly` hook): see [`TurnPlan::read_only`].
     pub read_only: bool,
+    /// The model this turn's root agent must run on: see [`TurnPlan::model`].
+    pub model: Option<String>,
     /// Companion's own background turns (`handleMessage`'s `internal`).
     pub internal: InternalTurn,
 }
@@ -1167,6 +1172,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
+                model: opts.model.as_deref(),
                 monitor_generation,
                 trigger,
                 internal: &opts.internal,
@@ -1785,6 +1791,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             attached_files: Vec::new(),
             group_context: None,
             read_only: false,
+            model: None,
             internal: InternalTurn::default(),
         };
         // Boxed: the turn's future (the whole agent loop) is large.

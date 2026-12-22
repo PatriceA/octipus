@@ -207,6 +207,26 @@ fn fixture_workspace_padding_handles_unicode_and_rejects_long_parents() {
     }
 }
 
+/// Differs from Node on purpose: `run_skill_script` refuses JavaScript (D14),
+/// so its description is 22 characters (6 tokens) shorter than Node's.
+fn python_only_skill_scripts(messages: &mut [Value]) {
+    let composition = messages
+        .iter_mut()
+        .find_map(|m| m.pointer_mut("/metadata/promptComposition"))
+        .unwrap();
+    let less = |v: &mut Value, n: i64| *v = json!(v.as_i64().unwrap() - n);
+    less(&mut composition["totals"]["tokens"], 6);
+    less(&mut composition["totals"]["prefixTokens"], 6);
+    let tool = composition["sections"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s["label"] == "run_skill_script")
+        .unwrap();
+    less(&mut tool["chars"], 22);
+    less(&mut tool["tokens"], 6);
+}
+
 #[tokio::test]
 async fn a_chat_send_turn_writes_nodes_rows() {
     let fx: Value = serde_json::from_str(
@@ -350,6 +370,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     )
     .await;
     let mut want = node("messages");
+    python_only_skill_scripts(&mut want);
     for t in [&mut got, &mut want] {
         for r in t.iter_mut() {
             r["id"] = json!("<uuid>");

@@ -217,11 +217,16 @@ pub type UsageSink =
     Arc<dyn Fn(ModelCall) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
 
 /// Awaited for every tool result (Node's `messageRepository.create` of the
-/// `tool` row in `buildToolMessages`): tool call id, tool name, content.
+/// `tool` row in `buildToolMessages`): tool call id, tool name, and the result
+/// or the error text the model reads instead.
 /// `Some(reason)` when the row could not be saved: the agent sees it as a
 /// tool error and the turn goes on (known issue #18).
 pub type ToolSink = Arc<
-    dyn Fn(String, String, String) -> futures_util::future::BoxFuture<'static, Option<String>>
+    dyn Fn(
+            String,
+            String,
+            Result<String, String>,
+        ) -> futures_util::future::BoxFuture<'static, Option<String>>
         + Send
         + Sync,
 >;
@@ -667,14 +672,15 @@ impl<M: ChatModel> Agent<M> {
         }
         let mut errors = Vec::new();
         for (call, result) in calls.iter().zip(outcomes) {
-            let mut content = result.unwrap_or_else(|e| {
+            if let Err(e) = &result {
                 errors.push(e.clone());
-                e
-            });
-            if let Some(sink) = &self.tool_sink
-                && let Some(reason) =
-                    sink(call.id.clone(), call.name.clone(), content.clone()).await
-            {
+            }
+            let unsaved = match &self.tool_sink {
+                Some(sink) => sink(call.id.clone(), call.name.clone(), result.clone()).await,
+                None => None,
+            };
+            let mut content = result.unwrap_or_else(|e| e);
+            if let Some(reason) = unsaved {
                 let note = format!("Tool error: the result could not be saved ({reason}).");
                 errors.push(note.clone());
                 content.push_str("\n\n");
