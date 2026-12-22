@@ -259,6 +259,9 @@ async fn rust_ask(world: &World, url: &str, db: &PgPool, ops: &[Value]) -> Vec<V
 }
 
 /// The rows the calls wrote; request ids become `<req n>` in creation order.
+/// The audit rows are sorted: the process that answers a prompt writes its row
+/// after it saved the answer, while the waiting call already goes on and
+/// writes its own, so which of the two comes first is chance.
 async fn rows(db: &PgPool) -> Value {
     let ids: Vec<String> =
         sqlx::query_scalar("SELECT id::text FROM permission_requests ORDER BY created_at, id")
@@ -286,7 +289,12 @@ async fn rows(db: &PgPool) -> Value {
     for (n, id) in ids.iter().enumerate() {
         text = text.replace(id, &format!("<req {n}>"));
     }
-    serde_json::from_str(&text).unwrap()
+    let mut rows: Value = serde_json::from_str(&text).unwrap();
+    rows["audit"]
+        .as_array_mut()
+        .unwrap()
+        .sort_by_key(ToString::to_string);
+    rows
 }
 
 async fn databases(url: &str, pool: PgPool) -> (String, String) {

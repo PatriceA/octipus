@@ -18,9 +18,11 @@ use octipus_agent::agent_manager::AgentStatus;
 use octipus_agent::hub::NewEvent;
 use octipus_agent::work_plan::{WorkPlanState, add_plan_feedback, format_work_plan};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::resolve::{Requester, resolve_by_name};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
+use super::compaction::serves_text;
 use super::{ConnectionContext, Dispatcher, lock};
 use crate::gateway::Gateway;
 use crate::pipeline::js_trim;
@@ -933,36 +935,25 @@ impl Dispatcher {
                 .collect::<Vec<_>>()
                 .join("\n"));
         }
-        let err = |e: sqlx::Error| e.to_string();
-        let disabled = |m: &ModelConfigRow| {
-            format!(
-                "`{}` is disabled. Enable it in the Models page before switching.",
-                m.model_id
-            )
-        };
-        let mut resolved = resolve_by_name(registry, user, arg).await?;
-        if resolved.is_none() {
-            let visible = registry.get_models_for_user(user).await.map_err(err)?;
-            let found = visible.into_iter().find(|m| m.name.to_lowercase() == lower);
-            if let Some(m) = found.as_ref().filter(|m| !m.is_enabled) {
-                return Ok(disabled(m));
+        let resolved = match choose_model(registry, user, arg)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            ModelChoice::Row(row) => row,
+            ModelChoice::Disabled(id) => {
+                return Ok(format!(
+                    "`{id}` is disabled. Enable it in the Models page before switching."
+                ));
             }
-            resolved = found;
-        }
-        let Some(resolved) = resolved else {
-            let row = registry
-                .get_model_visible_to(arg, user)
-                .await
-                .map_err(err)?;
-            if let Some(m) = row.filter(|m| !m.is_enabled) {
-                return Ok(disabled(&m));
+            ModelChoice::NoText(id) => return Ok(no_text(&id)),
+            ModelChoice::Unknown => {
+                return Ok(format!(
+                    "No model named `{arg}`. Use `/model list` to see available models."
+                ));
             }
-            return Ok(format!(
-                "No model named `{arg}`. Use `/model list` to see available models."
-            ));
         };
-        // ponytail: kept in this process, as Node keeps it in memory; the
-        // Rust root-agent factory (c9da4a2d) reads it when it is ported.
+        // ponytail: kept in this process, as Node keeps it in memory: a
+        // restart reverts every session to its configured model.
         lock(&self.model_overrides).insert(key, resolved.name.clone());
         Ok(format!(
             "Root agent model switched to `{}` for this session. Use `/model clear` to revert.",
@@ -970,12 +961,18 @@ impl Dispatcher {
         ))
     }
 
-    /// The caller's override of a session's root model (`getSessionModel`).
+    /// The caller's override of a session's root model (`getSessionModel`):
+    /// a row name, which the turn resolves again with the caller's visibility.
     #[must_use]
     pub fn session_model(&self, session: &str, user: &str) -> Option<String> {
         lock(&self.model_overrides)
             .get(&(session.to_owned(), user.to_owned()))
             .cloned()
+    }
+
+    /// Drop every user's override of these sessions.
+    pub(crate) fn forget_session_models(&self, sessions: &[String]) {
+        lock(&self.model_overrides).retain(|(session, _), _| !sessions.contains(session));
     }
 }
 
@@ -992,39 +989,54 @@ async fn enabled_models(
         .collect())
 }
 
-/// `resolveModel({ userId, name })` without a sponsor or space.
-async fn resolve_by_name(
+/// What a model name a user typed stands for.
+pub(crate) enum ModelChoice {
+    Row(Box<ModelConfigRow>),
+    /// The user may see it, but it is off; its model id.
+    Disabled(String),
+    /// An embedding or media model ([`serves_text`]): a root agent on it
+    /// would fail every turn; its model id.
+    NoText(String),
+    /// No such row, or not one the user may use (the two are not told apart).
+    Unknown,
+}
+
+/// The model `arg` names for `user`, by the rules of `/model`: a row name or
+/// a provider model id the user may use, else a name in any letter case.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn choose_model(
     registry: &ModelRegistry,
     user: &str,
-    name: &str,
-) -> Result<Option<ModelConfigRow>, String> {
-    let err = |e: sqlx::Error| e.to_string();
-    let row = match registry
-        .get_model_visible_to(name, user)
-        .await
-        .map_err(err)?
-    {
-        Some(r) => Some(r),
-        None => registry
-            .get_model_by_model_id_visible_to(name, user)
-            .await
-            .map_err(err)?,
-    };
-    let Some(row) = row.filter(|r| r.is_enabled) else {
-        return Ok(None);
-    };
-    match row.owner_user_id.as_deref() {
-        Some(owner) if owner != user => Ok(None),
-        Some(_) => Ok(Some(row)),
-        None if registry
-            .may_use_install_models(Some(user))
-            .await
-            .map_err(err)? =>
-        {
-            Ok(Some(row))
-        }
-        None => Ok(None),
+    arg: &str,
+) -> Result<ModelChoice, sqlx::Error> {
+    let who = Requester::default();
+    let mut row = resolve_by_name(registry, &|_| false, who, user, arg).await?;
+    if row.is_none() {
+        let lower = arg.to_lowercase();
+        row = registry
+            .get_models_for_user(user)
+            .await?
+            .into_iter()
+            .find(|m| m.name.to_lowercase() == lower);
     }
+    if row.is_none() {
+        row = registry.get_model_visible_to(arg, user).await?;
+    }
+    Ok(match row {
+        Some(row) if !row.is_enabled => ModelChoice::Disabled(row.model_id),
+        Some(row) if !serves_text(&row) => ModelChoice::NoText(row.model_id),
+        Some(row) => ModelChoice::Row(Box::new(row)),
+        None => ModelChoice::Unknown,
+    })
+}
+
+/// The refusal of a [`ModelChoice::NoText`] model.
+pub(crate) fn no_text(id: &str) -> String {
+    format!(
+        "`{id}` cannot run a chat: it is an embedding or media model, or bound to no text topic in the Models page."
+    )
 }
 
 /// `resolveSession` of a uuid: the caller's existing chat, or a new one in

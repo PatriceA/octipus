@@ -48,7 +48,7 @@ fn media_model_id(id: &str) -> bool {
 
 /// `serves(row, 'text')`: enabled, not an embedding or media model, bound to
 /// no lane or to a text one (`canServeText`).
-fn serves_text(row: &ModelConfigRow) -> bool {
+pub(crate) fn serves_text(row: &ModelConfigRow) -> bool {
     if !row.is_enabled || media_model_id(&row.model_id) {
         return false;
     }
