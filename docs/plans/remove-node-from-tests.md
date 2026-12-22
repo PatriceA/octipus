@@ -1,6 +1,6 @@
 # Remove Node from the backend tests
 
-Status: proposed 2026-12-22. Nothing in it is built.
+Status: proposed 2026-12-22. Step 0 is done, the rest is not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -45,21 +45,20 @@ Less than expected. In the CI run of #652:
 
 The Node tests take 36% of the test-running time, so removing every one of them
 would save at most 3 to 5 minutes per test job. Converted tests still take some
-time, so expect less. **Pull requests stay at about 26 minutes until the image
-job is faster**, which is why step 0 exists.
+time, so expect less. **Pull requests
+also waited for the image job**, which is why step 0 exists.
 
 ## Steps
 
 Each step is one pull request and leaves CI green.
 
-### Step 0. Make the image job faster (independent)
+### Step 0. Make the image job faster (done 2026-12-22)
 
-The Dockerfile compiles the whole backend from nothing on every run. Cache the
-Docker layers and the Cargo build between runs. If that is not enough, run the
-job on pull requests only when the Dockerfile, install scripts, migrations or
-dependencies change, and always on `main`.
+On pull requests the image job builds the backend without the optimiser. The job
+took 20 to 26 minutes before and 9 in its first run after. `main` still builds
+the optimised image, so a problem that only appears there shows up after merging.
 
-Trade-off of the second part: a broken image could be noticed after merging.
+The Rust test jobs are now the slowest, at 17 to 25 minutes.
 
 ### Step 1. Delete what needs no replacement (A, D)
 
@@ -120,13 +119,10 @@ check fails if a Rust test starts Node again.
 
 1. **Whole-backend comparison:** decided 2026-12-22. Run `conformance/` one last
    time, record the result, then delete it in step 4.
-2. **Image job:** may it run only on relevant pull requests, or on all of them
-   with caching? Recommended: caching first, then decide.
+2. **Image job:** decided 2026-12-22. It runs on every pull request, without the
+   optimiser (step 0).
 
-## Found on the way, not part of this plan
+## Found on the way
 
-`run_skill_script` (`rust/crates/octipus-api/src/skill_script.rs`) runs a skill's
-`.js` file with `node` when the host has it, inside the offline sandbox. The
-Docker image has no Node, so there it answers "not installed". That is backend
-code starting Node at runtime, which D14 forbids. Either refuse JavaScript skill
-scripts or run them in the QuickJS sandbox.
+`run_skill_script` started `node` for a skill's `.js` file when the host had it.
+Fixed on 2026-12-22: JavaScript skill scripts are refused, only Python runs.

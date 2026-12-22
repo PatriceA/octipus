@@ -400,6 +400,9 @@ pub struct CliAgentRun {
     role: String,
     codex: bool,
     state: Mutex<RunState>,
+    /// Held by a stop until it has cancelled the children, so a run that
+    /// fails because of it reports after it, as Node's synchronous `stop()`.
+    stopping: Mutex<()>,
     /// `abortController`: cancels executor calls on stop, failure and run end.
     abort: CancellationToken,
 }
@@ -446,6 +449,7 @@ impl CliAgentRun {
                 ..RunState::default()
             }),
             abort: CancellationToken::new(),
+            stopping: Mutex::new(()),
         });
         let (clock, stop) = (Arc::downgrade(&run), Arc::downgrade(&run));
         run.worker.link_run(RunLink {
@@ -568,10 +572,17 @@ impl CliAgentRun {
         self.state()
             .stop_reason
             .get_or_insert_with(|| reason.to_owned());
+        let _stopping = self.stop_gate();
         if self.worker.stop() {
             self.state().status = "stopped";
             self.stop_effects(reason);
         }
+    }
+
+    fn stop_gate(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.stopping
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// What `stop()` does beyond stopping the CLI.
@@ -1244,6 +1255,7 @@ impl CliAgentRun {
             &error.message
         };
         // Mirror the native worker: abort the cascade, then clear the pending map.
+        drop(self.stop_gate());
         self.abort.cancel();
         self.host.cancel_all(message);
         let snap = self.worker.snapshot();

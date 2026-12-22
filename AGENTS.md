@@ -16,7 +16,7 @@ from the repository root before running reference-dependent tests.
 ### Test isolation and gate records
 
 nextest runs each test in its own process. Tests that rely on in-process
-serial locks must be in the `serial-parity` group in
+serial locks must be in a `serial-*` group in
 [`rust/.config/nextest.toml`](rust/.config/nextest.toml).
 For long gates, use [`rust/scripts/gate-run.sh`](rust/scripts/gate-run.sh)
 from `rust/`. Its `start`, `wait` and `stop` commands track the exit

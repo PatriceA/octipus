@@ -107,15 +107,22 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends ffmpeg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          npx -y playwright@1.66.1 install --with-deps chromium
+          # Not --with-deps: the runner has Chromium's libraries, and the extra
+          # fonts it adds took 7 and 22 minutes from a slow mirror.
+          npx -y playwright@1.66.1 install chromium
           chrome=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome | head -n1)
           echo "OCTIPUS_TEST_CHROMIUM=$chrome" >> "$GITHUB_ENV"
 
       - name: Prepare the frozen Node reference
         run: bash conformance/scripts/node-reference.sh
 
+      # No debug info: two compiles of octipus-api run side by side and one
+      # 16 GB machine ran out of memory with it. Also a third less to write.
       - name: Test
-        run: cargo nextest run --workspace --no-fail-fast --partition hash:${{ matrix.shard }}/4
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
 
   # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,
