@@ -27,7 +27,6 @@ import { api, getApiUrl } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useGatewayMessages } from '@/lib/gateway-context';
 import { useWorkspaceAccess, useWorkspaceId } from '@/lib/workspace-context';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 interface Document {
   id: string;
@@ -680,7 +679,6 @@ export default function DocumentsPage() {
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [showUpload, setShowUpload] = useState(false);
   const [viewingDocId, setViewingDocId] = useBusinessSelection('document');
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const queryClient = useQueryClient();
   // Processing progress is pushed (`document.*` on the tab's gateway
   // connection); the 10 s refetch below stays as the fallback.
@@ -743,8 +741,7 @@ export default function DocumentsPage() {
       ]} />
       <div className="flex items-center gap-3">
         <div className="flex-1">
-          {desktop ? <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Documents</h1>
-            : <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/documents</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
+          <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Documents</h1>
           <p className="text-on-surface-variant">
             Upload and manage documents. Files are processed with OCR, categorized by AI, and indexed into the knowledge base for retrieval.
           </p>

@@ -8,7 +8,7 @@ export type { ModuleView, ModulesResponse } from '../../src/shared/modules';
 
 export const modulesKey = ['modules'] as const;
 
-/** What is on (docs/MODULES.md): the sidebar and Settings → Modules read it. */
+/** What is on (docs/MODULES.md): the launcher and Settings → Features read it. */
 export function useModules(enabled = true) {
   return useQuery({
     queryKey: modulesKey,

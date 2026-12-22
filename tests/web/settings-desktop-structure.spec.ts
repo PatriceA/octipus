@@ -5,12 +5,6 @@ import { json } from './fixtures/api-stubs';
 test.describe('desktop settings and administration', () => {
   test.skip(!!FULLSTACK, 'Exercises role, module and plugin combinations with browser fixtures');
 
-  test.beforeEach(async ({ authenticatedPage: page }) => {
-    await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({
-      state: { layout: 'desktop' }, version: 0,
-    })));
-  });
-
   test('browses one category at a time and searches directly to a scoped setting', async ({ authenticatedPage: page }) => {
     await page.goto('/settings');
     const body = page.locator('.settings-workspace');
@@ -27,7 +21,8 @@ test.describe('desktop settings and administration', () => {
     await body.getByRole('link', { name: /^Appearance/ }).click();
     await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
     await expect(body.getByText('Device', { exact: true })).toBeVisible();
-    await expect(body.getByLabel('Workspace layout')).toHaveValue('desktop');
+    await expect(body.getByLabel('Session list density')).toHaveValue('comfortable');
+    await expect(body.getByLabel('Workspace layout')).toHaveCount(0);
     await page.goBack();
     await expect(page).toHaveURL(/\/settings\?group=connections$/);
   });

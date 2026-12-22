@@ -619,7 +619,6 @@ test('an untitled event stays untitled when it is moved or edited', async ({ aut
 
 test('desktop Calendar exposes its filters and shortcuts within a narrow side pane', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
   await stubCalendar(page);
   await page.goto('/settings?tab=appearance');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
@@ -648,7 +647,6 @@ test('desktop Calendar exposes its filters and shortcuts within a narrow side pa
 
 test('a settings link from a focused Calendar pane reveals the primary page', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
   await stubCalendar(page, { events: [], calendars: [], extra: { providers: [], microsoftSharedAccess: null }, list: { providers: [] } });
   await page.goto('/settings?tab=appearance');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();

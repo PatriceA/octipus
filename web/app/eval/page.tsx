@@ -10,7 +10,6 @@ import { ModelEvalTab } from '@/components/eval/ModelEvalTab';
 import { ScoreBar } from '@/components/eval/ScoreBar';
 import { Card, CardContent } from '@/components/ui/card';
 import { api } from '@/lib/api';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { formatNumber } from '@/lib/utils';
 
 type TabId = 'suite' | 'conformance' | 'model-eval';
@@ -57,7 +56,6 @@ interface RunStatus {
 }
 
 export default function EvalPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<TabId>('suite');
   const [error, setError] = useState('');
@@ -147,8 +145,7 @@ export default function EvalPage() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div>
-            {desktop ? <h1 className="text-2xl font-semibold tracking-tight">Evaluations</h1>
-              : <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/eval</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
+            <h1 className="text-2xl font-semibold tracking-tight">Evaluations</h1>
             <p className="text-on-surface-variant">Test agent routing accuracy, tool usage, and response quality. Run evaluation suites and compare results across models.</p>
           </div>
         </div>

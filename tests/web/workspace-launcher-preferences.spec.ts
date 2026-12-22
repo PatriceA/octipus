@@ -2,7 +2,6 @@ import { FULLSTACK, expect, test } from './fixtures/auth';
 
 test('launcher limits pins and remembers them across reloads', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const open = page.getByRole('button', { name: 'Open Octipus launcher' });
   await open.click();
   const dialog = page.getByRole('dialog', { name: 'Octipus launcher' });
@@ -31,7 +30,6 @@ test('launcher limits pins and remembers them across reloads', async ({ authenti
 
 test('launcher recents deduplicate titles, restore deep links, and can be hidden', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.goto('/settings?tab=notifications');
   const open = page.getByRole('button', { name: 'Open Octipus launcher' });
   const dialog = page.getByRole('dialog', { name: 'Octipus launcher' });
@@ -54,7 +52,6 @@ test('launcher recents deduplicate titles, restore deep links, and can be hidden
 
 test('launcher search can open the new-note command from the keyboard', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
   const dialog = page.getByRole('dialog', { name: 'Octipus launcher' });
   const search = dialog.getByRole('searchbox');
@@ -72,7 +69,6 @@ test('unavailable pins can be removed without exposing the disabled page', async
     json: { pages: installed ? [{ plugin: 'test-plugin', path: 'report', title: 'Private report' }] : [], dashboards: [] },
   }));
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const dialog = page.getByRole('dialog', { name: 'Octipus launcher' });
   const open = page.getByRole('button', { name: 'Open Octipus launcher' });
   const pins = dialog.getByRole('region', { name: 'Pinned destinations' });
@@ -99,7 +95,6 @@ test('only an explicit launcher choice records an inherited route in the new wor
     ] },
   }));
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('button', { name: 'Switch workspace: default' }).click();
   await page.getByRole('button', { name: /Second workspace second/ }).click();
   await expect(page.getByRole('button', { name: 'Switch workspace: Second workspace' })).toBeVisible();

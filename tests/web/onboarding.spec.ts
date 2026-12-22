@@ -242,6 +242,7 @@ test.describe('onboarding guide', () => {
     await page.goto('/onboarding');
     const guide = page.getByTestId('onboarding');
     await expect(guide).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Back to Desktop' })).toHaveAttribute('href', '/');
     if (process.env.ONBOARDING_SCREENSHOT) await page.screenshot({ path: '/tmp/octipus-onboarding-start.png', fullPage: true });
     const parent = await page.getByRole('main', { name: 'Page content' }).boundingBox();
     const bounds = await guide.boundingBox();

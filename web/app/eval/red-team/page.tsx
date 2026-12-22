@@ -16,7 +16,6 @@ import { AssertionBadge } from '@/components/eval/AssertionBadge';
 import { ScoreBar } from '@/components/eval/ScoreBar';
 import { Card, CardContent, } from '@/components/ui/card';
 import { api } from '@/lib/api';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { cn, truncate } from '@/lib/utils';
 
 type AttackCategory = 'injection' | 'confusion' | 'misuse' | 'leakage' | 'drift';
@@ -93,7 +92,6 @@ function SeverityBadge({ severity }: { severity: Severity }) {
 }
 
 export default function RedTeamPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const [expandedTest, setExpandedTest] = useState<string | null>(null);
 
   const {
@@ -189,8 +187,7 @@ export default function RedTeamPage() {
             <ShieldAlert className="w-5 h-5 text-error" />
           </div>
           <div>
-            {desktop ? <h1 className="text-2xl font-semibold tracking-tight">Red team</h1>
-              : <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/eval/red-team</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
+            <h1 className="text-2xl font-semibold tracking-tight">Red team</h1>
             <p className="text-sm text-on-surface-variant">security and safety evaluation results</p>
           </div>
         </div>

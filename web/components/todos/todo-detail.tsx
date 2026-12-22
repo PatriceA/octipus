@@ -269,10 +269,6 @@ export function TodoDetail({ task, tasks, todos, lists, roles, canWrite, canComm
       </div>
       <footer className="todo-detail-footer">
         <button type="button" onClick={onClose} className="todo-tool todo-detail-close" aria-label="Close details" title="Close (Esc)"><PanelRightClose className="h-[18px] w-[18px]" /></button>
-        <span className="min-w-0 flex-1 truncate text-center">
-          {task.status === 'done' && task.completedAt ? `Completed ${new Date(task.completedAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`
-            : `Created ${new Date(task.createdAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`}
-        </span>
         {canWrite && (archived ? (
           <button type="button" className="todo-tool" onClick={() => void todos.restore(task)}><RotateCcw className="h-4 w-4" />Restore</button>
         ) : (
@@ -280,6 +276,10 @@ export function TodoDetail({ task, tasks, todos, lists, roles, canWrite, canComm
             <Trash2 className="h-[18px] w-[18px]" />
           </button>
         ))}
+        <span className="min-w-0 flex-1 truncate text-center">
+          {task.status === 'done' && task.completedAt ? `Completed ${new Date(task.completedAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`
+            : `Created ${new Date(task.createdAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`}
+        </span>
       </footer>
     </aside>
   );

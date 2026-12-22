@@ -3,6 +3,7 @@ import { ArrowRight, BookOpen, MessageSquare, Plus, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useSessionValue } from '@/components/chat/use-session-value';
+import { OnboardingGuide } from '@/components/onboarding/onboarding-guide';
 import { browserTimezone, type Todo } from '@/components/todos/model';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
@@ -65,6 +66,9 @@ export function DesktopHome() {
         </Link>}
         <Link className="workspace-home-action" href="/?view=project"><BookOpen size={19} aria-hidden />Project desk<ArrowRight size={17} aria-hidden /></Link>
       </div>
+      {personal && <div className="mt-5 text-on-surface empty:hidden [&>p>a]:text-[#c2e0db]">
+        <OnboardingGuide variant="home" />
+      </div>}
       {personal && canChat && recent.length > 0 && <section className="mt-7" aria-labelledby="desktop-recent-title">
         <h2 id="desktop-recent-title" className="mb-2 text-sm font-medium text-[#c2e0db]">Recent work</h2>
         <div className="grid gap-2">{recent.map(session => <Link key={session.id} className="workspace-home-action"

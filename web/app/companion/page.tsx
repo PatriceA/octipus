@@ -8,7 +8,6 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace-context';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { GoalRecovery } from '@/components/companion/goal-recovery';
 import { CompanionChatEntry } from '@/components/companion/chat-entry';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
@@ -27,17 +26,14 @@ function CompanionWorkspacePage() {
   const [outcome, setOutcome] = useState('');
   const [criteria, setCriteria] = useState('');
   const goalControls = useRef<HTMLDivElement>(null);
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const params = useSearchParams();
   const router = useRouter();
   const goalId = params.get('goal');
-  const validGoalId = goalId && /^[0-9a-f-]{36}$/i.test(goalId) ? goalId : null;
-  const [classicSelection, setClassicSelection] = useState(validGoalId);
-  const selected = desktop ? validGoalId : classicSelection;
+  const selected = goalId && /^[0-9a-f-]{36}$/i.test(goalId) ? goalId : null;
   const view = params.get('view');
-  const onGoals = !desktop || (view !== 'reports' && view !== 'supervision');
-  const onReports = !desktop || view === 'reports';
-  const onSupervision = !desktop || view === 'supervision';
+  const onGoals = view !== 'reports' && view !== 'supervision';
+  const onReports = view === 'reports';
+  const onSupervision = view === 'supervision';
 
   function viewHref(nextView: 'goals' | 'reports' | 'supervision', id = selected) {
     const next = new URLSearchParams(params.toString());
@@ -47,7 +43,7 @@ function CompanionWorkspacePage() {
   }
 
   function selectGoal(id: string) {
-    if (desktop) router.push(viewHref('goals', id)); else setClassicSelection(id);
+    router.push(viewHref('goals', id));
     setError('');
   }
   const [error, setError] = useState('');
@@ -92,27 +88,27 @@ function CompanionWorkspacePage() {
   </form>;
 
   return <div className="max-w-6xl space-y-6">
-    <PageHeader title={desktop ? 'Goals & reports' : 'Companion'} description="Give your companion an outcome and follow its work across project sessions."
-      actions={desktop && <Link className={button} href="/settings?tab=appearance">Companion preferences</Link>} />
+    <PageHeader title="Goals & reports" description="Give your companion an outcome and follow its work across project sessions."
+      actions={<Link className={button} href="/settings?tab=appearance">Companion preferences</Link>} />
     {personal && <DesktopPageNav label="Companion views" links={[
       { label: 'Goals', href: viewHref('goals'), active: onGoals },
       { label: 'Reports', href: viewHref('reports'), active: onReports },
       { label: 'Supervision', href: viewHref('supervision'), active: onSupervision },
     ]} />}
     {!personal ? <p>Choose a personal workspace to supervise your projects.</p> : <>
-      {(!desktop || onSupervision) && companionChat.data?.supervisorSessionId && <CompanionChatEntry sessionId={companionChat.data.supervisorSessionId} />}
+      {companionChat.data?.supervisorSessionId && <CompanionChatEntry sessionId={companionChat.data.supervisorSessionId} />}
       {onSupervision && activeWorkspace && <SupervisionSettings key={activeWorkspace.id} workspaceId={activeWorkspace.id} models={models.data?.models ?? []} />}
       {onGoals && (error || goals.error || detail.error || actions.error) && <p role="alert" className="text-error">{error || (goals.error || detail.error || actions.error)?.message}</p>}
-      {onGoals && (desktop ? <details className="space-y-3 rounded-lg border border-outline-variant p-3">
+      {onGoals && <details className="space-y-3 rounded-lg border border-outline-variant p-3">
         <summary className="cursor-pointer text-sm font-medium">New goal</summary>
         {newGoalForm}
-      </details> : newGoalForm)}
+      </details>}
       {onGoals && !!instructions.data?.instructions?.length && <div className="space-y-2"><h2>Standing instructions</h2>{instructions.data.instructions.map(item => <div className="border-l-2 border-outline-variant pl-3 text-sm" key={item.id}>
         <p>“{item.quote}”</p><p className="text-on-surface-variant">From your message on {new Date(item.createdAt).toLocaleDateString()} · {item.text}</p>
         <button className="text-sm underline" disabled={busy} onClick={() => void change(() => api.delete(`/companion/instructions/${item.id}`))}>Remove</button></div>)}</div>}
-      {desktop && onReports && generalReports.isLoading && <p role="status">Loading reports…</p>}
-      {desktop && onReports && generalReports.isError && <p role="alert">Reports could not be loaded.</p>}
-      {desktop && onReports && generalReports.isSuccess && !generalReports.data.reports?.length && <p>No reports yet.</p>}
+      {onReports && generalReports.isLoading && <p role="status">Loading reports…</p>}
+      {onReports && generalReports.isError && <p role="alert">Reports could not be loaded.</p>}
+      {onReports && generalReports.isSuccess && !generalReports.data.reports?.length && <p>No reports yet.</p>}
       {onReports && !!generalReports.data?.reports?.length && <div className="space-y-2"><h2>Reports</h2>{generalReports.data.reports.map(report => <ReportRow key={report.id} report={report} />)}</div>}
       {onGoals && <div className="grid gap-6 md:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">
         <div className="space-y-2" aria-label="Goals">
@@ -122,16 +118,16 @@ function CompanionWorkspacePage() {
             <span className="block">{item.title}</span><span className="text-xs text-on-surface-variant">{item.state.replaceAll('_', ' ')}</span>
           </button>)}
         </div>
-        {desktop && selected && detail.isLoading && <p role="status">Loading goal…</p>}
+        {selected && detail.isLoading && <p role="status">Loading goal…</p>}
         {goal && <section className="space-y-5" aria-label="Goal details">
           <div><h2 className="text-lg">{goal.title}</h2>
-            {desktop && <p className="mb-2 text-sm font-medium text-primary">{goal.state.replaceAll('_', ' ')}</p>}
+            <p className="mb-2 text-sm font-medium text-primary">{goal.state.replaceAll('_', ' ')}</p>
             <p className="whitespace-pre-wrap text-sm">{goal.outcome}</p>
           </div>
-          {desktop && <div className="flex flex-wrap gap-3 text-sm">
+          <div className="flex flex-wrap gap-3 text-sm">
             <Link href={viewHref('goals', null)} className="text-primary underline">Close goal</Link>
             {goal.state === 'needs_decision' && <button type="button" className="text-primary underline" onClick={() => goalControls.current?.focus()}>Review your decision</button>}
-          </div>}
+          </div>
           <ul className="list-disc pl-5 text-sm">{goal.acceptanceCriteria.map((criterion, index) => <li key={`${index}-${criterion}`}>{criterion}</li>)}</ul>
           <p className="text-xs text-on-surface-variant">Protection level {goal.protectionLevel} · Revision {goal.revision}</p>
           {editable && <div className="flex flex-wrap gap-2">
@@ -166,7 +162,7 @@ function CompanionWorkspacePage() {
               <button className={button} disabled={busy || !sessionId || !message.trim()}>Send instructions</button>
             </form>
           </>}
-          {activeWorkspace && <div ref={goalControls} tabIndex={desktop ? -1 : undefined}><GoalRecovery key={`${activeWorkspace.id}:${goal.id}`} goal={goal} workspaceId={activeWorkspace.id} /></div>}
+          {activeWorkspace && <div ref={goalControls} tabIndex={-1}><GoalRecovery key={`${activeWorkspace.id}:${goal.id}`} goal={goal} workspaceId={activeWorkspace.id} /></div>}
           {!!reports.data?.reports?.length && <div className="space-y-2"><h3>Reports</h3>{reports.data.reports.map(report => <ReportRow key={report.id} report={report} />)}</div>}
           <div className="space-y-2"><h3>Activity</h3>{actions.data?.actions?.map(action => <div className="border-l-2 border-outline-variant pl-3 text-sm" key={action.id}><p>{action.kind.replaceAll('_', ' ')} · {action.status}</p>{action.basis && <p className="text-on-surface-variant">Because you said “{action.basis.quote}”</p>}{action.result && <p className="whitespace-pre-wrap text-on-surface-variant">{action.result}</p>}</div>)}</div>
         </section>}

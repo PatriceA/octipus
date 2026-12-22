@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { useDesktopPanes } from '@/components/desktop/panes';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type StatusVariant } from '@/components/ui/status-badge';
 import { api } from '@/lib/api';
@@ -90,7 +89,6 @@ function isMissionControl(value: unknown): value is MissionControlResponse {
 
 export default function MissionControlPage() {
   const workspaceId = useWorkspaceId();
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const panes = useDesktopPanes();
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<AgentSource | 'unknown' | 'all'>('all');
@@ -127,7 +125,6 @@ export default function MissionControlPage() {
       <PageHeader
         title="Mission control"
         description="Every agent working for you today, whoever started it: you in chat, another agent, the heartbeat, a schedule, a webhook, a pipeline or Companion."
-        actions={!desktop && <Link href="/agents/history" className="rounded-lg border border-outline-variant px-3 py-2 text-sm text-on-surface hover:bg-surface-container">Run history</Link>}
       />
 
       <DesktopPageNav label="Mission control views" links={[
@@ -213,7 +210,7 @@ export default function MissionControlPage() {
           </div>
           {shown.length === 0
             ? <p className="text-sm text-on-surface-variant">{runs.length ? 'No run of this kind today.' : 'No agent has run today.'}</p>
-            : desktop ? <ul className="divide-y divide-outline-variant/50 rounded-lg border border-outline-variant/60 bg-surface-container">
+            : <ul className="divide-y divide-outline-variant/50 rounded-lg border border-outline-variant/60 bg-surface-container">
               {shown.map(run => {
                 const details = `/agents/view?id=${encodeURIComponent(run.id)}`;
                 const trace = `/runs/view?id=${encodeURIComponent(run.sessionId)}`;
@@ -241,31 +238,7 @@ export default function MissionControlPage() {
                   </div>
                 </li>;
               })}
-            </ul>
-            : <div className="overflow-x-auto rounded-lg border border-outline-variant/60 bg-surface-container">
-              <table className="w-full min-w-[880px] border-collapse text-sm">
-                <thead><tr className="text-left text-[11px] uppercase tracking-wider text-on-surface-variant">
-                  <th className="px-4 py-2.5 font-semibold">Status</th><th className="px-4 py-2.5 font-semibold">Agent</th>
-                  <th className="px-4 py-2.5 font-semibold">Started by</th><th className="px-4 py-2.5 font-semibold">Session</th>
-                  <th className="px-4 py-2.5 text-right font-semibold">Started</th><th className="px-4 py-2.5 text-right font-semibold">Time</th>
-                  <th className="px-4 py-2.5 text-right font-semibold">Tokens</th><th className="px-4 py-2.5 text-right font-semibold">Cost</th>
-                  <th className="px-4 py-2.5 font-semibold">Outcome</th>
-                </tr></thead>
-                <tbody>
-                  {shown.map((run) => <tr key={run.id} className="border-t border-outline-variant/40">
-                    <td className="px-4 py-2.5"><StatusBadge variant={STATUS_VARIANT[run.status] ?? 'neutral'} dot pulse={run.status === 'running'}>{run.status}</StatusBadge></td>
-                    <td className="px-4 py-2.5 font-medium"><Link href={`/agents/view?id=${encodeURIComponent(run.id)}`} className="hover:text-primary">{run.root ? 'Octipus' : run.role}</Link></td>
-                    <td className="px-4 py-2.5"><span className="inline-flex flex-wrap items-center gap-2"><SourceChip source={sourceOf(run)} />{sourceDetail(run, byId) && <span className="text-xs text-on-surface-variant">{sourceDetail(run, byId)}</span>}</span></td>
-                    <td className="max-w-[16rem] px-4 py-2.5"><Link href={`/chat?session=${encodeURIComponent(run.sessionId)}`} className="block truncate hover:text-primary">{run.title ?? 'Untitled session'}</Link></td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs">{time(run.createdAt)}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs">{duration(run.durationMs, run.createdAt, run.status === 'running')}</td>
-                    <td className="px-4 py-2.5 text-right font-mono text-xs">{tokens(run.totalTokens)}</td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-xs">{cost(run.costUsd)}</td>
-                    <td className="px-4 py-2.5 text-xs text-on-surface-variant">{outcome(run)}</td>
-                  </tr>)}
-                </tbody>
-              </table>
-            </div>}
+            </ul>}
         </section>
       </>}
     </div>

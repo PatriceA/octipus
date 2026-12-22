@@ -17,7 +17,6 @@ import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { usePageOn } from '@/lib/modules';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import type { CLITool, Model } from '@/lib/types/models';
 
 export default function ModelsPage() {
@@ -26,7 +25,6 @@ export default function ModelsPage() {
   // under Settings → My models.
   const { user, isLoading: authLoading } = useAuth();
   const isAdmin = !!user?.isAdmin;
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const pageOn = usePageOn();
   const modelLinks = [
     { label: 'My models', href: '/settings?tab=my-models' },
@@ -167,7 +165,7 @@ export default function ModelsPage() {
     <div className="space-y-6">
       <PageHeader
         title="models"
-        description={desktop ? 'Manage this installation’s providers, models and default fallback.' : 'Configure AI model providers — endpoints, capabilities, and cost. Assign which topics each model serves on the Topics page.'}
+        description="Manage this installation’s providers, models and default fallback."
         actions={
           <>
             <button

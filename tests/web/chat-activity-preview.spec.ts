@@ -7,7 +7,6 @@ test('desktop activity shows live work, tool details, queue order and the reques
   await page.setViewportSize({ width: 1440, height: 900 });
   const gateway = await stubGateway(page);
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('link', { name: 'Sessions', exact: true }).click();
   await expect(page).toHaveURL(/\/chat\?session=sess-1$/);
   const strip = page.getByRole('region', { name: 'Chat activity' });
@@ -66,8 +65,6 @@ test('preview reviews a verified direct session outside the list and keeps an em
   gateway.setPending({ requests: [{ requestId: 'direct-request', sessionId: 'direct-session', toolId: 'read_file', toolName: 'Read file', action: 'Inspect the draft' }] });
   await page.route('**/api/sessions', route => json(route, 200, { sessions: [] }));
   await page.route('**/api/sessions/direct-session/messages**', route => json(route, 200, { messages: [] }));
-  await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.goto('/chat');
   await expect(page.getByTestId('current-session-title')).toHaveText('Choose a conversation');
   await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);

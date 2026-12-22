@@ -23,7 +23,6 @@ import { cn } from '@/lib/utils';
 import { useAuth } from '@/lib/auth-context';
 import { usePageOn } from '@/lib/modules';
 import { displayText, PLUGIN_PACKAGES_KEY, type PluginPackageView } from '@/lib/plugin-packages';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
 import { McpBulkPermissionControl, McpToolPermissionControl } from '@/components/mcp/tool-permission-control';
@@ -405,10 +404,9 @@ function ServerToolList({ server }: { server: MCPServer }) {
 }
 
 export default function MCPPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const { user } = useAuth();
   const pageOn = usePageOn();
-  const canManage = !desktop || !!user?.isAdmin;
+  const canManage = !!user?.isAdmin;
   const [showAdd, setShowAdd] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -441,13 +439,13 @@ export default function MCPPage() {
     refetchInterval: 10000,
   });
 
+  const canSeePackages = canManage && pageOn('/admin/plugins');
   const packages = useQuery({
     queryKey: PLUGIN_PACKAGES_KEY,
     queryFn: () => api.get<PluginPackageView[]>('/plugin-packages'),
-    enabled: desktop && !!user?.isAdmin && pageOn('/admin/plugins'),
+    enabled: canSeePackages,
     refetchInterval: 10000,
   });
-  const canSeePackages = desktop && !!user?.isAdmin && pageOn('/admin/plugins');
   const pluginServers = canSeePackages && Array.isArray(packages.data)
     ? packages.data.filter(pkg => pkg.manifest?.server) : [];
   const servers = (data?.servers ?? []).filter(server =>
@@ -532,7 +530,7 @@ export default function MCPPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={desktop ? 'MCP servers' : 'mcp'}
+        title="MCP servers"
         description="Connect external tools and services for Octipus agents to use through MCP."
         actions={(
           <button
@@ -629,7 +627,7 @@ export default function MCPPage() {
                           </span>
                         )}
                       </div>
-                      {desktop && <p className="mt-1 text-xs text-on-surface-variant">Standalone server</p>}
+                      <p className="mt-1 text-xs text-on-surface-variant">Standalone server</p>
                       <p className="text-xs text-on-surface-variant font-mono truncate mt-0.5">
                         {server.transport && server.transport !== 'stdio'
                           ? server.sseUrl
