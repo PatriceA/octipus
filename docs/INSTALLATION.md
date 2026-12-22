@@ -9,13 +9,17 @@
 
 ## One-command installer
 
-Linux, macOS, or WSL:
+On Linux, macOS, or WSL, set the model provider first. This example uses a
+running Ollama instance and a downloaded model:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
+curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh |
+  OCTIPUS_SETUP_PROVIDER=ollama OCTIPUS_SETUP_MODEL='your-installed-model' bash -s -- --quick
 ```
 
-Windows: install WSL2 (`wsl --install`), open its Linux shell and run the command above. Open the UI in your browser when a web bundle is installed. Alternatively use Docker (see Docker below). `scripts/install.ps1` only prints these instructions.
+On Windows, install WSL2 with `wsl --install` and run the installer in its
+Linux shell. If you installed a web bundle, open the URL printed by the
+installer in your Windows browser. Docker is also supported.
 
 `--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Embedded storage needs the bundled PostgreSQL, which is built for Linux x86_64 only; on other platforms (macOS, ARM Linux) the installer stops before building and asks for `OCTIPUS_SETUP_STORAGE=external` with `OCTIPUS_SETUP_DATABASE_URL`, or use Docker. Existing Node installations are upgraded as described in [Upgrading from the Node backend](#upgrading-from-the-node-backend).
 
@@ -25,7 +29,7 @@ The backend serves the web app on its own port from `web/dist`. `OCTIPUS_WEB_DIS
 
 ```bash
 octi start           # migrations are already applied; starts the backend
-# If the web bundle is installed, open http://localhost:3005.
+# Open http://localhost:3005 and log in with the setup account.
 octi doctor
 octi status
 octi logs
@@ -34,22 +38,57 @@ octi stop
 
 Flags: `--quick`; `--start` starts the backend after setup; `--skip-setup` builds and installs only (on an existing `.env` it applies migrations and seeds); `--non-interactive` never prompts and reads the `OCTIPUS_SETUP_*` variables (see Headless setup); `--desktop` also installs the desktop client's Tauri system libraries. Pass flags after `bash -s --`. Without `--non-interactive`, the installer asks for the administrator account on the terminal unless `OCTIPUS_SETUP_ADMIN_USER` and `OCTIPUS_SETUP_ADMIN_PASS` are set.
 
-The clients are separate and optional. The web app needs only a browser. The terminal clients (`octi tui`, `octi edit`) use Node.js. The Tauri desktop client uses Node.js during development and bundling. See [Development](DEVELOPMENT.md) and [Desktop](DESKTOP.md).
-
 ## Manual source installation
-
-Set your administrator variables as described under [Headless setup](#headless-setup)
-before running setup.
 
 ```bash
 git clone https://github.com/PatriceA/octipus.git
 cd octipus
 (cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
-rust/target/release/octipus setup --non-interactive
-bin/octi start
 ```
 
-`bin/octi` finds the backend at `rust/target/release/octipus`, then on PATH; `OCTIPUS_BIN` overrides both.
+For the browser UI, build the static bundle from the checkout. Use a supported
+Node.js release (24.22.1+ on the 24.x line or 26.12.1+ on the 26.x line).
+Run the following from the repository root:
+
+```bash
+npm ci --include=dev --ignore-scripts
+npm --prefix web ci --include=dev
+npm --prefix web run build
+```
+
+This puts the bundle in `web/dist`, which the Rust backend serves on its API
+port. To install this bundle into a different checkout, pass the absolute path
+to `web/dist` in `OCTIPUS_WEB_DIST` when running the installer.
+
+Set up a [model provider](#headless-setup), then run these commands from the
+repository root to create the administrator and start the backend:
+
+```bash
+(
+  read -r -p 'Admin username: ' OCTIPUS_SETUP_ADMIN_USER
+  read -r -s -p 'Admin password: ' OCTIPUS_SETUP_ADMIN_PASS
+  printf '\n'
+  export OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS
+  rust/target/release/octipus setup --non-interactive
+) && bin/octi start
+```
+
+The example uses Bash. On macOS or ARM Linux, set
+`OCTIPUS_SETUP_STORAGE=external` and `OCTIPUS_SETUP_DATABASE_URL` first.
+`bin/octi` finds the backend at `rust/target/release/octipus`, then on PATH.
+`OCTIPUS_BIN` overrides both.
+
+## Clients
+
+- Open [http://localhost:3005](http://localhost:3005) or run `octi open` after
+  starting a native backend with a web bundle. The browser only needs the
+  address of the server.
+- For `octi tui` and `octi edit`, install a supported Node.js release and run
+  `npm ci` in the Octipus checkout. Run either command from your project
+  directory to use that directory in the session.
+- For `octi desktop`, install Node.js and the desktop build dependencies with
+  `scripts/install-desktop-deps.sh`. Launch from the checkout with
+  `bin/octi desktop` and choose the backend URL when prompted.
 
 ## Dependency audits
 
@@ -72,7 +111,8 @@ git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh
 
 It fast-forwards and builds the backend while the Node backend keeps running, then stops the Node backend and its supervisor, imports an embedded PGlite data directory into the bundled Postgres (every table is verified; the original stays next to it as `<DATA_DIR>.pglite-backup-<time>`), applies migrations and seeds, relinks `octi` to `bin/octi`, and starts the Rust backend if the Node one was running. The import refuses to run while another process still holds the PGlite directory. Rerunning the installer with `--skip-setup` does the same and also stops a running backend first.
 
-Rerunning the installer with `--skip-setup` is equivalent and also refreshes the web app from `OCTIPUS_WEB_DIST`.
+To refresh the web bundle during an upgrade, set `OCTIPUS_WEB_DIST` and rerun
+the native installer with `--skip-setup`.
 
 Back up `.env` together with your database or data directory before updating: `MASTER_KEY` is needed to decrypt the vault. Use the same `OCTIPUS_INSTALL_DIR`, `OCTIPUS_BIN_DIR` and `OCTIPUS_BRANCH` overrides if you installed to a custom location or branch. Updates are in place, not an atomic release switch: if one fails, fix the reported error and run it again before starting.
 
@@ -94,7 +134,7 @@ For a hosted provider, select its provider ID/model and set `OCTIPUS_SETUP_API_K
 
 ## Docker
 
-Docker installation requires Git and Docker with Compose v2. Follow
+Docker installation requires Git, Docker with Compose v2, and OpenSSL. Follow
 [Docker deployment](DOCKER.md#quick-start) to start the stack and configure
 the administrator account. The application serves the web UI and API on host
 port **3017**. The API also remains reachable on **3015**, and PostgreSQL maps
