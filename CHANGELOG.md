@@ -29,6 +29,18 @@ labels reflect blast radius, not contract guarantees.
   ran the default model whatever X was. The row of a failed tool call carries
   `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
 
+- **Trajectory records list the turn's steps, tokens and models.** They were
+  empty before. Each step has the model or tool, tokens, duration and outcome,
+  no content.
+
+- **Full traces of agent runs, off by default.** When an admin turns on
+  `trajectories.fullTrace` and the owner of a personal workspace opts in
+  (`PATCH /api/me/workspaces/:id` with `{"fullTrace": true}`), each agent run
+  is stored as a masked JSONL file under `trajectories/traces/`, with a
+  retention time and a size limit per workspace. An admin impersonating the
+  owner cannot opt in for them, and deleting the session or workspace deletes
+  its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
+
 - **Evals that judge the work, not the answer** (`octipus eval`). A test can
   name a fixture repository; with `--integration --workspace-dir <folder>` each
   attempt gets a fresh copy, and the new `command_passes` check runs a command

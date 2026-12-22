@@ -727,7 +727,7 @@ for someone else.
 |--------|----------|-------------|
 | GET | `/api/me/workspaces` | My personal workspaces (the default one is created on first access); spaces are listed under `/api/spaces` |
 | POST | `/api/me/workspaces` | Create one: `{slug, name, isDefault?}` (201) |
-| PATCH | `/api/me/workspaces/:id` | Rename: `{name}` |
+| PATCH | `/api/me/workspaces/:id` | Rename: `{name}`; turn [full traces](OBSERVABILITY.md#full-traces) on or off for a personal workspace of mine: `{fullTrace}` (either or both). Without a [shell sandbox](OBSERVABILITY.md#full-traces) on the server, agents of other users can read the traces |
 | POST | `/api/me/workspaces/:id/default` | Make it my default workspace |
 | DELETE | `/api/me/workspaces/:id` | Delete one of my workspaces |
 | POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it |

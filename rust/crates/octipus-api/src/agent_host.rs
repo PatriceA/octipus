@@ -88,7 +88,7 @@ fn num(v: Option<&Value>) -> Option<f64> {
 
 /// A non-negative count; `None` for a missing or nonsense value.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // range checked
-fn count(v: Option<&Value>) -> Option<u64> {
+pub(crate) fn count(v: Option<&Value>) -> Option<u64> {
     num(v)
         .filter(|n| n.is_finite() && *n >= 0.0)
         .map(|n| n as u64)
@@ -1844,7 +1844,8 @@ impl AgentHost {
                                 install_root(&root)
                             })
                         }),
-                    }),
+                    })
+                    .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone())),
             ),
             store,
             state: Arc::downgrade(state),

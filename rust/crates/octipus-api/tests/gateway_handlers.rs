@@ -1007,6 +1007,20 @@ async fn reset_command_state(pool: &PgPool) {
     .unwrap();
 }
 
+/// A `/skills` reply with its lines sorted: both backends list the skills in
+/// table order, and [`reset_command_state`] may put its rows into space that
+/// Postgres freed in between.
+fn any_order(mut reply: Value) -> Value {
+    if reply["name"] == "skills"
+        && let Some(text) = reply["result"].as_str()
+    {
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        reply["result"] = lines.join("\n").into();
+    }
+    reply
+}
+
 /// What the stateful commands may have written, without generated ids
 /// and clocks.
 async fn command_state(pool: &PgPool) -> Value {
@@ -1113,7 +1127,7 @@ async fn stateful_commands_match_live_node_peer() {
         let want_state = command_state(&pool).await;
         reset_command_state(&pool).await;
         let actual = command(&mut rust, frame.clone()).await;
-        assert_eq!(actual, want, "reply to {frame}");
+        assert_eq!(any_order(actual), any_order(want), "reply to {frame}");
         assert_eq!(
             command_state(&pool).await,
             want_state,

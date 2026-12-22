@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::persistence::AgentPersistence;
 use crate::swarm::{Activity, Workers};
+use crate::trajectories::TurnLog;
 
 /// Events kept per agent for polling.
 pub const MAX_BUFFERED_EVENTS: usize = 200;
@@ -224,6 +225,8 @@ pub struct ForkSeed {
 pub struct AgentHandle {
     /// Refreshed by the loop before it runs each round of tool calls.
     fork: Mutex<Option<Arc<ForkSeed>>>,
+    /// The root turn's trajectory log, which its child agents share.
+    turn_log: Mutex<Option<Arc<TurnLog>>>,
     state: Mutex<HandleState>,
     iteration: AtomicU64,
     total_tokens: AtomicU64,
@@ -252,6 +255,16 @@ impl AgentHandle {
 
     pub(crate) fn set_fork_seed(&self, seed: ForkSeed) {
         *lock(&self.fork) = Some(Arc::new(seed));
+    }
+
+    /// The root turn's trajectory log, when the turn is recorded.
+    #[must_use]
+    pub fn turn_log(&self) -> Option<Arc<TurnLog>> {
+        lock(&self.turn_log).clone()
+    }
+
+    pub fn set_turn_log(&self, log: Arc<TurnLog>) {
+        *lock(&self.turn_log) = Some(log);
     }
 
     #[must_use]
@@ -653,6 +666,7 @@ impl AgentManager {
         let now = Utc::now();
         let handle = Arc::new(AgentHandle {
             fork: Mutex::new(None),
+            turn_log: Mutex::new(None),
             state: Mutex::new(HandleState {
                 context: AgentContext {
                     id: id.clone(),
