@@ -45,6 +45,34 @@ fn applied(log: &str) -> u64 {
         .unwrap_or_else(|| panic!("no applied count in:\n{log}"))
 }
 
+fn assert_pglite_upgrade_migrations(log: &str) {
+    // The fixture carries the frozen Node journal. Upgrade only applies the
+    // later Rust migrations, without replaying what was imported.
+    let migrations = octipus_db::read_migrations(&repo().join(octipus_db::MIGRATIONS_DIR)).unwrap();
+    let fixture_watermark = migrations
+        .iter()
+        .find(|migration| migration.tag == "0213_parallel_plan_items")
+        .expect("frozen PGlite fixture journal entry")
+        .when;
+    let expected: Vec<&str> = migrations
+        .iter()
+        .filter(|migration| migration.when > fixture_watermark)
+        .map(|migration| migration.tag.as_str())
+        .collect();
+    let applied_tags: Vec<String> = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|event| event["fields"]["message"] == "applying migration")
+        .filter_map(|event| event["fields"]["tag"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(applied_tags, expected, "{log}");
+    assert_eq!(
+        applied(log),
+        u64::try_from(expected.len()).unwrap(),
+        "{log}"
+    );
+}
+
 /// Stops a cluster a failed test left running (the binary stops its own).
 struct Cluster(PathBuf);
 
@@ -472,14 +500,8 @@ fn overlapping_imports_convert_once() {
         tree(&tmp.path().join(&left[1])) == before,
         "the PGlite original changed"
     );
-    // The imported cluster serves the migrated data: nothing left to apply.
-    assert_eq!(
-        applied(&ok(&octipus(&data, tmp.path())
-            .arg("migrate")
-            .output()
-            .unwrap())),
-        0
-    );
+    let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
+    assert_pglite_upgrade_migrations(&log);
 }
 
 /// A `DATA_DIR` the Node backend still runs on is refused, unchanged; a
@@ -652,8 +674,7 @@ fn import_pglite_keeps_every_row() {
     // `migrate`, which imports first.
     let log = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
     assert!(log.contains("PGlite data verified"), "{log}");
-    // The migration journal came along: nothing to apply on the imported data.
-    assert_eq!(applied(&log), 0, "{log}");
+    assert_pglite_upgrade_migrations(&log);
     eprintln!(
         "PGlite fixture dump, restore and verification: {:?}",
         started.elapsed()
@@ -678,6 +699,8 @@ fn import_pglite_keeps_every_row() {
     assert!(!marker.exists());
     assert!(!temp_marker.exists());
     assert!(!foreign.exists());
+    let rerun = ok(&octipus(&data, tmp.path()).arg("migrate").output().unwrap());
+    assert_eq!(applied(&rerun), 0, "{rerun}");
 
     // The rows, read back from the native cluster as the superuser.
     let bin = bin_dir(&data);
@@ -708,6 +731,7 @@ fn import_pglite_keeps_every_row() {
                SELECT seq || ' ' || score || ' ' || payload || ' ' || created_at FROM kv_queue ORDER BY seq; \
                SELECT nextval(pg_get_serial_sequence('kv_queue', 'seq')); \
                SELECT pg_get_expr(adbin, adrelid) FROM pg_attrdef WHERE adrelid = 'kv_queue'::regclass ORDER BY adnum; \
+               SELECT to_regclass('public.session_file_products') IS NOT NULL; \
                SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner <> 'octipus'; \
                SELECT rolbypassrls FROM pg_roles WHERE rolname = 'octipus'; \
                SELECT extversion FROM pg_extension WHERE extname = 'vector';";
@@ -733,6 +757,7 @@ fn import_pglite_keeps_every_row() {
             "gen_random_uuid()",
             "nextval('kv_queue_seq_seq'::regclass)",
             "now()",
+            "t",
             "0",
             "f",
             "0.8.7",

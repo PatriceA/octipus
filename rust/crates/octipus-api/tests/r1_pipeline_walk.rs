@@ -160,8 +160,8 @@ async fn seed(pool: &PgPool, fake: &Fake, root: &std::path::Path) {
              ON CONFLICT (role) DO UPDATE SET tool_ids = EXCLUDED.tool_ids, read_only = EXCLUDED.read_only;
              INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
                ('walk-test', 'Build then audit', false, '[
-                 {{\"name\": \"Build\", \"role\": \"walk-builder\", \"promptTemplate\": \"build it\", \"producesArtifacts\": true}},
-                 {{\"name\": \"Audit\", \"role\": \"walk-auditor\", \"promptTemplate\": \"audit it\", \"readOnly\": true}}
+                 {{\"name\": \"Build\", \"topic\": \"walk-builder\", \"promptTemplate\": \"build it\", \"producesArtifacts\": true}},
+                 {{\"name\": \"Audit\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"audit it\", \"readOnly\": true}}
                ]'::jsonb);"
         ),
     )
@@ -614,7 +614,7 @@ async fn production_effects_run_the_verify_command_and_notify_issue57() {
            ('walk-verifier', '[\"filesystem\", \"shell\"]', 'coding', 'You verify.', false);
          INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
            ('verify-test', 'Verify', false, '[
-             {\"name\": \"QA\", \"stageType\": \"qa_validation\", \"role\": \"walk-verifier\",
+             {\"name\": \"QA\", \"stageType\": \"qa_validation\", \"topic\": \"walk-verifier\",
               \"promptTemplate\": \"verify it\", \"verifyCommand\": \"echo verified-$((40+2))\"}
            ]'::jsonb);",
     )
@@ -755,4 +755,168 @@ async fn production_effects_run_the_configured_evidence_hooks_issue57() {
         pool.close().await;
         drop(pg);
     }
+}
+
+/// A step names its role in `topic` (`stageRoleOf`): the shipped presets run
+/// their stages under those roles, a lane name that is no role runs as
+/// `general`, and an unknown name is kept so the run pauses on it instead of
+/// running as `general`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stages_run_as_the_role_their_topic_names() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(
+        root.path()
+            .join(format!("users/{ALICE}/workspaces/default/files")),
+    )
+    .unwrap();
+    let fake = Fake::start(vec![]).await;
+    let failed = octipus_db::seed::seed(&pool).await;
+    assert!(failed.is_empty(), "{failed:?}");
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        "INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+           ('names-test', 'Lane then unknown', false, '[
+             {\"name\": \"Lane\", \"topic\": \"everyday\", \"promptTemplate\": \"first\"},
+             {\"name\": \"Gone\", \"topic\": \"removed-role\", \"promptTemplate\": \"gone-stage-prompt\"}
+           ]'::jsonb);",
+    )
+    .await;
+    let app = router(state(&pool));
+    let start = async |template: &str| {
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/pipelines",
+            Some(json!({"templateName": template, "description": "Check"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        body["pipelineId"].as_str().unwrap().to_owned()
+    };
+    let roles = async |id: &str| -> Vec<(String, String)> {
+        sqlx::query_as(
+            "SELECT name, role FROM pipeline_nodes
+              WHERE pipeline_id = $1::uuid AND kind = 'step' ORDER BY ordinal",
+        )
+        .bind(id)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let pair = |(name, role): (&str, &str)| (name.to_owned(), role.to_owned());
+
+    let preset = start("Full Development Cycle").await;
+    assert_eq!(
+        roles(&preset).await,
+        [
+            ("Research & Discovery", "research"),
+            ("Requirements & Architecture", "architecture"),
+            ("Implementation", "coding"),
+            ("Testing", "qa"),
+            ("Code Review", "review"),
+            ("Address Review", "coding"),
+            ("QA Validation", "qa"),
+            ("Summary & Handoff", "general"),
+        ]
+        .map(pair)
+    );
+    wait_for(
+        &pool,
+        &preset,
+        &["completed", "failed", "paused", "stopped"],
+    )
+    .await;
+
+    let named = start("names-test").await;
+    assert_eq!(
+        roles(&named).await,
+        [("Lane", "general"), ("Gone", "removed-role")].map(pair)
+    );
+    assert_eq!(
+        wait_for(&pool, &named, &["completed", "failed", "paused", "stopped"]).await,
+        "paused",
+        "an unknown role never runs as general"
+    );
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(
+        !chats
+            .iter()
+            .any(|c| c["messages"].to_string().contains("gone-stage-prompt"))
+    );
+
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Node judges a stage's file changes by the stage's own `readOnly`
+/// (`stageEvidenceFailure`). A read-only ROLE only loses the file-writing
+/// tools: the preset's Testing stage runs as `qa` and writes tests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_only_role_may_change_files_unless_the_stage_is_read_only() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    let write = |marker: &str| {
+        json!({"when": marker, "content": "", "tool_calls": [
+            call("s1", "shell__run", &json!({"command": format!("touch '{}/{}.txt'", files.display(), marker.replace(' ', "-"))})),
+        ]})
+    };
+    let fake = Fake::start(vec![write("write tests"), write("only look")]).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO roles (role, tool_ids, default_topic, system_prompt_template, read_only) VALUES
+               ('walk-tester', '[\"filesystem\", \"shell\"]', 'coding', 'You test.', true);
+             INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+               ('{ALICE}', 'shell', 'execute', 'ALLOW');
+             INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
+               ('testing', 'Test', false, '[
+                 {{\"name\": \"Testing\", \"topic\": \"walk-tester\", \"promptTemplate\": \"write tests\", \"runsCommands\": true}}
+               ]'::jsonb),
+               ('looking', 'Look', false, '[
+                 {{\"name\": \"Look\", \"topic\": \"walk-tester\", \"promptTemplate\": \"only look\", \"runsCommands\": true, \"readOnly\": true}}
+               ]'::jsonb);"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+    for (template, file, end) in [
+        ("testing", "write-tests.txt", "completed"),
+        ("looking", "only-look.txt", "paused"),
+    ] {
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/pipelines",
+            Some(json!({"templateName": template, "description": "Check"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let id = body["pipelineId"].as_str().unwrap();
+        let got = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
+        let chats = fake.chats.lock().unwrap().clone();
+        assert!(
+            files.join(file).exists(),
+            "{template} wrote nothing: {chats:?}"
+        );
+        assert_eq!(got, end, "{template}");
+    }
+    let chats = fake.chats.lock().unwrap().clone();
+    let (tools, _) = stage_calls(&chats, "write tests");
+    assert!(tools.contains(&"shell__run".to_owned()), "{tools:?}");
+    assert!(
+        !tools.contains(&"filesystem__write_file".to_owned()),
+        "a read-only role holds no file-writing tool: {tools:?}"
+    );
+
+    drop(fake);
+    pool.close().await;
+    drop(pg);
 }

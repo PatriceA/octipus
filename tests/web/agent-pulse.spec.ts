@@ -49,15 +49,14 @@ test('session header omits the repetitive spawned-agent strip', async ({ authent
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
 
-  await expect(page.getByTestId('current-session-title')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Spawned agents' })).toHaveCount(0);
-  await expect(page.getByTestId('session-usage')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Skills/ })).toBeVisible();
-  await expect(page.getByTestId('current-session-title')).toHaveCSS('font-size', '16px');
-  await expect(page.getByTestId('session-usage')).toHaveCSS('font-family', await page.locator('.session-chat-header').evaluate(element => getComputedStyle(element).fontFamily));
-  await page.screenshot({ path: '/tmp/octipus-session-header-dark.png', fullPage: true });
+  const header = page.locator('header[aria-label="Conversation header"]');
+  await expect(header.getByTestId('current-session-title')).toBeVisible();
+  await expect(header.getByRole('button')).toHaveCount(1);
+  await expect(header.getByRole('button', { name: 'Session tools' })).toBeVisible();
+  await expect(page.getByTestId('session-usage')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Agent activity', exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole('button', { name: /Switch conversation:/ })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Session tools' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/octipus-session-header-mobile.png', fullPage: true });
 });

@@ -42,8 +42,7 @@ test('project discovery keeps partial results and exposes a retry', async ({ aut
       ? route.fulfill({ status: 403, json: { error: 'Directory access denied' } })
       : route.fulfill({ json: { result: { entries: [{ name: 'good-project', isDirectory: true }] } } });
   });
-  await page.goto('/chat');
-  await page.getByRole('button', { name: 'New work', exact: true }).click();
+  await page.goto('/chat?new=1');
   await page.getByRole('button', { name: /Development/ }).click();
   await expect(page.getByText('Project list may be incomplete.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry loading projects' })).toBeEnabled();

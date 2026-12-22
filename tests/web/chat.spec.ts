@@ -1,5 +1,5 @@
 import type { Route } from '@playwright/test';
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -23,17 +23,21 @@ test.describe('chat page', () => {
     });
     await page.goto('/chat');
     await selectChatSession(page, 'sess-1');
+    await openChatTool(page, 'Models');
     await expect(page.getByTestId('session-run-model')).toHaveText('actual-codex-model');
     await selectChatSession(page, 'sess-2');
+    await openChatTool(page, 'Models');
     await expect(page.getByTestId('session-run-model')).toHaveText('deepseek/project-model');
     await expect(page.getByText('Coordinator · running', { exact: true })).toBeVisible();
     await selectChatSession(page, 'sess-1');
+    await openChatTool(page, 'Models');
     await expect(page.getByTestId('session-run-model')).toHaveText('actual-codex-model');
   });
 
   test('a session with no runs does not invent a model from the registry', async ({ authenticatedPage: page }) => {
     await page.goto('/chat');
     await selectChatSession(page, 'sess-1');
+    await openChatTool(page, 'Models');
     await expect(page.getByText('No model recorded yet.', { exact: true })).toBeVisible();
   });
 
@@ -49,12 +53,15 @@ test.describe('chat page', () => {
     await stubGateway(page);
   });
 
-  test('loads chat page with session list', async ({ authenticatedPage: page }) => {
+  test('loads a conversation without session navigation or default inspectors', async ({ authenticatedPage: page }) => {
     await page.goto('/chat');
     await selectChatSession(page, 'sess-1');
     await expect(page).toHaveURL(/\/chat/);
     await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
-    await expect(page.locator('.workspace-conversation > div').first().locator('select')).toHaveCount(0);
+    await expect(page.locator('header[aria-label="Conversation header"]').getByRole('button')).toHaveCount(1);
+    await expect(page.getByRole('button', { name: /New work|Switch conversation|Open Companion chat/ })).toHaveCount(0);
+    await expect(page.getByTestId('session-usage')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Work plan' })).toHaveCount(0);
   });
 
   test('empty input cannot be submitted', async ({ authenticatedPage: page }) => {
@@ -87,43 +94,28 @@ test.describe('chat page', () => {
     await expect(input).toHaveValue(longMsg);
   });
 
-  test('switching session preserves history visually', async ({ authenticatedPage: page }) => {
-    await page.goto('/chat');
-    const first = page.locator('[data-session-id="sess-1"]');
-    await first.focus();
-    await first.press('Enter');
-    const second = page.locator('[data-session-id="sess-2"]');
-    await second.focus();
-    await second.press('Space');
+  test('a direct route change switches the conversation', async ({ authenticatedPage: page }) => {
+    await page.goto('/chat?session=sess-1');
+    await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
+    await selectChatSession(page, 'sess-2');
     await expect(page.getByTestId('current-session-title')).toHaveText('Second chat');
+    await selectChatSession(page, 'sess-1');
+    await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
   });
 
-  test('compact chat switches sessions through the session drawer', async ({ authenticatedPage: page }) => {
+  test('phone session tools use a keyboard-dismissible inspector and leave the conversation unobstructed', async ({ authenticatedPage: page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/chat');
+    await page.goto('/chat?session=sess-1');
 
-    const switcher = page.getByRole('button', { name: /Switch conversation/ });
-    await expect(switcher).toBeVisible();
-    await switcher.click();
-    const drawer = page.getByRole('dialog', { name: 'Conversations' });
-    await expect(drawer).toBeVisible();
-    const second = drawer.locator('[data-session-id="sess-2"]');
-    await second.click();
-
-    const updatedSwitcher = page.getByRole('button', { name: 'Switch conversation: Second chat' });
-    await expect(updatedSwitcher).toBeVisible();
-    await expect(updatedSwitcher).toBeFocused();
-    await expect(drawer).toHaveCount(0);
-
-    await updatedSwitcher.click();
-    await expect(drawer.locator('[data-session-id="sess-2"]')).toBeFocused();
-    const drawerButtons = drawer.getByRole('button');
-    await drawerButtons.last().focus();
-    await drawerButtons.last().press('Tab');
-    await expect(drawerButtons.first()).toBeFocused();
+    const opener = page.getByRole('button', { name: 'Session tools', exact: true });
+    const dialog = await openChatTool(page, 'Environment');
+    await expect(dialog.getByText('No execution environments are configured.', { exact: false })).toBeVisible();
+    await expect(opener).toHaveAttribute('aria-expanded', 'true');
     await page.keyboard.press('Escape');
-    await expect(drawer).toHaveCount(0);
-    await expect(updatedSwitcher).toBeFocused();
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page.getByPlaceholder('Send a message or change direction...')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
   test('restores all 53 tool calls from a 243-event durable agent history', async ({ authenticatedPage: page }) => {
@@ -209,8 +201,7 @@ test.describe('chat page', () => {
       agentId: 'history-agent', agentEvent: 'action',
       toolCalls: toolStarts.slice(-44).flatMap((event) => event.data.toolCalls),
     }, 'sess-1');
-    const activity = page.getByRole('region', { name: 'Chat activity' });
-    await activity.getByText('Agent activity', { exact: true }).click();
+    const activity = (await openChatTool(page, 'Activity')).getByRole('region', { name: 'Agent activity' });
     await expect(activity.getByText('44 tool calls')).toBeVisible();
 
     releaseHistory = true;

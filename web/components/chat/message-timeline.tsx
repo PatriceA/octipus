@@ -901,6 +901,7 @@ interface MessageTimelineProps {
   transcriptPositions?: Map<string, TranscriptPosition>;
   historyReady?: boolean;
   separateActivity?: boolean;
+  avatarMotionPaused?: boolean;
   /** Public room activity; answer deltas keep their existing audience. */
   companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
   companionAppearance?: CompanionAppearance;
@@ -910,7 +911,7 @@ interface MessageTimelineProps {
   listening?: boolean;
   messages: ChatMessageData[];
   trackedAgents: Map<string, TrackedAgent>;
-  teams: Map<string, TeamState>;
+  teams?: Map<string, TeamState>;
   fileChanges?: FileChange[];
   isLoading: boolean;
   statusMessage: string | null;
@@ -945,10 +946,12 @@ type TimelineEntry =
   | { kind: 'team'; data: { teamId: string; members: TrackedAgent[]; status: string; durationMs?: number }; sortKey: number }
   | { kind: 'file_changes'; data: FileChangeGroup; sortKey: number };
 
+const NO_TEAMS = new Map<string, TeamState>();
+
 export default function MessageTimeline({
   messages,
   trackedAgents,
-  teams,
+  teams = NO_TEAMS,
   fileChanges,
   isLoading,
   statusMessage,
@@ -958,6 +961,7 @@ export default function MessageTimeline({
   transcriptPositions,
   historyReady,
   separateActivity = false,
+  avatarMotionPaused,
   emptyLabel = 'Start a conversation',
   untrusted = false,
   companionName = 'Octipus',
@@ -969,12 +973,12 @@ export default function MessageTimeline({
 }: MessageTimelineProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
   const savedPosition = sessionId ? transcriptPositions?.get(sessionId) : undefined;
   const [showScrollBtn, setShowScrollBtn] = useState(savedPosition?.following === false);
   const isNearBottomRef = useRef(savedPosition?.following ?? true);
   const pendingTop = useRef(savedPosition?.following === false ? savedPosition.top : null);
-  const [motionPaused, setMotionPaused] = useState(false);
+  const [localMotionPaused, setMotionPaused] = useState(false);
+  const motionPaused = avatarMotionPaused ?? localMotionPaused;
 
   const backgroundWorkRunning = Array.from(trackedAgents.values()).some(agent => agent.status === 'running')
     || Array.from(teams.values()).some(team => team.status === 'running');
@@ -1074,7 +1078,7 @@ export default function MessageTimeline({
 
   const restorePosition = useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el?.clientHeight) return;
     if (pendingTop.current !== null && (historyReady || el.scrollHeight - el.clientHeight >= pendingTop.current)) {
       el.scrollTop = pendingTop.current;
       pendingTop.current = null;
@@ -1096,8 +1100,7 @@ export default function MessageTimeline({
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el) return;
-    if (pendingTop.current !== null) return;
+    if (!el?.clientHeight || pendingTop.current !== null) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom < 120;
     isNearBottomRef.current = nearBottom;
@@ -1105,22 +1108,24 @@ export default function MessageTimeline({
     setShowScrollBtn(!nearBottom);
   }, [sessionId, transcriptPositions]);
 
-  return (
-    <div
-      ref={scrollRef}
-      data-testid="chat-timeline"
-      onScroll={handleScroll}
-      onWheel={() => { pendingTop.current = null; }}
-      onPointerDown={() => { pendingTop.current = null; }}
-      className="flex-1 overflow-y-auto px-4 py-4 relative"
-    >
-      <div ref={contentRef} className="space-y-1">
-      <div className="flex justify-end">
+  function jumpToLatest() {
+    const el = scrollRef.current;
+    if (!el?.clientHeight) return;
+    pendingTop.current = null;
+    isNearBottomRef.current = true;
+    scrollToBottom();
+    if (sessionId) transcriptPositions?.set(sessionId, { top: el.scrollTop, following: true });
+    setShowScrollBtn(false);
+  }
+
+  const transcript = (
+    <div ref={contentRef} className="space-y-1">
+      {avatarMotionPaused === undefined && <div className="flex justify-end">
         <button type="button" className="text-[11px] text-on-surface-variant hover:text-on-surface rounded px-2 py-1 motion-reduce:hidden"
           aria-pressed={motionPaused} onClick={() => setMotionPaused((paused) => !paused)}>
           {motionPaused ? 'Resume companion motion' : 'Pause companion motion'}
         </button>
-      </div>
+      </div>}
       {/* Empty state */}
       {messages.length === 0 && !isLoading && !waitingForInput && !listening && !companionActivity && !backgroundWorkRunning && (
         <div className="flex flex-col items-center justify-center h-full text-on-surface-variant gap-3">
@@ -1181,18 +1186,30 @@ export default function MessageTimeline({
           </div>
         </div>
       )}
+    </div>
+  );
 
-      {/* Scroll anchor */}
-      <div ref={bottomRef} />
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        data-testid="chat-timeline"
+        onScroll={handleScroll}
+        onWheel={() => { pendingTop.current = null; }}
+        onPointerDown={() => { pendingTop.current = null; }}
+        className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-4"
+      >
+        {transcript}
       </div>
 
-      {/* Scroll-to-bottom button */}
+      {/* Keep the button outside the scroll range so showing it leaves the latest message in place. */}
       {showScrollBtn && (
         <button
-          onClick={() => { pendingTop.current = null; scrollToBottom(); }}
-          className="sticky bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container/90 border border-outline-variant/10 shadow-lg text-xs text-on-surface-variant hover:text-on-surface transition-colors backdrop-blur-xs"
+          type="button"
+          onClick={jumpToLatest}
+          className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-outline-variant/10 bg-surface-container/90 px-3 py-1.5 text-xs text-on-surface-variant shadow-lg backdrop-blur-xs transition-colors hover:text-on-surface"
         >
-          <ChevronDown className="h-3.5 w-3.5" />
+          <ChevronDown className="h-3.5 w-3.5" aria-hidden />
           Scroll to bottom
         </button>
       )}

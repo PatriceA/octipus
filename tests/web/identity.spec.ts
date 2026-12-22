@@ -9,8 +9,8 @@ test('workspace keeps Companion distinct and routes into focused work', async ({
   await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, supervisorSessionId: 'saved-companion', modelName: 'configured' }));
   await page.goto('/?view=project');
   await expect(page.getByRole('heading', { name: 'Workspace', exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Open Companion', exact: true })).toHaveAttribute('href', '/chat?session=saved-companion');
-  await expect(page.getByRole('link', { name: 'New session', exact: true })).toHaveAttribute('href', '/chat?new=1');
+  await expect(page.getByRole('button', { name: 'Open Octipus companion' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^View all sessions/ })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.screenshot({ path: '/tmp/octipus-app-identity-desktop.png' });
   await page.setViewportSize({ width: 390, height: 844 });

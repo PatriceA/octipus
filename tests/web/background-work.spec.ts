@@ -32,6 +32,9 @@ test('background work shows the queue and waits for a pipeline checkpoint', asyn
   await expect(work.getByText('Pipeline paused · 2 queued', { exact: true })).toBeVisible();
   await work.getByRole('button', { name: 'Resume pipeline' }).click();
   await expect(work.getByText('Working · 2 queued', { exact: true })).toBeVisible();
+  await work.getByRole('link', { name: 'Release notes' }).click();
+  await expect(page.getByRole('region', { name: 'First chat pane' }).getByTestId('current-session-title')).toHaveText('First chat');
+  await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
 });
 
 test('closing a running session view leaves the turn and queued work alone', async ({ authenticatedPage: page }) => {
@@ -42,8 +45,7 @@ test('closing a running session view leaves the turn and queued work alone', asy
     sessions: [{ id: 'sess-1', title: 'First chat', running: true, queued: 1, needsInput: false, pipeline: null }],
     warnings: [],
   }));
-  await page.goto('/settings?tab=appearance');
-  await page.getByRole('navigation', { name: 'Workspace dock' }).getByRole('link', { name: 'Sessions' }).click();
+  await page.goto('/chat?session=sess-1');
   await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
 
   await page.getByRole('button', { name: 'Close session view' }).click();

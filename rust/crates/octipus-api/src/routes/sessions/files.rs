@@ -43,6 +43,9 @@ const MAX_DIFF: usize = 512 * 1024;
 #[path = "files/tests.rs"]
 mod qa_tests;
 
+#[path = "files/products.rs"]
+mod products;
+
 /// A `SessionFileError`: status, code, message.
 struct FileError(StatusCode, &'static str, String);
 
@@ -428,6 +431,11 @@ pub(crate) async fn read_file(
         let s = find_scoped(state.db()?, &p, &id)
             .await?
             .ok_or_else(not_found)?;
+        if q.get("view").is_some_and(|view| view == "touched") {
+            let fs = products::file_access(&state, &p, &s).await?;
+            let list = products::list(&state, &fs, &id, &q, false).await?;
+            return Ok(Reply::ok(list).into_response());
+        }
         let Some(path) = q.get("path").filter(|p| !p.is_empty()) else {
             return Err(reply(
                 StatusCode::BAD_REQUEST,
@@ -654,9 +662,19 @@ pub(crate) async fn changes(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
+    let q = query_map(raw.as_deref());
     done(
         async {
+            if q.get("view").is_some_and(|view| view == "session") {
+                user_of(&p)?;
+                let session = find_scoped(state.db()?, &p, &id)
+                    .await?
+                    .ok_or_else(not_found)?;
+                let fs = products::file_access(&state, &p, &session).await?;
+                return Ok(Reply::ok(products::list(&state, &fs, &id, &q, true).await?));
+            }
             let (_, fs) = changes_root(&state, &p, &id).await?;
             Ok(Reply::ok(workspace_changes(&fs.root).await))
         }
@@ -729,7 +747,7 @@ pub(crate) async fn change_diff(
     done(
         async {
             user_of(&p)?;
-            find_scoped(state.db()?, &p, &id)
+            let session = find_scoped(state.db()?, &p, &id)
                 .await?
                 .ok_or_else(not_found)?;
             let Some(path) = q.get("path").filter(|p| !p.is_empty()) else {
@@ -738,6 +756,16 @@ pub(crate) async fn change_diff(
                     json!({ "error": "Missing required query param: path" }),
                 ));
             };
+            if q.get("view").is_some_and(|view| view == "session") {
+                let fs = products::file_access(&state, &p, &session).await?;
+                let evidence = q
+                    .get("evidence")
+                    .and_then(|value| value.parse().ok())
+                    .ok_or_else(not_found)?;
+                return Ok(Reply::ok(
+                    products::diff(&state, &fs, &id, path, evidence).await?,
+                ));
+            }
             let (_, fs) = changes_root(&state, &p, &id).await?;
             let abs = fs.resolve(path).map_err(|_| {
                 reply(

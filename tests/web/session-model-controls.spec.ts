@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import type { SessionCliOverride } from '../../src/shared/session-model-controls';
 
@@ -70,6 +70,7 @@ test('CLI context belongs to a selected agent and current usage is separate from
   });
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Context');
   const context = page.getByRole('region', { name: 'Context' });
   await expect(context).toContainText('12k of 200k · 6% full · CLI');
   await context.getByRole('button', { name: /Open$/ }).click();
@@ -120,6 +121,7 @@ test('session CLI controls save role-specific choices, survive navigation, reset
   );
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Models');
   await page.getByText('Models for this session', { exact: true }).click();
   await page.getByLabel('Agent for build My Codex').selectOption('review');
   await page.getByLabel('Model for build My Codex').selectOption('account-model');
@@ -130,9 +132,11 @@ test('session CLI controls save role-specific choices, survive navigation, reset
     .poll(() => overrides)
     .toEqual([{ modelName: 'My Codex', topic: 'build', role: 'review', model: 'account-model', effort: 'xhigh' }]);
   await selectChatSession(page, 'sess-2');
+  await openChatTool(page, 'Models');
   await page.getByText('Models for this session', { exact: true }).click();
   await expect(page.getByLabel('Model for build My Codex')).toHaveValue('');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Models');
   await page.getByText('Models for this session · 1 overrides', { exact: true }).click();
   await page.getByLabel('Agent for build My Codex').selectOption('review');
   await expect(page.getByLabel('Model for build My Codex')).toHaveValue('account-model');
@@ -156,6 +160,7 @@ test('session CLI controls save role-specific choices, survive navigation, reset
   });
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
+  await openChatTool(page, 'Models');
   await page.getByText(/Models for this session/).click();
   const picker = page.getByRole('combobox', { name: 'Model for build My Codex', exact: true });
   await expect(picker).toHaveValue('older-model');

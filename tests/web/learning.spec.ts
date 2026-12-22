@@ -1,4 +1,4 @@
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 
 test('learning receipts show real outcomes and manual check stays out of chat', async ({ authenticatedPage: page }) => {
@@ -14,6 +14,7 @@ test('learning receipts show real outcomes and manual check stays out of chat', 
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
   await expect(page.getByRole('heading', { name: 'Results', exact: true })).toHaveCount(0);
+  await openChatTool(page, 'Learning');
   const panel = page.getByTestId('learning-panel');
   await panel.locator('summary').click();
   await expect(panel).toContainText('Found a reusable fix');

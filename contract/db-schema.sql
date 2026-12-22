@@ -608,6 +608,27 @@ $$;
 
 
 --
+-- Name: record_session_file_product(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_session_file_product() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO session_file_products (session_id, path, action, first_event_id, event_id)
+    SELECT id, NEW.data->>'path', COALESCE(NEW.data->>'action', 'write'), NEW.id, NEW.id
+    FROM sessions
+    WHERE id = NEW.session_id::uuid
+    FOR KEY SHARE
+    ON CONFLICT (session_id, path) DO UPDATE
+        SET action = EXCLUDED.action, event_id = EXCLUDED.event_id
+        WHERE EXCLUDED.event_id > session_file_products.event_id;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: task_state_notify(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3177,6 +3198,20 @@ CREATE TABLE public.scan_folders (
 
 
 --
+-- Name: session_file_products; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_file_products (
+    session_id uuid NOT NULL,
+    path text NOT NULL COLLATE pg_catalog."C",
+    action text NOT NULL,
+    first_event_id bigint NOT NULL,
+    event_id bigint NOT NULL,
+    CONSTRAINT session_file_products_path_check CHECK (((octet_length(path) >= 1) AND (octet_length(path) <= 2000)))
+);
+
+
+--
 -- Name: sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4862,6 +4897,14 @@ ALTER TABLE ONLY public.scan_folder_files
 
 ALTER TABLE ONLY public.scan_folders
     ADD CONSTRAINT scan_folders_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: session_file_products session_file_products_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_file_products
+    ADD CONSTRAINT session_file_products_pkey PRIMARY KEY (session_id, path);
 
 
 --
@@ -6926,6 +6969,13 @@ CREATE INDEX scan_folders_workspace_idx ON public.scan_folders USING btree (work
 
 
 --
+-- Name: session_file_products_cursor_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_file_products_cursor_idx ON public.session_file_products USING btree (session_id, first_event_id DESC);
+
+
+--
 -- Name: sessions_group_channel_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7490,6 +7540,13 @@ CREATE TRIGGER companion_pipeline_event AFTER UPDATE ON public.pipelines FOR EAC
 --
 
 CREATE TRIGGER companion_session_event AFTER UPDATE OF status ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.companion_observe_execution();
+
+
+--
+-- Name: agent_events record_session_file_product; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER record_session_file_product AFTER INSERT ON public.agent_events FOR EACH ROW WHEN (((new.type = 'action'::text) AND ((new.data ->> 'type'::text) = 'file_change'::text) AND (jsonb_typeof((new.data -> 'path'::text)) = 'string'::text) AND (btrim((new.data ->> 'path'::text)) <> ''::text) AND (octet_length((new.data ->> 'path'::text)) <= 2000) AND (new.session_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'::text))) EXECUTE FUNCTION public.record_session_file_product();
 
 
 --
@@ -9005,6 +9062,14 @@ ALTER TABLE ONLY public.scan_folders
 
 ALTER TABLE ONLY public.scan_folders
     ADD CONSTRAINT scan_folders_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
+
+
+--
+-- Name: session_file_products session_file_products_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_file_products
+    ADD CONSTRAINT session_file_products_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
 
 
 --

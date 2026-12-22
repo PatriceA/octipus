@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Modal } from '@/components/ui/modal';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { useSessionModelControls } from './session-model-controls';
@@ -61,6 +60,13 @@ export default function ContextPanel({ sessionId, running, onCompact }: Props) {
   const models = useSessionModelControls(sessionId);
   const [selected, setSelected] = useState<PromptCategory | null>(null);
   const [reading, setReading] = useState<PromptSectionWithText | null>(null);
+  const reader = useRef<HTMLDialogElement>(null);
+  const readerTitleId = useId();
+  useEffect(() => {
+    const node = reader.current;
+    if (reading && node && !node.open) node.showModal();
+    return () => { if (node?.open) node.close(); };
+  }, [reading]);
   const { data, isError, isFetching, errorUpdatedAt, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['session-context', sessionId, agentId],
     enabled: !!sessionId,
@@ -181,9 +187,17 @@ export default function ContextPanel({ sessionId, running, onCompact }: Props) {
       </>}
     </>}
 
-    <Modal open={!!reading} onClose={() => setReading(null)} title={reading ? `${reading.label} · ~${compact(reading.tokens)} tokens` : undefined} maxWidth="lg">
-      <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background p-3 font-mono text-xs text-on-surface">{reading?.text}</pre>
-    </Modal>
+    {reading && <dialog ref={reader} aria-labelledby={readerTitleId} onCancel={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      setReading(null);
+    }} className="fixed inset-0 m-auto w-[min(36rem,calc(100%-2rem))] overflow-hidden rounded-xl border border-outline-variant bg-surface-container p-3 text-on-surface shadow-xl backdrop:bg-black/50">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <h3 id={readerTitleId} className="text-sm font-semibold">{reading.label} · ~{compact(reading.tokens)} tokens</h3>
+        <button type="button" className="rounded px-2 py-1 text-xs hover:bg-surface-container-high" onClick={() => setReading(null)}>Close text</button>
+      </div>
+      <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-lg bg-background p-3 font-mono text-xs text-on-surface">{reading.text}</pre>
+    </dialog>}
   </section>;
 }
 
