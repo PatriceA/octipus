@@ -1,8 +1,8 @@
 # Backups
 
 Octipus backs itself up every day: the database, which holds the vault, and
-the workspace files. Each backup is checked by loading it back before it
-counts. This is point C5 of the [business OS plan](plans/business-os.md).
+the workspace files. Use this guide to verify backup archives and recover
+data.
 
 ## What is in a backup
 
@@ -11,8 +11,7 @@ A backup is a directory `backup.path/<id>/`, for example
 
 | File | What |
 |---|---|
-| `database.tar.gz` (embedded mode) | PGlite's data directory. |
-| `database.dump` (external mode) | `pg_dump --format=custom` of the database. Needs the PostgreSQL client tools on the server. |
+| `database.dump` | A custom-format PostgreSQL dump in both storage modes. Install compatible `pg_dump` and `pg_restore` on the server. The Docker image includes PostgreSQL 18 client tools. |
 | `files-1.tar.gz`, `files-2.tar.gz` | One archive per directory, each holding that directory's contents: the workspace root (documents, space files, plugin packages), and the documents directory when it lies outside the root. The backup directory and the embedded database directory are left out; the database is in its own file. Off with `backup.includeFiles: false`. |
 | `manifest.json` | What the backup holds: when it was made and why, the Octipus version, the storage mode, each file's size and SHA-256, the number of vault rows, and the outcome of the check. |
 
@@ -29,18 +28,10 @@ already use.
 
 ## The check
 
-A backup counts only after it was loaded back:
-
-- Every file's checksum.
-- **Embedded:** the database is loaded into a fresh in-memory PGlite. The vault
-  rows are counted against the manifest, and a few of them are decrypted with
-  the current master key. A backup whose vault the key cannot open fails.
-- **External:** `pg_restore --list` reads the dump, and the vault's data must be
-  in it. The key is checked against the live database while the backup is
-  written.
-- Each files archive is listed with `tar`. Only GNU tar's "a file changed while
-  it was read" (exit code 1) is accepted while writing; any other tar error fails
-  the backup.
+Verification checks every file's checksum, lists the file archives with
+`tar`, and reads the database archive with `pg_restore --list`. The dump
+must contain the vault table. The master key is checked against the live
+vault while the backup is written.
 
 A backup that fails its check is removed and does not count. Checking a backup
 again later (`verify`) records the outcome beside the first check and never
@@ -78,33 +69,25 @@ backup look bad and get it removed.
 ## Command line
 
 ```bash
-npm run backup                         # write and check a backup now
-npm run backup -- list                 # the backups and whether they were checked
-npm run backup -- verify 20261023T020000Z
-npm run backup -- restore 20261023T020000Z [--database] [--files] [--to /tmp/restore] [--force]
+octipus backup
+octipus backup list
+octipus backup verify 20261023T020000Z
 ```
 
-**Restore with the server stopped.** Restore checks the backup first, then:
+Use a backup ID from `octipus backup list` in place of the example ID. To
+recover only files into an empty recovery directory:
 
-- **Embedded:** extracts the database into the database directory (`DATA_DIR`).
-  The directory must be empty or missing, so move the old one aside first.
-- **External:** `pg_restore --clean --if-exists` into `DATABASE_URL`. This
-  replaces the tables there, so it runs only with `--force`.
-- **Files:** extracts each archive to the directory it came from, which must be
-  empty or missing. With `--to <dir>`, they go into numbered subdirectories of
-  that directory, which must be empty too, so you can pick from them.
-- Restored directories are readable by the Octipus user only.
+```bash
+octipus backup restore 20261023T020000Z --files --to /tmp/octipus-restore
+```
 
-Restore needs the same master key the backup was written with.
+Stop the server before a database restore. `octipus backup restore <id>
+--database --force` replaces tables in the configured PostgreSQL database
+using `pg_restore --clean --if-exists --no-owner`. Restored vault data
+requires the original master key.
 
-## Not yet
+For a legacy PGlite backup, restore into a PGlite data directory with the
+matching Node release, then migrate it with `octipus import-pglite`.
+See [Upgrading](INSTALLATION.md#upgrading-from-the-node-backend).
 
-- Encrypting backups with their own key, and copying them off the machine.
-- A web page (the API is there).
-- Warm standby on a second machine (plan point C13).
-- **The dump runs inside the server process.** For an embedded database it reads
-  the whole data directory at once and briefly holds up requests. Large or busy
-  installs should use external PostgreSQL. That is one reason the backup runs
-  at night.
-- One scheduled run per install: with several server processes on one
-  database, each would run it.
+**Last updated 2026-12-21.** Checked the backup CLI and implementation. Backup and restore were not run.

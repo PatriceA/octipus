@@ -1,8 +1,6 @@
 # Agent Architecture
 
-Current execution reference. For design goals see [DESIGN.md](../DESIGN.md); for
-proposed changes see the [consolidation plan](plans/product-consolidation-2026-09.md).
-Historical rebuild plans record earlier decisions and may describe superseded paths.
+This reference describes tools, roles, delegation and pipelines in the Rust backend. The backend is a Cargo workspace under [rust/](../rust). The web and terminal clients connect to the HTTP API and [gateway](architecture/gateway.md).
 
 ## Core Concepts
 
@@ -11,14 +9,14 @@ Executable capabilities with functions and permissions. Each tool module provide
 
 **Examples:** shell (run, env), filesystem (read, write), git (commit, push), browser (navigate, click), docker (run_container), github (create_issue), google-workspace (send_email), websearch (search)
 
-**Location:** `src/tools/` — each extends `BaseTool`, registered in `ToolRegistry`
+**Location:** [octipus-tools](../rust/crates/octipus-tools/src) implements built-in tools
 
 ### Skills
 Domain knowledge sets that provide expertise to agents via system prompt injection. Skills contain principles, best practices, anti-patterns, and relevant frameworks.
 
 **Examples:** software-architecture, test-automation, security-practices, financial-analysis, ai-engineering, design-principles
 
-**Location:** DB table `skills`, seeded from `src/db/seed-skills.ts`, managed via `SkillRegistry` and `/api/skills` CRUD
+**Location:** DB table `skills`, seeded from [seed data](../rust/crates/octipus-db/src/seed.rs), managed and `/api/skills` CRUD
 
 ### Experts (removed)
 
@@ -32,7 +30,7 @@ Where each part went:
 
 | Was on the expert | Lives now |
 |---|---|
-| role + tools | the role itself (`roles/<name>/config.ts`, or a row on the Topics page) |
+| role + tools | the role itself (built-in role definitions or a row on the Topics page) |
 | critical rules | `RoleMeta.criticalRules`, appended to the role prompt |
 | skills | skill↔role assignments (`skill_topic_assignments`, keyed by role name) |
 | deliverable template | the role's `prompt.md` OUTPUT section |
@@ -41,26 +39,18 @@ Where each part went:
 ### Agents (Workers)
 Runtime instances that execute tasks using an LLM tool loop. Each agent has a context (session, user, model, role) and iterates: call LLM → parse tool calls → execute tools → repeat.
 
-**Location:** `src/core/agent-worker.ts`, managed by `AgentManager`
+**Location:** [octipus-agent](../rust/crates/octipus-agent/src)
 
 ### Root agent
 Depth-0 root of the swarm, and the agent the user is talking to. It runs as an ordinary role — `general` (`ROOT_ROLE`) — with the general toolset **plus** the `spawn_child` / `collect_children` / `create_pipeline` meta-tools, so it answers with its own tools and delegates sub-topics to specialist Agents when one is genuinely needed. Owns the final user-facing reply.
 
-Until Phase 9 of the rebuild plan this was a dedicated `root agent` role holding meta-tools and `profiles` and nothing else, reached through a keyword classifier that decided per message whether to run it at all. That design added a routing hop and restricted direct tool work. Both the classifier branch and the tool-less role are gone; `AgentContext.root` is what identifies the root now, since the role string no longer does.
+Root context identifies the root agent independently of its role.
 
-**Location:** `src/core/agent/service.ts` and `root-runner.ts`, role prompt at `src/core/agent/roles/general/prompt.md`, delegation mechanics at `src/core/agent/delegation-prompt.md`
+**Location:** [agent service](../rust/crates/octipus-agent/src/service) and [general role prompt](../rust/crates/octipus-agent/prompts/roles/general/prompt.md)
 
-#### Message Classification (Two-Layer Architecture)
+#### Message classification
 
-The root agent uses two layers of classification with different vocabularies:
-
-**Layer A — src/core/router.ts** (legacy, 15 topics):
-coding, research, architecture, chat, embedding, design, devops, security, data, ai, qa, finance, automation, pm, writing (+ 'general' fallback).
-
-**Layer B — src/core/agent/classifier.ts** (live, 14 categories):
-coding, research, devops, security, review, qa, data, writing, architecture, design, finance, communication, automation, general.
-
-Layer B is the active classification path. What it is NOT any more is a routing decision: it does not choose the specialist (Phase 2) and it does not choose whether an agent runs at all (Phase 9). It scopes memory retrieval, and in the lite tier only it reaches the model as a hint the request can override. `TOPIC_TO_ROLE_ALIAS` (swarm-tool.ts) still catches natural-language synonyms the model may use in `spawn_child` (e.g. `development`→`coding`, `database`→`data`). Divergences from Layer A: Layer B has distinct 'communication' category and lacks 'chat'/'embedding'/'ai'/'pm' (handled via LLM fallback).
+The [classifier](../rust/crates/octipus-agent/src/classifier.rs) identifies categories such as coding, research, security and writing. The category scopes memory retrieval and can supply a hint in the lite tier. For example, the root agent can classify a request as coding and delegate a verification task to a review agent.
 
 ### Swarm (3-Level Hierarchy)
 
@@ -68,7 +58,7 @@ Delegation runs through a fixed 3-level tree: **Root agent → Agent → Subagen
 
 | Kind | Depth | Spawned by | Can spawn? | Lifetime |
 |---|---|---|---|---|
-| **Root agent** | 0 | `AgentService.handleMessage()` | Yes → Agents | Per session |
+| **Root agent** | 0 | Incoming chat turn | Yes → Agents | Per session |
 | **Agent** | 1 | Parent's `spawn_child` | Yes → Subagents | Ephemeral, per topic |
 | **Subagent** | 2 | Parent's `spawn_child` | **No** (leaf) | Ephemeral, per subtopic |
 
@@ -76,7 +66,7 @@ The LLM-facing tool is `spawn_child`. Agents also get the lane escalation tool
 (one use per Agent lifetime) to retry a task on a different configured lane
 when children hit budget or timeout. It no longer selects a database expert.
 
-**Location:** `src/core/swarm/` — `spawner.ts`, `call-graph.ts`, `types.ts`, `errors.ts`, `escalate-tool.ts`, `swarm-tool.ts`, `orphan-reaper.ts`, `fan-out-budget.ts`, `node-repository.ts`. DB table `swarm_nodes`.
+**Location:** [swarm runtime](../rust/crates/octipus-agent/src/swarm) and the `swarm_nodes` table.
 
 ## Root agent persona
 
@@ -131,11 +121,11 @@ Root agent (depth 0)
 2. **`spawn_child`** (multiple, parallel or sequential) — when the task has distinct sub-topics.
 3. **`create_pipeline`** — a root-only staged workflow for work needing explicit implementation, testing, review, and QA steps. Development templates can retry failed QA within configured bounds. The current delegation prompt prefers pipelines for development tasks with runnable checks. That is prompt guidance; a pipeline does not itself prove correctness. A single delegated task can also attach independent scorer checks. Pipelines can be started through `POST /api/pipelines`.
 
-The legacy `spawn_worker` and `spawn_team` meta-tools are **removed from the LLM-visible tool surface**. The `worker-spawner.ts` internals still back pipeline stages (sequential handover, non-LLM) but the LLM no longer sees either primitive.
+The legacy `spawn_worker` and `spawn_team` meta-tools are **removed from the LLM-visible tool surface**. The pipeline runner starts its own stage workers.
 
 ### Swarm Budgets
 
-Every node has a hard budget envelope enforced pre-LLM-call inside `AgentWorker.loop()`. Breach throws a structured error (`BudgetExceededError`, `ChildTimeoutError`, `CascadedCancellationError`) which the spawner maps to `ChildResult.status`.
+Every node has a hard budget envelope enforced pre-LLM-call inside the agent loop. Breach throws a structured error (`BudgetExceededError`, `ChildTimeoutError`, `CascadedCancellationError`) which the spawner maps to `ChildResult.status`.
 
 | Level | Tokens (cap) | Wall-clock (cap) | Fan-out (cap) |
 |---|---|---|---|
@@ -145,9 +135,9 @@ Every node has a hard budget envelope enforced pre-LLM-call inside `AgentWorker.
 
 - **Tokens cascade** (pool-shared): `child.tokens.cap = min(LEVEL_DEFAULT[depth], parent.remaining.tokens − 10% RESERVE)`.
 - **Wall-clock does NOT cascade**: each node gets its own `LEVEL_DEFAULT` wall cap. Parent's clock excludes time spent awaiting children via `AgentWorker.pausedMs`.
-- **Fan-out**: per-node cap enforced synchronously by the spawner before concurrency/cache/budget math. Per-turn parallel cap (4) is a secondary guard in `tool-executor.ts`; overflow returns `concurrency_limit`.
+- **Fan-out**: per-node cap enforced synchronously by the spawner before concurrency/cache/budget math. Per-turn parallel cap (4) is a secondary guard in tool dispatch; overflow returns `concurrency_limit`.
 
-Live defaults are configurable under `swarm.levelDefaults`; `src/core/swarm/types.ts` supplies fallback `LEVEL_DEFAULT` values and `BUDGET_RESERVE_FRACTION`. Budget checks do not guarantee exact billing or immediate cancellation of external work.
+Live defaults are configurable under `swarm.levelDefaults`; the [swarm budget code](../rust/crates/octipus-agent/src/swarm/budget.rs) applies the defaults. Budget checks do not guarantee exact billing or immediate cancellation of external work.
 
 ### Cycle / Duplicate Protection
 
@@ -155,7 +145,7 @@ Live defaults are configurable under `swarm.levelDefaults`; `src/core/swarm/type
 
 ### Cascade Cancel
 
-Parent abort propagates to children via an `AbortSignal` chain rooted on the Root agent. `AgentManager.stop(id, { cascade: true })` walks the in-memory `childrenByParent` index synchronously and fires a background DB walk so zombie descendants flip to `cancelled` in `swarm_nodes`.
+Cancellation propagates from a parent to its descendants. The agent manager stops active workers and initiates a database walk so zombie descendants flip to `cancelled` in `swarm_nodes`.
 
 ### Permission Inheritance
 
@@ -167,7 +157,7 @@ A child's approval request (and a CLI child's question) goes to the user in the 
 
 ### Observability
 
-Gateway events (`src/core/gateway/protocol.ts`): `swarm.node_spawned`, `swarm.node_completed`, `swarm.budget_warning`, `swarm.call_graph_cycle_blocked`. The authoritative list, with each type's publishers and subscribers, is generated: [architecture catalog](architecture/generated/CATALOG.md). UI subscribes with the `swarm.*` pattern and renders a live tree per session. The replay buffer keeps swarm events for reconnection; `/api/swarm/nodes?rootSessionId=…` is the REST fallback for tree rehydration after the buffer ages out.
+Gateway events: `swarm.node_spawned`, `swarm.node_completed`, `swarm.budget_warning`, `swarm.call_graph_cycle_blocked`. See the [WebSocket contract](../contract/ws-messages.schema.json) for the wire format. UI subscribes with the `swarm.*` pattern and renders a live tree per session. The replay buffer keeps swarm events for reconnection; `/api/swarm/nodes?rootSessionId=…` is the REST fallback for tree rehydration after the buffer ages out.
 
 ### Reliability & Verification
 
@@ -209,9 +199,9 @@ repairs run out, the pipeline stops as failed at that stage
 prose the gate refused. Each repair visit is in the run log as a `spawn` whose
 `startReason` starts with `verdict_repair n/2`. Each miss is an
 `audit_coverage` evidence row with `detail.fault: "report"` (and
-`detail.repairAttempt` on rows written by a repair). `scripts/run-health.ts`
-leaves replies with no readable verdict out of the rubber-stamp rate and
-still counts a parsed pass with missing fields as a rejected pass.
+`detail.repairAttempt` on rows written by a repair). The audit counts
+leave replies with no readable verdict out of the rubber-stamp rate and
+still count a parsed pass with missing fields as a rejected pass.
 
 **Acceptance criteria per plan item.** The planning stage can give each plan
 item an `acceptance` list (`plan__add_items`), which is one checkable statement
@@ -228,7 +218,7 @@ false with evidence. The audit gate then applies three rules:
 **Project evidence hooks.** An operator can declare commands that count as
 completion evidence for work in a project folder: the `agent.evidenceHooks`
 setting, a list of `{name, command, root, timeoutMs}` (for example `test` →
-`npm test`, `build` → `npm run build`). Code: `src/core/agent/evidence-hooks.ts`.
+`npm test`, `build` → `npm run build`).
 
 - **When they run.** At an auditor (`qa_validation`) stage, before the auditor
   is asked, in a run that has at least one `producesArtifacts` stage. Inside a
@@ -352,7 +342,7 @@ Children resolve their model strictly (no parent-model inheritance, no hardcoded
 3. If a tool-equipped child is bound to a model without tool support, try an eligible local Ollama tool-capable model.
 4. Fail loud — if no model resolves, the spawner throws with a message pointing the user at the Topics page. No default-model fallback for workers.
 
-Children **inherit topic bindings, not the parent's model**. If a research Agent spawns a security Subagent, the Subagent resolves the model bound to `security`, not the parent's research model. `ModelRegistry.getModelForTopic()` is the single authoritative entry point. `litellm-client.ts:embed()` and `visual/analyzer.ts` resolve embedding/vision models the same way (or throw if unbound). Default fallback applies *only* to the root agent via `selectForOrchestration()`.
+Children **inherit topic bindings, not the parent's model**. If a research Agent spawns a security Subagent, the Subagent resolves the model bound to `security`, not the parent's research model. Embedding and vision consumers also resolve their own lane bindings. Default fallback applies *only* to the root agent via `selectForOrchestration()`.
 
 ## How They Relate
 
@@ -397,7 +387,7 @@ Some models (Qwen3, DeepSeek) emit `<think>...</think>` reasoning blocks that co
 - **Agent workers (root agent and role workers):** Strip `think:false` from extraBody so the model can reason before emitting tool calls. Empirically (2026-05-12 QA), Ollama with `think:false` produces malformed tool-call JSON that the Go-side parser rejects ("Value looks like object, but can't find closing '}'"); with thinking ON, the same models emit valid tool calls. The override applies to every role that uses tools.
 - **LLM client safety net:** `<think>` blocks are stripped from both sync and streaming responses before delivery, to reduce exposure of raw reasoning markup; provider formats can vary
 
-**Strategy:** Keep thinking enabled for any agent that emits tool calls (root agent and role workers) — the cost in tokens is much smaller than the cost of a failed tool call + retry storm. Disable thinking only for the toolless surfaces (`direct-response.ts` — voice propose, `chat.interject`), where there are no tool calls to corrupt.
+**Strategy:** Keep thinking enabled for any agent that emits tool calls (root agent and role workers) — the cost in tokens is much smaller than the cost of a failed tool call + retry storm. Disable thinking only for the toolless surfaces (voice propose and `chat.interject`), where there are no tool calls to corrupt.
 
 ## Steering Messages
 
@@ -475,10 +465,10 @@ Reasoning models (Qwen3, DeepSeek, o-series) benefit from thinking tokens but co
 ## Adding New Components
 
 ### New Tool
-Tools auto-discover via `discovery.ts` from `src/tools/` folders. No manual registration needed; each tool extends `BaseTool` with a unique `toolId`.
+See [octipus-tools](../rust/crates/octipus-tools/src) for built-in tools and [Plugin packages](PLUGIN-PACKAGES.md) for externally supplied tools.
 
 ### New Skill
-Create via the API (`POST /api/skills`) or add to `SYSTEM_SKILLS` in `src/db/seed-skills.ts` for system skills.
+Create via the API (`POST /api/skills`) or update the [database seed inputs](../contract/seeds.json) for system skills.
 
 ### New Role
 From the UI: the Topics page lists roles under the lane they run on — add one
@@ -492,29 +482,15 @@ From a plugin package: a `roles` contribution
 ([PLUGIN-PACKAGES.md#roles](PLUGIN-PACKAGES.md#roles)), registered while the
 package is enabled and its contributions approved.
 
-In code, for a role that ships with Octipus:
-1. Create folder `src/core/agent/roles/<name>/`
-2. Add `config.ts` with `RoleMeta` (role, description, toolIds, defaultTopic)
-3. Add `prompt.md` (role system prompt)
-4. Add the three static imports in `roles/index.ts` — a folder scan breaks in
-   the bundle
-
 Either way the role is CHOSEN by an agent naming it in `spawn_child`, off the
 one-line `description` rendered into the delegation menu. Nothing selects a role
 out of a lane; the arrow runs role → lane, via `defaultTopic` → `canonicalTopic`.
 
 ### Runtime roles
 
-`src/core/agent/role-registry.ts` owns the live role map (`ROLE_CONFIGS`) and
-where each role came from: `builtin` (a folder), `admin` (an operator's row)
-or `plugin` (a package's contribution). `AgentRole` is `BuiltinAgentRole`, the
-literal union of the shipped ids (`BUILTIN_ROLES`, so code naming a built-in
-is still checked and a switch over them stays exhaustive), or `CustomRoleId`,
-a branded string only `resolveRole` / `isRegisteredRole` hand out — text from
-a spawn argument, a row or a hook becomes a role through the registry or not
-at all.
+Roles can come from the built-in definitions, an administrator or a plugin contribution. The [role handlers](../rust/crates/octipus-api/src/routes/roles.rs) manage runtime roles.
 
-A runtime role is declarative data (`roleDefinitionSchema`, zod): id, display
+A runtime role is declarative data : id, display
 name, description, prompt, tools, core tools, lane, `spawns`, `spawnedBy`,
 critical rules, read-only, `limits { maxTokens, maxWallClockMs }`.
 
@@ -571,3 +547,5 @@ See **[RAG Documentation](RAG.md)** for full details on setup, configuration, an
 See [Execution reliability audit](EXECUTION-RELIABILITY.md) for cancellation,
 shutdown, approval and restart-reconciliation checks, their regression tests,
 and remaining limits around external side effects and shared-database recovery.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

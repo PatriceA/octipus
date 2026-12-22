@@ -130,7 +130,7 @@ and tips on any of them.
 ## Render pipeline
 
 Every embed page request runs through the same four stages
-(`src/api/routes/artifact-pages.ts:handleEmbed`):
+(`rust/crates/octipus-api/src/routes/artifact_pages.rs:handleEmbed`):
 
 1. **Data bus** — `buildDataBus(artifactId)` reads the newest snapshot
    per source (plus the second-newest as `previousInput` for diff
@@ -138,13 +138,13 @@ Every embed page request runs through the same four stages
    order. Transform output lands under its own `name` in the bus.
    Per-transform errors do not poison the bus; the failing entry is
    set to `null` and the error message is collected for the slot's
-   error block. (`src/core/artifacts/pipeline.ts`)
+   error block. (`rust/crates/octipus-artifacts/src/pipeline.rs`)
 2. **Widgets** — `renderWidgets(artifactId, bus)` looks up each
    `artifact_widgets` row's `tool_id`, resolves its `bind_json` paths
    against the bus, merges with `params_json`, and calls the widget's
    `execute()`. Each return must be `{ html, css? }`; non-conforming
    widgets render the red `aw-slot-error` block but never crash the
-   page. (`src/core/artifacts/widget-render.ts`)
+   page. (`rust/crates/octipus-artifacts/src/render.rs`)
 3. **Template splicing** — if the version row carries an
    `htmlTemplate`, `<x-widget id="<slot>"/>` placeholders are replaced
    by each rendered widget's HTML. If no template exists,
@@ -162,7 +162,7 @@ Every embed page request runs through the same four stages
    `authorizeForRequest` flow as the embed page).
 
 The toolbox itself is auto-discovered on first import via folder scan
-of `src/core/artifacts/toolbox/{collectors,transforms,widgets,exports}/`.
+of `rust/crates/octipus-artifacts/src/toolbox/`.
 Drop a new tool file in the right folder and it appears in the
 catalogue on next restart — no manual registration. The four
 discovery tools (`artifacts_toolbox__list/search/describe/validate`) are
@@ -320,9 +320,7 @@ spread over 10 minutes.
 - **Refresh in shared spaces.**
 
 Tables: `artifact_agent_refresh` (migration `0207_artifact_agent_refresh.sql`),
-one row per artifact, removed with it. Code: `src/core/artifacts/agent-refresh.ts`
-(claim, atomic landing, schedule) and `agent-refresh-runner.ts` (the run, its
-tools and its deliverable).
+one row per artifact, removed with it. Code: `rust/crates/octipus-api/src/routes/artifacts/agent_refresh.rs`.
 
 ## Templates
 
@@ -418,7 +416,7 @@ only public artifacts get a bare outer URL.
 A page's own JavaScript is written inline, the way a hand-made page would be:
 `<script>` blocks and `onclick="…"` attributes in `html_template`. When a
 version is written — by the agent tool or through the REST API (create, edit,
-restore), all through `src/core/artifacts/version-writer.ts` — the scripts and
+restore), all through `rust/crates/octipus-artifacts/src/version_writer.rs` — the scripts and
 handlers are lifted out of the template into one source, built with esbuild
 (no imports allowed; the V1 allow-list is empty) and stored per version under
 the bundles directory (`<artifactId>/<versionId>/bundle.js`). Handlers become
@@ -525,3 +523,5 @@ These removals are written to the server log, not the audit log: they are
 unattended sweeps like session retention (`sessions.retentionDays`), which
 is not audited either. A deletion a user makes goes through the API and is
 recorded by the request audit like any other change.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

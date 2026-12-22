@@ -73,7 +73,7 @@ Outlook account and the IMAP / POP3 mailboxes of [MAIL.md](MAIL.md).
 ## Automatic triage
 
 **Triage new mail automatically**, in the same window, triages new inbox mail
-without anyone pressing the button (`src/core/email/auto-triage.ts`):
+without anyone pressing the button (`rust/crates/octipus-api/src/routes/email/triage/automatic.rs`):
 
 - **What:** mail that arrived after it was turned on and has no triage yet, in
   the inbox of every Gmail / Outlook account you connected and your own
@@ -95,7 +95,7 @@ when, how many, what was archived, what protection kept back, and the error.
 
 ## How a triage run works
 
-`triageInbox` (`src/core/email/service.ts`) handles each batch of inbox mail in
+`triageInbox` (`rust/crates/octipus-api/src/routes/email/triage.rs`) handles each batch of inbox mail in
 this order:
 
 1. **Owner labels win.** Mails you labelled yourself get your label back and
@@ -206,7 +206,7 @@ row holds:
 
 Each question gets its own threshold from the (confidence, correct) pairs of
 current-rubric rows that have a label (`fitThreshold` in
-`src/core/email/triage-labels.ts`):
+`rust/crates/octipus-api/src/routes/email/triage.rs`):
 
 - **Target:** answers at or above the threshold must be at least 90% correct
   (`TARGET_ACCURACY`).
@@ -344,15 +344,17 @@ answer about two thirds of all mail at 92–93% accuracy.
 
 ## Files
 
-- `src/core/email/service.ts`: questions, rubric, gate, triage run, backlog
+- `rust/crates/octipus-api/src/routes/email/triage.rs`: questions, rubric, gate, triage run, backlog
   run.
-- `src/core/email/triage-labels.ts`: training set, examples, threshold fit,
+- `rust/crates/octipus-api/src/routes/email/triage.rs`: training set, examples, threshold fit,
   review queue.
-- `src/db/schema/email-triage-labels.ts`: table `email_triage_labels`.
-- `src/core/email/triage-run.ts`: settings, preview, the background run.
-- `src/core/email/triage-sources.ts`: which mailboxes a run covers, checked.
-- `src/core/email/imap-mailbox.ts`: IMAP / POP3 mail in triage's shapes, the protection gate.
-- `src/core/email/auto-triage.ts`: automatic triage.
+- `rust/crates/octipus-db/migrations/0192_email_triage_labels.sql`: table `email_triage_labels`.
+- `rust/crates/octipus-api/src/routes/email/triage.rs`: settings, preview, the background run.
+- `rust/crates/octipus-api/src/routes/email/triage.rs`: which mailboxes a run covers, checked.
+- `rust/crates/octipus-api/src/routes/email/imap.rs`: IMAP / POP3 mail in triage's shapes, the protection gate.
+- `rust/crates/octipus-api/src/routes/email/triage/automatic.rs`: automatic triage.
 - `web/components/mail/triage-dialog.tsx`: the Triage window.
 - `web/components/mail/triage-review.tsx`: the Review panel.
-- `src/models/decision.ts`: `decide()`, the privacy gate and the decision lane.
+- `rust/crates/octipus-api/src/install_host/decision.rs`: `decide()`, the privacy gate and the decision lane.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

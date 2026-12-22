@@ -1,4 +1,4 @@
-# QA — v0.1 feature validation
+# Octipus feature QA
 
 Manual validation steps for the six features closed in the 2026-04-26
 roadmap sweep. These are historical manual scenarios, expanded over time, not a record of
@@ -8,12 +8,11 @@ Use [Testing](TESTING.md) for current automated lanes and evidence limits.
 
 ## Prerequisites
 
-- A running octipus instance (`npm run dev` or the docker compose stack).
+- A running octipus instance (`octipus serve` or the Docker Compose stack).
 - Web UI reachable (local default `http://localhost:3007`; Compose default `http://localhost:3017`) with at least one
   user account and one configured model in **Settings → Models**.
 - `psql` (or any Postgres client) with access to Octipus
-  database. **External mode only** — embedded PGlite is fine for most
-  checks but the Postgres-specific item (#6) needs Postgres.
+  database. Use an external PostgreSQL instance for checks that require a separate SQL session.
 - Optional: at least one persistent channel (Telegram / Slack /
   WhatsApp / Teams) connected — needed for some `/clear` and
   cross-session steps. The webchat-only path is also covered.
@@ -22,78 +21,11 @@ Each section below is independent; run in any order.
 
 ---
 
-## 1. Auto-discovery — tools and channels
+## 1. Tool and channel discovery
 
-**Goal.** New tools and channels get picked up at boot from a folder
-convention, without editing a registry.
-
-### Tools
-
-1. Create a new folder `src/tools/qa-demo/` with one file `index.ts`:
-
-   ```ts
-   import { BaseTool } from '@/tools/base-tool';
-
-   export default class QaDemoTool extends BaseTool {
-     readonly id = 'qa-demo';
-     readonly name = 'QA Demo';
-     readonly version = '0.0.1';
-     readonly description = 'Throwaway tool to confirm auto-discovery picks it up.';
-
-     getManifest() {
-       return { id: this.id, name: this.name, version: this.version, description: this.description };
-     }
-
-     async registerTools() { /* no-op */ }
-   }
-   ```
-
-2. Restart Octipus (`npm run dev` or `docker compose restart octipus`).
-3. Hit `GET /api/tools` (use the web UI **Tools** page or
-   `curl -H "Authorization: Bearer <token>" http://localhost:3015/tools`).
-4. **Expect:** the response includes `qa-demo` in the tool list. The
-   server log line `Tool auto-registered { folder: 'qa-demo', ... }`
-   appears at startup.
-5. Cleanup: delete `src/tools/qa-demo/` and restart.
-
-### Channels
-
-The previous shipped `src/channels/qa-demo/` was removed (it sat
-disabled and added no value). The `'qa-demo'` literal is preserved
-in `ChannelType` (see `src/core/types.ts`) precisely so this
-exercise still typechecks. To run it:
-
-1. Create `src/channels/qa-demo/index.ts`:
-
-   ```ts
-   import { BaseChannel } from '@/channels/interface';
-   import type { ChannelResponse } from '@/core/types';
-
-   export class QaDemoChannel extends BaseChannel {
-     readonly type = 'qa-demo' as const;
-     readonly name = 'QA Demo Channel';
-     override isEnabled() { return false; }
-     async connect() { /* dormant */ }
-     async disconnect() { /* dormant */ }
-     async send(_channelId: string, _response: ChannelResponse): Promise<string> {
-       return '';
-     }
-   }
-
-   export const qaDemoChannel = new QaDemoChannel();
-   ```
-
-   Discovery accepts either an exported instance (preferred) or a
-   class constructor — both work since the discovery loader will
-   instantiate a class if no instance is exported.
-
-2. Restart. Look for the log `Channel discovered { type: 'qa-demo', enabled: false }`.
-3. **Expect:** discovery picks it up but skips `connect()` because
-   `isEnabled()` returned `false`. No errors thrown.
-4. Cleanup: remove the folder, restart. The literal stays in
-   `ChannelType` for the next time this exercise runs.
-
----
+1. Open Settings → Tools and confirm a configured tool group appears. Call one of its read-only tools from a chat and check the returned result.
+2. Open Settings → Channels and save settings for a test channel. Send a message through that channel and confirm the reply arrives in the same conversation.
+3. For code-level checks, use the [Rust QA guide](../rust/QA.md). The [channel registry](../rust/crates/octipus-api/src/routes/channels/registry.rs) and [tool crate](../rust/crates/octipus-tools/src/lib.rs) contain the backend registrations.
 
 ## 2. Swarm Phase 3 polish
 
@@ -120,7 +52,7 @@ Three sub-checks. Each is independent.
 1. Configure a CLI-backed model (Claude Code / Antigravity / Codex CLI / Mistral Vibe)
    in **Settings → Models** and bind one topic to it.
 2. Send a message that routes to that topic and would normally take
-   ≥10s (e.g. *"Read every file under `src/core/agent/` and
+   ≥10s (e.g. *"Read every file under `rust/crates/octipus-agent/src/` and
    summarise."*).
 3. While it's running, hit **Stop** in the web UI (or the TUI's stop
    shortcut) on the parent agent.
@@ -128,9 +60,7 @@ Three sub-checks. Each is independent.
    seconds; the agent timeline shows `status_change → stopped` for
    both parent and CLI child. No orphan processes (`ps aux | grep
    claude` etc.).
-5. **Automated coverage:** `npx vitest run src/core/swarm/cascade-cancel.test.ts`
-   runs the same parent-signal contract against `CLIAgentWorker` and
-   `AgentWorker`.
+5. See the [Rust QA guide](../rust/QA.md) for backend test setup.
 
 ### 2c. `guardInput` on raw `taskBrief` / `parentSummary`
 
@@ -224,7 +154,7 @@ Run each path and check the footer renders.
 
 There is no UI toggle for this yet — the off-switch lives on the
 session row (`session.metadata.showSources`) and is consumed by the
-root agent in `src/core/agent/service.ts`. Flip it via the
+root agent in `rust/crates/octipus-agent/src/service/mod.rs`. Flip it via the
 API:
 
 1. ```bash
@@ -278,12 +208,7 @@ channel, but only ephemeral channels wipe the visible UI.
 
 ### 5d. Automated coverage
 
-`npx vitest run src/core/gateway/commands.test.ts` runs the same flow with
-mocked `sessionRepository` (4 cases: clear with webchat, clear on
-each persistent channel, alias coverage, ISO timestamp shape, summary
-wipe).
-
----
+See the [gateway handler tests](../rust/crates/octipus-api/tests/gateway_handlers.rs) for Rust gateway behavior.
 
 ## 6. Cross-session aggregation — channel transcripts
 
@@ -295,7 +220,7 @@ and concurrent duplicate active rows are now schema-prevented.
 
 1. From Telegram (or Slack/WhatsApp/Teams/Discord), send 3 messages.
 2. Restart Octipus (`docker compose restart octipus` or
-   Ctrl+C and `npm run dev` again).
+   Ctrl+C and `octipus serve` again).
 3. From the same Telegram chat, send 3 more messages.
 4. Open the web UI **Sessions** page (or hit
    `GET /api/sessions?aggregate=true`).
@@ -309,12 +234,7 @@ and concurrent duplicate active rows are now schema-prevented.
 
 This one needs Postgres in external mode.
 
-1. Run the migration (only if you upgraded from a build before
-   `0028_sessions_channel_unique_active`):
-
-   ```bash
-   npx tsx scripts/migrate.ts
-   ```
+1. Start the backend to apply pending migrations.
 
 2. Manually try to create two concurrent active sessions for the
    same `(user_id, telegram, channel_id)`:
@@ -350,8 +270,7 @@ checklist toggles them on in order, then verifies cross-tenant
 isolation actually fires.
 
 **Setup once for the whole section.** Use a Postgres deployment
-(not embedded PGlite — RLS, the per-user app role, and the
-backfill all need real Postgres). Set in `.env`:
+with a non-superuser application role. Set in `.env`:
 
 ```bash
 MULTIUSER=true
@@ -430,7 +349,7 @@ The remainder of this section uses `curl` against
 
 ### 7.4 Postgres RLS (Phase 3b)
 
-(Requires Postgres + a non-superuser app role. PGlite skips RLS.)
+Use PostgreSQL with a non-superuser application role.
 
 1. Connect to the database as the app role:
    ```sql
@@ -578,25 +497,6 @@ The remainder of this section uses `curl` against
    ```
    **Expect:** bob sees ONLY his own default workspace. The
    resolver collapsed the cross-tenant UUID to bob's default.
-
-### 7.11 Backfill script
-
-1. Insert a session with `workspace_id = NULL` directly:
-   ```sql
-   INSERT INTO sessions (user_id, channel_type, channel_id)
-   VALUES ('<alice-uuid>', 'webchat', 'pre-backfill');
-   ```
-2. Dry-run the backfill:
-   ```bash
-   npx tsx scripts/backfill-workspace-id.ts --dry-run
-   ```
-   **Expect:** logs report `would backfill { userId: ..., sessions: 1 }`.
-3. Run for real: `npx tsx scripts/backfill-workspace-id.ts`.
-4. Re-run — second run should report all zeros (idempotent).
-5. Verify the session now has alice's default workspace id:
-   ```sql
-   SELECT workspace_id FROM sessions WHERE channel_id = 'pre-backfill';
-   ```
 
 ### 7.12 Workspace deletion = user-level fallback
 
@@ -817,7 +717,7 @@ always on; nothing to enable.
 
 ### 8.8 TUI — tree-sitter highlighter
 
-1. `npm run tui:edit` to open the editor.
+1. `bin/octi edit` to open the editor.
 2. Open a `.ts` file (Ctrl+O → pick a TypeScript source). Confirm
    keywords (`const`, `function`, `return`) are coloured
    distinctly from strings, numbers, and comments.
@@ -833,7 +733,7 @@ always on; nothing to enable.
 
 ### 8.9 TUI — `/workspace` instant reconnect
 
-1. `npm run tui` to launch the chat shell.
+1. `bin/octi tui` to launch the chat shell.
 2. Confirm the connection bar shows "connected".
 3. Type `/workspace` (no arg). Expect "Current workspace:
    (default)" or your active workspace slug.
@@ -891,7 +791,7 @@ and read from disk on first use.
 
 1. Confirm `ls node_modules/tree-sitter-typescript/*.wasm`
    returns the wasm binary.
-2. `npm ls | grep tree-sitter` shows the four grammar
+2. `npm ls tree-sitter` shows the four grammar
    packages + `web-tree-sitter`.
 3. `rm -rf node_modules/tree-sitter-python` and reopen the
    editor. Open a `.py` file — the regex highlighter renders
@@ -908,14 +808,7 @@ discovery, validation, create, attach widgets+exports, render path,
 export downloads, share links, real-time push, deletion, and cleanup.
 
 **Prereqs (in addition to the top-of-doc list):**
-- Run migrations once: `npm run db:migrate` — must land
-  `0046_artifacts` through `0059_artifact_exports`. The toolbox
-  migrations are `0057_artifacts_toolbox` (adds `kind='toolbox'` +
-  `tool_id` column), `0058_artifacts_toolbox_phase2` (creates
-  `artifact_transforms` + `artifact_widgets`), and
-  `0059_artifact_exports` (creates `artifact_exports`).
-- The SDK build script has been run at least once:
-  `npx tsx scripts/build-artifact-sdk.ts` (writes the sha256 sidecar).
+- Start the backend to apply pending migrations before testing.
 - For the subdomain-mode steps: a DNS record for
   `artifacts.<your-host>` (or any subdomain) pointing at the same
   backend, otherwise skip those and run only the path-prefix steps.
@@ -927,13 +820,8 @@ export downloads, share links, real-time push, deletion, and cleanup.
    followed (if no DNS) by `artifacts.host not configured — serving at
    /__artifacts__/* with weaker isolation` or (with DNS) by
    `artifact.settings.host_active`.
-3. **Expect** `artifact.settings.sdk_sha256.populated_from_disk` if the
-   SDK sha256 file existed and the setting was empty.
-4. **Expect** `toolbox.discovery.complete { count: <N> }` on first
-   import — `<N>` matches `src/core/artifacts/toolbox/<family>/*.ts`
-   minus tests + `_shared.ts`. Baseline at this release: 6 collectors,
-   6 transforms, 9 widgets, 3 exports → 24 entries.
-5. Open Settings → Configuration → **Live Artifacts**. The five
+3. Use the Toolbox page to verify the available collectors, transforms, widgets, and exports against the [Rust toolbox catalog](../rust/crates/octipus-artifacts/src/toolbox/catalog.json).
+4. Open Settings → Configuration → **Live Artifacts**. The five
    non-secret fields are visible; `tokenSecret` shows masked
    (`••••••••`) confirming it was auto-generated.
 
@@ -1124,15 +1012,7 @@ export downloads, share links, real-time push, deletion, and cleanup.
 
 ### P. Cleanup task
 
-1. Soft-delete an artifact (step H1). Adjust the system clock OR
-   manually `UPDATE artifacts SET deleted_at = now() - interval '31
-   days'`.
-2. Run cleanup once:
-   `npx tsx -e "import('./src/core/artifacts/cleanup').then(m =>
-   m.runArtifactCleanup()).then(console.log)"`.
-3. **Expect** `purgedArtifacts >= 1` in the report. Confirm the row
-   is gone from `artifacts` (cascade also removes versions, sources,
-   snapshots, share-links).
+On a disposable PostgreSQL instance, soft-delete an artifact, then set its `deleted_at` to more than 30 days ago. With the backend running, wait for the [artifact retention sweep](../rust/crates/octipus-api/src/routes/artifacts/tasks.rs) and confirm the artifact and its dependent rows are gone.
 
 ### Q. Anti-patterns to verify *don't* happen
 
@@ -1159,9 +1039,7 @@ leak into each other and that the root agent wires all three on
 every turn.
 
 **Prereqs:**
-- Postgres with `pgvector` installed (PGlite mode skips the HNSW +
-  LISTEN/NOTIFY checks below — they're documented per-step).
-- Migrations 0049 through 0056 applied (`npm run db:migrate`).
+- PostgreSQL with `pgvector` and the current migrations applied.
 - Two models bound in **Settings → Models**:
   - one to topic `embedding` (e.g. `nomic-embed-text` via Ollama),
   - one to topic `memory_extraction` (any cheap chat model — the
@@ -1223,13 +1101,13 @@ every turn.
 
 ### 9.4 RAG — vector dimension & drift gate
 
-1. After at least one row has landed, re-run `npm run db:migrate`.
+1. After at least one row has landed, re-run `octipus migrate`.
    **Expect** the log line
    `embeddings.embedding pinned at vector(N) and HNSW index created`.
    `\d embeddings` in psql shows `embedding vector(N)`.
 2. Re-run the migration — **expect** no-op (idempotent).
 3. Force drift: insert a row with a different-dimensioned vector
-   into `embeddings` (test only). Run `npm run db:check-embedding-drift`.
+   into `embeddings` (test only). Run `octipus check-embedding-drift`.
    **Expect** exit code `1` and a breakdown of distinct
    `embedding_version` values per table.
 
@@ -1290,7 +1168,7 @@ every turn.
 2. Send a fact-laden message. **Expect** no new `memories` rows.
 3. Set to `'on_compaction'`. Send messages until session
    compaction kicks in; the extractor fires inside
-   `session-compaction.ts`. Confirm via DB that the row appeared
+   `rust/crates/octipus-agent/src/session_compaction.rs`. Confirm via DB that the row appeared
    only after compaction.
 4. Reset to `'per_turn'` (the default).
 
@@ -1321,24 +1199,9 @@ every turn.
    **expect** the prior session's tasks NOT to appear (filter is
    `session_id = ctx.sessionId`).
 
-### 9.10 task_state — LISTEN/NOTIFY (Postgres only)
+### 9.10 Task-state notifications
 
-1. PGlite mode: skip — listener short-circuits to a no-op
-   subscriber.
-2. Postgres mode: in a Node REPL,
-   ```ts
-   import { subscribeTaskState } from '@/db/task-state-listener';
-   const off = await subscribeTaskState('<sid>',
-     (note) => console.log('NOTIFY', note));
-   ```
-3. Trigger a worker completion in that session. **Expect** the
-   handler to fire with `{ id, status, owner, task_kind,
-   updated_at }`. No polling.
-4. Restart Postgres (or kill the socket). The dedicated listener
-   client reconnects and re-issues `LISTEN` for every active
-   channel.
-5. Call `off()` — the channel UNLISTENs once the last subscriber
-   leaves.
+Open a PostgreSQL session on the dedicated test database and issue `LISTEN "task_state_<session-id>";` with the actual session UUID. Complete a worker run in that session and confirm that PostgreSQL emits a notification containing the row ID, status, owner, task kind, and update time. The [migration](../rust/crates/octipus-db/migrations/0050_task_state.sql) defines the trigger and payload.
 
 ### 9.11 task_state — recording toggle + retention
 
@@ -1541,7 +1404,7 @@ edits/creates at least one file.
 1. In `octi tui`, run `/changes` after an editing turn. **Expect** a fenced
    summary headed `Changes on <branch>:` (or `Changes:` when detached),
    listing each file + status — rendered as a code fence, not a wrapped
-   `/changes: …` system line (see `app.ts` handling).
+   `/changes: …` system line.
 2. `/changes <path>` → **expect** the unified diff for that one file.
 3. On a clean workspace (no edits) → **expect** an empty/"no changes"
    result, not an error.
@@ -1606,3 +1469,5 @@ If any step here doesn't behave as described:
 
 For security issues, **do not** open a public issue —
 [SECURITY.md](../SECURITY.md).
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

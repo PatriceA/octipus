@@ -7,15 +7,15 @@ turns and sessions, all sharing the same pgvector install:
 
 | Surface | What it stores | Schema | Hot files |
 |---|---|---|---|
-| **Knowledge base** | Document chunks, message chunks, image captions, per-repo maps + `AGENTS.md`, agent-flagged knowledge artefacts. **Never raw source code** — see [Code-exclusion policy](#code-exclusion-policy-raw-code-is-never-indexed). | `embeddings` | `src/core/rag/embeddings.ts`, `src/core/rag/retention-service.ts` |
-| **Long-term memory** | Atomic user-scoped facts (preference, profile, relationship, …) learned only from your own messages, each with the quote it came from, with supersession history; retrieval is scoped to the current workspace (rows written under another workspace never surface — a fact learned for one client stays with that client; user-level rows with no workspace surface everywhere) | `memories` (+ `memories_active` view) | `src/core/memory/*` |
-| **Workflow state** | Typed sibling-agent outputs scoped to a session, with LISTEN/NOTIFY fan-out | `task_state` | `src/core/agent-task-recorder.ts`, `src/db/repositories/task-state-repository.ts`, `src/db/task-state-listener.ts` |
-| **Knowledge graph** | Authored markdown notes and the explicit edges between knowledge entities (`[[wikilinks]]`, `#tags`) — see [KNOWLEDGE-GRAPH.md](KNOWLEDGE-GRAPH.md) | `notes`, `knowledge_links` | `src/core/knowledge/*` |
+| **Knowledge base** | Document chunks, message chunks, image captions, per-repo maps + `AGENTS.md`, agent-flagged knowledge artefacts. **Never raw source code** — see [Code-exclusion policy](#code-exclusion-policy-raw-code-is-never-indexed). | `embeddings` | `rust/crates/octipus-rag/src/search.rs`, `rust/crates/octipus-api/src/cron_sweeps.rs` |
+| **Long-term memory** | Atomic user-scoped facts (preference, profile, relationship, …) learned only from your own messages, each with the quote it came from, with supersession history; retrieval is scoped to the current workspace (rows written under another workspace never surface — a fact learned for one client stays with that client; user-level rows with no workspace surface everywhere) | `memories` (+ `memories_active` view) | `rust/crates/octipus-memory/src/` |
+| **Workflow state** | Typed sibling-agent outputs scoped to a session, with LISTEN/NOTIFY fan-out | `task_state` | `rust/crates/octipus-tools/src/task_state.rs`, `rust/crates/octipus-db/migrations/0050_task_state.sql` |
+| **Knowledge graph** | Authored markdown notes and the explicit edges between knowledge entities (`[[wikilinks]]`, `#tags`) — see [KNOWLEDGE-GRAPH.md](KNOWLEDGE-GRAPH.md) | `notes`, `knowledge_links` | `rust/crates/octipus-api/src/notes_tool.rs` |
 
 The original RAG layer (this doc's subject) is the first row. The memory
 and task-state surfaces shipped May 2026, the knowledge graph after them;
-runtime behaviour lives in `src/core/memory/`, `src/core/knowledge/`, and
-`src/db/schema/`.
+runtime behaviour lives in `rust/crates/octipus-memory/src/`, `rust/crates/octipus-api/src/notes_tool.rs`, and
+`rust/crates/octipus-db/migrations/`.
 
 The graph is the *authored* counterpart to this doc's *ingested* content:
 the knowledge base stores what was uploaded or written to disk, the graph
@@ -36,9 +36,9 @@ a learning review wrote) so both are reachable from one hybrid search.
   `vector` (dimensionless) until 0055 pins it at the prevailing
   dimension; index is HNSW with cosine ops once pinned.
 - **Full-text search:** PostgreSQL `tsvector` column with GIN index,
-  BM25 ranking via `ts_rank_cd`.
+  PostgreSQL full-text ranking via `ts_rank_cd`.
 - **Hybrid search:** Reciprocal Rank Fusion (RRF, `k=60`,
-  `alpha=0.6`) merges BM25 and vector result lists.
+  `alpha=0.6`) merges PostgreSQL full-text and vector result lists.
 - **Chunk size:** at most 1000 characters per chunk, whole paragraphs
   together where they fit; a paragraph longer than that is split at
   sentence ends, then at whitespace. The structural Markdown chunker
@@ -69,7 +69,7 @@ PR #28 / migration 0056). Valid values:
 |---|---|---|
 | `document` | Document uploads via `/api/documents/upload` and `index_file(path, 'document')` | Tied to the parent `documents` row (cascade delete via FK) |
 | `code` | **Retired.** Raw source code is never indexed (see [Code-exclusion policy](#code-exclusion-policy-raw-code-is-never-indexed)). The value is kept only so the indexer can reject it loudly. | n/a |
-| `image_description` | Vision-LLM caption + OCR text written by `documents/processor.ts` for image uploads | Tied to the parent `documents` row |
+| `image_description` | Vision-LLM caption + OCR text written by the document worker for image uploads | Tied to the parent `documents` row |
 | `knowledge_artifact` | Reserved for agent-flagged outputs worth long-term storage | 365 days, LFU prune below 1 access after 180 days |
 | `message` | Conversation chunks indexed for recall (not currently auto-written; compaction handles long-term recall via `compaction_entries`) | 90 days |
 | `note` | Note bodies chunked by `NoteService.save` (`source_id='note:<id>'`), including meeting notes written by `write_meeting_note` / `import_calendar_meetings` — see [KNOWLEDGE-GRAPH.md](KNOWLEDGE-GRAPH.md) | **No policy row**: never age-reaped. Chunks are replaced on every save and deleted with the note |
@@ -96,7 +96,7 @@ fire-and-forget index for the touched path — **prose only**:
 
 ### Document uploads
 
-`src/core/documents/processor.ts` handles uploads end-to-end:
+`rust/crates/octipus-api/src/routes/documents_worker.rs` handles uploads end-to-end:
 extraction (PDF text, OCR via Tesseract, structural Markdown
 parsing), categorisation, summarisation, and indexing into
 `embeddings` with the right `purpose`. PDFs and DOCX go in at
@@ -155,7 +155,7 @@ provider credentials or knowledge database is needed for product help.
 Every chunk has an owner: `user_id` plus an optional `workspace_id`, set at
 write time from the user an agent works for (or the signed-in caller of
 `POST /api/knowledge/index`). Every read and mutation runs inside a
-`KnowledgeScope` (`src/core/rag/knowledge-scope.ts`), turned into SQL by one
+`KnowledgeScope` (`rust/crates/octipus-rag/src/scope.rs`), turned into SQL by one
 `scopePredicate`:
 
 | Scope | Reads | Writes (delete, cleanup, verify) |
@@ -185,9 +185,9 @@ parameter:
 
 | Mode | Description |
 |---|---|
-| `hybrid` (default) | BM25 + vector cosine via RRF. Best overall recall. |
+| `hybrid` (default) | PostgreSQL full-text + vector cosine via RRF. Best overall recall. |
 | `semantic` | Vector cosine only. Best for conceptual / paraphrased queries. |
-| `keyword` | BM25 only via `plainto_tsquery` + `ts_rank_cd`. Fast for exact-term queries. |
+| `keyword` | PostgreSQL full-text only via `plainto_tsquery` + `ts_rank_cd`. Fast for exact-term queries. |
 
 The `purpose` filter is optional — omit to search the whole base, or
 pass a value (e.g. `'document'`) to narrow the result space. `'note'` now
@@ -217,7 +217,7 @@ confirmed one.
 
 Retrieval multiplies a row's score by a freshness factor: a linear decay to a
 floor of 0.6 at one year since verification (`MAX_STALENESS_PENALTY`,
-`STALENESS_HORIZON_DAYS` in `src/db/schema/embeddings.ts`). The ceiling is the
+`STALENESS_HORIZON_DAYS` in `rust/crates/octipus-db/migrations/`). The ceiling is the
 point — a 40% penalty re-orders near-ties and lets a fresh answer win, but
 never buries a chunk that is the only real match. Rows written before the
 column existed have NULL there and fall back to `created_at`, so they rank
@@ -300,14 +300,13 @@ this section.
 `retrieveTop` ranks by **standing value** — how often a fact has been reached
 for, faded by how long ago that was (`standingScoreSql`, with
 `MAX_STANDING_DECAY` and `STANDING_HORIZON_DAYS` in
-`src/db/schema/memories.ts`). It is the right answer to "what is always worth
+`rust/crates/octipus-db/migrations/`). It is the right answer to "what is always worth
 knowing about this user" and it never looks at the question. While the whole
 corpus fits the budget that costs nothing, because every fact is injected
 either way. That is the case for a new user, and it is why the ordering was
 fine for a year.
 
 Once the corpus outgrows the budget, ranking by standing value alone
-measurably loses facts. `src/core/memory/recall.test.ts` runs the number on a
 40-fact corpus — the size a daily user reaches in a few months — and asks
 twelve questions each of which exactly one fact answers:
 
@@ -400,7 +399,7 @@ written since migration 0190 keeps the words it came from.
   quotes that look like a secret (API keys, card or social security numbers,
   an IBAN, "my password is …", "PIN: …") are refused.
   Rejections are logged with their reason, never the quote
-  (`src/core/memory/quote-basis.ts`, `src/core/memory/owner-messages.ts`).
+  (`rust/crates/octipus-memory/src/quote_basis.rs`, `rust/crates/octipus-memory/src/owner_messages.rs`).
 - **The extractor may still read context.** After a turn it sees your
   message as numbered, citable evidence, and up to three earlier turns —
   the assistant's included — under a *REFERENCE ONLY* heading, so "that
@@ -419,7 +418,7 @@ written since migration 0190 keeps the words it came from.
   extractor's prompt is your local date. The Memory page shows
   the quote under each fact, and `GET /api/memory` returns all of these.
 - **Temporal hygiene.** Recall skips a fact from its `expires_at` on. A daily,
-  model-free repair pass (`src/core/memory/repair.ts`, from the cron tick)
+  model-free repair pass (`rust/crates/octipus-memory/src/repair.rs`, from the cron tick)
   retires those still active (`archive_reason = 'expired'`; a fact you or the
   judge already retired keeps its own date and reason) and folds exact
   duplicates — same text after normalisation, same workspace, role scope,
@@ -462,7 +461,7 @@ are **generated summaries** — repo-map digests and `AGENTS.md` (see
 
 ### What counts as "code"
 
-`isCodeFile()` (`src/core/rag/code-detection.ts`) decides, by:
+`isCodeFile()` (`rust/crates/octipus-rag/src/chunker.rs`) decides, by:
 
 - **Extension** — `.ts/.tsx/.js/.go/.rs/.py/.java/.rb/.php/.c/.cpp/.cs/.swift/
   .kt/.scala/.sh/.lua/.vue/.svelte/…` (the full set is in `CODE_EXTENSIONS`).
@@ -484,7 +483,7 @@ The guard lives at the indexer chokepoint so **no caller can bypass it**:
 | REST `POST /api/knowledge/index` | `400` for a code-file path or `purpose='code'` (fail-loud — no silent coercion to `'document'`). |
 
 The shared explanation text is `CODE_NOT_INDEXED_MESSAGE`
-(`src/core/rag/code-detection.ts`), reused everywhere so the message never drifts.
+(`rust/crates/octipus-rag/src/chunker.rs`), reused everywhere so the message never drifts.
 
 ## Repo-scoped knowledge (multi-repo)
 
@@ -565,7 +564,7 @@ age cap and an optional LFU axis:
 | `message` | 90 | none | — |
 | `ephemeral` | 7 | none | — |
 
-The cleanup loop (`src/core/rag/retention-service.ts`) runs four
+The cleanup loop (`rust/crates/octipus-api/src/cron_sweeps.rs`) runs four
 passes in order:
 
 1. Per-purpose retention (the table above)
@@ -627,7 +626,7 @@ warning when drift is detected; the operator can get the breakdown
 with:
 
 ```bash
-npm run db:check-embedding-drift
+octipus check-embedding-drift
 ```
 
 The script exits 1 on drift so a CI gate can pick it up.
@@ -639,7 +638,7 @@ embedding-model swaps; the cost was pgvector couldn't build HNSW on
 a dimensionless column. Migration 0055 restored HNSW for tables that
 had rows when it ran; since a migration runs once, the same decision
 now runs at boot and daily from the cron runner
-(`src/db/vector-indexes.ts`):
+([vector index maintenance](../rust/crates/octipus-db/src/vector_indexes.rs)).
 
 - **Empty table** → leave dimensionless. HNSW arrives on the first
   check after data lands (at most a day, or the next restart).
@@ -666,12 +665,11 @@ downloaded unless an admin says yes; Octipus runs without any embedding model
 | Where | How |
 |-------|-----|
 | Topics page | Embedding lane → **Install local embeddings** (progress shown; Remove when installed) |
-| CLI | `octi capabilities install local-embedding [--model <id>] [--gpu vulkan]`, `octi capabilities remove local-embedding` |
 | `octi setup` | Optional "Search & memory" step, only while no embedding model is bound (default: skip). `--quick` never asks; it prints a tip. Non-interactive: `OCTIPUS_SETUP_EMBEDDING=local\|ollama\|openai` |
+| Topics → Local Embedding | Install the engine and select an embedding model. |
 | Web onboarding | "Search across your documents…" → **Yes, on this server** (only where a build exists) |
-| Docker | `scripts/install-docker.sh` asks; or build with `--build-arg OCTIPUS_BAKE_EMBEDDING=1` to put the files in the image (offline/air-gapped). Files live in the `octipus-models` volume (`/data/models`). |
 
-What it installs (`src/capabilities/local-engine/manifest.json`, pinned):
+Files listed in the [pinned engine manifest](../rust/crates/octipus-models/src/local_engine/manifest.json):
 
 - **Engine:** llama.cpp `llama-server`, one release tag, the build for this
   platform (Linux x64/arm64, macOS arm64/x64, Windows x64/arm64; Metal on
@@ -679,9 +677,7 @@ What it installs (`src/capabilities/local-engine/manifest.json`, pinned):
   (Linux x64, Windows x64; native installs with a Vulkan driver — the
   Docker image has none, and llama.cpp falls back to the CPU when no GPU
   backend loads). The archive must come from the release's own download
-  location and match its SHA-256 (pinned in the manifest by
-  `scripts/pin-local-engine.ts`; an asset not yet pinned is checked against
-  GitHub's release digest), and the binary must run (`--version` exits 0 and
+  location and match its SHA-256 from the pinned manifest or the GitHub release digest, and the binary must run (`--version` exits 0 and
   prints its build) with the library path it starts with, before it is used.
 - **Model** (default `embeddinggemma-2`, Q8_0, about 310 MB, 768 dimensions,
   100+ languages; also `embeddinggemma-300m` and `qwen3-embedding-0.6b`), at
@@ -706,8 +702,6 @@ minutes). `/api/health` and `octi doctor` report it only when installed.
 **Updates.** A new engine tag in the manifest is fetched at boot beside the
 build in use and switched to after its probe passes; vectors are unaffected.
 A new default model is never swapped under an existing binding.
-`scripts/pin-local-engine.ts` re-pins the manifest (maintainers);
-`--check` runs weekly in CI to confirm every pinned URL still answers.
 
 Only one install, update or removal runs at a time: a different request
 meanwhile is refused (HTTP 409), the same one joins it.
@@ -737,7 +731,7 @@ CREATE TABLE embeddings (
   workspace_id       uuid,
   content            text NOT NULL,
   embedding          vector NOT NULL,     -- vector(N) once 0055 pins it
-  content_tsv        tsvector,            -- auto-generated for BM25
+  content_tsv        tsvector,            -- auto-generated for PostgreSQL full-text
   model              text NOT NULL,
   abstract           text,                -- L0 summary
   overview           text,                -- L1 key points
@@ -777,7 +771,7 @@ CREATE INDEX embeddings_repo_id_idx ON embeddings (repo_id);
    engine (Local embeddings above) needs no key; or `ollama pull
    nomic-embed-text` and create the row on the Models page. Without one,
    search and memory recall are off and nothing is chunked.
-3. `npm run db:migrate` to apply all migrations shipped with your checkout.
+3. Start the backend to apply pending migrations.
 4. Optionally bind a model to topic `memory_extraction` to enable
    the long-term memory pipeline (Phase D); the knowledge-base path
    is independent.
@@ -786,29 +780,28 @@ CREATE INDEX embeddings_repo_id_idx ON embeddings (repo_id);
 
 | File | Purpose |
 |---|---|
-| `src/core/rag/embeddings.ts` | `EmbeddingService` — generate, store, `search()` / `ftsSearch()` / `hybridSearch()` (incl. `SearchScope.repoIds`) |
-| `src/core/rag/retention-service.ts` | Per-purpose retention + cleanup audit |
-| `src/core/rag/indexer.ts` | `FileIndexer` — single file + directory indexing (rejects code) |
-| `src/core/rag/code-detection.ts` | `isCodeFile()` + the code-exclusion guard / message |
-| `src/core/repos/registry-service.ts` | `indexRepoKnowledge()` — indexes each repo's map + `AGENTS.md` scoped to `repo_id` |
-| `src/core/rag/markdown-chunker.ts` | Structural Markdown chunker (heading hierarchy) |
-| `src/core/rag/health.ts` | Boot-time KB self-check (DB + embedding model + vector write round-trip) |
-| `src/core/documents/processor.ts` | Document upload pipeline (extract → categorise → summarise → index) |
-| `src/tools/knowledge/index.ts` | MCP-style tool — search, read, index, cleanup, stats |
-| `src/tools/task-state/index.ts` | Sibling-agent output discovery (memory-redesign Phase B) |
-| `src/db/schema/embeddings.ts` | Drizzle schema |
-| `src/db/migrations/0049_embeddings_purpose_versioning.sql` | Added `purpose`, dedup unique index, access tracking |
-| `src/db/migrations/0051_retention_policies.sql` | Seeded per-purpose retention defaults |
-| `src/db/migrations/0052_embedding_hierarchy.sql` | Document hierarchy columns (`parent_chunk_id`, `section_path`, `doc_id`) |
-| `src/db/migrations/0055_vector_hnsw_when_homogeneous.sql` | Auto-pin vector dimension + create HNSW |
-| `src/db/migrations/0056_drop_source_type.sql` | Retired the legacy `source_type` column |
-| `src/db/migrations/0073_cloudy_glorian.sql` | Added `embeddings.repo_id` (multi-repo scope) + index |
-| `mcp-server/src/tools/knowledge.ts` | External-model MCP bridge |
-| `src/core/memory/{extractor,judge,retrieval,repository}.ts` | Layer 1 — long-term user-fact memory (extract → verify quote → judge → apply, turn-start retrieve, supersession chain) |
-| `src/core/memory/{quote-basis,owner-messages}.ts` | Owner-only evidence: what counts as your message, quote normalisation and verification |
-| `src/core/memory/repair.ts` | Daily model-free repair: expire past `expires_at`, merge exact duplicates |
-| `src/core/memory/recall.test.ts` | The recall benchmark behind the two-ordering design above |
-| `src/db/task-state-listener.ts` | Layer 3 — LISTEN/NOTIFY subscriber for `task_state_<session_id>` fan-out (Postgres only) |
-| `src/core/agent/meta-tools.ts` (`remember_this`) | Agent-callable memory write — requires a quote from one of your recent messages in the session |
-| `src/api/routes/memory.ts` | Operator REST — list / chain / soft-delete user memories |
+| `rust/crates/octipus-rag/src/search.rs` | Vector, full-text, and hybrid search |
+| `rust/crates/octipus-api/src/cron_sweeps.rs` | Per-purpose retention + cleanup audit |
+| `rust/crates/octipus-rag/src/index.rs` | Chunk indexing and storage |
+| `rust/crates/octipus-rag/src/chunker.rs` | Markdown chunking and code exclusion |
+| `rust/crates/octipus-api/src/repo_graph.rs` | `indexRepoKnowledge()` — indexes each repo's map + `AGENTS.md` scoped to `repo_id` |
+| `rust/crates/octipus-api/src/routes/health.rs` | Boot-time KB self-check (DB + embedding model + vector write round-trip) |
+| `rust/crates/octipus-api/src/routes/documents_worker.rs` | Document upload pipeline (extract → categorise → summarise → index) |
+| `rust/crates/octipus-tools/src/knowledge.rs` | MCP-style tool — search, read, index, cleanup, stats |
+| `rust/crates/octipus-tools/src/task_state.rs` | Sibling-agent output discovery (memory-redesign Phase B) |
+| `rust/crates/octipus-db/migrations/` | SQL schema and migrations |
+| `rust/crates/octipus-db/migrations/0049_embeddings_purpose_versioning.sql` | Added `purpose`, dedup unique index, access tracking |
+| `rust/crates/octipus-db/migrations/0051_retention_policies.sql` | Seeded per-purpose retention defaults |
+| `rust/crates/octipus-db/migrations/0052_embedding_hierarchy.sql` | Document hierarchy columns (`parent_chunk_id`, `section_path`, `doc_id`) |
+| `rust/crates/octipus-db/migrations/0055_vector_hnsw_when_homogeneous.sql` | Auto-pin vector dimension + create HNSW |
+| `rust/crates/octipus-db/migrations/0056_drop_source_type.sql` | Retired the legacy `source_type` column |
+| `rust/crates/octipus-db/migrations/0073_cloudy_glorian.sql` | Added `embeddings.repo_id` (multi-repo scope) + index |
+| `rust/crates/octipus-mcp/src/groups.rs` | External-model MCP bridge |
+| `rust/crates/octipus-memory/src/` | Layer 1 — long-term user-fact memory (extract → verify quote → judge → apply, turn-start retrieve, supersession chain) |
+| `rust/crates/octipus-memory/src/repair.rs` | Daily model-free repair: expire past `expires_at`, merge exact duplicates |
+| sql` | PostgreSQL trigger that publishes changes on `task_state_<session_id>` |
+| `rust/crates/octipus-api/src/meta_tools.rs` (`remember_this`) | Agent-callable memory write — requires a quote from one of your recent messages in the session |
+| `rust/crates/octipus-api/src/routes/memory.rs` | Operator REST — list / chain / soft-delete user memories |
 | `web/app/memory/page.tsx` | UI for the same — including supersession-chain view |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

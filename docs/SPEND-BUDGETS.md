@@ -6,7 +6,7 @@ once; at 100% their agents are paused, and every new agent run is refused until
 the period rolls over or an admin raises the limit.
 
 Budgets are off until an admin sets one. A user with no budget is not capped by
-cost. Enforcement lives in `src/security/spend-budgets.ts`; the table is
+cost. The table is
 `spend_budgets` (migration `0114_spend_budgets.sql`).
 
 ## What a budget is
@@ -63,12 +63,10 @@ same query drives enforcement and every screen, so a figure shown on a card is
 the figure the pause acts on.
 
 Workspace attribution uses the agent's workspace, falling back to the session's
-workspace for rows without an agent. `cost_log` has no workspace column, so rows
-with neither count toward the user scope only, and a workspace budget can
-under-count them.
+workspace for rows without an agent. The personal budget query uses the agent and session records for workspace attribution. Rows with neither contribute to the user scope only. Shared-space costs also record a workspace directly on `cost_log`.
 
 Cost is only as good as what the provider reports. Each `cost_log` row carries
-a `costSource` (`src/db/cost-source.ts`):
+a `costSource`:
 
 - `reported`: USD from the provider.
 - `estimated`: USD computed from model pricing. Rows without a source predate
@@ -211,3 +209,5 @@ is not a UUID; 404 when the user does not exist. For `group_channel` the
 under the channel's current owner whatever `userId` says.
 `GET /api/admin/group-channels` returns each channel's `budgets` with their
 spend and state.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

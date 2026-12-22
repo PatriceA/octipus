@@ -1,5 +1,7 @@
 # Phase 0a QA — 2026-11-24
 
+> Historical verification record. The capture commands below ran in the former Node checkout. See the [contract README](README.md) for current usage.
+
 Scope: the contract capture committed in `d6ca6ec4`, on local `rust-port`.
 Phase 0b and Rust implementation gates are outside this stage.
 

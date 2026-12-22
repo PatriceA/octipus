@@ -258,7 +258,7 @@ All under `/api/mail`, scoped by the workspace header like every space route.
 The Google and Microsoft 365 mailboxes are read through their providers'
 APIs, not over IMAP. So that the Email page's lists and the inbox's unread
 count open at once, Octipus keeps a small index of those
-mailboxes' **headers** (`src/core/email/mail-index.ts`, tables `email_index`
+mailboxes' **headers** (`rust/crates/octipus-api/src/routes/email/index.rs`, tables `email_index`
 and `email_index_state`). It is on unless the owner turns it off.
 
 **What is stored**, per message of the last 90 days: its id and conversation
@@ -307,3 +307,5 @@ off nothing is synced or stored and every list is read live.
   and Outlook today).
 - Attachments on outgoing mail, and flags or deletion on the server.
 - OAuth (XOAUTH2) for IMAP servers that require it.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

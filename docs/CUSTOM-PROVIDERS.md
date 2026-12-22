@@ -125,7 +125,7 @@ on the way in.
 Local OpenAI-compatible model servers (LM Studio, llama.cpp, vLLM, SGLang, TGI,
 Ollama's `/v1`) all speak the same wire format as the `custom-openai` provider,
 so they need no new provider class — only their boilerplate (endpoint, path,
-auth). `src/models/providers/presets.ts` supplies that, plus model
+auth). Provider presets supply that, plus model
 autodiscovery.
 
 ### API
@@ -248,3 +248,5 @@ which starts the model a request names.
 | Refused in a conversation at protection level 3–4 | Tick **Runs on this machine / network** on the model. |
 | Unreachable from Octipus in Docker | Use `host.docker.internal` (or the host's LAN address) and `--host 0.0.0.0`. |
 | HTTP 401 | The server has `--api-key`: put the same key in the model's API Key Reference. |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

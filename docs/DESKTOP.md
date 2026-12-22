@@ -1,9 +1,6 @@
 # Desktop App (Tauri)
 
-Octipus ships a native desktop client built on [Tauri v2](https://tauri.app). It
-is a **thin client** — it does not embed or start a backend. It connects to any
-Octipus backend you point it at: a local `octi start`, another machine on your
-LAN, or a remote deployment. On first launch (or when the saved backend is
+Octipus ships a native desktop client built on [Tauri v2](https://tauri.app). It connects to a separate Octipus backend running locally, on your LAN or in a remote deployment. The tray can start a local backend through `octi`. On first launch (or when the saved backend is
 unreachable) the app shows a connection screen where you enter the backend URL
 and log in.
 
@@ -17,7 +14,7 @@ and log in.
 | Question | Answer |
 |---|---|
 | What is it? | A native desktop window wrapping the Octipus web UI (Vite static build) |
-| Does it run a backend? | **No** — it connects to an existing one |
+| Backend | Connects to a separate `octipus` process |
 | How to launch | `octi desktop` (dev) · `octi desktop --build` (distributable bundle) |
 | Install deps (once) | `scripts/install-desktop-deps.sh` or `install.sh --desktop` |
 | Required extras | Rust toolchain + Tauri v2 system libs (webkit2gtk-4.1 on Linux) |
@@ -29,14 +26,17 @@ and log in.
 
 ## Prerequisites
 
-### 1. Core deps (already installed if you followed quick start)
+### 1. Client build dependencies
+
+Use Node 24.24.0 to install the client dependencies from the repository root.
+The Rust backend runs separately.
 
 ```bash
-npm install
-cd web && npm install && cd ..
+npm ci
+npm --prefix web ci
 ```
 
-The Tauri CLI is pulled from `web/` by `npm install` — no separate `cargo
+The Tauri CLI is installed with the `web/` dependencies — no separate `cargo
 install tauri-cli` needed.
 
 ### 2. Desktop-only deps (Rust + system libs)
@@ -107,7 +107,7 @@ Produces a platform-specific installer/binary under
 
 ## Connecting to a backend
 
-The desktop app is backend-agnostic. On first launch (or when it cannot reach
+The Tauri desktop app connects to a running Octipus backend. A Windows desktop client can connect to a backend in WSL2, Docker or on another host. On first launch (or when it cannot reach
 the previously saved backend) it shows a connection screen. Enter the backend
 URL, e.g.:
 
@@ -153,7 +153,7 @@ server line (*running on port 3005*, *not running*, or for a remote backend
 *connected* / *not reachable*), checked every ten seconds; *Start local
 server*, enabled when the configured backend is on this machine and down — it
 runs `octi start` (found next to the app, in `~/.octipus/app`, `OCTIPUS_HOME`
-or `PATH`, through a login shell on macOS/Linux so `node` is on the path);
+or `PATH`, through a login shell on macOS/Linux);
 *Notifications*; *Start at login*; *Keep running when the window closes*; and
 *Quit Octipus* (the server keeps running — stop it with `octi stop`).
 
@@ -238,3 +238,5 @@ its line in `build.rs` and its `allow-<command>` permission.
 - `web/src-tauri/` — Rust source for the shell
 - `scripts/install-desktop-deps.sh` — dependency installer
 - `bin/octi` (`cmd_desktop`) — the `octi desktop` command implementation
+
+**Last updated 2026-12-21.** Checked launch commands and the client configuration. No desktop bundle was built.

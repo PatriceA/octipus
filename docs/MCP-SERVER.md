@@ -1,6 +1,6 @@
 # MCP Server
 
-Standalone MCP server (`mcp-server/`) that exposes Octipus capabilities as MCP tools for CLI models like Claude Code and Antigravity (`agy`).
+The standalone Rust binary `octipus-mcp` that exposes Octipus capabilities as MCP tools for CLI models like Claude Code and Antigravity (`agy`).
 
 ## Tools
 
@@ -36,11 +36,11 @@ Standalone MCP server (`mcp-server/`) that exposes Octipus capabilities as MCP t
 | `octipus_transcribe_audio` | Transcribe base64 audio with the Transcription lane |
 | `octipus_speak` | Speak text with the Speech lane; returns an MCP `audio` part |
 
-The table above shows commonly used tools. The server registers 87 tools across 24 groups — see `mcp-server/src/tools/` for the complete list, or ask the running server for `tools/list`.
+The table above shows commonly used tools. The [MCP tool contract](../contract/mcp-tools.json) lists 88 tools. Ask the running server for `tools/list` to see the tools available to its account.
 
 ### Compact toolset (`--toolset compact`)
 
-A client that loads every tool schema up front pays for all 87 of them on each
+A client that loads every tool schema up front pays for all 88 of them on each
 request. Start the server with `--toolset compact` (or
 `OCTIPUS_MCP_TOOLSET=compact`) and it offers three tools instead, after the
 search-and-execute pattern:
@@ -99,19 +99,7 @@ does not bypass the permission gate. See [Tools API](API.md#tools).
 
 ## Setup
 
-Published on npm, so an MCP client can reach an Octipus instance without a
-checkout:
-
-```bash
-npx octipus-mcp-server            # run it without installing
-npm install -g octipus-mcp-server # or install, and get `octipus-mcp` on PATH
-```
-
-From a checkout instead — when changing it, or to run an unreleased revision:
-
-```bash
-cd mcp-server && npm install && npm run build
-```
+Use the `octipus-mcp` binary from your Octipus installation. Make it available on the MCP client’s `PATH` or use its absolute path in the client configuration. Stdio is the default transport. For HTTP mode, supply the transport key through the service environment before starting the listener.
 
 ## Backend authentication
 
@@ -127,8 +115,7 @@ API-key mode takes precedence and does not retry authentication failures.
 {
   "mcpServers": {
     "octipus": {
-      "command": "node",
-      "args": ["mcp-server/dist/index.js"],
+      "command": "octipus-mcp",
       "env": {
         "OCTIPUS_URL": "http://localhost:3005",
         "OCTIPUS_API_KEY": "<your-jwt-or-api-key>"
@@ -144,8 +131,7 @@ API-key mode takes precedence and does not retry authentication failures.
 {
   "mcpServers": {
     "octipus": {
-      "command": "node",
-      "args": ["mcp-server/dist/index.js"],
+      "command": "octipus-mcp",
       "env": {
         "OCTIPUS_URL": "http://localhost:3005",
         "OCTIPUS_API_KEY": "<your-jwt-or-api-key>"
@@ -171,7 +157,7 @@ Requires the Chrome extension to be connected. See [Browser Extension](BROWSER-E
 ## HTTP transport
 
 ```bash
-MCP_API_KEY=choose-a-separate-transport-key node mcp-server/dist/index.js --transport http
+octipus-mcp --transport http
 ```
 
 The legacy HTTP+SSE listener defaults to `127.0.0.1:3010`; use `--host` (or
@@ -184,5 +170,6 @@ through the SDK and results return over that connection.
 origin are rejected. Native clients without an Origin header still need the
 key. All clients use the same backend account configured through `OCTIPUS_*`;
 this is not per-user authentication. Use TLS for remote deployment. This is
-legacy SSE, not Streamable HTTP. See the [package guide](../mcp-server/README.md)
-for configuration, lifecycle, and test details.
+the legacy HTTP+SSE transport. See the [Rust entry point](../rust/crates/octipus-mcp/src/main.rs) for configuration and lifecycle.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

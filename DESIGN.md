@@ -69,8 +69,7 @@ Distinguish loading, stale, unavailable, interrupted, and completed states. A
 recoverable secondary failure may be logged without aborting the primary work,
 but any missing deliverable must be apparent.
 
-Error classification lives in `src/core/errors/classification.ts` and
-`src/core/swarm/errors.ts`. Knowledge readiness is exposed through
+Error classification lives in [octipus-core](rust/crates/octipus-core/src/classification.rs). Knowledge readiness is exposed through
 `/api/knowledge/readiness`; callers should check actual write and indexing results.
 
 ## Keep execution permissions separate from prompt guidance
@@ -185,3 +184,5 @@ clearly on revocation or an incompatible model/runtime. Persistent broad grants
 replace command-by-command approvals when the owner chooses them; explicit DENY
 and shared-space boundaries remain authoritative. Background ASK belongs in the
 owner inbox. See [Environments and access](docs/EXECUTION_ENVIRONMENTS.md).
+
+**Last updated 2026-12-21.** Checked the failure-classification source reference. Runtime behavior was not retested.

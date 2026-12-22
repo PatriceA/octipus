@@ -332,7 +332,7 @@ If the proposal chosen in step 1 or 3 is approved, rejected or merged away while
 
 Every decision is logged as `Skill proposal dedup decision` with `{decision, similarity, against}`, which is the data the thresholds can later be calibrated on. The thresholds are defaults chosen when the feature was written; they have not been calibrated against real proposals. Vectors from an earlier embedding model (another dimension) are skipped, not compared.
 
-Embeddings are filled in automatically. Before each comparison, up to 20 skills whose `description_embedding` is missing or out of date, and up to 20 of your open or still suppressed proposals without an `embedding`, are embedded; the daily consolidation embeds all of them. Until this release only the manual `npm run db:backfill-skill-embeddings` wrote skill embeddings, so semantic comparison against learned skills never matched. Without an embedding model only the name checks and `extends` work.
+Embeddings are filled in automatically. Before each comparison, up to 20 skills whose `description_embedding` is missing or out of date, and up to 20 of your open or still suppressed proposals without an `embedding`, are embedded; the daily consolidation embeds all of them. Without an embedding model only the name checks and `extends` work.
 
 ### Merging
 
@@ -417,11 +417,11 @@ Lesson notes and learned-skill discovery (migrations 0200 to 0202):
 - **Stored recall hooks get the Lessons purpose.** Migration `0202_recall_lesson_purpose` adds `lesson` to every stored recall-hook `purposes` list (your own recall hooks and a stored change to Knowledge recall) that holds `note` and not `lesson`, so the learning notes you recalled as notes are still recalled. A list without `note` is left alone; a hook with no stored list uses the default, which includes lessons. It runs once: untick **lessons** afterwards and it stays unticked.
 - **Archived notes stop appearing.** Migration `0201_archived_note_sources` adds a partial index on archived notes; from now on no search and no recall returns an archived note or lesson. Notes you archived earlier and still saw in recall or `search_notes` disappear from both.
 - **Converted lessons start a full expiry window.** The migration sets `updated_at` on every note it converts, so none is archived by expiry before `learning.lessonTtlDays` (90) days after the upgrade, and then only if it was neither updated nor shown to an agent in that time. To keep them all regardless, set `learning.lessonTtlDays` to 0 or pin the ones you want.
-- **Existing approved skills become discoverable without any action.** Every non-system, non-archived skill of a user with no topic assignment, approved or written by hand, is now a candidate for that user's agents and root turn. A skill approved before this release may have no embedding yet; it is a bounded candidate (3 per user) until the daily maintenance embeds it, or run `npm run db:backfill-skill-embeddings`.
+- **Existing approved skills become discoverable without any action.** Every non-system, non-archived skill of a user with no topic assignment, approved or written by hand, is now a candidate for that user's agents and root turn. A skill approved before this release may have no embedding yet; it is a bounded candidate (3 per user) until the daily maintenance embeds it.
 - **Discovery changes for assigned skills.** Archived skills are no longer listed; an assignment stored under a lane name (`build`) now reaches that lane's roles by trigger, vector and always-inject as well; the discovered list is ranked best first, which changes which 8 skills the decision model judges.
 - Needs an embedding model: finding a lesson by meaning (filing, `existing.notes` ranking, consolidation), recall of lessons at all, and finding a learned skill by meaning. Needs a background model: the reviews, and a merge that rewrites a lesson or decides a related pair. Without it, duplicates found at filing are counted only and consolidation of different texts waits.
 
-The review prompt changed, so the learning evals (`npm run eval`) apply; they need a live model and were not run for this release.
+The review prompt changed, so the learning evals (`octipus eval`) apply; they need a live model and were not run for this release.
 
 ## Visibility
 
@@ -440,3 +440,5 @@ Learnings filter is on.
 Note listing prioritizes pins and ordinary notes before lessons (by kind or
 by the tag) before applying the page limit. Selecting a tag queries that tag on the server,
 so a large automated collection cannot hide older user notes from the first page.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

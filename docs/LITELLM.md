@@ -26,30 +26,7 @@ Two settings drive everything:
 | `litellm.proxyUrl` | env `LITELLM_URL` | no | Base URL of the proxy, e.g. `http://localhost:4000` |
 | `litellm.apiKey` | vault `litellm_api_key`, env `LITELLM_API_KEY` | **yes** | Bearer key sent to the proxy |
 
-> **`LITELLM_URL` is the canonical env var** — it's the one the settings
-> registry reads and migrates into the DB on first boot. `LITELLM_PROXY_URL`
-> is **legacy-only**: it's honored solely by the legacy bootstrap loader
-> (`src/config/legacy-loader.ts`) as a fallback and does **not** migrate into
-> the DB. Prefer `LITELLM_URL` (or just set the URL in the UI).
-
-At call time Octipus resolves the key as:
-
-```
-config.litellm.apiKey  ||  process.env.LITELLM_MASTER_KEY
-```
-
-(`src/services/provider-service.ts:26`). If **neither**
-is set, Octipus sends the request with **no `Authorization` header**. A proxy
-started with a `master_key` / `LITELLM_MASTER_KEY` will reject that with
-**HTTP 401** — which surfaces in the UI as *"unreachable 401"* / *"LiteLLM
-returned 401"*. An open proxy (no master key) works with the key unset.
-
-The chat client (`LiteLLMClient`) falls back to the placeholder `sk-litellm`
-when no key is configured, so an **open** proxy chats fine even if the
-*Add Model* test path complains — but a **secured** proxy needs the real key
-in both paths. Set it once and both work.
-
----
+`LITELLM_URL` supplies the proxy URL when no URL is saved in settings. The chat runtime reads the system key or falls back to `LITELLM_API_KEY`. Provider discovery also accepts `LITELLM_MASTER_KEY` as a fallback. A secured proxy returns HTTP 401 when the request lacks a valid key.
 
 ## Authentication
 
@@ -62,36 +39,21 @@ every user. There is no per-user LiteLLM key path, so it **must** be stored at
 
 **Secrets → LiteLLM Proxy → LiteLLM Master Key**, paste the key, **Save**. This
 card writes through the settings endpoint, so the value lands system-scoped and
-hot-reloads immediately (`resetLiteLLMClient`). Set the proxy **URL** separately
+takes effect on subsequent requests. Set the proxy **URL** separately
 under **Settings → Configuration → LiteLLM**.
 
 > The status dot turns green once the system-scoped secret exists. If you
 > previously added `litellm_api_key` via the generic vault table, delete that
 > user-scoped row — it does nothing and is misleading.
 
-### 1. Setup wizard (recommended for first run)
+### 1. Non-interactive setup
 
-```bash
-npm run setup
-```
-
-Choose **LiteLLM proxy** when prompted. The wizard asks for the proxy URL
-(default `http://localhost:4000`) and an optional API key. Both are persisted —
-the URL to `litellm.proxyUrl`, the key to the vault as `litellm_api_key`.
-
-Non-interactive:
-
-```bash
-OCTIPUS_SETUP_PROVIDER=litellm \
-OCTIPUS_SETUP_BASE_URL=http://localhost:4000 \
-OCTIPUS_SETUP_API_KEY=sk-your-master-key \
-npm run setup -- --non-interactive
-```
+Set `OCTIPUS_SETUP_PROVIDER=litellm` and `OCTIPUS_SETUP_BASE_URL` for the setup process. Supply the administrator settings required by [Installation](INSTALLATION.md), then run `octipus setup --non-interactive`.
 
 ### 2. Settings API (running instance)
 
 The key is `isSecret`, so the settings handler routes it to the vault
-automatically (`src/api/routes/settings.ts`). Admin token required:
+automatically (`rust/crates/octipus-api/src/routes/settings.rs`). Admin token required:
 
 ```bash
 # Set the proxy URL
@@ -189,7 +151,7 @@ for a fresh setup prefer `LITELLM_URL`.
 ### Seeing the actual error in the log
 
 As of this change, all LiteLLM failures in the model routes are logged via
-`coreLogger.error` (`src/api/routes/models.ts`) — previously a 401 was returned
+`coreLogger.error` (`rust/crates/octipus-api/src/routes/models.rs`) — previously a 401 was returned
 to the UI only and never written to the API log, so it was invisible in
 `octi logs`. Now look for:
 
@@ -208,3 +170,5 @@ LiteLLM model list rejected   { status, litellmBase }
 - [Configuration](./CONFIGURATION.md) — env vars, ports, services
 - [Custom Providers](./CUSTOM-PROVIDERS.md) — direct OpenAI/Gemini-compatible endpoints (bypass LiteLLM)
 - [Troubleshooting](./TROUBLESHOOTING.md) — general issues, `octi doctor`
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

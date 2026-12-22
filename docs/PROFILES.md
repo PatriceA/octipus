@@ -142,7 +142,8 @@ Indexes: `user_id`, `name`
 
 | File | Purpose |
 |------|---------|
-| `src/db/schema/profiles.ts` | Database schema |
-| `src/db/repositories/profile-repository.ts` | Repository with CRUD + search |
-| `src/tools/profiles/index.ts` | Agent tool (8 sub-tools) |
-| `src/core/agent/worker-spawner.ts` | User profile injection into prompts |
+| `rust/crates/octipus-db/migrations/0017_profiles.sql` | Database schema |
+| `rust/crates/octipus-tools/src/profiles.rs` | Agent tool (8 sub-tools) |
+| `rust/crates/octipus-agent/src/agent_manager.rs` | User profile injection into prompts |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

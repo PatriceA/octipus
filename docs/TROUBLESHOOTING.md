@@ -1,8 +1,6 @@
 # Troubleshooting
 
-> **First stop: run `octi doctor`.** It runs 16 environment checks (node, .env, vault keys, shell sandbox, storage mode, base persona, Octipus home, Ollama, LiteLLM, postgres, backend, capabilities, MCP server build, browser extension, log sanity, disk space) and prints exactly what's wired and what's missing, with a one-line hint per failure. Add `--json` for machine-readable output. Most of the sections below are reachable from a doctor warning.
-
-> **Backend didn't come back after a restart?** The supervisor retries it, falls back to the last build that worked, and otherwise serves recovery mode on the API port: open `/api/recovery` with the token from `octi recovery`. See [RECOVERY.md](RECOVERY.md).
+Run `octipus doctor --json` to check the installation. If the backend failed to start, use [the restart runbook](RECOVERY.md) to inspect its logs on the host.
 
 ## pgvector Extension Requires Superuser
 
@@ -42,27 +40,16 @@ version alone does not rebuild affected indexes.
 
 **Status**: Fixed — the model registry now checks existence regardless of `isEnabled` status.
 
-## Database Connection Failed
+## Database connection failed
+
+For the repository’s Compose stack, check PostgreSQL from the checkout directory.
 
 ```bash
-# Check PostgreSQL is running
-cd ~/docker-services && docker compose ps db
-
-# Start if stopped
-docker compose up -d db
-
-# Verify connection
-docker exec <db-container> psql -U <user> -d octipus -c "SELECT 1;"
+docker compose ps octipus-db
+docker compose exec octipus-db pg_isready -U octipus
 ```
 
-## LiteLLM Not Running
-
-```bash
-cd ~/docker-services
-docker compose up -d litellm
-docker compose logs litellm
-curl http://localhost:4000/health
-```
+For embedded storage, inspect backend startup with `octipus logs`.
 
 ## LiteLLM 401 / "unreachable" when adding a model
 
@@ -82,11 +69,9 @@ API_PORT=3008
 WEB_PORT=3009
 ```
 
-## Browser Tool: Playwright Not Installed
+## Browser tool cannot start
 
-```bash
-npx playwright install chromium
-```
+Check whether Chromium is installed and whether the backend account can launch it. Inspect the browser error in `octipus logs`.
 
 ## "No model bound to topic X"
 
@@ -141,7 +126,7 @@ If failures continue after reset, the breaker will trip again — diagnose the s
 
 **Problem**: `/api/knowledge/search` or `/api/knowledge/index` returns 503 with `{ kb: { ready: false, reasons: [...] } }`.
 
-**Cause**: The KB self-check (`src/core/rag/health.ts`) failed at startup — either the DB probe, the embedding-model resolution (no model bound to topic `embedding`), or the vector write probe. The readiness endpoint is now fail-loud by design.
+**Cause**: The KB self-check (`rust/crates/octipus-api/src/routes/health.rs`) failed at startup — either the DB probe, the embedding-model resolution (no model bound to topic `embedding`), or the vector write probe. The readiness endpoint is now fail-loud by design.
 
 **Solution**:
 1. `curl /api/knowledge/readiness` to see the exact reasons.
@@ -170,3 +155,5 @@ Check `supportsTools`, prompt tier, context size, and the provider error. If the
 model cannot reliably call the required tools, explicitly select another tested
 model. Octipus does not automatically replace an entire model family based on
 the old compatibility list. See [Small models](SMALL-MODELS.md).
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -1,10 +1,6 @@
 # Capability review
 
-The former comparison used an unidentified “competitor” and an unverifiable
-placeholder URL. Its feature rankings and superiority claims have been removed;
-they are not a sound basis for choosing a product.
-
-For Octipus's current capabilities and limitations, use:
+Use these references to evaluate the capabilities and limits of the current Rust backend against your own workloads.
 
 | Area | Current reference | What still needs evaluation |
 |---|---|---|
@@ -16,8 +12,6 @@ For Octipus's current capabilities and limitations, use:
 | Deployment | [Configuration](CONFIGURATION.md), [Docker](DOCKER.md) | Deployment-specific isolation, recovery, and resource requirements |
 | Validation | [Testing](TESTING.md) | Live-provider quality remains separate from fixture-based CI |
 
-A useful future comparison should pin both projects' revisions, use the same
-workloads, record measured outcomes and cost, and distinguish implemented code
-from independently verified behavior. No such comparative benchmark is claimed
-here. The [OpenClaw record](OPENCLAW-COMPARISON.md) is a historical inventory,
-not a current ranking.
+The [native routes](../rust/crates/octipus-api/native-routes.json), [MCP tools](../contract/mcp-tools.json) and [WebSocket messages](../contract/ws-messages.schema.json) define the available interfaces.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

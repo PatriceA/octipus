@@ -6,18 +6,20 @@ Octipus runs as a multi-container Docker application with two services:
 
 | Service | Image | Purpose |
 |---------|-------|---------|
-| `octipus-app` | Custom (Node + Vite) | API backend + web frontend |
+| `octipus-app` | [Rust runtime image](../rust/Dockerfile) | API backend + web frontend |
 | `octipus-db` | pgvector/pgvector:pg18 | PostgreSQL with vector extensions |
 
 ## Quick Start
 
-From a fresh checkout, with Docker Compose v2 and OpenSSL installed:
+Install Docker Compose v2 and OpenSSL, then run the installer from a checkout.
 
 ```bash
 bash scripts/install-docker.sh
 ```
 
-The installer generates `.env.compose`, builds and starts the stack, waits for health, and runs the setup wizard inside the container. No host Node or `octi` installation is needed. Open **http://localhost:3017** and log in with your setup account.
+The installer asks for your administrator account and model provider, generates `.env.compose` if needed, builds and starts the stack, and runs native `octipus setup` inside the healthy container. Password and API key prompts hide your input. Docker builds the web bundle with Node.js. The running image and host do not need Node.js or npm. Open **http://localhost:3017** and sign in with your setup account.
+
+For unattended setup, supply `OCTIPUS_SETUP_ADMIN_USER`, `OCTIPUS_SETUP_ADMIN_PASS`, and the provider settings through your shell or a secret manager. The default provider is OpenAI and requires `OCTIPUS_SETUP_API_KEY`. Set `OCTIPUS_SETUP_PROVIDER` to choose another provider. For Ollama or LiteLLM, set `OCTIPUS_SETUP_BASE_URL` to an address reachable from the container. Set `OCTIPUS_SETUP_MODEL` to override the provider's default model. The installer forwards these setup variables only to the setup command.
 
 The checked-in `docker-compose.yml` also declares `.env.docker` as the
 container `env_file`. Keep that template present (or copy your deployment
@@ -27,18 +29,26 @@ Do not commit either file with real secrets.
 
 Keep `.env.compose` with database backups; it contains the vault encryption key and database password. For subsequent commands use `docker compose --env-file .env.compose logs`, `stop`, or `up -d`. Existing deployments must retain their original secrets/environment file rather than generate replacements. See [INSTALLATION.md](INSTALLATION.md) for native and headless paths.
 
-For manual Docker setup, supply MASTER_KEY, JWT_SECRET, SESSION_SECRET and POSTGRES_PASSWORD in a private Compose environment file, then use that same `--env-file` for every command. After startup run:
+For manual Docker setup, supply `MASTER_KEY`, `JWT_SECRET`, `SESSION_SECRET` and `POSTGRES_PASSWORD` in a private Compose environment file. Use that same `--env-file` for every command. After startup, run the following for the default OpenAI provider. The subshell keeps the prompted credentials out of the parent shell's environment.
 
 ```bash
-docker compose --env-file .env.compose exec octipus npm run setup -- --remote http://127.0.0.1:3005
+(
+  read -r -p 'Admin username: ' OCTIPUS_SETUP_ADMIN_USER
+  read -r -s -p 'Admin password: ' OCTIPUS_SETUP_ADMIN_PASS; printf '\n'
+  read -r -s -p 'OpenAI API key: ' OCTIPUS_SETUP_API_KEY; printf '\n'
+  export OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS OCTIPUS_SETUP_API_KEY
+  docker compose --env-file .env.compose exec -T \
+    -e OCTIPUS_SETUP_ADMIN_USER -e OCTIPUS_SETUP_ADMIN_PASS -e OCTIPUS_SETUP_API_KEY \
+    octipus octipus setup --remote http://127.0.0.1:3005
+)
 ```
 
 **Ports** (configurable via env):
 
 | Port | Default | Service | Env Var |
 |------|---------|---------|---------|
-| Host API | 3015 | Backend (internal 3005) | `OCTIPUS_API_PORT` |
-| Host Web UI | 3017 | Web UI (internal 3007) | `OCTIPUS_WEB_PORT` |
+| Host API alias | 3015 | API and web UI (internal 3005) | `OCTIPUS_API_PORT` |
+| Host Web UI | 3017 | Web UI and API (internal 3005) | `OCTIPUS_WEB_PORT` |
 | Host PostgreSQL | 5442 | Database | `POSTGRES_PORT` |
 
 ## Volumes
@@ -49,7 +59,8 @@ docker compose --env-file .env.compose exec octipus npm run setup -- --remote ht
 | `octipus-documents` | `/data/documents` | Uploaded documents |
 | `octipus-extensions` | `/data/extensions` | Plugins and extensions |
 | `octipus-pgdata18` | `/var/lib/postgresql` | Database persistence (PostgreSQL 18 keeps its data in `18/docker` below it) |
-| `octipus-models` | `/data/models` | Optional local embedding engine and model ([RAG.md → Local embeddings](RAG.md#local-embeddings)). Empty unless chosen; `--build-arg OCTIPUS_BAKE_EMBEDDING=1` puts them in the image (offline installs). `scripts/install-docker.sh` asks. Docker copies baked files into the volume only when the volume is created: on an existing `octipus-models` volume, install from the Topics page or `octi capabilities install local-embedding` instead. |
+| `octipus-models` | `/data/models` | Local embedding and speech model data. |
+| `octipus-voices` | `/data/voices` | Voice profile reference clips. |
 
 ## Installed CLI Tools
 
@@ -60,7 +71,9 @@ The container includes these tools for agent shell access:
 | **Core** | bash, curl, wget, git, ca-certificates |
 | **Text/Data** | jq, sed, awk, grep, ripgrep, less |
 | **Files** | tree, file, zip, unzip, tar, gzip, rsync |
-| **Build** | make, node, npm |
+| **Build** | make |
+| **Database** | PostgreSQL 18 client tools |
+| **Media and sandbox** | ffmpeg, bubblewrap |
 | **Scripting** | python3 (minimal) |
 | **Remote** | openssh-client (ssh, scp, sftp) |
 | **System** | procps (ps, top), coreutils, findutils, diffutils |
@@ -77,7 +90,7 @@ Docker containers are isolated from the host system. This affects what Octipus c
 | **Shell** | Agents can execute commands using any tool installed in the container image (see list above). Commands run inside the container, not on the host. |
 | **Git** | Fully functional. Git is installed in the container. Works on any repository within the workspace volume. Clone, commit, push, pull all work (SSH keys need to be mounted or configured). |
 | **Browser Extension** | Works. The browser extension runs in the **user's real browser** on the host and connects to the container's WebSocket endpoint (`ws://localhost:{API_PORT}/ws/browser-bridge`). No special Docker configuration needed. |
-| **Playwright** | Headless browser runs inside the container. Useful for web scraping and automation that doesn't need user sessions. Requires chromium installation (`npx playwright install chromium --with-deps`). |
+| **Headless browser** | Browser tools require a Chromium binary available to the backend. The base runtime image does not include Chromium. |
 | **Database** | Full PostgreSQL with pgvector. Accessible from the container and optionally from the host via the exposed port. |
 | **Cache / queue / pub-sub** | Served by the same PostgreSQL instance — key expiry, a queue table, and `LISTEN`/`NOTIFY`. There is no second data service. |
 | **MCP Servers** | MCP servers using SSE transport work (network-accessible). Stdio-based MCP servers must be installed inside the container. |
@@ -212,3 +225,5 @@ volumes:
 ### Git push/pull requires authentication
 For HTTPS: configure a credential helper or use a personal access token.
 For SSH: mount SSH keys as above and use SSH remote URLs.
+
+**Last updated 2026-12-21.** Checked Compose, the Dockerfile and setup code. No containers were started.

@@ -47,7 +47,7 @@ connection string.
 Two independent layers, because one of them is a parser and parsers are
 wrong eventually.
 
-**The statement guard** (`src/core/data/sql-guard.ts`) blanks out comments,
+**The statement guard** (`rust/crates/octipus-tools/src/data/sql_guard.rs`) blanks out comments,
 string literals, dollar-quoted blocks and quoted identifiers, then checks what
 is left. A statement must start with `SELECT`, `WITH`, `EXPLAIN`, `SHOW`,
 `TABLE` or `VALUES`, and must contain no write, DDL, or session-mutating
@@ -106,14 +106,9 @@ beats three failed ones.
 The path is resolved through the same `WorkspaceFS` sandbox the filesystem
 tool uses, so traversal and symlink escapes are refused and each user sees
 only their own workspace. `.csv`, `.tsv`, `.txt`, `.xls`, `.xlsx` and `.xlsm`
-are all read by SheetJS, which the document processor already depends on.
+are supported by the native tabular reader.
 
-Rows are loaded into a throwaway in-memory PGlite instance — the embedded
-storage backend, already a dependency — and the statement runs there. So it is
-real PostgreSQL: CTEs, window functions and `date_trunc` all work, and it is
-the same dialect as `sql_query`, rather than a second one to learn. Nothing
-survives the call: the instance is created and closed inside it, so one user's
-file can never be read by the next.
+The tool loads rows into temporary PostgreSQL tables on a dedicated scratch connection. Queries use the same PostgreSQL dialect as `sql_query`, including CTEs, window functions, and `date_trunc`. The transaction rolls back and the connection closes after each call.
 
 Column names are normalised (`Total (USD)` becomes `total_usd`) and duplicates
 are suffixed rather than dropped — a spreadsheet with two `Amount` columns is
@@ -135,7 +130,9 @@ sheet. See [DOCUMENTS.md](DOCUMENTS.md#exporting-a-deliverable).
 
 | Path | What |
 |---|---|
-| `src/tools/data/index.ts` | The tool group; vault lookup and workspace sandboxing |
-| `src/core/data/sql-guard.ts` | Statement admission control |
-| `src/core/data/query.ts` | The read-only transaction, and the PGlite path |
-| `src/core/data/tabular.ts` | Reading a CSV / spreadsheet into a typed table |
+| `rust/crates/octipus-tools/src/data/mod.rs` | The tool group; vault lookup and workspace sandboxing |
+| `rust/crates/octipus-tools/src/data/sql_guard.rs` | Statement admission control |
+| `rust/crates/octipus-tools/src/data/query.rs` | Read-only SQL execution and temporary tables for file queries |
+| `rust/crates/octipus-tools/src/data/tabular.rs` | Reading a CSV / spreadsheet into a typed table |
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
