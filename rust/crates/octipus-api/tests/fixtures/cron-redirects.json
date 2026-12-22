@@ -1,0 +1,491 @@
+{
+  "rows": {
+    "hooks": [
+      [
+        "00000000-0000-4000-8000-000000d2b001",
+        true,
+        false,
+        true,
+        1,
+        true,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b002",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "The action did not succeed",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b003",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b004",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.1.1 is in a private/reserved range",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b005",
+        true,
+        false,
+        true,
+        1,
+        true,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b006",
+        true,
+        false,
+        true,
+        1,
+        true,
+        null,
+        true
+      ]
+    ],
+    "executions": [
+      [
+        "00000000-0000-4000-8000-000000d2b001",
+        "hook",
+        "success",
+        "schedule",
+        "webhook",
+        {
+          "body": "chain complete",
+          "status": 200
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "five-redirects",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b002",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        {
+          "body": "",
+          "status": 302
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "six-redirects",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b003",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range",
+        true,
+        {
+          "schedule": {
+            "hookName": "redirect-loopback",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b004",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.1.1 is in a private/reserved range",
+        true,
+        {
+          "schedule": {
+            "hookName": "redirect-link-local",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b005",
+        "hook",
+        "success",
+        "schedule",
+        "webhook",
+        {
+          "body": "received",
+          "status": 200
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "redirect-streaming-body",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b006",
+        "hook",
+        "success",
+        "schedule",
+        "webhook",
+        {
+          "body": "received",
+          "status": 200
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "content-type-override",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ]
+    ],
+    "notifications": [
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"redirect-link-local\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.1.1 is in a private/reserved range",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b004"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"redirect-loopback\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b003"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"six-redirects\" failed",
+        "The action did not succeed",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b002"
+        },
+        false
+      ]
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "uri": "/ok",
+      "host": "<server>",
+      "contentType": "text/plain",
+      "contentLength": "5",
+      "apiKey": null,
+      "xTest": null,
+      "body": "plain"
+    },
+    {
+      "method": "POST",
+      "uri": "/ok?hop=stream",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "124",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "redirect-streaming-body"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/0",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "115",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "five-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/1",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "114",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "six-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/1",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "115",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "five-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/2",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "114",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "six-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/2",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "115",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "five-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/3",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "114",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "six-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/3",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "115",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "five-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/4",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "114",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "six-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/4",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "115",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "five-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/5",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "114",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "six-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/5",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "115",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "five-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-chain/6",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "114",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "six-redirects"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-link-local",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "120",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "redirect-link-local"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-loopback",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "118",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "redirect-loopback"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-stream",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "124",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "redirect-streaming-body"
+        }
+      }
+    }
+  ]
+}

@@ -7,15 +7,15 @@
 //!
 //! Covered: ALLOW by rule, by stored policy and by a policy condition; ASK
 //! from the manifest (dangerous action), from an expired policy and from a
-//! failed condition, all blocked for an unattended caller; DENY by policy
-//! and by a shared workspace without space scope; the credential boundary;
-//! missing parameters; the recovery journal (completed, not executed, a
-//! pending uncertain action refused, one reviewed automatically); the run
-//! log; and the output spill. `fixtures/executor.json` is Node's result,
-//! recorded with `RECORD_EXECUTOR_FIXTURE=1`, so the check outlives src/.
+//! failed condition, all blocked for an unattended caller; DENY by policy and
+//! by a shared workspace without space scope; the credential boundary; missing
+//! parameters; the recovery journal (completed, not executed, a pending
+//! uncertain action refused, one reviewed automatically); the run log; and the
+//! output spill. `fixtures/executor.json` is Node's result, recorded from the
+//! pinned reference.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
@@ -346,61 +346,6 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
     )
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let world = World::new();
-    let ops = ops();
-
-    world.reset();
-    let node_answers = node(&world, &node_url, &ops);
-    let node_tree = world.tree();
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let node_rows = rows(&node_db).await;
-
-    world.reset();
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_answers = rust(&world, &rust_db, &ops).await;
-    let rust_tree = world.tree();
-    let rust_rows = rows(&rust_db).await;
-
-    assert_eq!(node_answers.len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_answers[i], node_answers[i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(rust_tree, node_tree, "the trees differ");
-    assert_eq!(rust_rows, node_rows, "the written rows differ");
-
-    let recorded = json!({ "answers": node_answers, "rows": node_rows });
-    if std::env::var_os("RECORD_EXECUTOR_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&recorded).unwrap();
-        std::fs::write(
-            fixture(),
-            format!(
-                "{}\n",
-                text.replace(&world.root, "<ROOT>")
-                    .replace(&format!("{}-", today()), "<date>-")
-            ),
-        )
-        .unwrap();
-    }
-    let fixture: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/executor.json (record with RECORD_EXECUTOR_FIXTURE=1)")
-            .replace("<ROOT>", &world.root)
-            .replace("<date>-", &format!("{}-", today())),
-    )
-    .unwrap();
-    assert_eq!(
-        fixture, recorded,
-        "Node no longer gives the recorded answers"
-    );
-}
-
 /// The recorded Node result, replayed against Rust alone (no Node needed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
@@ -411,11 +356,19 @@ async fn rust_matches_the_recorded_fixture() {
     let db = PgPool::connect(&rust_url).await.unwrap();
     let answers = rust(&world, &db, &ops()).await;
     let got = json!({ "answers": answers, "rows": rows(&db).await });
-    let text = std::fs::read_to_string(fixture())
-        .unwrap()
-        .replace("<ROOT>", &world.root)
-        .replace("<date>-", &format!("{}-", today()));
-    assert_eq!(got, serde_json::from_str::<Value>(&text).unwrap());
+    let recorded = |path: PathBuf| -> Value {
+        let text = std::fs::read_to_string(path)
+            .unwrap()
+            .replace("<ROOT>", &world.root)
+            .replace("<date>-", &format!("{}-", today()));
+        serde_json::from_str(&text).unwrap()
+    };
+    assert_eq!(got, recorded(fixture()));
+    assert_eq!(
+        json!(world.tree()),
+        recorded(fixture().with_file_name("executor-tree.json")),
+        "the files left behind differ"
+    );
 }
 
 /// The fixture exercises every outcome the test claims to cover.

@@ -1,6 +1,6 @@
 # Remove Node from the backend tests
 
-Status: proposed 2026-12-22. Step 0 is done, the rest is not started.
+Status: steps 0 and 1 are done (2026-12-22). Steps 2 to 4 are not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -11,17 +11,17 @@ with Node tools and are not the backend.
 
 ## Where Node is used today
 
-About 320 of 3,500 Rust tests, in 101 test binaries, call Node. The number comes
-from tracing each test's code. For `octipus-agent` it was checked against a real
+Before step 1, about 320 of 3,600 Rust tests, in 101 test binaries, called Node.
+Now about 262 do (groups B1, B2, C, E and one test from D). The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
 run without Node: no test was missed, and up to 9 of 49 were false alarms.
 
 | Group | Tests | What replaces Node |
 |---|---|---|
-| A. Live copy of a test that already checks saved answers | 40 | Nothing: delete the live copy |
+| A. Live copy of a test that already checks saved answers | 40, now 0 | Nothing: delete the live copy |
 | B1. Live comparison, in a file that can already record answers | 141 | Save the answers, check against them |
 | B2. Live comparison, no recorder yet | 79 | Add a recorder, then as B1 |
 | C. Uses the TypeScript fake model server | 26 | A fake model server in Rust |
-| D. Runs Node beside Rust on one database | 19 | Mostly delete: that setup no longer exists |
+| D. Runs Node beside Rust on one database | 19, now 1 | Mostly keep the Rust half (see step 1) |
 | E. Loads sample plugins from the old source tree | 15 | Copy the samples into `rust/` |
 
 Outside the Rust tests:
@@ -58,15 +58,44 @@ On pull requests the image job builds the backend without the optimiser. The job
 took 20 to 26 minutes before and 9 in its first run after. `main` still builds
 the optimised image, so a problem that only appears there shows up after merging.
 
-The Rust test jobs are now the slowest, at 17 to 25 minutes.
+The Rust test jobs are now the slowest. #661 brought them from 17 to 25 minutes
+down to 15 to 20.
 
-### Step 1. Delete what needs no replacement (A, D)
+### Step 1. Delete what needs no replacement (A, D) (done 2026-12-22)
 
-- **A:** delete the live copy and its Node script. First check that the saved
-  answers cover the same cases.
-- **D:** delete tests about sharing a database with a running Node backend. Where
-  such a test also checks a Rust result, such as the rows a reminder writes, keep
-  that part with saved answers.
+**A: all 40 live copies are deleted.** Six of them checked something the saved
+answers did not, so that was recorded first, twice, with the pinned commit and
+Node 26.15.1:
+
+| Test file | Was only checked live | Now in |
+|---|---|---|
+| `data_parity` | tool registration | `data-registration.json` |
+| `tasks_parity` | tool schemas | `tasks-schemas.json` |
+| `executor_parity` | files left behind | `executor-tree.json` |
+| `filesystem_parity` | files left behind | `filesystem-tree.json` |
+| `git_parity` | repositories left behind | `git-tree.json` |
+| `shell_parity` | host service options | `shell-host-services.json` |
+
+The saved test in `data_parity` also skipped itself on every machine outside
+Berlin's time zone, CI included. It now runs everywhere.
+
+**D: most of these tests were worth keeping.** Without Node they still check that
+several workers never do the same job twice, or that Rust writes the right rows.
+
+- 15 were kept and renamed, now without Node. Where they compared rows or requests
+  with Node, those are saved (`cron-*.json`, `reminders.json`,
+  `task-notifications.json`, `backup-manifest.json`).
+- 2 were deleted, both in `cron_interop`, because they only described Node:
+  `node_with_workers_on_consumes_the_same_topic` (its one Rust check, that a stale
+  claim loses, is in `due_boundary_and_millisecond_claim_are_exact`) and
+  `node_start_reports_a_taken_port_as_a_collision`.
+- 1 moved to step 3, `alternating_credentials_match_node_without_cross_call_leaks`:
+  it is a live comparison (B1), not a shared database.
+- 1 never used Node:
+  `export_binds_distinguish_missing_and_null_without_cross_artifact_reads`.
+
+The 16 Node scripts that nothing starts any more are deleted. The workspace went
+from 3,614 to 3,573 tests: 42 fewer, and one new for the shell options.
 
 ### Step 2. Replace the helpers (C, E)
 
@@ -77,7 +106,7 @@ The Rust test jobs are now the slowest, at 17 to 25 minutes.
 
 ### Step 3. Save the remaining answers (B1, B2)
 
-Largest step: 220 tests. Split by crate: tools, then agent and api, then the rest.
+Largest step: 221 tests. Split by crate: tools, then agent and api, then the rest.
 For each test:
 
 1. Give it fixed inputs. A random or time-based case needs a fixed seed or clock.

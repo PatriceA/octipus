@@ -1,18 +1,15 @@
-//! `kv_store`, `kv_queue` and `LISTEN`/`NOTIFY` shared with Node: what Rust
-//! writes, Node's `PostgresStorageProvider` reads, and the reverse
-//! (tests/storage-peer.ts). Needs Docker and the repository's `node_modules`.
+//! `kv_store`, `kv_queue` and `LISTEN`/`NOTIFY` between two connection pools
+//! on one database, as two backend processes share it. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
-use std::process::Stdio;
 use std::time::Duration;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_db::{kv, pubsub, queue};
-use serde_json::{Value, json};
+use serde_json::json;
 use sqlx::PgPool;
-use tokio::io::{AsyncBufReadExt, BufReader};
 
 async fn migrated() -> (Pg, PgPool) {
     let pg = Pg::start();
@@ -25,64 +22,35 @@ async fn migrated() -> (Pg, PgPool) {
     (pg, pool)
 }
 
-fn peer() -> std::path::PathBuf {
-    repo_root().join("rust/crates/octipus-db/tests/storage-peer.ts")
-}
-
-/// Run `ops` in Node; one result per op.
-fn node(pg: &Pg, ops: &Value) -> Vec<Value> {
-    let out = node_command(&pg.url, &peer())
-        .arg(ops.to_string())
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "storage peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 #[tokio::test]
-async fn kv_keys_cross_both_ways() {
+async fn kv_keys_are_shared_between_pools() {
     let (pg, db) = migrated().await;
+    let other = PgPool::connect(&pg.url).await.unwrap();
     kv::set(&db, "a", "v1", 0).await.unwrap();
     kv::set(&db, "b", "v2", 60).await.unwrap();
-    // TTLs count down while Node starts; under a loaded gate that takes seconds.
+    // TTLs count down; under a loaded gate a step can take seconds.
     let set_b = std::time::Instant::now();
     assert_eq!(kv::increment(&db, "c:n", 5).await.unwrap(), 5);
     kv::set(&db, "f", "owner-1", 60).await.unwrap();
 
-    let got = node(
-        &pg,
-        &json!([
-            ["get", "a"],
-            ["ttl", "b"],
-            ["incr", "c", "n", 2],
-            ["take", "a"],
-            ["get", "a"],
-            ["set", "d", "node", 0],
-            ["set", "e", "x", 30],
-            ["get", "f"]
-        ]),
-    );
-    assert_eq!(got[0], "v1");
+    assert_eq!(kv::get(&other, "a").await.unwrap().as_deref(), Some("v1"));
+    let ttl = kv::ttl(&other, "b").await.unwrap();
     let floor = 59 - i64::try_from(set_b.elapsed().as_secs()).unwrap();
-    assert!(
-        got[1].as_i64().is_some_and(|t| (floor..=60).contains(&t)),
-        "{}",
-        got[1]
+    assert!((floor..=60).contains(&ttl), "{ttl}");
+    assert_eq!(kv::increment(&other, "c:n", 2).await.unwrap(), 7);
+    assert_eq!(kv::take(&other, "a").await.unwrap().as_deref(), Some("v1"));
+    assert_eq!(kv::get(&other, "a").await.unwrap(), None);
+    kv::set(&other, "d", "other", 0).await.unwrap();
+    kv::set(&other, "e", "x", 30).await.unwrap();
+    assert_eq!(
+        kv::get(&other, "f").await.unwrap().as_deref(),
+        Some("owner-1")
     );
-    assert_eq!(got[2], 7);
-    assert_eq!(got[3], "v1");
-    assert_eq!(got[4], Value::Null);
-    assert_eq!(got[7], "owner-1");
 
     assert_eq!(kv::get(&db, "a").await.unwrap(), None);
-    assert_eq!(kv::get(&db, "d").await.unwrap().as_deref(), Some("node"));
+    assert_eq!(kv::get(&db, "d").await.unwrap().as_deref(), Some("other"));
     assert_eq!(kv::ttl(&db, "d").await.unwrap(), -1);
-    // Node set "e" after `set_b`, so that bounds its countdown too.
+    // The other pool set "e" after `set_b`, so that bounds its countdown too.
     let floor = 29 - i64::try_from(set_b.elapsed().as_secs()).unwrap();
     assert!((floor..=30).contains(&kv::ttl(&db, "e").await.unwrap()));
     assert_eq!(kv::get(&db, "c:n").await.unwrap().as_deref(), Some("7"));
@@ -106,19 +74,19 @@ async fn kv_keys_cross_both_ways() {
         .execute(&db)
         .await
         .unwrap();
-    assert_eq!(
-        node(&pg, &json!([["get", "b"], ["ttl", "b"]])),
-        vec![Value::Null, json!(-2)]
-    );
+    assert_eq!(kv::get(&other, "b").await.unwrap(), None);
+    assert_eq!(kv::ttl(&other, "b").await.unwrap(), -2);
     assert!(kv::set_if_absent(&db, "b", "again", 0).await.unwrap());
     kv::expire(&db, "b", -1).await.unwrap();
     assert_eq!(kv::sweep(&db).await.unwrap(), 1);
+    other.close().await;
     db.close().await;
 }
 
 #[tokio::test]
-async fn queue_items_cross_both_ways() {
+async fn queue_items_are_shared_between_pools() {
     let (pg, db) = migrated().await;
+    let other = PgPool::connect(&pg.url).await.unwrap();
     let later = queue::now_ms() + 3_600_000;
     queue::push(&db, "jobs", &json!({"job": "a"}), 0, None)
         .await
@@ -130,31 +98,25 @@ async fn queue_items_cross_both_ways() {
         .await
         .unwrap();
     let now = queue::now_ms();
-    let got = node(
-        &pg,
-        &json!([
-            ["pop", "jobs", now],
-            ["pop", "jobs", now],
-            ["pop", "jobs", now],
-            ["pop", "jobs", null],
-            ["pop", "jobs", null]
-        ]),
-    );
-    assert_eq!(
-        got,
-        vec![
-            json!({"job": "b"}),
-            json!({"job": "a"}),
-            Value::Null,
-            json!({"job": "parked"}),
-            Value::Null
-        ]
-    );
+    for (at, want) in [
+        (Some(now), Some(json!({"job": "b"}))),
+        (Some(now), Some(json!({"job": "a"}))),
+        (Some(now), None),
+        (None, Some(json!({"job": "parked"}))),
+        (None, None),
+    ] {
+        assert_eq!(queue::pop(&other, "jobs", at).await.unwrap(), want);
+    }
 
-    node(
-        &pg,
-        &json!([["push", "back", {"n": 1}, 0, null], ["push", "back", "raw", 1, null], ["push", "back", [1, 2], 0, later]]),
-    );
+    for (item, priority, at) in [
+        (json!({"n": 1}), 0, None),
+        (json!("raw"), 1, None),
+        (json!([1, 2]), 0, Some(later)),
+    ] {
+        queue::push(&other, "back", &item, priority, at)
+            .await
+            .unwrap();
+    }
     assert_eq!(queue::length(&db, "back").await.unwrap(), 3);
     assert_eq!(queue::peek(&db, "back").await.unwrap(), Some(json!("raw")));
     assert_eq!(
@@ -177,33 +139,29 @@ async fn queue_items_cross_both_ways() {
     );
     queue::clear(&db, "back").await.unwrap();
     assert_eq!(queue::length(&db, "back").await.unwrap(), 0);
+    other.close().await;
     db.close().await;
 }
 
 #[tokio::test]
-async fn pubsub_messages_cross_both_ways_including_spills() {
+async fn pubsub_messages_reach_another_pool_including_spills() {
     let (pg, db) = migrated().await;
+    let other = PgPool::connect(&pg.url).await.unwrap();
     // Hashed channel name (":" is not an identifier char); the big body spills to kv_store.
     let channel = "interop:events";
     let small = json!({"n": 1, "text": "ü"});
     let big = json!({"blob": "x".repeat(8000)});
 
-    // Node publishes, Rust receives.
     let mut sub = pubsub::Subscriber::connect(&db).await.unwrap();
     sub.subscribe(channel).await.unwrap();
-    node(
-        &pg,
-        &json!([
-            ["publish", channel, small],
-            ["publish", channel, big],
-            ["publish", channel, "plain"]
-        ]),
-    );
+    for m in [&small, &big, &json!("plain")] {
+        pubsub::publish(&other, channel, m).await.unwrap();
+    }
     let id = pubsub::channel_identifier(channel);
     let mut recv = async || {
         tokio::time::timeout(Duration::from_secs(30), sub.recv())
             .await
-            .expect("no notification from Node within 30 s")
+            .expect("no notification within 30 s")
             .unwrap()
     };
     assert_eq!(recv().await, (id.clone(), small.clone()));
@@ -211,54 +169,6 @@ async fn pubsub_messages_cross_both_ways_including_spills() {
     assert_eq!(recv().await, (id, json!("plain")));
     sub.unsubscribe(channel).await.unwrap();
     drop(sub); // holds a pool connection: `db.close()` would wait for it
-
-    // Rust publishes, Node receives.
-    let mut child = tokio::process::Command::from(node_command(&pg.url, &peer()))
-        .kill_on_drop(true)
-        .args(["subscribe", channel, "3"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(30), lines.next_line())
-            .await
-            .expect("Node subscriber not ready within 30 s")
-            .unwrap()
-            .as_deref(),
-        Some("ready")
-    );
-    for m in [&small, &big, &json!("plain")] {
-        pubsub::publish(&db, channel, m).await.unwrap();
-    }
-    // Node's `dispatch` reads a spill asynchronously, so a later small message
-    // can overtake it on the Node side: compare as a multiset.
-    let mut got = Vec::new();
-    for _ in 0..3 {
-        got.push(
-            tokio::time::timeout(Duration::from_secs(30), lines.next_line())
-                .await
-                .expect("Node subscriber did not receive message within 30 s")
-                .unwrap()
-                .expect("Node subscriber exited before receiving all messages"),
-        );
-    }
-    let mut want: Vec<String> = [small, big, json!("plain")]
-        .iter()
-        .map(Value::to_string)
-        .collect();
-    got.sort();
-    want.sort();
-    assert!(
-        got == want,
-        "Node received other messages than Rust published"
-    );
-    assert!(
-        tokio::time::timeout(Duration::from_secs(30), child.wait())
-            .await
-            .expect("Node subscriber did not exit within 30 s")
-            .unwrap()
-            .success()
-    );
+    other.close().await;
     db.close().await;
 }

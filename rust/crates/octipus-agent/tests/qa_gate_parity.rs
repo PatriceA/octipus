@@ -1,11 +1,11 @@
 //! QA verdict gate, handoff and attempt-ledger parity: the reply shapes of
-//! src/core/agent/pipeline-loop.test.ts (and the verdict shapes the gate's
-//! own tests pin) run through Node (tests/qa-gate-peer.ts, the real
+//! src/core/agent/pipeline-loop.test.ts (and the verdict shapes the gate's own
+//! tests pin) run through Node (tests/qa-gate-peer.ts, the real
 //! `parseQAResult`, `gateQaVerdict`, prompts, `createHandoffContext`,
 //! `formatHandoffChain`, ledger) and through `octipus_agent::{qa_gate,
 //! handoff}`; every answer must be equal, prompts byte for byte.
-//! `fixtures/qa-gate.json` is Node's answer, recorded with
-//! `RECORD_QA_GATE_FIXTURE=1`; it keeps the check alive once src/ is gone.
+//! `fixtures/qa-gate.json` is Node's answer, recorded from the pinned
+//! reference.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -362,8 +362,7 @@ fn node(ops: &[Value]) -> Vec<Value> {
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/qa-gate.json (record with RECORD_QA_GATE_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/qa-gate.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -375,25 +374,7 @@ fn assert_ops_equal(got: &[Value], want: &[Value], ops: &[Value], what: &str) {
     }
 }
 
-/// Node and Rust give equal answers; Node's answer is still the fixture.
-#[tokio::test]
-async fn rust_matches_node() {
-    let ops = ops();
-    let from_node = node(&ops);
-    assert_ops_equal(&run_rust(&ops).await, &from_node, &ops, "Node");
-    if std::env::var_os("RECORD_QA_GATE_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[tokio::test]
 async fn rust_matches_the_recorded_fixture() {
     let ops = ops();

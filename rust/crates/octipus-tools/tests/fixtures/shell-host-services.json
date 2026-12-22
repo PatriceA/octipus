@@ -1,0 +1,113 @@
+[
+  {
+    "op": {
+      "hostServices": [
+        {
+          "pipelineId": "p"
+        },
+        {
+          "allowNetwork": false
+        }
+      ]
+    },
+    "answer": {
+      "allowNetwork": false,
+      "extraReadOnly": [],
+      "env": {
+        "PLAYWRIGHT_BROWSERS_PATH": "<browsers>"
+      }
+    }
+  },
+  {
+    "op": {
+      "hostServices": [
+        {},
+        {}
+      ]
+    },
+    "answer": {
+      "extraReadOnly": [],
+      "env": {
+        "PLAYWRIGHT_BROWSERS_PATH": "<browsers>"
+      }
+    }
+  },
+  {
+    "op": {
+      "hostServices": [
+        {
+          "hostServices": true
+        },
+        {
+          "allowNetwork": false,
+          "extraReadWrite": [
+            "/home/tool"
+          ]
+        }
+      ]
+    },
+    "answer": {
+      "allowNetwork": true,
+      "extraReadWrite": [
+        "/home/tool",
+        "/var/run/docker.sock"
+      ],
+      "allowHostUsb": true,
+      "extraReadOnly": [],
+      "env": {
+        "PLAYWRIGHT_BROWSERS_PATH": "<browsers>"
+      }
+    }
+  },
+  {
+    "op": {
+      "hostServices": [
+        {
+          "hostServices": "yes"
+        },
+        {
+          "env": {
+            "PLAYWRIGHT_BROWSERS_PATH": "/opt/pw"
+          }
+        }
+      ]
+    },
+    "answer": {
+      "env": {
+        "PLAYWRIGHT_BROWSERS_PATH": "/opt/pw"
+      },
+      "extraReadOnly": []
+    }
+  },
+  {
+    "op": {
+      "hostServices": [
+        {
+          "hostServices": true
+        },
+        {
+          "extraReadOnly": [
+            "/ro"
+          ],
+          "env": {
+            "A": "1"
+          }
+        }
+      ]
+    },
+    "answer": {
+      "extraReadOnly": [
+        "/ro"
+      ],
+      "env": {
+        "A": "1",
+        "PLAYWRIGHT_BROWSERS_PATH": "<browsers>"
+      },
+      "allowNetwork": true,
+      "allowHostUsb": true,
+      "extraReadWrite": [
+        "/var/run/docker.sock"
+      ]
+    }
+  }
+]

@@ -1,15 +1,15 @@
 //! Socket layer parity: one scripted run of connections (pre-auth frames,
 //! session auth and its refusals, the 5 s auth timeout, the pre-auth and
-//! per-user budgets, an account change while signing in, rate limits with
-//! the `chat.send` echo, pattern and resource subscriptions, the
+//! per-user budgets, an account change while signing in, rate limits with the
+//! `chat.send` echo, pattern and resource subscriptions, the
 //! `permission.pending` snapshot with held events, `voice.speak` delivery,
 //! streamed-text coalescing, user closes, client closes) runs through Node's
 //! `GatewayHub` + `ConnectionManager` (`tests/gateway_socket_peer.ts`) and
 //! through `octipus_api::gateway::Gateway` over `octipus_agent::hub::Hub`.
 //! Every connection's frames, closes, the `audit` events and the connection
 //! counts must be equal after normalizing ids and times.
-//! `gateway_socket_fixture.json` is Node's answer, recorded with
-//! `RECORD_GATEWAY_SOCKET_FIXTURE=1`.
+//! `gateway_socket_fixture.json` is Node's answer, recorded from the pinned
+//! reference.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -447,8 +447,7 @@ fn node(ops: &[Value]) -> Value {
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("gateway_socket_fixture.json (record with RECORD_GATEWAY_SOCKET_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("gateway_socket_fixture.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -460,25 +459,7 @@ fn assert_ops_equal(got: &[Value], want: &[Value], ops: &[Value], what: &str) {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn rust_matches_node() {
-    let ops = ops();
-    let from_node = normalized(&node(&ops));
-    let from_rust = normalized(&run_rust(&ops).await);
-    assert_ops_equal(&from_rust, &from_node, &ops, "Node");
-    if std::env::var_os("RECORD_GATEWAY_SOCKET_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[tokio::test(start_paused = true)]
 async fn rust_matches_the_recorded_fixture() {
     let ops = ops();

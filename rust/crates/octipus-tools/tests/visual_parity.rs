@@ -10,14 +10,13 @@
 //!
 //! Compared: results and errors, the completion requests (model, messages,
 //! temperature), the extension's commands, and the requests that reached the
-//! fixture (`#log`). Normalized on both sides: the fixture port (`{P}`),
-//! each image data URL to its type, pixel size and dominant RGB colour (two launches render to
-//! different bytes), and errors to their first line (Playwright appends a
-//! call log). `fixtures/visual.json` is Node's side, recorded with
-//! `RECORD_VISUAL_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Both checks need a Chromium (`OCTIPUS_TEST_CHROMIUM`, else the newest in
-//! Playwright's cache) and `python3`; the live one the repository's
-//! `node_modules`.
+//! fixture (`#log`). Normalized on both sides: the fixture port (`{P}`), each
+//! image data URL to its type, pixel size and dominant RGB colour (two
+//! launches render to different bytes), and errors to their first line
+//! (Playwright appends a call log). `fixtures/visual.json` is Node's side,
+//! recorded from the pinned reference. The tests need a Chromium
+//! (`OCTIPUS_TEST_CHROMIUM`, else the newest in Playwright's cache) and
+//! `python3`; the tests that still run Node the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -732,27 +731,6 @@ fn assert_same(ops: &[Value], want: &Value, got: &Value) {
         diffs.len(),
         diffs.join("\n")
     );
-}
-
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let dir = tempfile::tempdir().unwrap();
-    let ops = ops();
-    let want = node(&ops, dir.path());
-    if std::env::var_os("RECORD_VISUAL_FIXTURE").is_some() {
-        std::fs::write(
-            recorded_path(),
-            serde_json::to_string_pretty(&want).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    let got = rust(&ops, dir.path());
-    assert_late_captured(&want, &got);
-    assert_same(&ops, &want, &got);
-    assert!(leftover().is_empty(), "{:?}", leftover());
 }
 
 /// A compare must judge both URLs before opening either one, including when

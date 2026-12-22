@@ -9,9 +9,9 @@
 //! the calendar group 4f-2 is native). [`deviation`] applies exactly that
 //! to Node's side, after checking Node really did it.
 //!
-//! `fixtures/oauth.json` is Node's side, recorded with `RECORD_OAUTH_FIXTURE=1`;
-//! it keeps the check alive once src/ is gone. Needs Docker; the live
-//! comparison also needs the repository's `node_modules`.
+//! `fixtures/oauth.json` is Node's side, recorded from the pinned reference.
+//! Needs Docker; the tests that still run Node also need the repository's
+//! `node_modules`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;
@@ -659,50 +659,16 @@ fn assert_side(cases: &[Value], expected: &Value, actual: &Value, what: &str) {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
-    let (_pg, url, pool) = common::start_pg().await;
-    let (near, node_url, rust_url) = databases(&url, pool, &keys).await;
-    let cases = cases();
-
-    let (root, seen) = fake().await;
-    let answers = node(&node_url, &root, &cases).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let requests = seen.lock().unwrap().clone();
-    let node_side = json!({ "answers": answers, "requests": requests, "rows": rows(&node_db, &keys, &near).await });
-
-    let rust_side = rust_side(&rust_url, &keys, &near, &cases).await;
-    assert_side(&cases, &deviation(node_side.clone()), &rust_side, "Node");
-
-    if std::env::var_os("RECORD_OAUTH_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&node_side).unwrap();
-        std::fs::create_dir_all(fixture().parent().unwrap()).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/oauth.json (record with RECORD_OAUTH_FIXTURE=1)"),
-    )
-    .unwrap();
-    assert_eq!(
-        recorded, node_side,
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The recorded Node side, replayed against Rust alone (survives phase 6).
+/// The recorded Node side, replayed against Rust alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
     let (_pg, url, pool) = common::start_pg().await;
     let (near, _, rust_url) = databases(&url, pool, &keys).await;
     let cases = cases();
-    let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/oauth.json (record with RECORD_OAUTH_FIXTURE=1)"),
-    )
-    .unwrap();
+    let recorded: Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/oauth.json"))
+            .unwrap();
     assert_eq!(
         recorded["answers"].as_array().map(Vec::len),
         Some(cases.len()),

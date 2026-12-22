@@ -1,21 +1,18 @@
 //! Profiles tool parity: the same calls run through Node's handlers
 //! (tests/profiles-peer.ts, src/tools/profiles/index.ts) and through
 //! [`octipus_tools::Profiles`], each against its own copy of one migrated and
-//! seeded database. Answers and the resulting `profiles` and
-//! `knowledge_links` rows must be equal, with fresh times masked and new ids
-//! numbered by first appearance across answers and rows together, so a row
-//! that points at the wrong new id differs (seeded times are kept, so the
-//! millisecond cut of a `Date` is checked).
-//! `fixtures/profiles.json` is Node's result, recorded with
-//! `RECORD_PROFILES_FIXTURE=1`, so the check outlives src/.
+//! seeded database. Answers and the resulting `profiles` and `knowledge_links`
+//! rows must be equal, with fresh times masked and new ids numbered by first
+//! appearance across answers and rows together, so a row that points at the
+//! wrong new id differs (seeded times are kept, so the millisecond cut of a
+//! `Date` is checked). `fixtures/profiles.json` is Node's result, recorded
+//! from the pinned reference.
 //!
 //! The deliberate fixes (known issues #23 caller scoping, #10 no SQL in
-//! errors) are checked by `rust_fixes_node_defects`; the live test also
-//! asserts that Node scopes by owner too (upstream #602) and still leaks the
-//! query for a malformed id (#10).
+//! errors) are checked by `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -336,59 +333,8 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/profiles.json (record with RECORD_PROFILES_FIXTURE=1)"),
-    )
-    .unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_answers = node(&node_url, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(node_answers, rows(&node_db).await);
-
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_answers = rust(&rust_db, &ops).await;
-    let rust_got = snapshot(rust_answers, rows(&rust_db).await);
-
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
-    assert_backfill_targets_created_profile(&got);
-    assert_backfill_targets_created_profile(&rust_got);
-
-    // #23 is fixed in Node too (upstream #602): another user's profile by id
-    // answers "Profile not found." on both backends and nothing is written.
-    // Node still has #10 (a malformed id leaks the query).
-    let (defects, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
-    let before = rows(&node_db).await;
-    let node_defects = node(&node_url, &defects);
-    assert_eq!(node_defects[..5], expected[..5], "Node owner scoping");
-    assert_eq!(rows(&node_db).await, before, "Node wrote on a refused call");
-    assert!(
-        node_defects[5]["error"]
-            .as_str()
-            .is_some_and(|e| e.starts_with("Failed query")),
-        "{}",
-        node_defects[5]
-    );
-
-    if std::env::var_os("RECORD_PROFILES_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/profiles.json"))
+        .unwrap()
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

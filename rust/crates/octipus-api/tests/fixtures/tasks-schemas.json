@@ -1,0 +1,322 @@
+{
+  "list_tasks": {
+    "type": "object",
+    "properties": {
+      "status": {
+        "type": "string",
+        "description": "Filter by status; \"all\" for every status",
+        "enum": [
+          "open",
+          "in_progress",
+          "done",
+          "archived",
+          "all"
+        ]
+      },
+      "dueToday": {
+        "type": "boolean",
+        "description": "Only tasks due by end of today"
+      },
+      "category": {
+        "type": "string",
+        "description": "Filter to a category/list (e.g. \"Shopping\"); \"none\" for uncategorized"
+      },
+      "view": {
+        "type": "string",
+        "description": "\"next\" = open tasks in next-action order with a reason each; \"today\" = overdue, due today and My Day",
+        "enum": [
+          "next",
+          "today"
+        ]
+      },
+      "assigneeKind": {
+        "type": "string",
+        "description": "Only tasks assigned to this kind of assignee",
+        "enum": [
+          "user",
+          "role",
+          "node"
+        ]
+      },
+      "assigneeRef": {
+        "type": "string",
+        "description": "Only tasks assigned to this user / role / node id"
+      },
+      "limit": {
+        "type": "number",
+        "description": "Max tasks to return for view \"next\" (default 10)"
+      }
+    },
+    "required": []
+  },
+  "create_task": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "description": "Task title"
+      },
+      "notes": {
+        "type": "string",
+        "description": "Optional details"
+      },
+      "priority": {
+        "type": "number",
+        "description": "Priority 0 (none) to 3 (high)"
+      },
+      "category": {
+        "type": "string",
+        "description": "Optional user category/list, e.g. \"Shopping\" or \"Car\""
+      },
+      "dueAt": {
+        "type": "string",
+        "description": "Due date/time, ISO 8601"
+      },
+      "remindAt": {
+        "type": "string",
+        "description": "Follow-up: when to remind the assignee (ISO 8601; a bare date is the start of that day)"
+      },
+      "estimate": {
+        "type": "string",
+        "description": "Effort estimate in the user's unit, e.g. \"S\", \"M\", \"L\", \"XL\" or \"3h\""
+      },
+      "parentId": {
+        "type": "string",
+        "description": "Id of the task this is a sub-task of (a phase, an epic)"
+      },
+      "blockedBy": {
+        "type": "array",
+        "description": "Ids of tasks that must be done before this one can start",
+        "items": {
+          "type": "string"
+        }
+      },
+      "important": {
+        "type": "boolean",
+        "description": "Star it (the user's Important list)"
+      },
+      "repeat": {
+        "type": "string",
+        "description": "Repeat when completed: daily, weekdays, weekly, monthly, yearly, or \"every N day|week|month|year\"; the next occurrence is created when this one is done"
+      },
+      "myDay": {
+        "type": "boolean",
+        "description": "Put it in the user's My Day for today"
+      },
+      "assigneeKind": {
+        "type": "string",
+        "description": "Assign to a user, a role (any agent of it) or a swarm node",
+        "enum": [
+          "user",
+          "role",
+          "node"
+        ]
+      },
+      "assigneeRef": {
+        "type": "string",
+        "description": "The user / role / node id the task is assigned to (with assigneeKind)"
+      },
+      "source": {
+        "type": "string",
+        "description": "Provenance",
+        "default": "agent",
+        "enum": [
+          "user",
+          "agent",
+          "reader",
+          "research",
+          "email"
+        ]
+      },
+      "noteId": {
+        "type": "string",
+        "description": "Attach this note to the task (a note id from the notes tool)"
+      }
+    },
+    "required": [
+      "title"
+    ]
+  },
+  "add_tasks": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "description": "Items to add, in plan order",
+        "items": {
+          "type": "object"
+        }
+      },
+      "source": {
+        "type": "string",
+        "description": "Provenance",
+        "default": "agent",
+        "enum": [
+          "user",
+          "agent",
+          "reader",
+          "research",
+          "email"
+        ]
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
+  "update_task": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Task id"
+      },
+      "title": {
+        "type": "string",
+        "description": "New title"
+      },
+      "notes": {
+        "type": "string",
+        "description": "New notes"
+      },
+      "status": {
+        "type": "string",
+        "description": "open|in_progress|done|archived",
+        "enum": [
+          "open",
+          "in_progress",
+          "done",
+          "archived"
+        ]
+      },
+      "priority": {
+        "type": "number",
+        "description": "Priority 0..3"
+      },
+      "category": {
+        "type": "string",
+        "description": "User category/list; empty string clears it"
+      },
+      "dueAt": {
+        "type": "string",
+        "description": "Due date/time, ISO 8601"
+      },
+      "remindAt": {
+        "type": "string",
+        "description": "Follow-up date-time, ISO 8601; a new one re-arms the reminder, empty string clears it"
+      },
+      "estimate": {
+        "type": "string",
+        "description": "Effort estimate; empty string clears it"
+      },
+      "parentId": {
+        "type": "string",
+        "description": "Id of the parent task; empty string makes it top-level"
+      },
+      "blockedBy": {
+        "type": "array",
+        "description": "Ids of tasks that block this one (replaces the list; empty clears it)",
+        "items": {
+          "type": "string"
+        }
+      },
+      "important": {
+        "type": "boolean",
+        "description": "Star or unstar it"
+      },
+      "repeat": {
+        "type": "string",
+        "description": "Repeat when completed: daily, weekdays, weekly, monthly, yearly, or \"every N day|week|month|year\"; the next occurrence is created when this one is done; \"none\" stops it"
+      },
+      "myDay": {
+        "type": "boolean",
+        "description": "true puts it in today's My Day, false takes it out"
+      },
+      "assigneeKind": {
+        "type": "string",
+        "description": "user|role|node; empty string unassigns",
+        "enum": [
+          "user",
+          "role",
+          "node",
+          ""
+        ]
+      },
+      "assigneeRef": {
+        "type": "string",
+        "description": "The user / role / node id (with assigneeKind)"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "complete_task": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Task id"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "checkout_task": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Task id"
+      },
+      "release": {
+        "type": "boolean",
+        "description": "Give the claim back instead of taking it"
+      },
+      "now": {
+        "type": "boolean",
+        "description": "The user asked for this to be done now: claim a future occurrence of a repeating task anyway"
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
+  "add_task_comment": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Task id"
+      },
+      "body": {
+        "type": "string",
+        "description": "The comment"
+      }
+    },
+    "required": [
+      "id",
+      "body"
+    ]
+  },
+  "todos_from_note": {
+    "type": "object",
+    "properties": {
+      "noteId": {
+        "type": "string",
+        "description": "Note id (from the notes tool)"
+      },
+      "lines": {
+        "type": "array",
+        "description": "Only these 0-based line numbers",
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "required": [
+      "noteId"
+    ]
+  }
+}
