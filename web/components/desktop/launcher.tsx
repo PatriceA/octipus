@@ -327,7 +327,10 @@ export function WorkspaceDock() {
               </button>)}
             </section>}
           </> : <p role="status" className="px-3 py-5 text-sm text-on-surface-variant">No destinations match.</p> : <>
-            {actions.length > 0 && <div className="mb-2 flex flex-wrap gap-2 border-b border-outline-variant/50 px-1 pb-3">
+            {(sessionEntry || actions.length > 0) && <div className="mb-2 flex flex-wrap gap-2 border-b border-outline-variant/50 px-1 pb-3">
+              {sessionEntry && <button type="button" className="launcher-action" onClick={() => selectGroup(SESSION_GROUP)}>
+                <MessageSquare size={15} aria-hidden />Browse sessions
+              </button>}
               {actions.map(creationButton)}
             </div>}
             {!!desktop?.hidden.length && <section aria-label="Off-screen panes" className="mb-2 border-b border-outline-variant/50 pb-2">
