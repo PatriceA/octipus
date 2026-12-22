@@ -1008,8 +1008,17 @@ pub async fn dispatch(
     // A read-only turn refuses everything but reads and the notify step
     // before the permission check (security/read-only-turn.ts).
     let flow_args = flow_args(id, name, args);
-    if let Some(refused) =
-        crate::read_only_turn::refusal(&caller.session_id, &caller.user_id, id, action, flow_args)
+    // ponytail: `replaySafety: 'read_only'` is one handler, the briefing's
+    // `companion__read_report`; a `Handler` flag when a second one appears.
+    let reads = id == "companion" && name == "read_report";
+    if !reads
+        && let Some(refused) = crate::read_only_turn::refusal(
+            &caller.session_id,
+            &caller.user_id,
+            id,
+            action,
+            flow_args,
+        )
     {
         return Err(DispatchError::NotExecuted(refused));
     }

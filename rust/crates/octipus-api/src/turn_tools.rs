@@ -31,13 +31,8 @@
 //! ([`route_groups`]).
 //!
 //! A name no group here serves keeps answering that it is not available
-//! ([`octipus_agent::service::executed_tools`]). Node tools without a Rust
-//! port yet, all of `companion`'s controller side: the incident tools
-//! (`detect_incident`, `advance_incident`, `reopen_incident`,
-//! `verify_incident`), the maintenance tools (`start_maintenance`,
-//! `maintenance_run`, `maintenance_inspect`, `maintenance_check`,
-//! `maintenance_review`, `activate`, `reconcile_activation`),
-//! `request_briefing`, `report` and `heartbeat_status`.
+//! ([`octipus_agent::service::executed_tools`]). All 29 `companion` tools are
+//! served.
 //!
 //! Public for the crate's integration tests only.
 
@@ -103,6 +98,9 @@ pub struct Turn {
     pub funding: Option<String>,
     /// `AgentTrigger` (`user`, `remote`, …).
     pub trigger: String,
+    /// `metadata.companionAuthorityRevision`: the supervisor settings
+    /// revision the turn started under.
+    pub companion_revision: Option<i64>,
 }
 
 /// One call's selected execution environment.
@@ -1176,6 +1174,107 @@ pub(crate) async fn direct_exists(
         .any(|g| g.id() == id && g.handlers().iter().any(|h| h.name == name)))
 }
 
+/// `verify_incident`'s shell run: `shell__run` in `turn`'s session, judged as
+/// the shell call it is (`getPermissionManager().check` + `routeApprovalFor`)
+/// and run only on route `execute`. An ASK is never put to anyone and never
+/// waits: it is refused. `before` runs once the route allows the call, just
+/// before the command; its error refuses the call.
+///
+/// # Errors
+/// No shell runtime, a refused route, or the run's own failure.
+// ponytail: the goal policy's `hostServices` flag is not passed to the run
+// (Node's `metadata.hostServices`); the session's environment decides.
+pub(crate) async fn run_shell_checked(
+    state: &Arc<AppState>,
+    turn: Turn,
+    project_path: Option<String>,
+    args: Map<String, Value>,
+    before: impl std::future::Future<Output = Result<(), String>>,
+) -> Result<Value, DispatchError> {
+    let fail = DispatchError::Failed;
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| fail("native route without a database".into()))?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or_else(|| fail("settings unavailable".into()))?;
+    let t = build_runtime(state, native, &settings, turn, false)
+        .await
+        .map_err(fail)?;
+    let group = t
+        .groups
+        .iter()
+        .find(|g| g.id() == "shell")
+        .cloned()
+        .ok_or_else(|| fail("Registered shell runtime is unavailable".into()))?;
+    let agent_id = t.agent_id();
+    let selected = t.environment("shell", &agent_id).await.map_err(fail)?;
+    let caller = Caller {
+        agent_id: agent_id.clone(),
+        user_id: t.turn.user_id.clone(),
+        session_id: t.turn.session_id.clone(),
+        workspace_id: t.turn.workspace_id.clone(),
+        role: t.turn.role.clone(),
+        root: t.turn.root,
+        attended: Some(false),
+        trigger: t.turn.trigger.clone(),
+        metadata: stage_metadata(&agent_id),
+        companion_maintenance: t.companion_maintenance().await,
+        flow: None,
+        environment: selected.as_ref().map(|s| s.policy.clone()),
+        environment_now: t.space.is_none().then(|| t.environment_lookup()),
+        space: t.space.clone(),
+    };
+    let mut ctx = t.context(agent_id, selected);
+    if let Some(p) = project_path.filter(|p| p.starts_with('/')) {
+        ctx.project_path = Some(p);
+    }
+    let scope = octipus_tools::permissions::Scope {
+        user_id: caller.user_id.clone(),
+        session_id: caller.session_id.clone(),
+        workspace_id: caller.workspace_id.clone(),
+        email: false,
+        account_authority: caller.trigger != "remote"
+            && caller.environment.as_ref().is_some_and(|e| e.account),
+    };
+    let manifest = group.permissions().iter().find(|p| p.action == "execute");
+    let check = octipus_tools::permissions::check(
+        &t.db, &t.rules, &scope, "shell", "execute", &args, manifest, true,
+    )
+    .await
+    .map_err(fail)?;
+    let call = octipus_tools::middleware::ApprovalCall {
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        tool_name: Some("run".into()),
+        args: Some(args.clone()),
+        scoped_args: group.profile_args("run", &args, &ctx),
+    };
+    let decision = octipus_tools::middleware::route_approval(
+        &t.db,
+        &caller,
+        &call,
+        check.level,
+        check.reason,
+        check.source,
+    )
+    .await?;
+    if decision.route != octipus_tools::middleware::Route::Execute {
+        return Err(DispatchError::NotExecuted(decision.reason.unwrap_or_else(
+            || "Shell verification needs current goal execution authority".into(),
+        )));
+    }
+    before.await.map_err(DispatchError::NotExecuted)?;
+    ctx.authorization_source = Some(decision.source.unwrap_or_else(|| "policy".into()));
+    tokio::task::spawn_blocking(move || group.run("run", &args, &ctx))
+        .await
+        .map_err(|e| fail(e.to_string()))?
+        .map_err(DispatchError::from)
+}
+
 /// The turn's tool executor.
 ///
 /// # Errors
@@ -1229,8 +1328,8 @@ pub(crate) async fn executor_with_mode(
                 return Some((None, name.to_owned()));
             }
             let (id, handler) = name.split_once("__")?;
-            // Only a handler the group registers: a partly ported group
-            // (companion's controller side) leaves its other names to the not-available stub.
+            // Only a handler the group registers: a group leaves its other
+            // names to the not-available stub.
             let group = tools
                 .groups
                 .iter()
@@ -1463,6 +1562,7 @@ pub(crate) async fn artifact_value(
         model_name: None,
         funding: None,
         trigger: "schedule".into(),
+        companion_revision: None,
     };
     let runtime = build_runtime(state, native, &settings, turn, false).await?;
     if let Some(server) = server {
@@ -1999,6 +2099,7 @@ impl Tools {
             egress_role_chain,
             remote_trigger: t.trigger == "remote",
             trigger: t.trigger.clone(),
+            companion_authority_revision: t.companion_revision,
             // A personal turn has no federated audience.
             audience_federated: false,
             account_authority: selected

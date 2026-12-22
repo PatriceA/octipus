@@ -61,6 +61,7 @@ fn turn(session: &str, trigger: &str) -> Turn {
         model_name: None,
         funding: Some("own".into()),
         trigger: trigger.into(),
+        companion_revision: None,
     }
 }
 
@@ -430,6 +431,28 @@ async fn supervisor_turns_pass_the_mutation_checks_and_stamp_their_authority() {
     .await;
     assert!(again.expect_err("observe").contains("observation mode"));
 
+    // A turn that started under another settings revision is stale, before
+    // any other check; one under the current revision is judged as usual.
+    let current: i32 = sqlx::query_scalar("SELECT revision FROM companion_settings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (revision, expected) in [
+        (i64::from(current) + 1, "stale authority"),
+        (i64::from(current), "observation mode"),
+    ] {
+        let mut t = turn(
+            &controller(&pool, 7 + u8::from(revision == i64::from(current))).await,
+            "schedule",
+        );
+        t.companion_revision = Some(revision);
+        let tool = executor(&state, t).await.unwrap();
+        let out = tool("companion__message_session", message(&k(7)))
+            .expect("served")
+            .await;
+        assert!(out.expect_err("refused").contains(expected));
+    }
+
     pool.close().await;
     drop(pg);
 }
@@ -496,6 +519,53 @@ async fn session_discovery_is_for_owner_turns_and_carries_the_session_labels() {
         "{label}"
     );
 
+    pool.close().await;
+    drop(pg);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_briefing_turn_only_reads_and_may_read_the_report() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pool, root.path()).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    // `read_only: true` on the briefing's message marks the session so.
+    octipus_tools::read_only_turn::begin(CHAT);
+    let write = run(
+        &state,
+        CHAT,
+        "monitor",
+        "filesystem__write_file",
+        json!({ "path": "x.txt", "content": "x" }),
+    )
+    .await;
+    assert!(write.expect_err("refused").contains("read-only turn"));
+    let report = run(
+        &state,
+        CHAT,
+        "monitor",
+        "companion__report",
+        json!({ "matter": "m", "impact": "high", "evidence": "e", "message": "m" }),
+    )
+    .await;
+    assert!(report.expect_err("refused").contains("read-only turn"));
+    let read = run(
+        &state,
+        CHAT,
+        "monitor",
+        "companion__read_report",
+        json!({ "id": OTHER, "sessionId": OTHER }),
+    )
+    .await;
+    let text = format!("{read:?}");
+    assert!(!text.contains("read-only turn"), "{text}");
+    octipus_tools::read_only_turn::end(CHAT);
     pool.close().await;
     drop(pg);
 }

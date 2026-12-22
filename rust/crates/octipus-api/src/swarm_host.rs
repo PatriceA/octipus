@@ -1192,6 +1192,7 @@ async fn run_child(
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
             trigger: "user".into(),
+            companion_revision: None,
         };
         match crate::turn_tools::scorer_host(
             &state,
@@ -1713,6 +1714,7 @@ impl ChildRun<'_> {
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                companion_revision: None,
             },
         )
         .await;
@@ -1763,6 +1765,7 @@ impl ChildRun<'_> {
             retry_backoff: Duration::from_secs(2),
         };
         let usage = octipus_agent::service::UsageContext {
+            hidden: false,
             user_id: self.caller.user_id.clone(),
             session_id: self.caller.session_id.clone(),
             agent_id: id.clone(),

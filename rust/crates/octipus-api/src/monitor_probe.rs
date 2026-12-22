@@ -137,6 +137,7 @@ pub(crate) async fn observe(state: &Arc<AppState>, row: &Monitor) -> Result<Valu
         model_name: None,
         funding: None,
         trigger: "monitor".into(),
+        companion_revision: None,
     };
     crate::turn_tools::monitor_value(state, turn, name, args).await
 }

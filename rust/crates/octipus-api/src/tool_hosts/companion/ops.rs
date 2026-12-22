@@ -9,9 +9,9 @@
 //! without them. The supervisor's authority is still checked just before the
 //! call, not inside the handler's transaction.
 //!
-//! ponytail: the turn's `companionAuthorityRevision` (stale-authority
-//! refusal) is set by no Rust supervisor turn, so it is checked as Node does
-//! when it is absent: against the settings read now.
+//! The turn's `companionAuthorityRevision` (`ToolContext::companion_authority_revision`,
+//! set by supervisor turns) makes a call after a settings change stale; a
+//! turn without one is checked against the settings read now, as in Node.
 
 use std::sync::Arc;
 
@@ -35,7 +35,7 @@ const DELIVERY_NOTE: &str = "This is an instruction receipt, not proof that a se
 const MAX_ACTIVE_INSTRUCTIONS: i64 = 50;
 
 /// `companionBasisSchema`.
-fn basis_schema() -> Value {
+pub(super) fn basis_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
@@ -46,7 +46,7 @@ fn basis_schema() -> Value {
     })
 }
 
-fn uuid_prop(description: &str) -> Value {
+pub(super) fn uuid_prop(description: &str) -> Value {
     json!({ "type": "string", "format": "uuid", "description": description })
 }
 
@@ -212,8 +212,8 @@ fn build() -> Vec<Handler> {
 
 /// What a supervisor turn's actions are bound to (the repository's `authority`).
 pub(super) struct Authority {
-    settings_id: String,
-    revision: i64,
+    pub(super) settings_id: String,
+    pub(super) revision: i64,
 }
 
 fn refusal(m: &str) -> Value {
@@ -281,14 +281,14 @@ impl Companion {
         }
     }
 
-    fn pool(&self) -> Result<&sqlx::PgPool, ToolError> {
+    pub(super) fn pool(&self) -> Result<&sqlx::PgPool, ToolError> {
         self.front.state.db().map_err(|e| failed(e.to_string()))
     }
 
     /// `mutationService`: the checks a Companion supervisor's writes pass
     /// (an owner's own agent has none). Returns the authority the action is
     /// bound to, for a supervisor.
-    async fn mutation(
+    pub(super) async fn mutation(
         &self,
         ctx: &ToolContext,
         p: &Principal,
@@ -318,6 +318,12 @@ impl Companion {
         )?;
         if let Some(e) = st.get("error") {
             return Err(failed(string_of(e)));
+        }
+        if ctx
+            .companion_authority_revision
+            .is_some_and(|r| st["revision"].as_i64() != Some(r))
+        {
+            return Err(failed("This supervisor turn has stale authority"));
         }
         if st["enabled"] != json!(true) || st["autonomy"] == json!("observe") {
             return Err(failed(
@@ -356,7 +362,7 @@ impl Companion {
     }
 
     /// `verifyCompanionBasis` against the goal's saved owner words (`None`: no goal yet).
-    async fn basis(
+    pub(super) async fn basis(
         &self,
         ctx: &ToolContext,
         raw: Option<&Value>,
@@ -392,7 +398,7 @@ impl Companion {
 
     /// What the route records on the action it queues: why (the owner's
     /// quoted basis) and under which supervisor authority.
-    fn stamp(basis: Option<&BasisRecord>, auth: Option<&Authority>) -> routes::Stamp {
+    pub(super) fn stamp(basis: Option<&BasisRecord>, auth: Option<&Authority>) -> routes::Stamp {
         routes::Stamp {
             basis: basis.and_then(|b| serde_json::to_string(b).ok()),
             settings_id: auth.map(|a| a.settings_id.clone()),
@@ -403,7 +409,7 @@ impl Companion {
     /// `persistCompanionSource` for the calling session: pending level
     /// writes land before a route reads `protection_level`, and the caller
     /// must be a personal chat (labels are stored as they are observed).
-    async fn prepare(&self, ctx: &ToolContext) -> Result<(), ToolError> {
+    pub(super) async fn prepare(&self, ctx: &ToolContext) -> Result<(), ToolError> {
         self.levels.settle().await;
         if !is_uuid(&ctx.session_id) {
             return Ok(());
@@ -425,7 +431,7 @@ impl Companion {
     /// `carrySession`: a personal chat's level and flow label join the
     /// reader's. Its labels are stored already (Node first flushes its
     /// process's own into the row).
-    async fn carry_session(
+    pub(super) async fn carry_session(
         &self,
         session_id: &str,
         ctx: &ToolContext,
@@ -917,6 +923,14 @@ impl Companion {
             }
         }
         let state = || State(Arc::clone(&self.front.state));
+        let adopted = (name == "adopt" && auth.is_some())
+            .then(|| {
+                input
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .flatten();
         let (h, b) = json_body(input);
         let stamp = Self::stamp(basis.as_ref(), auth.as_ref());
         let reply = match name {
@@ -934,6 +948,25 @@ impl Companion {
         }
         if let Err(e) = self.read_goal(&id, ctx).await? {
             return Ok(e);
+        }
+        if let (Some(session), Some(a), Some(ws)) = (adopted, &auth, ctx.workspace_id.clone()) {
+            // `adopt` under authority: the adopted session's incident, if any.
+            // ponytail: Node fails the call; a failed detection is logged, the next tick finds it.
+            let scope = crate::companion_supervisor::Scope {
+                user_id: ctx.user_id.clone(),
+                workspace_id: ws,
+            };
+            if let Err(e) = crate::companion_repo::incidents::detect(
+                self.pool()?,
+                &scope,
+                &id,
+                &session,
+                Some((a.settings_id.as_str(), a.revision)),
+            )
+            .await
+            {
+                tracing::warn!(%e, "adopt: incident detection failed");
+            }
         }
         match name {
             "message_session" => {

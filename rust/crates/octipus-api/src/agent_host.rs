@@ -34,7 +34,7 @@ use octipus_agent::service::{
 };
 use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
-use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, Provider, RecoveryAction, Request,
 };
@@ -738,7 +738,11 @@ fn finish_root_turn(
 ) -> octipus_agent::service::TurnFinished {
     Arc::new(move |session_id, result| {
         let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
-        if !cleared && let Some(state) = state.upgrade() {
+        // Observation and briefing turns are not the owner speaking.
+        if !cleared
+            && !result.internal
+            && let Some(state) = state.upgrade()
+        {
             tokio::spawn(crate::meta_tools::learn_after_turn(
                 Arc::clone(&state),
                 db.clone(),
@@ -773,6 +777,99 @@ fn finish_root_turn(
     })
 }
 
+/// What `runRootAgent` knows of a Companion turn besides the message: the
+/// supervisor session, the model it is bound to, the trigger and the
+/// background-turn options.
+struct CompanionTurn {
+    supervisor: bool,
+    /// A maintenance session (`companionMaintenance`): a fixed small toolbox.
+    maintenance: bool,
+    /// `companionBoundModel` (or the briefing's model): no topic lane.
+    bound_model: Option<String>,
+    trigger: &'static str,
+    internal: octipus_agent::service::InternalTurn,
+}
+
+impl CompanionTurn {
+    fn of(plan: &octipus_agent::service::TurnPlan<'_>) -> Self {
+        let ctx = &plan.session.context;
+        let truthy = |k: &str| {
+            ctx.get(k)
+                .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+        };
+        let name = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
+        let bound = if truthy("companionMaintenance") {
+            name(ctx.pointer("/companion/modelName"))
+        } else {
+            name(ctx.pointer("/companionSupervisor/modelName"))
+        };
+        Self {
+            supervisor: truthy("companionSupervisor"),
+            maintenance: truthy("companionMaintenance"),
+            bound_model: plan
+                .internal
+                .briefing
+                .as_ref()
+                .map(|b| b.model.clone())
+                .or(bound),
+            trigger: plan.trigger,
+            internal: plan.internal.clone(),
+        }
+    }
+}
+
+/// A maintenance session's whole toolbox (`root-runner.ts`'s
+/// `companionMaintenance` allowlist).
+const MAINTENANCE_TOOLS: [&str; 12] = [
+    "companion__read",
+    "companion__inspect_session",
+    "companion__maintenance_run",
+    "companion__activate",
+    "companion__maintenance_inspect",
+    "companion__maintenance_check",
+    "companion__maintenance_review",
+    "companion__reconcile_activation",
+    "companion__verify_incident",
+    "spawn_child",
+    "collect_children",
+    "send_status_update",
+];
+
+/// `CompanionService.readSettings`, the part a supervisor turn reads.
+struct SupervisorSettings {
+    enabled: bool,
+    autonomy: String,
+    revision: i64,
+    turn_budget: u64,
+}
+
+async fn supervisor_settings(
+    db: &PgPool,
+    user: &str,
+    workspace: Option<&str>,
+) -> Result<SupervisorSettings, String> {
+    let found: Option<(bool, String, i32, Option<String>)> = sqlx::query_as(
+        "SELECT enabled, autonomy, revision, options->>'turnTokenBudget'
+           FROM companion_settings WHERE user_id = $1::uuid AND workspace_id = $2::uuid",
+    )
+    .bind(user)
+    .bind(workspace)
+    .fetch_optional(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    let (enabled, autonomy, revision, budget) =
+        found.unwrap_or_else(|| (false, "observe".into(), 0, None));
+    Ok(SupervisorSettings {
+        enabled,
+        autonomy,
+        revision: i64::from(revision),
+        // A malformed stored budget falls back to the default.
+        turn_budget: budget
+            .and_then(|b| b.trim().parse().ok())
+            .unwrap_or(1_000_000),
+    })
+}
+
 /// `selectForRootAgent`'s lane path: the message's lane for the requester,
 /// else the install default.
 // ponytail: no session override (`/model`, Node's memory), no warm-model
@@ -796,6 +893,7 @@ async fn root_setup(
     generation: Option<String>,
     read_only: bool,
     monitor_generation: Option<&str>,
+    companion: CompanionTurn,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let monitor_delivery = monitor_generation.is_some();
     let s = AgentSettings::read(&state).await;
@@ -839,14 +937,67 @@ async fn root_setup(
         space_role: None,
         sponsor: None,
     };
-    let row = resolve_by_topic(&registry, &|_| false, who, lane, false, true)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or(NO_DEFAULT_MODEL)?;
+    let supervisor = if companion.supervisor {
+        Some(supervisor_settings(&db, &user, workspace.as_deref()).await?)
+    } else {
+        None
+    };
+    let briefing = companion.internal.briefing.is_some();
+    if briefing
+        && companion
+            .bound_model
+            .as_deref()
+            .is_none_or(|m| m.trim().is_empty())
+    {
+        return Err(
+            "A configured API/local text model is required for a read-only session briefing".into(),
+        );
+    }
+    // The supervisor, its briefings and maintenance run on the fixed bound
+    // model, never a topic lane (`fixedBinding`).
+    let fixed = supervisor.is_some() || briefing || companion.maintenance;
+    let row = match &companion.bound_model {
+        Some(name) if fixed || !name.is_empty() => {
+            let row = resolve_by_name(&registry, &|_| false, who, &user, name)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Model '{name}' is not available to you"))?;
+            if fixed && row.provider == "cli" {
+                return Err(if companion.maintenance {
+                    "Maintenance requires a scoped API or local worker".into()
+                } else {
+                    "The Companion supervisor requires an API or local text model; CLI models are available for project sessions.".into()
+                });
+            }
+            // `isCompanionControllerModel`.
+            if fixed && !crate::gateway::handlers::compaction::serves_tools(&row) {
+                return Err(
+                    "The fixed supervisor model must be an eligible API/local text model".into(),
+                );
+            }
+            row
+        }
+        _ if fixed => {
+            return Err("A configured API/local text model is required for Companion turns".into());
+        }
+        _ => resolve_by_topic(&registry, &|_| false, who, lane, false, true)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or(NO_DEFAULT_MODEL)?,
+    };
     // Protected session content stays on local models (root-runner.ts:371).
     let row = {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
-        local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?
+        let bound = row.id.clone();
+        let row = local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?;
+        if fixed && row.id != bound {
+            return Err(if companion.maintenance {
+                "Maintenance requires a scoped API or local worker; the bound model cannot handle this protection level".into()
+            } else {
+                "The bound Companion model cannot handle this protection level. Bind an eligible local model before continuing.".into()
+            });
+        }
+        row
     };
     if email {
         if row.provider == "cli" {
@@ -895,7 +1046,13 @@ async fn root_setup(
         } else {
             crate::meta_tools::memory_block(&db, &user, workspace.as_deref(), None, &message).await
         };
-        memory + &hooks.text + &attached_files_context(&root, &files)
+        // Node's `turnBlock`: an unattended supervisor turn carries no
+        // memories, hooks or attachments.
+        if supervisor.is_some() && companion.trigger != "user" {
+            String::new()
+        } else {
+            memory + &hooks.text + &attached_files_context(&root, &files)
+        }
     };
     let executor = if group {
         None
@@ -928,7 +1085,10 @@ async fn root_setup(
                 topic: Some(lane.into()),
                 model_name: Some(row.name.clone()),
                 funding: Some("own".into()),
-                trigger: if monitor_delivery { "monitor" } else { "user" }.into(),
+                trigger: companion.trigger.into(),
+                companion_revision: supervisor
+                    .as_ref()
+                    .map(|s| companion.internal.authority_revision.unwrap_or(s.revision)),
             },
             email,
         )
@@ -949,18 +1109,33 @@ async fn root_setup(
         .with_cli_turn(executor.clone(), true)
         .with_cli_scope(None, lane, "general")
         .with_cli_attended((email || monitor_delivery).then_some(false));
+    // Unattended Companion turns stay bounded (`companionControllerLimits`).
+    let (mut max_iterations, mut budget) = (
+        if lite {
+            s.lite_max_iterations
+        } else {
+            s.max_iterations
+        },
+        s.token_budget,
+    );
+    let cap = companion.internal.token_budget;
+    if let Some(b) = &companion.internal.briefing {
+        (max_iterations, budget) = (12, b.budget.min(cap.unwrap_or(u64::MAX)));
+    } else if let Some(sup) = &supervisor {
+        if companion.trigger == "user" {
+            budget = cap.unwrap_or(budget);
+        } else {
+            (max_iterations, budget) = (12, cap.unwrap_or(sup.turn_budget));
+        }
+    }
     Ok(TurnSetup {
         model: RootModel {
             client,
             config: LoopConfig {
                 model: row.model_id.clone(),
-                max_iterations: if lite {
-                    s.lite_max_iterations
-                } else {
-                    s.max_iterations
-                },
+                max_iterations,
                 context_window: window,
-                max_token_budget: s.token_budget,
+                max_token_budget: budget,
                 tool_output_soft_cap: DEFAULT_TOOL_OUTPUT_SOFT_CAP,
                 retry_backoff: Duration::from_secs(2),
             },
@@ -975,6 +1150,21 @@ async fn root_setup(
         modules_on: s.modules_on,
         extra_context,
         plugin_sections: plugin_sections(&state, octipus_agent::prompt::ROOT_ROLE).await,
+        companion_tools: if companion.maintenance {
+            Some(MAINTENANCE_TOOLS.iter().map(|t| (*t).to_owned()).collect())
+        } else {
+            supervisor.as_ref().map(|s| {
+                octipus_tools::companion::controller_tools(
+                    &s.autonomy,
+                    s.enabled,
+                    companion.trigger == "user",
+                )
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+            })
+        },
+        companion_autonomy: supervisor.map(|s| s.autonomy),
         executor,
     })
 }
@@ -1490,6 +1680,7 @@ impl AgentHost {
             let generation = crate::context_turns::typed_generation(plan);
             let read_only = plan.read_only;
             let monitor_generation = plan.monitor_generation.map(str::to_owned);
+            let companion = CompanionTurn::of(plan);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 Box::pin(root_setup(
@@ -1508,6 +1699,7 @@ impl AgentHost {
                     generation,
                     read_only,
                     monitor_generation.as_deref(),
+                    companion,
                 ))
                 .await
             })
@@ -1675,6 +1867,7 @@ impl AgentHost {
                 model_name: Some(spec.row.name.clone()),
                 funding: Some("own".into()),
                 trigger: "user".into(),
+                companion_revision: None,
             },
         )
         .await;
@@ -1689,6 +1882,7 @@ impl AgentHost {
         specs.extend(crate::turn_tools::plugin_specs(&state).await);
         let tools = executed_tools(&specs, executor.as_ref());
         let usage = UsageContext {
+            hidden: false,
             user_id: spec.user_id,
             session_id: spec.session_id,
             agent_id: handle.id(),
