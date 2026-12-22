@@ -21,7 +21,6 @@ test('background work shows the queue and waits for a pipeline checkpoint', asyn
   });
 
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('button', { name: 'Background work, 1 running, 2 queued' }).click();
   const work = page.getByRole('dialog', { name: 'Background work' });
   await expect(work.getByRole('link', { name: 'Release notes' })).toHaveAttribute('href', '/chat?session=sess-1');
@@ -44,7 +43,6 @@ test('closing a running session view leaves the turn and queued work alone', asy
     warnings: [],
   }));
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('navigation', { name: 'Workspace dock' }).getByRole('link', { name: 'Sessions' }).click();
   await expect(page.getByTestId('current-session-title')).toHaveText('First chat');
 
@@ -60,10 +58,9 @@ test('closing a running session view leaves the turn and queued work alone', asy
 
 test('the dock reads background work from the Rust API', async ({ authenticatedPage: page }) => {
   test.skip(!FULLSTACK, 'Requires the disposable Rust server');
-  await page.goto('/settings?tab=appearance');
   const live = page.waitForResponse(response => new URL(response.url()).search === '?view=live'
     && new URL(response.url()).pathname === '/api/sessions/desk');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
+  await page.goto('/settings?tab=appearance');
   expect((await live).ok()).toBe(true);
   await page.getByRole('button', { name: 'Background work' }).click();
   const dialog = page.getByRole('dialog', { name: 'Background work' });

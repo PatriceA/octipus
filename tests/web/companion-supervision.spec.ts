@@ -1,7 +1,8 @@
 import { test, expect } from './fixtures/auth';
 import { json, stubAllDefaults } from './fixtures/api-stubs';
 
-const goal = { id: 'goal-one', title: 'Finish the project', request: 'Finish the project', outcome: 'Verified delivery', acceptanceCriteria: ['Tests pass'], state: 'active', priority: 0, revision: 1, protectionLevel: 1 };
+const goalId = '49722d73-c4aa-4ac6-87cf-da10cbfc07e3';
+const goal = { id: goalId, title: 'Finish the project', request: 'Finish the project', outcome: 'Verified delivery', acceptanceCriteria: ['Tests pass'], state: 'active', priority: 0, revision: 1, protectionLevel: 1 };
 const defaultSettings = { enabled: false, modelName: '', autonomy: 'observe', maxConcurrent: 2, dailyTokenBudget: 100000, turnTokenBudget: 16000,
   maxRepairAttempts: 2, quietHoursStart: 22, quietHoursEnd: 7, timezone: 'UTC', revision: 0, supervisorSessionId: null };
 
@@ -46,7 +47,7 @@ test('initial settings recover automatically after a rate-limited reload', async
     if (++reads === 1) return route.fulfill({ status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' }, body: JSON.stringify({ error: 'Too many requests', retryAfter: 1 }) });
     return json(route, 200, defaultSettings);
   });
-  await page.goto('/companion');
+  await page.goto('/companion?view=supervision');
   await expect(page.getByRole('combobox', { name: 'Supervisor model' })).toBeVisible();
   expect(reads).toBeGreaterThan(1);
 });
@@ -74,9 +75,9 @@ test('non-admins can assign their own Companion model without install-model cont
 async function setup(page: import('@playwright/test').Page) {
   await stubAllDefaults(page);
   await page.route('**/api/companion/goals', route => json(route, 200, { goals: [goal] }));
-  await page.route('**/api/companion/goals/goal-one', route => json(route, 200, { goal, links: [{ id: 'link', sessionId: 'existing-session', pipelineId: null, purpose: 'Project work', ownership: 'owner', active: true }] }));
-  await page.route('**/api/companion/goals/goal-one/incidents', route => json(route, 200, { incidents: [] }));
-  await page.route('**/api/companion/goals/goal-one/actions', route => json(route, 200, { actions: [] }));
+  await page.route(`**/api/companion/goals/${goalId}`, route => json(route, 200, { goal, links: [{ id: 'link', sessionId: 'existing-session', pipelineId: null, purpose: 'Project work', ownership: 'owner', active: true }] }));
+  await page.route(`**/api/companion/goals/${goalId}/incidents`, route => json(route, 200, { incidents: [] }));
+  await page.route(`**/api/companion/goals/${goalId}/actions`, route => json(route, 200, { actions: [] }));
   await page.route('**/api/companion/settings', route => json(route, 200, defaultSettings));
   await page.route('**/api/models', route => json(route, 200, { models: [{ name: 'Codex', modelId: 'cli/codex', provider: 'cli', supportsTools: true, isEnabled: true }] }));
   await page.route('**/api/sessions?limit=100', route => json(route, 200, { sessions: [{ id: 'existing-session', title: 'Project session' }] }));
@@ -92,6 +93,7 @@ test('long requests keep their full content with separately bounded outcome and 
     if (route.request().method() === 'POST') { body = route.request().postDataJSON(); return json(route, 200, goal); }
     return json(route, 200, { goals: [goal] });
   });
+  await page.getByText('New goal', { exact: true }).click();
   await page.getByLabel('What would you like done?').fill('x'.repeat(3000));
   await page.getByLabel('Desired outcome').fill('Verified delivery');
   await page.getByLabel('Acceptance criteria, one per line').fill('Tests pass\nDeliverable opens');
@@ -104,7 +106,7 @@ test('unknown start receipts keep their key across unrelated saves, while acknow
   await setup(page);
   const keys: string[] = [];
   const bodies: Record<string, unknown>[] = [];
-  await page.route('**/api/companion/goals/goal-one/sessions', route => {
+  await page.route(`**/api/companion/goals/${goalId}/sessions`, route => {
     bodies.push(route.request().postDataJSON());
     keys.push(route.request().postDataJSON().requestKey);
     return json(route, keys.length === 1 ? 502 : 200, keys.length === 1 ? { error: 'Receipt lost' } : { id: 'action', sessionId: 'existing-session' });
@@ -128,7 +130,7 @@ test('unknown start receipts keep their key across unrelated saves, while acknow
 test('repeated intentional instructions get distinct action keys after successful acknowledgement', async ({ authenticatedPage: page }) => {
   await setup(page);
   const keys: string[] = [];
-  await page.route('**/api/companion/goals/goal-one/messages', route => { keys.push(route.request().postDataJSON().requestKey); return json(route, 200, { id: `action-${keys.length}` }); });
+  await page.route(`**/api/companion/goals/${goalId}/messages`, route => { keys.push(route.request().postDataJSON().requestKey); return json(route, 200, { id: `action-${keys.length}` }); });
   await page.getByLabel('Adopt an existing session').selectOption('existing-session');
   for (let i = 0; i < 2; i++) {
     await page.getByLabel('Send instructions to the selected session').fill('Continue');
@@ -146,7 +148,7 @@ test('background supervision settings persist and can be revoked without opening
     if (route.request().method() === 'PUT') settings = { ...settings, ...route.request().postDataJSON().settings, revision: settings.revision + 1 };
     return json(route, 200, settings);
   });
-  await page.reload();
+  await page.getByRole('navigation', { name: 'Companion views' }).getByRole('link', { name: 'Supervision', exact: true }).click();
   const panel = page.getByRole('form', { name: 'Supervision settings' });
   await panel.getByRole('checkbox', { name: 'Enable background supervision' }).check();
   await panel.getByRole('combobox', { name: 'Supervisor model' }).selectOption('Local supervisor');
@@ -167,8 +169,8 @@ test('goal-wide execution approval persists without a command list and can be re
   await setup(page);
   let current: Record<string, unknown> = {...goal, executionPolicy: null};
   let granted: Record<string, unknown> | undefined;
-  await page.route('**/api/companion/goals/goal-one', route=>json(route,200,{goal:current,links:[]}));
-  await page.route('**/api/companion/goals/goal-one/authorization', route=>{
+  await page.route(`**/api/companion/goals/${goalId}`, route=>json(route,200,{goal:current,links:[]}));
+  await page.route(`**/api/companion/goals/${goalId}/authorization`, route=>{
     const input=route.request().postDataJSON();granted=input.profile;
     current={...current,revision:Number(current.revision)+1,executionPolicy:input.profile?{profile:input.profile,approvedAt:'2026-11-05T12:00:00Z'}:null};
     return json(route,200,current);
@@ -187,7 +189,7 @@ test('goal-wide execution approval persists without a command list and can be re
 
 test('recovery exposes the actual verification record supporting resolution',async({authenticatedPage:page})=>{
   await setup(page);
-  await page.route('**/api/companion/goals/goal-one/incidents',route=>json(route,200,{incidents:[{id:'incident',sessionId:'existing-session',category:'environment',state:'resolved',summary:'SDK location not found',strategies:['Restore SDK mount'],evidenceId:'evidence-one',updatedAt:'2026-11-05T12:00:00Z'}]}));
+  await page.route(`**/api/companion/goals/${goalId}/incidents`,route=>json(route,200,{incidents:[{id:'incident',sessionId:'existing-session',category:'environment',state:'resolved',summary:'SDK location not found',strategies:['Restore SDK mount'],evidenceId:'evidence-one',updatedAt:'2026-11-05T12:00:00Z'}]}));
   await page.route('**/api/verification/existing-session',route=>json(route,200,{sessionId:'existing-session',verified:true,evidence:[{id:'evidence-one',sessionId:'existing-session',kind:'adhoc',passed:true,createdAt:'2026-11-05T12:00:00Z',detail:{checkScope:'incident:incident',command:'sdk-runtime-check',exitCode:0}}]}));
   await page.reload();await page.getByRole('button',{name:/Finish the project/}).click();
   await page.getByText('Inspect verification',{exact:true}).click();

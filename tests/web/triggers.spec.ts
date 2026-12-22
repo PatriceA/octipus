@@ -57,10 +57,10 @@ test('the triggers page shows what each trigger decided today and why a heartbea
   await expect(goal).toContainText('Companion goal');
   await expect(goal).toContainText('needs decision');
   await expect(goal).toContainText('1 ran');
-  await page.locator('aside summary', { hasText: 'Automation' }).click();
-  // The page's nav item is the active one, not Mission control too.
-  await expect(page.locator('aside nav').getByRole('link', { name: 'triggers' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('aside nav').getByRole('link', { name: 'mission control' })).not.toHaveAttribute('aria-current', 'page');
+  const navigation = page.getByRole('navigation', { name: 'Trigger views' });
+  await expect(navigation.getByRole('link', { name: 'Trigger overview' })).toHaveAttribute('aria-current', 'page');
+  await expect(navigation.getByRole('link', { name: 'Schedules & hooks' })).toHaveAttribute('href', '/hooks');
+  await expect(navigation.getByRole('link', { name: 'Periodic checks' })).toHaveAttribute('href', '/settings?tab=heartbeat');
 });
 
 test('no trigger set up says how to add one', async ({ authenticatedPage: page }) => {

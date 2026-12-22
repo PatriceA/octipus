@@ -27,9 +27,8 @@ interface HostMeta {
 
 export default function ArtifactsPage() {
   const workspaceId = useWorkspaceId();
-  const desktop = useDesktopPanes();
+  const panes = useDesktopPanes();
   const { canWrite } = useWorkspaceAccess();
-  const canEdit = !desktop || canWrite;
   const qc = useQueryClient();
   const [confirmId, setConfirmId] = useState<string | null>(null);
 
@@ -60,13 +59,7 @@ export default function ArtifactsPage() {
     <div className="p-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          {desktop ? <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Prototypes &amp; apps</h1>
-            : <h1 className="flex items-center gap-2 text-base font-semibold lowercase">
-            <span><span className="text-outline">octi:</span><span className="text-on-surface">~/artifacts</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></span>
-            <span className="rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
-              BETA
-            </span>
-          </h1>}
+          <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Prototypes &amp; apps</h1>
           {mode && (
             <p className="mt-1 text-xs text-on-surface-variant">
               {mode.mode === 'subdomain'
@@ -75,7 +68,7 @@ export default function ArtifactsPage() {
             </p>
           )}
         </div>
-        {canEdit && <Link
+        {canWrite && <Link
           href="/artifacts/new"
           className="rounded-xs bg-primary px-4 py-2 text-sm text-on-primary hover:bg-primary-dim"
         >
@@ -109,8 +102,8 @@ export default function ArtifactsPage() {
               <span className="text-xs text-on-surface-variant">
                 {new Date(a.updatedAt).toLocaleString()}
               </span>
-              {desktop?.canOpen(`/artifacts/view?id=${a.id}`) && <button type="button"
-                aria-label={`Open ${a.title} beside`} title="Open beside" onClick={() => desktop.open(`/artifacts/view?id=${a.id}`)}
+              {panes?.canOpen(`/artifacts/view?id=${a.id}`) && <button type="button"
+                aria-label={`Open ${a.title} beside`} title="Open beside" onClick={() => panes.open(`/artifacts/view?id=${a.id}`)}
                 className="rounded p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"><Columns2 size={16} aria-hidden /></button>}
               <a
                 href={a.outerUrl}
@@ -121,7 +114,7 @@ export default function ArtifactsPage() {
               >
                 <ExternalLink className="h-4 w-4" />
               </a>
-              {canEdit && (confirmId === a.id ? (
+              {canWrite && (confirmId === a.id ? (
                 <span className="flex items-center gap-2 text-xs">
                   <span className="text-error">Delete?</span>
                   <button

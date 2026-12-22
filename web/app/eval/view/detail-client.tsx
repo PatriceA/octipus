@@ -15,7 +15,6 @@ import { ResultsTable } from '@/components/eval/ResultsTable';
 import { ScoreBar } from '@/components/eval/ScoreBar';
 import { Card, CardContent } from '@/components/ui/card';
 import { api } from '@/lib/api';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { cn, formatDate } from '@/lib/utils';
 
 // The charts are recharts (most of this page's weight): they load in their
@@ -76,7 +75,6 @@ interface EvalDetail {
 type FilterType = 'all' | 'passed' | 'failed';
 
 export default function EvalDetailPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const _router = useRouter();
   const id = useSearchParams().get('id') ?? '';
 
@@ -148,8 +146,7 @@ export default function EvalDetailPage() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div>
-              {desktop ? <h1 className="text-2xl font-semibold tracking-tight">Evaluation result</h1>
-                : <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/eval/{data.suites.length === 1 ? data.suites[0].suite : 'run'}</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
+              <h1 className="text-2xl font-semibold tracking-tight">Evaluation result</h1>
               <p className="text-sm text-on-surface-variant" suppressHydrationWarning>
                 {formatDate(data.timestamp)}
               </p>

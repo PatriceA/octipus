@@ -8,7 +8,6 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { api } from '@/lib/api';
 import { usePageOn } from '@/lib/modules';
 import { useWorkspace } from '@/lib/workspace-context';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 import type { ResolvedPersona } from '../../../src/shared/persona-types';
 import { AppearanceEditor } from '@/components/companion/appearance-editor';
@@ -40,7 +39,6 @@ const NARRATIONS: Array<PersonaState['narration']> = ['off', 'minimal', 'chatty'
 
 export default function PersonaPage() {
   const queryClient = useQueryClient();
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const { activeWorkspace } = useWorkspace();
   const pageOn = usePageOn();
   const [newFact, setNewFact] = useState('');
@@ -126,9 +124,9 @@ export default function PersonaPage() {
   }
 
   return (
-    <div className={desktop ? 'mx-auto max-w-3xl space-y-6 text-on-surface' : 'mx-auto max-w-3xl space-y-8 p-8 text-on-surface'}>
+    <div className="mx-auto max-w-3xl space-y-6 text-on-surface">
       <PageHeader
-        title={desktop ? 'Identity & presence' : 'persona'}
+        title="Identity & presence"
         description="Give your companion a name, personality, and look that fit how you work. Tool permissions are managed separately."
       />
       <DesktopPageNav label="Companion settings" links={[
@@ -218,7 +216,7 @@ export default function PersonaPage() {
       </section>
 
       <AppearanceEditor saved={persona.appearance} name={persona.name} onSaved={refresh} />
-      {desktop && <DesktopPresenceControls />}
+      <DesktopPresenceControls />
       <PresenceSettings name={persona.name} />
 
       {/* ── Self-facts ──────────────────────────────────── */}

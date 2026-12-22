@@ -47,8 +47,9 @@ test.describe('my models', () => {
       return json(route, 404, { error: 'unexpected' });
     });
 
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'My models' }).click();
+    await page.goto('/settings?group=models');
+    await page.locator('.settings-workspace').getByRole('link', { name: /^My models/ }).click();
+    await expect(page).toHaveURL(/\/settings\?tab=my-models$/);
     await expect(page.getByRole('heading', { name: 'My models' })).toBeVisible();
     await expect(page.getByText('no personal models yet')).toBeVisible();
 
@@ -95,8 +96,7 @@ test.describe('my models', () => {
       return json(route, 404, { error: 'unexpected' });
     });
 
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'My models' }).click();
+    await page.goto('/settings?tab=my-models');
     const form = page.getByRole('form', { name: 'Add a model' });
     await expect(form.getByLabel('Endpoint')).toHaveCount(0);
     await form.getByLabel('Provider').selectOption('custom-openai');

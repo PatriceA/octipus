@@ -3,7 +3,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, CalendarDays, ChevronRight, CircleCheck, CornerDownLeft, Loader2, MapPin, Maximize2, NotebookPen, Plus, RefreshCw, Sun, Video } from 'lucide-react';
 import Link from 'next/link';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { blockedText, subtaskProgress } from '@/components/tasks/task-board';
@@ -47,7 +46,7 @@ export default function TodayPage() {
   if (activeWorkspace?.kind === 'remote') {
     return (
       <div className="today-page"><div className="today-inner">
-        <p className="text-sm text-on-surface-variant">Today shows this install’s to-dos and notes. Open the space’s to-dos and notes from the sidebar.</p>
+        <p className="text-sm text-on-surface-variant">Today shows this install’s to-dos and notes. Open the space’s to-dos and notes from the launcher.</p>
       </div></div>
     );
   }
@@ -70,7 +69,6 @@ function useMinute(): Date {
 }
 
 function Today() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const router = useRouter();
   const params = useSearchParams();
   const pageOn = usePageOn();
@@ -84,7 +82,7 @@ function Today() {
   const open = useCallback((id: string | null) => router.replace(id ? `/today?task=${encodeURIComponent(id)}` : '/today'), [router]);
 
   return (
-    <div className={desktop ? "today-page today-page-desktop" : "today-page"}>
+    <div className="today-page">
       <div className="today-scroll">
         <div className="today-inner">
           {/* A div, not <header>: the app shell pads every header on phones for its own menu button. */}

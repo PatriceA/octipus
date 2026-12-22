@@ -51,7 +51,7 @@ export function ImpersonationBanner() {
 
   return (
     // Renders inline at the top of AppShell as a full-width bar so it pushes
-    // sidebar + header + content down rather than overlapping them. Solid
+    // header + content down rather than overlapping them. Solid
     // background (no glass / blur) — the bar is a stop-the-world warning,
     // not decoration. z-50 keeps it above any sticky pickers / overlays in
     // the page body if a route ever escapes the AppShell flow.

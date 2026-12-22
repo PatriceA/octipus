@@ -2,11 +2,9 @@ import { test, expect, STUB_USER, FULLSTACK } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { MODULES } from '../../src/modules';
 
-test('desktop preview persists and the launcher opens the matching settings panel', async ({ authenticatedPage: page }) => {
-  await page.goto('/settings?tab=appearance');
-  const layout = page.getByLabel('Workspace layout');
-  await expect(layout).toHaveValue('classic');
-  await layout.selectOption('desktop');
+test('Desktop is the sole layout even with an old Classic preference', async ({ authenticatedPage: page }) => {
+  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'classic', sessionDensity: 'compact' }, version: 0 })));
+  await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Workspace dock' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Desktop', exact: true }).click();
@@ -22,15 +20,15 @@ test('desktop preview persists and the launcher opens the matching settings pane
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
   const search = launcher.getByRole('searchbox', { name: 'Search destinations' });
   await expect(search).toBeFocused();
-  await search.fill('workspace layout');
+  await search.fill('appearance');
   await search.press('Enter');
   await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
   await expect(launcher).toBeHidden();
 
-  await layout.selectOption('classic');
-  await expect(page.getByRole('navigation', { name: 'Workspace dock' })).toBeHidden();
+  await expect(page.getByLabel('Workspace layout')).toHaveCount(0);
+  await expect(page.getByLabel('Session list density')).toHaveValue('compact');
   await page.reload();
-  await expect(layout).toHaveValue('classic');
+  await expect(page.getByRole('navigation', { name: 'Workspace dock' })).toBeVisible();
 });
 
 test('phone launcher scopes navigation to available destinations and restores focus', async ({ authenticatedPage: page }) => {
@@ -46,7 +44,6 @@ test('phone launcher scopes navigation to available destinations and restores fo
   }));
 
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const trigger = page.getByRole('button', { name: 'Open Octipus launcher' });
   await trigger.click();
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
@@ -79,7 +76,6 @@ test('phone launcher scopes navigation to available destinations and restores fo
 
 test('launcher creation shortcuts use the existing to-do and note editors', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const trigger = page.getByRole('button', { name: 'Open Octipus launcher' });
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
 
@@ -98,7 +94,6 @@ test('side panes use live routes, survive reload and remain available on a phone
   await page.setViewportSize({ width: 1440, height: 900 });
   if (!FULLSTACK) await page.route('**/api/graph', route => json(route, 200, { nodes: [], edges: [] }));
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const trigger = page.getByRole('button', { name: 'Open Octipus launcher' });
   await trigger.click();
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
@@ -111,9 +106,9 @@ test('side panes use live routes, survive reload and remain available on a phone
   await notes.getByRole('button', { name: 'Graph view' }).click();
   await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
   await notes.getByRole('button', { name: 'Focus Notes' }).click();
-  await expect(page.getByLabel('Workspace layout')).toBeHidden();
+  await expect(page.getByLabel('Session list density')).toBeHidden();
   await page.keyboard.press('Escape');
-  await expect(page.getByLabel('Workspace layout')).toBeVisible();
+  await expect(page.getByLabel('Session list density')).toBeVisible();
 
   await page.reload();
   await expect(notes).toBeVisible();
@@ -124,12 +119,11 @@ test('side panes use live routes, survive reload and remain available on a phone
   await expect(notes).toBeVisible();
   await notes.getByRole('button', { name: 'Close Notes pane' }).click();
   await expect(notes).toBeHidden();
-  await expect(page.getByLabel('Workspace layout')).toBeVisible();
+  await expect(page.getByLabel('Session list density')).toBeVisible();
 });
 
 test('the desktop companion can be turned off and navigation remains available', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const bubble = page.getByRole('button', { name: 'Open Octipus companion' });
   await bubble.click();
   const panel = page.getByRole('dialog', { name: 'Octipus companion' });
@@ -144,7 +138,6 @@ test('the desktop companion can be turned off and navigation remains available',
 test('quick capture persists a to-do through the Rust API', async ({ authenticatedPage: page }) => {
   test.skip(!FULLSTACK, 'Requires the disposable Rust database');
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
   await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('button', { name: 'Add to-do', exact: true }).click();
   const quickAdd = page.getByRole('dialog', { name: 'Add a to-do' });
@@ -160,7 +153,6 @@ test('quick capture persists a to-do through the Rust API', async ({ authenticat
 test('free placement, keyboard movement, and snap persist in the current workspace', async ({ authenticatedPage: page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
   await page.getByRole('button', { name: 'Open To-dos beside', exact: true }).click();
 
@@ -181,7 +173,6 @@ test('free placement, keyboard movement, and snap persist in the current workspa
 
 test('the launcher reopens an unsent session and its draft before the first turn', async ({ authenticatedPage: page }) => {
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   const dock = page.getByRole('navigation', { name: 'Workspace dock' });
   await dock.getByRole('link', { name: 'Desktop', exact: true }).click();
   await page.getByRole('link', { name: 'Start a session', exact: true }).click();
@@ -223,7 +214,6 @@ test('off-screen Notes cannot run a desktop keyboard command', async ({ authenti
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
   await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('searchbox').fill('notes');
   await page.getByRole('button', { name: 'Open Notes beside', exact: true }).click();

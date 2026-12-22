@@ -17,7 +17,6 @@ test.describe('desktop companion controls', () => {
       return json(route, 200, settings);
     });
     await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Workspace layout').selectOption('desktop');
     const control = page.getByRole('button', { name: 'Turn off companion and supervision' });
     const bubble = page.getByRole('button', { name: 'Open Octipus companion' });
     await expect(bubble).toBeVisible();
@@ -51,7 +50,6 @@ test.describe('desktop companion controls', () => {
       if (url.pathname === '/api/sessions/desk' && url.search === '') desks.push(request.url());
     });
     await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Workspace layout').selectOption('desktop');
     await page.getByLabel('Animate companion').uncheck();
     await page.getByLabel('Show session updates in companion').uncheck();
     const bubble = page.getByRole('button', { name: 'Open Octipus companion' });

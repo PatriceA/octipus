@@ -5,49 +5,23 @@ test.describe('smoke — page load + nav', () => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
     await expect(page).toHaveTitle(/Octipus/);
-    // The brand renders as a logo image (alt "Octipus"), not a bare text node.
-    await expect(page.getByRole('img', { name: 'Octipus' }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open Octipus launcher' })).toBeVisible();
     expectNoConsoleErrors(consoleErrors);
   });
 
-  test('nav link: chat', async ({ authenticatedPage: page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await Promise.all([page.waitForURL(/\/chat/), page.getByRole('link', { name: 'Sessions', exact: true }).first().click()]);
-  });
-
-  test('nav link: models', async ({ authenticatedPage: page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await page.getByRole('link', { name: 'Settings', exact: true }).click();
-    await Promise.all([page.waitForURL(/\/models/), page.getByRole('link', { name: 'Models & providers', exact: true }).click()]);
-  });
-
-  test('nav link: knowledge', async ({ authenticatedPage: page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await page.locator('aside summary').filter({ hasText: /^Library$/ }).click();
-    await Promise.all([
-      page.waitForURL(/\/knowledge/),
-      page.getByRole('link', { name: /knowledge/i }).first().click(),
-    ]);
-  });
-
-  test('nav link: skills', async ({ authenticatedPage: page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await page.getByRole('link', { name: 'Settings', exact: true }).click();
-    await Promise.all([page.waitForURL(/\/skills/), page.getByRole('link', { name: /^skills/i }).first().click()]);
-  });
-
-  test('nav link: settings', async ({ authenticatedPage: page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await Promise.all([
-      page.waitForURL(/\/settings/),
-      page.getByRole('link', { name: /settings/i }).first().click(),
-    ]);
-  });
+  for (const [title, href] of [
+    ['Sessions', '/chat'], ['Available models & providers', '/models'],
+    ['Knowledge', '/knowledge'], ['Skills', '/skills'], ['All settings', '/settings'],
+  ] as const) {
+    test(`launcher opens ${title}`, async ({ authenticatedPage: page }) => {
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+      const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+      await launcher.getByRole('searchbox').fill(title);
+      await launcher.getByRole('link', { name: title, exact: true }).click();
+      await expect(page).toHaveURL(url => url.pathname === href);
+    });
+  }
 
   test('direct route: /mcp loads', async ({ authenticatedPage: page, consoleErrors }) => {
     await page.goto('/mcp');
