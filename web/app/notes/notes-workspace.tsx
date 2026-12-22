@@ -8,7 +8,7 @@ import { localDay } from '@/components/todos/model';
 import { useUndoToast } from '@/components/ui/undo-toast';
 import { api, ApiError } from '@/lib/api';
 import { useGatewayMessages } from '@/lib/gateway-context';
-import { pageShortcutAllowed } from '@/lib/shortcut-guard';
+import { pageShortcutAllowed, shortcutBelongsToPage } from '@/lib/shortcut-guard';
 import { CTX_MAX, CTX_MIN, NAV_MAX, NAV_MIN, useNotesUiStore } from '@/lib/notes-ui-store';
 import { cn } from '@/lib/utils';
 import { KnowledgeGraph } from './knowledge-graph';
@@ -87,7 +87,8 @@ export function NotesWorkspace() {
   // Commenters and viewers in a space (and everyone in an archived one) read.
   const { canWrite } = useWorkspaceAccess();
   // Space notes are live documents (§7.6): edited together, saved by the hub.
-  const isSpace = useWorkspace().activeWorkspace?.kind === 'shared';
+  const { activeWorkspace, isLoading: workspaceLoading } = useWorkspace();
+  const isSpace = activeWorkspace?.kind === 'shared';
   const [ctxTab, setCtxTab] = useState<'links' | 'history' | 'proposals'>('links');
   const qc = useQueryClient();
   const router = useRouter();
@@ -98,6 +99,7 @@ export function NotesWorkspace() {
   const [phoneCtxOpen, setPhoneCtxOpen] = useState(false);
   const { show: showUndo, toast: undoToast } = useUndoToast();
   const searchRef = useRef<HTMLInputElement>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
 
   // The open note and the view live in the address bar.
   const view: 'list' | 'graph' = searchParams.get('view') === 'graph' ? 'graph' : 'list';
@@ -240,14 +242,17 @@ export function NotesWorkspace() {
     else setActionError(`No note “${target}” yet. Create it with New, and links to it will find it.`);
   }
 
-  async function openNew(folder?: string) {
-    if (!(await note.leave())) return;
+  async function openNew(folder?: string, fromLauncher = false) {
+    if (!(await note.leave())) {
+      if (fromLauncher) router.replace(notesHref({ note: selectedId, graph: view === 'graph' }));
+      return;
+    }
     note.startNew(folder);
     setComposing(true);
     setMode('edit');
     // From an open note, Back returns to it. (A new note saved just now by
     // `leave` put its own id in the address: that one is replaced.)
-    if (selectedId || view !== 'list') router.push(notesHref());
+    if (!fromLauncher && (selectedId || view !== 'list')) router.push(notesHref());
     else router.replace(notesHref());
   }
 
@@ -378,6 +383,19 @@ export function NotesWorkspace() {
     onRestore: (n: NoteRow) => void navActions.current.restoreNote(n.id, n.title, false),
   }), []);
 
+  const requestedNew = searchParams.get('new') === '1';
+  const handledNew = useRef(false);
+  useEffect(() => {
+    if (!requestedNew) {
+      handledNew.current = false;
+      return;
+    }
+    if (workspaceLoading || handledNew.current) return;
+    handledNew.current = true;
+    if (canWrite) void navActions.current.openNew(undefined, true);
+    else router.replace(notesHref({ note: selectedId, graph: view === 'graph' }));
+  }, [requestedNew, canWrite, workspaceLoading, router, selectedId, view]);
+
   // Keyboard: N a new note, / search, T today's note, Esc in the text lets
   // go of it (so these work). Never while typing in a field.
   const keysRef = useRef({ openNew, openToday, canWrite });
@@ -386,7 +404,7 @@ export function NotesWorkspace() {
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!pageShortcutAllowed(e)) return;
+      if (!shortcutBelongsToPage(e, pageRef.current) || !pageShortcutAllowed(e)) return;
       const k = keysRef.current;
       if (e.key === 'n' && k.canWrite) { e.preventDefault(); void k.openNew(); }
       else if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
@@ -526,7 +544,7 @@ export function NotesWorkspace() {
   );
 
   return (
-    <div className="notes-page">
+    <div ref={pageRef} className="notes-page">
       {actionAlert && (
         <div role="alert" className="notes-alert">
           {actionAlert}

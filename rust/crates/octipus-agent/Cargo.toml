@@ -1,0 +1,46 @@
+[package]
+name = "octipus-agent"
+version = "0.1.0"
+description = "Agent loop: the root general-role turn, tool loop, compaction, guards, steering, swarm, pipeline graph"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+futures-util.workspace = true
+octipus-core.workspace = true
+# The per-user swarm fan-out window is a `kv_store` rate counter.
+octipus-db.workspace = true
+octipus-models.workspace = true
+# The trajectory recorder's PII sweep (`filterPII`).
+octipus-memory = { path = "../octipus-memory" }
+regex = "1"
+# Scorer `regex` gates are JavaScript RegExps (UTF-16 code units, ECMAScript syntax).
+regress = { version = "0.12.0", features = ["utf16"] }
+# NFKC folding of envelope look-alikes, as `String.prototype.normalize`.
+unicode-normalization = "0.1.26"
+serde.workspace = true
+# taskFingerprint (call graph) is a SHA-256 hex digest.
+sha2.workspace = true
+sqlx.workspace = true
+# Tool calls are serialised for the summariser as JSON.stringify did: in key order.
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tokio-util.workspace = true
+# A timed-out git is killed with its whole process group (checkout children).
+rustix = { version = "1", features = ["process"] }
+uuid.workspace = true
+tracing.workspace = true
+# describeUserRequest names a URL argument by origin and path only (WHATWG URL).
+url = "2"
+
+[dev-dependencies]
+insta = "1"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "test-util"] }
+
+[lints]
+workspace = true

@@ -39,8 +39,8 @@ import { isSessionRow, parseSkillList, SKILL_MODES, type SessionRow, sessionItem
 import { ChatSessionPresenter, type TurnContext } from './chat-session-presenter';
 import { randomUUID } from 'node:crypto';
 import { Container, getKeybindings, isViewportTUI, matchesKey, type OverlayHandle, Spacer, type TUI, VStack } from '@/tui-kit';
-import { loginWithPassword } from '@/core/gateway/cli-login';
-import { clearCliSession, readCliSession } from '@/core/gateway/cli-session';
+import { loginWithPassword } from '@/client/cli-login';
+import { clearCliSession, readCliSession } from '@/client/cli-session';
 import { formatChangesMessage } from './changes-render';
 import { ActivityLine } from './components/activity-line';
 import { Composer } from './components/composer';
@@ -51,7 +51,7 @@ import { GatewayAdapter, type AgentSessionEvent } from './gateway-adapter';
 import { createOverlayController, type OverlayController } from './overlays/registry';
 import { OCTIPUS_APP_KEYBINDINGS } from './keybindings';
 import { findSlashCommand, OCTIPUS_SLASH_COMMANDS } from './slash-commands';
-import type { VoiceService } from '@/voice';
+import type { VoiceService } from './voice';
 import { inlineUiFallbackText } from '@/shared/inline-ui/fence';
 
 export interface OctipusTuiAppOptions {
@@ -1024,14 +1024,8 @@ export class OctipusTuiApp {
           this.pushMessage('system', `Voice unavailable: ${status?.sttReason ?? 'the server could not be asked'}`);
           return null;
         }
-        const { VoiceService } = await import('@/voice');
-        const { SpeechToText } = await import('@/voice/stt');
-        const { TextToSpeech } = await import('@/voice/tts');
-        const { RemoteSTTEngine, RemoteTTSEngine } = await import('@/voice/remote-engines');
-        this.voice = new VoiceService(
-          new SpeechToText(new RemoteSTTEngine(target)),
-          status.ttsAvailable ? new TextToSpeech(new RemoteTTSEngine(target)) : undefined,
-        );
+        const { VoiceService } = await import('./voice');
+        this.voice = new VoiceService(target, status.ttsAvailable === true);
         return this.voice;
       } catch (err) {
         this.pushMessage('system', `Voice init failed: ${(err as Error).message}`);

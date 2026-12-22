@@ -5,6 +5,7 @@ import { Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { AddModelModal } from '@/components/models/add-model-modal';
+import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { CLIStatusPanel } from '@/components/models/cli-status-panel';
 import { EditModelModal } from '@/components/models/edit-model-modal';
 import { ModelCard } from '@/components/models/model-card';
@@ -15,6 +16,8 @@ import { RecommendedModelsPanel } from '@/components/models/recommended-models-p
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { usePageOn } from '@/lib/modules';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import type { CLITool, Model } from '@/lib/types/models';
 
 export default function ModelsPage() {
@@ -23,6 +26,13 @@ export default function ModelsPage() {
   // under Settings → My models.
   const { user, isLoading: authLoading } = useAuth();
   const isAdmin = !!user?.isAdmin;
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
+  const pageOn = usePageOn();
+  const modelLinks = [
+    { label: 'My models', href: '/settings?tab=my-models' },
+    { label: 'Connected accounts', href: '/settings?tab=integrations' },
+    ...(isAdmin && pageOn('/topics') ? [{ label: 'Topic assignments', href: '/topics' }] : []),
+  ];
   const { activeWorkspace } = useWorkspace();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingModel, setEditingModel] = useState<Model | null>(null);
@@ -124,12 +134,13 @@ export default function ModelsPage() {
     return (
       <div className="space-y-6">
         <PageHeader title="models" description="The models available to you." />
+        <DesktopPageNav label="Model settings" links={modelLinks} />
         {displayError && (
           <div className="bg-error/10 border border-error/20 rounded-xs px-4 py-3 text-error text-sm">{displayError}</div>
         )}
         <p className="text-sm text-on-surface-variant">
           The install&apos;s models are managed by an admin. Add and manage your own under{' '}
-          <Link href="/settings" className="text-primary underline">Settings → My models</Link>.
+          <Link href="/settings?tab=my-models" className="text-primary underline">Settings → My models</Link>.
         </p>
         {activeWorkspace?.kind === 'personal' && <SupervisionSettings key={activeWorkspace.id} workspaceId={activeWorkspace.id} models={models} compact />}
         <div className="stagger grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -156,7 +167,7 @@ export default function ModelsPage() {
     <div className="space-y-6">
       <PageHeader
         title="models"
-        description="Configure AI model providers — endpoints, capabilities, and cost. Assign which topics each model serves on the Topics page."
+        description={desktop ? 'Manage this installation’s providers, models and default fallback.' : 'Configure AI model providers — endpoints, capabilities, and cost. Assign which topics each model serves on the Topics page.'}
         actions={
           <>
             <button
@@ -176,6 +187,8 @@ export default function ModelsPage() {
           </>
         }
       />
+
+      <DesktopPageNav label="Model settings" links={modelLinks} />
 
       {displayError && (
         <div className="bg-error/10 border border-error/20 rounded-xs px-4 py-3 text-error text-sm">

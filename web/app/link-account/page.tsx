@@ -2,11 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, Trash2 } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 
 /**
  * Link account — Phase 2d.
@@ -41,6 +43,7 @@ interface ChannelBinding {
 export default function LinkAccountPage() {
   const queryClient = useQueryClient();
   const { isAuthenticated, isLoading } = useAuth();
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const searchParams = useSearchParams();
   // If the deep-link carried `?code=ABCDEF`, pre-fill it (lazy initial state —
   // the field stays editable afterwards).
@@ -101,8 +104,9 @@ export default function LinkAccountPage() {
   return (
     <div className="max-w-xl mx-auto p-8 space-y-6 font-mono">
       <PageHeader
-        title="link-account"
+        title={desktop ? 'Link account' : 'link-account'}
         description="connect a telegram chat, slack dm, whatsapp number, or teams account to this user."
+        actions={desktop ? <Link className="text-sm text-primary hover:underline" href="/">Return to Desktop</Link> : undefined}
       />
 
       <div className="term-frame rounded-xs p-5 space-y-4">

@@ -59,6 +59,7 @@ export const ALWAYS_SERIAL_TOUCHES = [
   'conformance-baseline',
   'plan-document',
   'src/db/migrations/**',
+  'rust/crates/octipus-db/migrations/**',
   'src/db/schema/**',
   'eval/results/**',
   '*baseline*.json',

@@ -11,7 +11,7 @@ import { FilePicker } from '../components/file-picker';
 import { FindOverlay } from '../components/find-overlay';
 import { HotkeysOverlay } from '../components/hotkeys-overlay';
 import { ProjectSearchOverlay } from '../components/project-search-overlay';
-import { MCPServerList, bridgeProvider } from '../components/mcp-server-list';
+import { ApiMcpProvider, MCPServerList } from '../components/mcp-server-list';
 import { ReplaceOverlay } from '../components/replace-overlay';
 import type { TextEditor } from '../components/text-editor';
 import { WorkspacePicker } from '../components/workspace-picker';
@@ -35,8 +35,8 @@ export interface EditorOverlayDeps {
   openFile: (path: string) => void;
   /** Run a palette command as if it had been typed in the composer. */
   runCommand: (text: string) => void;
-  /** The MCP list loaded the bridge: from here on its connections are worth showing. */
-  onMcpBridgeLoaded?: (bridge: typeof import('@/mcp/bridge')) => void;
+  /** The MCP list was opened: from here on its connections are worth showing. */
+  onMcpListOpened?: (provider: ApiMcpProvider) => void;
 }
 
 export class EditorOverlays {
@@ -66,20 +66,19 @@ export class EditorOverlays {
 
   async openMCPServerList(): Promise<void> {
     const { overlays } = this.ctx;
-    // A second press while the bridge loads must not open a second list and lose the handle to the first.
+    // A second press while the list loads must not open a second list and lose the handle to the first.
     if (overlays.isOpen('mcp') || overlays.loading.has('mcp')) return;
     overlays.loading.add('mcp');
-    let bridge: typeof import('@/mcp/bridge');
+    const provider = new ApiMcpProvider(this.deps.apiClient);
+    let problem: string | null;
     try {
-      // Lazy import keeps the bridge out of tui-editor module init for tests.
-      bridge = await import('@/mcp/bridge');
+      problem = await provider.refresh();
     } finally {
       overlays.loading.delete('mcp');
     }
     if (this.ctx.exiting() || overlays.isOpen('mcp')) return;
-    this.deps.onMcpBridgeLoaded?.(bridge);
-    const { getMCPBridge } = bridge;
-    const provider = bridgeProvider(getMCPBridge() as unknown as Parameters<typeof bridgeProvider>[0]);
+    if (problem) this.ctx.log(`MCP servers could not be read: ${problem}`);
+    this.deps.onMcpListOpened?.(provider);
     overlays.show('mcp', new MCPServerList({ provider, onClose: () => overlays.close('mcp') }));
   }
 

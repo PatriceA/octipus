@@ -1,0 +1,156 @@
+//! Install consent on a real Postgres (Docker, label `octipus-rust-test=1`,
+//! removed on drop): a preview staged, refused for another hash (409) while
+//! it stays usable, installed for the hash shown; then a consent to the
+//! installed package for a hash its files do not have is a 409 naming the
+//! actual hash (consent.ts `installPreview`, `consentToInstalled`).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../octipus-db/tests/common/mod.rs"]
+mod common;
+
+use common::{Pg, repo_root};
+use octipus_plugins::declarations::SandboxHost;
+use octipus_plugins::service::{
+    ConsentRequest, InstallOptions, NoHost, PluginConfig, PluginPackageError, PluginPackages,
+    PluginVault,
+};
+use serde_json::{Map, json};
+use sqlx::PgPool;
+
+const ACTOR: &str = "11111111-1111-4111-8111-111111111111";
+
+struct NoVault;
+
+impl PluginVault for NoVault {
+    async fn system_secret_names(&self) -> Result<Vec<String>, PluginPackageError> {
+        Ok(Vec::new())
+    }
+    async fn set_system_secret(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &[&str],
+    ) -> Result<(), PluginPackageError> {
+        Ok(())
+    }
+    async fn delete_system_secret(&self, _: &str) -> Result<(), PluginPackageError> {
+        Ok(())
+    }
+    async fn system_secret(&self, _: &str) -> Result<Option<String>, PluginPackageError> {
+        Ok(None)
+    }
+}
+
+async fn migrated(url: &str) -> PgPool {
+    let pool = PgPool::connect(url).await.unwrap();
+    let migrations =
+        octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
+    octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO users (id, username, email) VALUES ($1::uuid, 'admin', 'admin@example.test')",
+    )
+    .bind(ACTOR)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool
+}
+
+fn request(hash: &str, accepted: Vec<String>) -> ConsentRequest {
+    ConsentRequest {
+        content_hash: hash.to_owned(),
+        accepted,
+        enable: false,
+        settings: None,
+        secrets: Map::new(),
+    }
+}
+
+#[tokio::test]
+async fn consent_refuses_another_hash_and_installs_the_one_shown() {
+    let pg = Pg::start();
+    let pool = migrated(&pg.url).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let package = tempfile::tempdir().unwrap();
+    std::fs::write(
+        package.path().join("octipus-plugin.json"),
+        json!({
+            "name": "wasm-echo", "version": "1.0.0", "apiVersion": "1.0.0",
+            "title": "Wasm echo", "description": "Test fixture", "runtime": "wasm",
+            "entry": "echo.wasm", "tools": { "echo": { "effect": "read", "description": "Echo" } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(package.path().join("echo.wasm"), b"\0asm\x0d\0\x01\0").unwrap();
+    let cfg = PluginConfig {
+        workspace_root: workspace.path().to_path_buf(),
+        bundled_root: None,
+        require_signature: false,
+        trusted_publishers: Vec::new(),
+        revoked_keys: Vec::new(),
+        sandbox: SandboxHost {
+            required: true,
+            runner: Some("bwrap".into()),
+            unavailable: None,
+        },
+        extensions_dir: None,
+    };
+    let svc = PluginPackages::new(pool.clone(), cfg, NoHost, NoVault);
+    let area = workspace.path().join("plugin-previews").join("p1");
+    let staged = svc
+        .stage_preview(
+            package.path(),
+            ACTOR,
+            &InstallOptions::default(),
+            &area,
+            Vec::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(staged.view.contains_key("previewId") && staged.view.contains_key("expiresAt"));
+    let required: Vec<String> = octipus_plugins::service::required_consent_ids(&staged.items);
+    assert!(!required.is_empty(), "a new package asks for consent");
+
+    // Another hash: 409, and nothing is spent.
+    let other = format!("sha256:{}", "0".repeat(64));
+    let err = svc
+        .check_staged(&staged, &mut request(&other, required.clone()))
+        .unwrap_err();
+    assert_eq!(err.code, "conflict", "{}", err.message);
+    // An item not agreed: 409 incomplete.
+    let err = svc
+        .check_staged(&staged, &mut request(&staged.content_hash, Vec::new()))
+        .unwrap_err();
+    assert_eq!(err.code, "incomplete", "{}", err.message);
+
+    let mut ok = request(&staged.content_hash, required);
+    svc.check_staged(&staged, &mut ok).unwrap();
+    let done = svc.install_staged(&staged, ok, ACTOR, "p1").await.unwrap();
+    assert_eq!(done["name"], "wasm-echo");
+    assert_eq!(done["contentHash"], json!(staged.content_hash));
+    assert_eq!(done["enabled"], false);
+
+    // Consent to the installed package for a hash its files do not have.
+    let err = svc
+        .consent_to_installed("wasm-echo", request(&other, Vec::new()), ACTOR)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "conflict");
+    assert_eq!(
+        err.details.get("actualHash"),
+        Some(&json!(staged.content_hash)),
+        "{}",
+        err.message
+    );
+    let view = svc.consent_view("wasm-echo").await.unwrap();
+    assert_eq!(view["contentHash"], json!(staged.content_hash));
+    let missing = svc.consent_view("nope").await.unwrap_err();
+    assert_eq!(missing.message, "Plugin package not found: nope");
+    pool.close().await;
+    drop(pg);
+}

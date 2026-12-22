@@ -12,7 +12,7 @@ export interface PermissionRequest {
   args?: Record<string, unknown>;
 }
 
-export type ApprovalRequest = Omit<import('../../src/core/gateway/protocol').PendingApproval, 'sessionId'> & { sessionId?: string };
+export type ApprovalRequest = Omit<import('../../src/shared/gateway-protocol').PendingApproval, 'sessionId'> & { sessionId?: string };
 
 interface PermissionContextValue {
   /** Currently pending permission requests (tool permissions) */

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { MCPServerList, type MCPServerListProvider, type MCPServerSummary } from './mcp-server-list';
+import { ApiMcpProvider, MCPServerList, type MCPServerListProvider, type MCPServerSummary } from './mcp-server-list';
 
 function makeProvider(servers: MCPServerSummary[], reload?: (id: string) => Promise<void>): MCPServerListProvider {
   return { list: () => servers, reload };
@@ -71,5 +71,29 @@ describe('MCPServerList', () => {
     expect(lines[0].startsWith('┌')).toBe(true);
     expect(lines[lines.length - 1].startsWith('└')).toBe(true);
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(60);
+  });
+});
+
+describe('ApiMcpProvider', () => {
+  test('reads /mcp/servers, keeps the last good read on failure, reconnects then re-reads', async () => {
+    const calls: string[] = [];
+    let fail = false;
+    const api = {
+      getJson: async <T,>(path: string) => {
+        calls.push(`GET ${path}`);
+        if (fail) return { ok: false as const, error: 'down' };
+        return { ok: true as const, data: { servers: [{ id: 'x', transport: 'sse', status: 'connected', toolCount: 2 }] } as T };
+      },
+      postJson: async <T,>(path: string) => { calls.push(`POST ${path}`); return { ok: true as const, data: {} as T }; },
+    };
+    const provider = new ApiMcpProvider(api);
+    expect(await provider.refresh()).toBeNull();
+    expect(provider.list()).toEqual([{ id: 'x', name: 'x', transport: 'sse', status: 'connected', toolCount: 2, error: undefined }]);
+    fail = true;
+    expect(await provider.refresh()).toBe('down');
+    expect(provider.list()).toHaveLength(1);
+    fail = false;
+    await provider.reload('a/b');
+    expect(calls.slice(-2)).toEqual(['POST /mcp/servers/a%2Fb/connect', 'GET /mcp/servers']);
   });
 });

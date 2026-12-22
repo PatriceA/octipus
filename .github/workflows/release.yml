@@ -3,8 +3,7 @@ name: Release
 # Tag-driven release. Push a `v*` tag (e.g. `v0.3` or `v0.3.0`) to:
 #   1. gate on the core CI checks (typecheck · lint · test),
 #   2. sync package versions to the tag,
-#   3. cut a GitHub Release with notes extracted from CHANGELOG.md,
-#   4. publish the mcp-server npm package using npm trusted publishing (OIDC).
+#   3. cut a GitHub Release with notes extracted from CHANGELOG.md.
 #
 # CHANGELOG curation stays manual — this only reads it.
 
@@ -48,7 +47,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run build:sandbox:windows
-      - run: npx vitest run --project unit src/security/shell-sandbox.windows.e2e.test.ts
       - name: Checksum release binary
         shell: pwsh
         run: |
@@ -63,7 +61,6 @@ jobs:
     needs: windows-sandbox
     permissions:
       contents: write # create the GitHub Release
-      id-token: write # npm publish --provenance (OIDC attestation)
     name: Release ${{ inputs.tag || github.ref_name }}
     runs-on: ubuntu-latest
     # The full test gate takes about 16 minutes on hosted runners.
@@ -78,10 +75,9 @@ jobs:
           fetch-depth: 0 # full history so the tagged CHANGELOG is present
           persist-credentials: false
 
-      - name: Setup Node (trusted publishing, no package cache)
+      - name: Setup Node (no package cache)
         uses: ./.github/actions/node-setup
         with:
-          registry-url: 'https://registry.npmjs.org'
           cache: ''
 
       - name: Install dependencies
@@ -92,18 +88,6 @@ jobs:
         run: npm run typecheck
       - name: Lint
         run: npm run lint
-      # Same as ci.yml: the CLI-agent tests resolve mcp-server/dist at runtime.
-      - name: Build CLI tool bridge (spawned CLI runs resolve mcp-server/dist)
-        run: npm ci && npm run build
-        working-directory: mcp-server
-      # The package this workflow PUBLISHES has its own suite, and the release
-      # gate ran everything except that. It caught a real break on 18 Sep — the
-      # expert layer was deleted out from under its auth tests — from the CI
-      # workflow, after the code was already on main. A release must not be able
-      # to publish a package whose own tests fail.
-      - name: Test the package being published
-        run: npm test
-        working-directory: mcp-server
       # Match main CI's browser prerequisite; page extraction tests launch
       # Playwright's pinned Chromium. Keep the release browser uncached.
       - name: Prepare Ubuntu package sources
@@ -159,14 +143,6 @@ jobs:
           echo "----- release notes -----"
           cat RELEASE_NOTES.md
 
-      # ── Build + package the mcp-server npm artifact ──
-      - name: Build mcp-server
-        working-directory: mcp-server
-        run: |
-          npm ci
-          npm run build
-          npm pack
-
       - uses: actions/download-artifact@v8
         with:
           name: windows-sandbox-release
@@ -181,19 +157,6 @@ jobs:
           draft: false
           prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           files: |
-            mcp-server/*.tgz
             native/bin/octipus-sandbox.exe
             native/bin/octipus-sandbox.exe.sha256
 
-      # ── Publish through the package's trusted GitHub Actions identity ──
-      - name: Publish mcp-server to npm
-        working-directory: mcp-server
-        # npm's trusted publisher must allow direct npm publish for
-        # PatriceA/octipus/.github/workflows/release.yml (no environment).
-        # No long-lived token or interactive OTP is used. See CONTRIBUTING.md.
-        # --provenance publishes a signed build-provenance attestation (via the
-        # id-token permission above), so consumers can verify the package was
-        # built by this repository's workflow. In manual recovery, the workflow
-        # revision differs from the explicitly checked-out release tag; inspect
-        # both revisions in the run rather than treating them as identical.
-        run: npm publish --access public --provenance

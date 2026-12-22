@@ -1,0 +1,4220 @@
+{
+  "$defs": {
+    "AuthErrorMessage": {
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "type": {
+          "const": "auth_error"
+        }
+      },
+      "required": [
+        "reason",
+        "type"
+      ],
+      "type": "object"
+    },
+    "AuthOkMessage": {
+      "properties": {
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "connectionId": {
+          "type": "string"
+        },
+        "maxFrameBytes": {
+          "description": "The largest frame the server accepts (`gateway.maxFrameBytes`).",
+          "type": "number"
+        },
+        "serverTime": {
+          "type": "string"
+        },
+        "serverTimezone": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "auth_ok"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "capabilities",
+        "connectionId",
+        "serverTime",
+        "serverTimezone",
+        "type",
+        "userId"
+      ],
+      "type": "object"
+    },
+    "ChatDeliveryMessage": {
+      "properties": {
+        "ahead": {
+          "description": "Set for `queued`: turns that run before this one (0 = starts now).",
+          "type": "number"
+        },
+        "mode": {
+          "enum": [
+            "auto",
+            "queue",
+            "restart",
+            "steer"
+          ],
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "queued",
+            "refused",
+            "restarted",
+            "steered"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why a `refused` was refused, or why `auto`/`restart` queued instead.",
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "turnId": {
+          "description": "The send's `turnId`, when it carried one.",
+          "type": "string"
+        },
+        "type": {
+          "const": "chat.delivery"
+        }
+      },
+      "required": [
+        "mode",
+        "outcome",
+        "sessionId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "CommandResultMessage": {
+      "properties": {
+        "data": {
+          "description": "Structured payload for clients that render more than text (session lists, transcripts)."
+        },
+        "error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "result": {},
+        "type": {
+          "const": "command.result"
+        }
+      },
+      "required": [
+        "name",
+        "result",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocAwarenessMessage": {
+      "properties": {
+        "noteId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.awareness"
+        },
+        "update": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "noteId",
+        "type",
+        "update"
+      ],
+      "type": "object"
+    },
+    "DocClosedMessage": {
+      "description": "The connection is no longer in the note's document.",
+      "properties": {
+        "noteId": {
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "access",
+            "archived",
+            "deleted"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.closed"
+        }
+      },
+      "required": [
+        "noteId",
+        "reason",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocErrorMessage": {
+      "description": "A refused `doc.*` frame. Nothing of it was applied.",
+      "properties": {
+        "code": {
+          "enum": [
+            "ARCHIVED",
+            "FORBIDDEN",
+            "INVALID_UPDATE",
+            "NOT_FOUND",
+            "NOT_JOINED",
+            "RATE_LIMITED",
+            "STALE_EPOCH",
+            "TOO_LARGE"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "noteId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.error"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "noteId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocProposalsMessage": {
+      "description": "The agent's edit proposals for the note changed (§7.4): one was made or\nupdated, accepted, rejected or went stale. Sent to the note's `doc:<id>`\nresource; `pending` is how many wait for a decision now.",
+      "properties": {
+        "noteId": {
+          "type": "string"
+        },
+        "pending": {
+          "type": "number"
+        },
+        "spaceId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.proposals"
+        }
+      },
+      "required": [
+        "noteId",
+        "pending",
+        "spaceId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocSavedMessage": {
+      "description": "The note was saved (the \"Saved\" indicator).",
+      "properties": {
+        "noteId": {
+          "type": "string"
+        },
+        "revisionId": {
+          "type": "string"
+        },
+        "savedAt": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.saved"
+        }
+      },
+      "required": [
+        "noteId",
+        "revisionId",
+        "savedAt",
+        "sha256",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocStatusMessage": {
+      "description": "The member's edit right changed (role change, space archived or unarchived).",
+      "properties": {
+        "noteId": {
+          "type": "string"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "type": {
+          "const": "doc.status"
+        }
+      },
+      "required": [
+        "noteId",
+        "readOnly",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocSyncMessage": {
+      "description": "The note's document: everything (`state` is a full Yjs update) when the\nclient's epoch differs, else what its state vector lacks. `epoch` changes\nwhenever the server rebuilds the document from `notes.body`; a client\nholding another epoch discards its document and re-seeds from `state`.",
+      "properties": {
+        "epoch": {
+          "type": "string"
+        },
+        "maxBytes": {
+          "description": "`spaces.noteMaxBytes`.",
+          "type": "number"
+        },
+        "noteId": {
+          "type": "string"
+        },
+        "readOnly": {
+          "description": "The member may read but not edit (commenter, viewer, archived space).",
+          "type": "boolean"
+        },
+        "sha256": {
+          "description": "sha256 of the text as synced.",
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "stateVector": {
+          "description": "The server's state vector: the client sends back what it has beyond it.",
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.sync"
+        }
+      },
+      "required": [
+        "epoch",
+        "maxBytes",
+        "noteId",
+        "readOnly",
+        "sha256",
+        "state",
+        "stateVector",
+        "type"
+      ],
+      "type": "object"
+    },
+    "DocUpdateMessage": {
+      "properties": {
+        "epoch": {
+          "type": "string"
+        },
+        "noteId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "doc.update"
+        },
+        "update": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "epoch",
+        "noteId",
+        "type",
+        "update"
+      ],
+      "type": "object"
+    },
+    "ErrorMessage": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "sessionId": {
+          "description": "Set when the error answers a `chat.send`: its session, and its `turnId` when it carried one.",
+          "type": "string"
+        },
+        "turnId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "error"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "type"
+      ],
+      "type": "object"
+    },
+    "EventMessage": {
+      "properties": {
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GlobalGatewayEvent"
+            },
+            {
+              "$ref": "#/$defs/UserGatewayEvent"
+            }
+          ]
+        },
+        "type": {
+          "const": "event"
+        }
+      },
+      "required": [
+        "event",
+        "type"
+      ],
+      "type": "object"
+    },
+    "EventsDroppedMessage": {
+      "properties": {
+        "count": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "type": {
+          "const": "events_dropped"
+        }
+      },
+      "required": [
+        "count",
+        "reason",
+        "type"
+      ],
+      "type": "object"
+    },
+    "FileLeaseView": {
+      "properties": {
+        "expiresAt": {
+          "type": "string"
+        },
+        "holderKind": {
+          "enum": [
+            "agent",
+            "human"
+          ],
+          "type": "string"
+        },
+        "holderName": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "holderUserId": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Null (with `holderName`) for a guest when the holder is not among the members of their rooms (S6)."
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expiresAt",
+        "holderKind",
+        "holderName",
+        "holderUserId",
+        "path"
+      ],
+      "type": "object"
+    },
+    "FileLeasesMessage": {
+      "description": "The space's live file leases (\"Ben is editing\"), after every change, to the `space:<id>` resource.",
+      "properties": {
+        "leases": {
+          "items": {
+            "$ref": "#/$defs/FileLeaseView"
+          },
+          "type": "array"
+        },
+        "spaceId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "file.leases"
+        }
+      },
+      "required": [
+        "leases",
+        "spaceId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "GlobalGatewayEvent": {
+      "description": "One of `GLOBAL_EVENT_TYPES`: may carry no user, never delivered by user.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "payload": {},
+        "sessionId": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "artifact.data_updated",
+            "artifact.source_error",
+            "artifact.version_updated",
+            "audit",
+            "extension.notify",
+            "room.message",
+            "room.presence",
+            "room.read",
+            "room.removed",
+            "room.turn",
+            "room.typing",
+            "space.presence",
+            "task.changed"
+          ],
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "payload",
+        "source",
+        "timestamp",
+        "type"
+      ],
+      "type": "object"
+    },
+    "PendingApproval": {
+      "description": "An open root-agent approval, as `agent.approval_required` carries it.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "gate",
+            "question"
+          ],
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "question",
+        "requestId",
+        "sessionId",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "PendingPermission": {
+      "description": "An open permission request, as `permission.request` carries it.",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": {},
+          "properties": {},
+          "type": "object"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "toolId": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "args",
+        "requestId",
+        "toolId",
+        "toolName"
+      ],
+      "type": "object"
+    },
+    "PermissionPendingMessage": {
+      "description": "The connection's user's open permission requests and root-agent approvals.\nSent after every `subscribe` of a user connection (live events raised while\nit was read follow it), and again after a `permission.respond` that found\nthe request already answered. Authoritative: a client replaces its list.",
+      "properties": {
+        "approvals": {
+          "items": {
+            "$ref": "#/$defs/PendingApproval"
+          },
+          "type": "array"
+        },
+        "requests": {
+          "items": {
+            "$ref": "#/$defs/PendingPermission"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "permission.pending"
+        }
+      },
+      "required": [
+        "approvals",
+        "requests",
+        "type"
+      ],
+      "type": "object"
+    },
+    "PongMessage": {
+      "properties": {
+        "serverTime": {
+          "type": "string"
+        },
+        "type": {
+          "const": "pong"
+        }
+      },
+      "required": [
+        "serverTime",
+        "type"
+      ],
+      "type": "object"
+    },
+    "RemoteEventMessage": {
+      "description": "A message the host of a space on another install sent to this\nconnection (federation §8.2): a gateway server message for the frames\nthis connection sent with `remote.frame`, or a link notice such as\n`space.revoked`. Host content: shown, never stored here.",
+      "properties": {
+        "event": {},
+        "remoteSpaceId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "remote.event"
+        }
+      },
+      "required": [
+        "event",
+        "remoteSpaceId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "RemoteLinkMessage": {
+      "description": "The link to the host of `remoteSpaceId` went down or came back (§8.2).\nAfter `up`, the client re-issues its room subscriptions (with\n`afterMessageId`, paging while `hasMore`) and its `doc.join`s (with its\nepoch and state vector); this install re-issues `space.subscribe`.",
+      "properties": {
+        "remoteSpaceId": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "down",
+            "up"
+          ],
+          "type": "string"
+        },
+        "type": {
+          "const": "remote.link"
+        }
+      },
+      "required": [
+        "remoteSpaceId",
+        "state",
+        "type"
+      ],
+      "type": "object"
+    },
+    "ReplayMessage": {
+      "description": "Answer to `replay`. `gap` is true when `afterEventId` is missing or no\nlonger in the buffer (the session was evicted, or more events passed than\nare kept): the client cannot catch up from `events` alone and reloads from\nREST.",
+      "properties": {
+        "events": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/GlobalGatewayEvent"
+              },
+              {
+                "$ref": "#/$defs/UserGatewayEvent"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "gap": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "replay"
+        }
+      },
+      "required": [
+        "events",
+        "gap",
+        "sessionId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "RoomCatchupMessage": {
+      "description": "Answer to `room.subscribe` with `afterMessageId`: the room's posts since, oldest first.",
+      "properties": {
+        "hasMore": {
+          "description": "More posts follow; page with the last id.",
+          "type": "boolean"
+        },
+        "messages": {
+          "items": {},
+          "type": "array"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "room.catchup"
+        }
+      },
+      "required": [
+        "hasMore",
+        "messages",
+        "roomId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "RoomPostedMessage": {
+      "description": "Answer to a `room.post`: stored (and queued when addressed).",
+      "properties": {
+        "clientId": {
+          "type": "string"
+        },
+        "commandResult": {
+          "description": "A room command's answer (`/status`, `/stop`, …), for the poster only.",
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "notQueued": {
+          "description": "Set when the post was addressed but no turn was queued, with why.",
+          "type": "string"
+        },
+        "queuedPosition": {
+          "description": "Set when the post queued a turn: its position (0 = runs next).",
+          "type": "number"
+        },
+        "roomId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "room.posted"
+        }
+      },
+      "required": [
+        "messageId",
+        "roomId",
+        "type"
+      ],
+      "type": "object"
+    },
+    "SubscribedMessage": {
+      "description": "Acknowledges the resources of a `subscribe` that passed the access check.",
+      "properties": {
+        "resources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "const": "subscribed"
+        }
+      },
+      "required": [
+        "resources",
+        "type"
+      ],
+      "type": "object"
+    },
+    "UserGatewayEvent": {
+      "description": "An event that belongs to one user and is delivered to that user only.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "payload": {},
+        "sessionId": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "agent.action",
+            "agent.approval_required",
+            "agent.blocked",
+            "agent.completed",
+            "agent.event",
+            "agent.iteration",
+            "agent.spawned",
+            "agent.stopped",
+            "approval.resolved",
+            "chat.delta",
+            "chat.error",
+            "chat.message",
+            "chat.response",
+            "document.completed",
+            "document.enqueued",
+            "document.failed",
+            "document.processing",
+            "model.install_progress",
+            "permission.request",
+            "permission.resolved",
+            "pipeline.event",
+            "room.mention",
+            "rootAgent.status",
+            "session.compaction_stalled",
+            "session.plan_updated",
+            "session.skill_nudge",
+            "session.stats",
+            "session.stopped",
+            "swarm.budget_warning",
+            "swarm.call_graph_cycle_blocked",
+            "swarm.narration",
+            "swarm.node_completed",
+            "swarm.node_spawned",
+            "tasks.changed",
+            "team.completed",
+            "team.started",
+            "test.event",
+            "voice.speak"
+          ],
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "payload",
+        "source",
+        "timestamp",
+        "type",
+        "userId"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "octipus/ws-messages.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Generated by contract/scripts/ws.ts. Do not edit by hand. `/gateway` speaks clientToServer and serverToClient; `/federation` speaks the federation schemas.",
+  "properties": {
+    "clientToServer": {
+      "oneOf": [
+        {
+          "$ref": "#/x-messages/clientToServer/agent.stop"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/approval.respond"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/auth"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.interject"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.send"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/chat.steer"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/command"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/doc.awareness"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/doc.join"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/doc.leave"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/doc.update"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/permission.respond"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/ping"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/remote.frame"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/replay"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/room.cancel_queued"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/room.post"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/room.read"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/room.subscribe"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/room.typing"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/room.unsubscribe"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/session.stop"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/space.subscribe"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/subscribe"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/unsubscribe"
+        },
+        {
+          "$ref": "#/x-messages/clientToServer/voice.set"
+        }
+      ]
+    },
+    "serverToClient": {
+      "oneOf": [
+        {
+          "$ref": "#/x-messages/serverToClient/auth_error"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/auth_ok"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/chat.delivery"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/command.result"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.awareness"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.closed"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.error"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.proposals"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.saved"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.status"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.sync"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/doc.update"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/error"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/event"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/events_dropped"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/file.leases"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/permission.pending"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/pong"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/remote.event"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/remote.link"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/replay"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/room.catchup"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/room.posted"
+        },
+        {
+          "$ref": "#/x-messages/serverToClient/subscribed"
+        }
+      ]
+    }
+  },
+  "title": "Octipus WebSocket messages (captured from the Node/TS backend)",
+  "x-federation-close-codes": {
+    "auth": 4401,
+    "forbidden": 4403,
+    "limit": 4429,
+    "normal": 4000,
+    "protocol": 4409
+  },
+  "x-federation-protocol-version": 1,
+  "x-global-event-types": [
+    "artifact.data_updated",
+    "artifact.source_error",
+    "artifact.version_updated",
+    "audit",
+    "extension.notify",
+    "room.message",
+    "room.presence",
+    "room.read",
+    "room.removed",
+    "room.turn",
+    "room.typing",
+    "space.presence",
+    "task.changed"
+  ],
+  "x-messages": {
+    "clientToServer": {
+      "agent.stop": {
+        "properties": {
+          "agentId": {
+            "type": "string"
+          },
+          "type": {
+            "const": "agent.stop",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "agentId"
+        ],
+        "type": "object"
+      },
+      "approval.respond": {
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "response": {
+            "type": "string"
+          },
+          "type": {
+            "const": "approval.respond",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "requestId",
+          "response",
+          "approved"
+        ],
+        "type": "object"
+      },
+      "auth": {
+        "properties": {
+          "clientType": {
+            "enum": [
+              "webchat",
+              "tui",
+              "channel",
+              "mobile",
+              "acp",
+              "agent"
+            ],
+            "type": "string"
+          },
+          "clientVersion": {
+            "type": "string"
+          },
+          "credentials": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "method": {
+            "enum": [
+              "session_token",
+              "api_key",
+              "artifact_token"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "const": "auth",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "method",
+          "credentials",
+          "clientType"
+        ],
+        "type": "object"
+      },
+      "chat.interject": {
+        "properties": {
+          "content": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.interject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "content"
+        ],
+        "type": "object"
+      },
+      "chat.send": {
+        "properties": {
+          "attachments": {
+            "items": {
+              "properties": {
+                "data": {
+                  "maxLength": 262144,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "mimeType": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "protectionLevel": {
+                  "anyOf": [
+                    {
+                      "const": 1,
+                      "type": "number"
+                    },
+                    {
+                      "const": 2,
+                      "type": "number"
+                    },
+                    {
+                      "const": 3,
+                      "type": "number"
+                    },
+                    {
+                      "const": 4,
+                      "type": "number"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "mimeType",
+                "data"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "content": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "fileRefs": {
+            "items": {
+              "properties": {
+                "path": {
+                  "maxLength": 4096,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "protectionLevel": {
+                  "anyOf": [
+                    {
+                      "const": 1,
+                      "type": "number"
+                    },
+                    {
+                      "const": 2,
+                      "type": "number"
+                    },
+                    {
+                      "const": 3,
+                      "type": "number"
+                    },
+                    {
+                      "const": 4,
+                      "type": "number"
+                    }
+                  ]
+                },
+                "version": {
+                  "maxLength": 128,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "inlineUi": {
+            "properties": {
+              "action": {
+                "additionalProperties": false,
+                "properties": {
+                  "blockId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  },
+                  "componentId": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "context": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "data": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "name": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "blockId",
+                  "name",
+                  "componentId",
+                  "context"
+                ],
+                "type": "object"
+              },
+              "provenance": {
+                "properties": {
+                  "inlineUiId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "inlineUiId"
+                ],
+                "type": "object"
+              },
+              "reports": {
+                "items": {
+                  "properties": {
+                    "errorClass": {
+                      "enum": [
+                        "TypeError",
+                        "ReferenceError",
+                        "RangeError",
+                        "SyntaxError",
+                        "Error",
+                        "other"
+                      ],
+                      "type": "string"
+                    },
+                    "id": {
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                      "type": "string"
+                    },
+                    "line": {
+                      "maximum": 1000000,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "outcome": {
+                      "enum": [
+                        "script-error",
+                        "blank",
+                        "stopped-navigation",
+                        "stopped-flood",
+                        "froze"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "outcome"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 20,
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "queue",
+              "steer",
+              "restart"
+            ],
+            "type": "string"
+          },
+          "outputMode": {
+            "enum": [
+              "inline",
+              "file"
+            ],
+            "type": "string"
+          },
+          "projectPath": {
+            "type": "string"
+          },
+          "renders": {
+            "items": {
+              "enum": [
+                "inline_ui",
+                "skill_nudge"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "spoken": {
+            "type": "boolean"
+          },
+          "turnId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.send",
+            "type": "string"
+          },
+          "workspaceId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "content"
+        ],
+        "type": "object"
+      },
+      "chat.steer": {
+        "properties": {
+          "content": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "auto",
+              "queue",
+              "steer",
+              "restart"
+            ],
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "chat.steer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "content"
+        ],
+        "type": "object"
+      },
+      "command": {
+        "properties": {
+          "args": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "command",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "name"
+        ],
+        "type": "object"
+      },
+      "doc.awareness": {
+        "properties": {
+          "noteId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "doc.awareness",
+            "type": "string"
+          },
+          "update": {
+            "maxLength": 67108864,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "noteId",
+          "update"
+        ],
+        "type": "object"
+      },
+      "doc.join": {
+        "properties": {
+          "epoch": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "noteId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "stateVector": {
+            "maxLength": 67108864,
+            "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+            "type": "string"
+          },
+          "type": {
+            "const": "doc.join",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "noteId"
+        ],
+        "type": "object"
+      },
+      "doc.leave": {
+        "properties": {
+          "noteId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "doc.leave",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "noteId"
+        ],
+        "type": "object"
+      },
+      "doc.update": {
+        "properties": {
+          "epoch": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "noteId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "doc.update",
+            "type": "string"
+          },
+          "update": {
+            "maxLength": 67108864,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "noteId",
+          "epoch",
+          "update"
+        ],
+        "type": "object"
+      },
+      "permission.respond": {
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string"
+          },
+          "type": {
+            "const": "permission.respond",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "requestId",
+          "approved"
+        ],
+        "type": "object"
+      },
+      "ping": {
+        "properties": {
+          "type": {
+            "const": "ping",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "remote.frame": {
+        "properties": {
+          "frame": {
+            "additionalProperties": {},
+            "properties": {
+              "type": {
+                "enum": [
+                  "room.subscribe",
+                  "room.unsubscribe",
+                  "room.post",
+                  "room.typing",
+                  "room.read",
+                  "space.subscribe",
+                  "doc.join",
+                  "doc.update",
+                  "doc.awareness",
+                  "doc.leave",
+                  "ping"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          "remoteSpaceId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "remote.frame",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "remoteSpaceId",
+          "frame"
+        ],
+        "type": "object"
+      },
+      "replay": {
+        "properties": {
+          "afterEventId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "replay",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId"
+        ],
+        "type": "object"
+      },
+      "room.cancel_queued": {
+        "properties": {
+          "messageId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "room.cancel_queued",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "roomId",
+          "messageId"
+        ],
+        "type": "object"
+      },
+      "room.post": {
+        "properties": {
+          "addressed": {
+            "type": "boolean"
+          },
+          "clientId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "content": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "inlineUi": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "additionalProperties": false,
+                "properties": {
+                  "blockId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  },
+                  "componentId": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "context": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "data": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "name": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "blockId",
+                  "name",
+                  "componentId",
+                  "context"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "room.post",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "roomId",
+          "content"
+        ],
+        "type": "object"
+      },
+      "room.read": {
+        "properties": {
+          "messageId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "room.read",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "roomId",
+          "messageId"
+        ],
+        "type": "object"
+      },
+      "room.subscribe": {
+        "properties": {
+          "afterMessageId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "room.subscribe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "roomId"
+        ],
+        "type": "object"
+      },
+      "room.typing": {
+        "properties": {
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "room.typing",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "roomId"
+        ],
+        "type": "object"
+      },
+      "room.unsubscribe": {
+        "properties": {
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "room.unsubscribe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "roomId"
+        ],
+        "type": "object"
+      },
+      "session.stop": {
+        "properties": {
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "session.stop",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId"
+        ],
+        "type": "object"
+      },
+      "space.subscribe": {
+        "properties": {
+          "spaceId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "space.subscribe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "spaceId"
+        ],
+        "type": "object"
+      },
+      "subscribe": {
+        "properties": {
+          "patterns": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "resources": {
+            "items": {
+              "pattern": "^[a-z]+:[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "type": {
+            "const": "subscribe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "unsubscribe": {
+        "properties": {
+          "patterns": {
+            "items": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "resources": {
+            "items": {
+              "pattern": "^[a-z]+:[A-Za-z0-9_-]{1,128}$",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "type": {
+            "const": "unsubscribe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object"
+      },
+      "voice.set": {
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "sessionId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "type": {
+            "const": "voice.set",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "sessionId",
+          "on"
+        ],
+        "type": "object"
+      }
+    },
+    "federation": {
+      "eventBodySchema": {},
+      "hostAnswerSchemas": {
+        "conn.close": {
+          "additionalProperties": {},
+          "properties": {
+            "closed": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "file.list": {
+          "additionalProperties": {},
+          "properties": {
+            "entries": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "name": {
+                    "maxLength": 1024,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "size": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  "type": {
+                    "enum": [
+                      "file",
+                      "dir"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "type",
+                  "size"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10000,
+              "type": "array"
+            },
+            "path": {
+              "maxLength": 4096,
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "entries"
+          ],
+          "type": "object"
+        },
+        "file.read": {
+          "additionalProperties": {},
+          "properties": {
+            "content": {
+              "maxLength": 3000000,
+              "type": "string"
+            },
+            "encoding": {
+              "enum": [
+                "utf8",
+                "base64"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "size": {
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "path",
+            "size",
+            "encoding",
+            "content"
+          ],
+          "type": "object"
+        },
+        "gateway.frame": {
+          "additionalProperties": {},
+          "properties": {},
+          "type": "object"
+        },
+        "memory.list": {
+          "additionalProperties": {},
+          "properties": {
+            "entries": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "authorKind": {
+                    "maxLength": 32,
+                    "type": "string"
+                  },
+                  "body": {
+                    "maxLength": 20000,
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "body",
+                  "authorKind",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              "maxItems": 5000,
+              "type": "array"
+            }
+          },
+          "required": [
+            "entries"
+          ],
+          "type": "object"
+        },
+        "note.list": {
+          "additionalProperties": {},
+          "properties": {
+            "notes": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  },
+                  "slug": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "title": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "slug",
+                  "updatedAt"
+                ],
+                "type": "object"
+              },
+              "maxItems": 5000,
+              "type": "array"
+            }
+          },
+          "required": [
+            "notes"
+          ],
+          "type": "object"
+        },
+        "note.propose": {
+          "additionalProperties": {},
+          "properties": {
+            "proposal": {
+              "additionalProperties": {},
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "noteId": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "status": {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "noteId",
+                "status",
+                "updatedAt"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "proposal"
+          ],
+          "type": "object"
+        },
+        "note.read": {
+          "additionalProperties": {},
+          "properties": {
+            "body": {
+              "maxLength": 2000000,
+              "type": "string"
+            },
+            "bodySha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "id": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "slug": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "updatedAt": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "slug",
+            "body",
+            "bodySha256",
+            "updatedAt"
+          ],
+          "type": "object"
+        },
+        "ping": {
+          "additionalProperties": {},
+          "properties": {},
+          "type": "object"
+        },
+        "room.inline_ui": {
+          "additionalProperties": {},
+          "properties": {
+            "block": {
+              "additionalProperties": {},
+              "properties": {
+                "createdAt": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "css": {
+                  "maxLength": 20000,
+                  "type": "string"
+                },
+                "heightHint": {
+                  "maximum": 100000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "html": {
+                  "maxLength": 60000,
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "issues": {
+                  "items": {
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "maxItems": 50,
+                  "type": "array"
+                },
+                "js": {
+                  "maxLength": 30000,
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "html",
+                    "view"
+                  ],
+                  "type": "string"
+                },
+                "risk": {
+                  "enum": [
+                    "normal",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                "scripts": {
+                  "type": "boolean"
+                },
+                "state": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": {},
+                      "properties": {
+                        "action": {
+                          "additionalProperties": {},
+                          "properties": {
+                            "at": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "componentId": {
+                              "maxLength": 64,
+                              "type": "string"
+                            },
+                            "name": {
+                              "maxLength": 64,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "componentId",
+                            "at"
+                          ],
+                          "type": "object"
+                        },
+                        "data": {
+                          "additionalProperties": {},
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "action"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tainted": {
+                  "type": "boolean"
+                },
+                "title": {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "view": {}
+              },
+              "required": [
+                "id",
+                "title",
+                "heightHint",
+                "css",
+                "html",
+                "js",
+                "scripts",
+                "tainted",
+                "risk",
+                "issues",
+                "createdAt"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "block"
+          ],
+          "type": "object"
+        },
+        "room.mute": {
+          "additionalProperties": {},
+          "properties": {
+            "muted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "muted"
+          ],
+          "type": "object"
+        },
+        "room.page": {
+          "additionalProperties": {},
+          "properties": {
+            "hasMore": {
+              "type": "boolean"
+            },
+            "messages": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "agentId": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "authorName": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "authorUserId": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "content": {
+                    "maxLength": 200000,
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "role": {
+                    "maxLength": 32,
+                    "type": "string"
+                  },
+                  "roomId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "role",
+                  "content",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              "maxItems": 200,
+              "type": "array"
+            }
+          },
+          "required": [
+            "messages",
+            "hasMore"
+          ],
+          "type": "object"
+        },
+        "space.info": {
+          "additionalProperties": {},
+          "properties": {
+            "id": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "name": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "editor",
+                "commenter",
+                "viewer",
+                "guest"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "role"
+          ],
+          "type": "object"
+        },
+        "space.join": {
+          "additionalProperties": {},
+          "properties": {
+            "member": {
+              "additionalProperties": {},
+              "properties": {
+                "handle": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "handle"
+              ],
+              "type": "object"
+            },
+            "space": {
+              "additionalProperties": {},
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "name": {
+                  "maxLength": 500,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "editor",
+                    "commenter",
+                    "viewer",
+                    "guest"
+                  ],
+                  "type": "string"
+                },
+                "scope": {}
+              },
+              "required": [
+                "id",
+                "name",
+                "role",
+                "scope"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "space",
+            "member"
+          ],
+          "type": "object"
+        },
+        "space.leave": {
+          "additionalProperties": {},
+          "properties": {
+            "warning": {
+              "maxLength": 1000,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "space.members": {
+          "additionalProperties": {},
+          "properties": {
+            "members": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "displayName": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "instanceId": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "remote": {
+                    "type": "boolean"
+                  },
+                  "role": {
+                    "enum": [
+                      "owner",
+                      "editor",
+                      "commenter",
+                      "viewer",
+                      "guest"
+                    ],
+                    "type": "string"
+                  },
+                  "userId": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "displayName",
+                  "role",
+                  "remote"
+                ],
+                "type": "object"
+              },
+              "maxItems": 10000,
+              "type": "array"
+            }
+          },
+          "required": [
+            "members"
+          ],
+          "type": "object"
+        },
+        "space.rooms": {
+          "additionalProperties": {},
+          "properties": {
+            "rooms": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "createdBy": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  },
+                  "muted": {
+                    "type": "boolean"
+                  },
+                  "title": {
+                    "maxLength": 200,
+                    "type": "string"
+                  },
+                  "unreadCount": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "visibility": {
+                    "maxLength": 32,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title"
+                ],
+                "type": "object"
+              },
+              "maxItems": 2000,
+              "type": "array"
+            }
+          },
+          "required": [
+            "rooms"
+          ],
+          "type": "object"
+        },
+        "task.checkout": {
+          "additionalProperties": {},
+          "properties": {
+            "task": {
+              "additionalProperties": {},
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "notes": {
+                  "anyOf": [
+                    {
+                      "maxLength": 10000,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "status"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "type": "object"
+        },
+        "task.comment": {
+          "additionalProperties": {},
+          "properties": {
+            "comment": {
+              "additionalProperties": {},
+              "properties": {
+                "body": {
+                  "maxLength": 10000,
+                  "type": "string"
+                },
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "body"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "comment"
+          ],
+          "type": "object"
+        },
+        "task.create": {
+          "additionalProperties": {},
+          "properties": {
+            "task": {
+              "additionalProperties": {},
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "notes": {
+                  "anyOf": [
+                    {
+                      "maxLength": 10000,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "status"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "type": "object"
+        },
+        "task.list": {
+          "additionalProperties": {},
+          "properties": {
+            "tasks": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  },
+                  "notes": {
+                    "anyOf": [
+                      {
+                        "maxLength": 10000,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "maxLength": 32,
+                    "type": "string"
+                  },
+                  "title": {
+                    "maxLength": 500,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "status"
+                ],
+                "type": "object"
+              },
+              "maxItems": 5000,
+              "type": "array"
+            }
+          },
+          "required": [
+            "tasks"
+          ],
+          "type": "object"
+        },
+        "task.read": {
+          "additionalProperties": {},
+          "properties": {
+            "comments": {
+              "items": {
+                "additionalProperties": {},
+                "properties": {
+                  "body": {
+                    "maxLength": 10000,
+                    "type": "string"
+                  },
+                  "id": {
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "body"
+                ],
+                "type": "object"
+              },
+              "maxItems": 1000,
+              "type": "array"
+            },
+            "task": {
+              "additionalProperties": {},
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "notes": {
+                  "anyOf": [
+                    {
+                      "maxLength": 10000,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "status"
+              ],
+              "type": "object"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "task",
+            "comments"
+          ],
+          "type": "object"
+        },
+        "task.release": {
+          "additionalProperties": {},
+          "properties": {
+            "task": {
+              "additionalProperties": {},
+              "properties": {
+                "id": {
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                  "type": "string"
+                },
+                "notes": {
+                  "anyOf": [
+                    {
+                      "maxLength": 10000,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "status": {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                "title": {
+                  "maxLength": 500,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "status"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "task"
+          ],
+          "type": "object"
+        }
+      },
+      "hostHelloSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "appVersion": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "eph": {
+            "maxLength": 48,
+            "type": "string"
+          },
+          "instanceId": {
+            "maxLength": 26,
+            "minLength": 26,
+            "pattern": "^[a-z2-7]+$",
+            "type": "string"
+          },
+          "nonce": {
+            "maxLength": 48,
+            "type": "string"
+          },
+          "protocol": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "publicKey": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "ts": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "protocol",
+          "instanceId",
+          "publicKey",
+          "nonce",
+          "ts",
+          "eph",
+          "appVersion"
+        ],
+        "type": "object"
+      },
+      "hostRoomMessageSchema": {
+        "additionalProperties": {},
+        "properties": {
+          "agentId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authorName": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authorUserId": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "content": {
+            "maxLength": 200000,
+            "type": "string"
+          },
+          "createdAt": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "role": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "roomId": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "content",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "hostRoomSchema": {
+        "additionalProperties": {},
+        "properties": {
+          "createdBy": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+            "type": "string"
+          },
+          "muted": {
+            "type": "boolean"
+          },
+          "title": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "unreadCount": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "visibility": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "linkErrorSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "linkEventSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "as": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "body": {},
+          "conn": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "const": "event",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "as",
+          "conn",
+          "body"
+        ],
+        "type": "object"
+      },
+      "linkMessageSchema": {
+        "anyOf": [
+          {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "body": {},
+                  "id": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "ok": {
+                    "const": true,
+                    "type": "boolean"
+                  },
+                  "re": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "result",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "re",
+                  "ok",
+                  "body"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "error": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "code": {
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "message": {
+                        "maxLength": 1000,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "code"
+                    ],
+                    "type": "object"
+                  },
+                  "id": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "ok": {
+                    "const": false,
+                    "type": "boolean"
+                  },
+                  "re": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "type": {
+                    "const": "result",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "re",
+                  "ok",
+                  "error"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "as": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "body": {},
+              "conn": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "const": "event",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "as",
+              "conn",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "as": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "body": {},
+              "conn": {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)*$",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "body"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "linkRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "as": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "body": {},
+          "conn": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9]*(?:\\.[a-z][a-z0-9]*)*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "body"
+        ],
+        "type": "object"
+      },
+      "linkResultSchema": {
+        "anyOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "body": {},
+              "id": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "ok": {
+                "const": true,
+                "type": "boolean"
+              },
+              "re": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "const": "result",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "re",
+              "ok",
+              "body"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "error": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "message": {
+                    "maxLength": 1000,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              },
+              "id": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "ok": {
+                "const": false,
+                "type": "boolean"
+              },
+              "re": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "const": "result",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "re",
+              "ok",
+              "error"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "plainFrameSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {},
+          "type": {
+            "enum": [
+              "hello",
+              "welcome"
+            ],
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "v",
+          "type",
+          "body"
+        ],
+        "type": "object"
+      },
+      "requestBodySchemas": {
+        "conn.close": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "file.list": {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "file.read": {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "path"
+          ],
+          "type": "object"
+        },
+        "gateway.frame": {
+          "additionalProperties": false,
+          "properties": {
+            "frame": {
+              "additionalProperties": {},
+              "properties": {
+                "type": {
+                  "enum": [
+                    "room.subscribe",
+                    "room.unsubscribe",
+                    "room.post",
+                    "room.typing",
+                    "room.read",
+                    "space.subscribe",
+                    "doc.join",
+                    "doc.update",
+                    "doc.awareness",
+                    "doc.leave",
+                    "ping"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "frame"
+          ],
+          "type": "object"
+        },
+        "memory.list": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "note.list": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "note.propose": {
+          "additionalProperties": false,
+          "properties": {
+            "baseSha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "body": {
+              "maxLength": 1000000,
+              "type": "string"
+            },
+            "noteId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "noteId",
+            "baseSha256",
+            "body"
+          ],
+          "type": "object"
+        },
+        "note.read": {
+          "additionalProperties": false,
+          "properties": {
+            "noteId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "noteId"
+          ],
+          "type": "object"
+        },
+        "ping": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "room.inline_ui": {
+          "additionalProperties": false,
+          "properties": {
+            "blockId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "roomId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "roomId",
+            "blockId"
+          ],
+          "type": "object"
+        },
+        "room.mute": {
+          "additionalProperties": false,
+          "properties": {
+            "muted": {
+              "type": "boolean"
+            },
+            "roomId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "roomId",
+            "muted"
+          ],
+          "type": "object"
+        },
+        "room.page": {
+          "additionalProperties": false,
+          "properties": {
+            "after": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "before": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "limit": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "roomId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "roomId"
+          ],
+          "type": "object"
+        },
+        "space.info": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "space.join": {
+          "additionalProperties": false,
+          "properties": {
+            "token": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "user": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "maxLength": 40,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ref": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ref",
+                "name"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "token",
+            "user"
+          ],
+          "type": "object"
+        },
+        "space.leave": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "space.members": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "space.rooms": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "task.checkout": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "taskId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "taskId"
+          ],
+          "type": "object"
+        },
+        "task.comment": {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "maxLength": 10000,
+              "minLength": 1,
+              "type": "string"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "taskId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "taskId",
+            "body"
+          ],
+          "type": "object"
+        },
+        "task.create": {
+          "additionalProperties": false,
+          "properties": {
+            "notes": {
+              "maxLength": 10000,
+              "type": "string"
+            },
+            "priority": {
+              "maximum": 3,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "title"
+          ],
+          "type": "object"
+        },
+        "task.list": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "open",
+                "in_progress",
+                "done",
+                "archived"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId"
+          ],
+          "type": "object"
+        },
+        "task.read": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "taskId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "taskId"
+          ],
+          "type": "object"
+        },
+        "task.release": {
+          "additionalProperties": false,
+          "properties": {
+            "spaceId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            },
+            "taskId": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "spaceId",
+            "taskId"
+          ],
+          "type": "object"
+        }
+      },
+      "sealedFrameSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "c": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "s": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "v": {
+            "const": 1,
+            "type": "number"
+          }
+        },
+        "required": [
+          "v",
+          "s",
+          "c"
+        ],
+        "type": "object"
+      },
+      "visitorHelloSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "appVersion": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "eph": {
+            "maxLength": 48,
+            "type": "string"
+          },
+          "instanceId": {
+            "maxLength": 26,
+            "minLength": 26,
+            "pattern": "^[a-z2-7]+$",
+            "type": "string"
+          },
+          "nonce": {
+            "maxLength": 48,
+            "type": "string"
+          },
+          "protocol": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "publicKey": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "sig": {
+            "maxLength": 92,
+            "type": "string"
+          },
+          "ts": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "protocol",
+          "instanceId",
+          "publicKey",
+          "nonce",
+          "ts",
+          "eph",
+          "appVersion",
+          "sig"
+        ],
+        "type": "object"
+      },
+      "welcomeSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "sig": {
+            "maxLength": 92,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sig"
+        ],
+        "type": "object"
+      }
+    },
+    "gatewayEvent": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GlobalGatewayEvent"
+        },
+        {
+          "$ref": "#/$defs/UserGatewayEvent"
+        }
+      ]
+    },
+    "gatewayEventType": {
+      "enum": [
+        "agent.action",
+        "agent.approval_required",
+        "agent.blocked",
+        "agent.completed",
+        "agent.event",
+        "agent.iteration",
+        "agent.spawned",
+        "agent.stopped",
+        "approval.resolved",
+        "artifact.data_updated",
+        "artifact.source_error",
+        "artifact.version_updated",
+        "audit",
+        "chat.delta",
+        "chat.error",
+        "chat.message",
+        "chat.response",
+        "document.completed",
+        "document.enqueued",
+        "document.failed",
+        "document.processing",
+        "extension.notify",
+        "model.install_progress",
+        "permission.request",
+        "permission.resolved",
+        "pipeline.event",
+        "room.mention",
+        "room.message",
+        "room.presence",
+        "room.read",
+        "room.removed",
+        "room.turn",
+        "room.typing",
+        "rootAgent.status",
+        "session.compaction_stalled",
+        "session.plan_updated",
+        "session.skill_nudge",
+        "session.stats",
+        "session.stopped",
+        "space.presence",
+        "swarm.budget_warning",
+        "swarm.call_graph_cycle_blocked",
+        "swarm.narration",
+        "swarm.node_completed",
+        "swarm.node_spawned",
+        "task.changed",
+        "tasks.changed",
+        "team.completed",
+        "team.started",
+        "test.event",
+        "voice.speak"
+      ],
+      "type": "string"
+    },
+    "serverToClient": {
+      "auth_error": {
+        "$ref": "#/$defs/AuthErrorMessage"
+      },
+      "auth_ok": {
+        "$ref": "#/$defs/AuthOkMessage"
+      },
+      "chat.delivery": {
+        "$ref": "#/$defs/ChatDeliveryMessage"
+      },
+      "command.result": {
+        "$ref": "#/$defs/CommandResultMessage"
+      },
+      "doc.awareness": {
+        "$ref": "#/$defs/DocAwarenessMessage"
+      },
+      "doc.closed": {
+        "$ref": "#/$defs/DocClosedMessage"
+      },
+      "doc.error": {
+        "$ref": "#/$defs/DocErrorMessage"
+      },
+      "doc.proposals": {
+        "$ref": "#/$defs/DocProposalsMessage"
+      },
+      "doc.saved": {
+        "$ref": "#/$defs/DocSavedMessage"
+      },
+      "doc.status": {
+        "$ref": "#/$defs/DocStatusMessage"
+      },
+      "doc.sync": {
+        "$ref": "#/$defs/DocSyncMessage"
+      },
+      "doc.update": {
+        "$ref": "#/$defs/DocUpdateMessage"
+      },
+      "error": {
+        "$ref": "#/$defs/ErrorMessage"
+      },
+      "event": {
+        "$ref": "#/$defs/EventMessage"
+      },
+      "events_dropped": {
+        "$ref": "#/$defs/EventsDroppedMessage"
+      },
+      "file.leases": {
+        "$ref": "#/$defs/FileLeasesMessage"
+      },
+      "permission.pending": {
+        "$ref": "#/$defs/PermissionPendingMessage"
+      },
+      "pong": {
+        "$ref": "#/$defs/PongMessage"
+      },
+      "remote.event": {
+        "$ref": "#/$defs/RemoteEventMessage"
+      },
+      "remote.link": {
+        "$ref": "#/$defs/RemoteLinkMessage"
+      },
+      "replay": {
+        "$ref": "#/$defs/ReplayMessage"
+      },
+      "room.catchup": {
+        "$ref": "#/$defs/RoomCatchupMessage"
+      },
+      "room.posted": {
+        "$ref": "#/$defs/RoomPostedMessage"
+      },
+      "subscribed": {
+        "$ref": "#/$defs/SubscribedMessage"
+      }
+    }
+  },
+  "x-protocol-version": "1.0",
+  "x-supported-versions": [
+    "1.0"
+  ]
+}

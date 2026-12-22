@@ -4,6 +4,13 @@ import { json, stubAllDefaults } from './fixtures/api-stubs';
 import type { CalendarEvent, CalendarEventDetails, CalendarInfo, FreeBusyResponse } from '../../src/shared/calendar';
 import { findFreeSlots, nextDays } from '../../src/shared/calendar-free';
 
+/**
+ * The browser's locale, pinned: labels this file computes (weekday names, times) must be formatted in the locale
+ * the page renders them in, not in the host's (KI #58). E2E_LOCALE runs the suite under another one.
+ */
+const LOCALE = process.env.E2E_LOCALE ?? 'en-US';
+test.use({ locale: LOCALE });
+
 const pad = (n: number) => String(n).padStart(2, '0');
 const dayOf = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 const TODAY = dayOf(new Date());
@@ -540,7 +547,7 @@ test('editing reads the whole description and guest list, and sends only what ch
   await expect(series.getByText('To change the repeat, choose “All events”', { exact: false })).toBeVisible();
   await series.getByRole('radio', { name: 'All events' }).check();
   await expect(series.getByLabel('Repeat', { exact: true })).toHaveValue('weekly');
-  await series.getByRole('group', { name: 'Repeat on' }).getByRole('button', { name: new Date(2026, 10, 19).toLocaleDateString(undefined, { weekday: 'long' }) }).click();
+  await series.getByRole('group', { name: 'Repeat on' }).getByRole('button', { name: new Date(2026, 10, 19).toLocaleDateString(LOCALE, { weekday: 'long' }) }).click();
   await series.getByRole('button', { name: 'Save changes' }).click();
   await page.getByRole('button', { name: 'Notify 2 guests' }).click();
   await expect(page.getByRole('status')).toContainText('Event saved.');
@@ -565,7 +572,7 @@ test('a new repeating event with a reminder and guests: their busy time, a free 
   expect(api.freebusy[0]).toMatchObject({ provider: 'google', attendees: ['ada@x.dev', 'bob@x.dev'] });
   await panel.getByRole('button', { name: 'Find a time' }).click();
   const expected = findFreeSlots([...busy['ada@x.dev'], { start: at('13:00'), end: at('14:00') }], { days: nextDays(TODAY, 7), durationMin: 60, notBefore: Date.now() })[0];
-  await panel.getByRole('button', { name: new RegExp(new Date(expected.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '.')) }).first().click();
+  await panel.getByRole('button', { name: new RegExp(new Date(expected.start).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '.')) }).first().click();
   await expect(panel.getByText('Not counted: bob@x.dev', { exact: false })).toBeVisible();
 
   await form.getByLabel('Repeat', { exact: true }).selectOption('weekly');
@@ -608,4 +615,49 @@ test('an untitled event stays untitled when it is moved or edited', async ({ aut
   await expect.poll(() => api.writes.length).toBe(2);
   expect(api.writes.at(-1)!.body).not.toHaveProperty('title');
   expect(api.writes.at(-1)!.body).toMatchObject({ location: 'Room 2' });
+});
+
+test('desktop Calendar exposes its filters and shortcuts within a narrow side pane', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
+  await stubCalendar(page);
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('calendar');
+  await launcher.getByRole('button', { name: 'Open Calendar beside', exact: true }).click();
+
+  const calendar = page.getByRole('region', { name: 'Calendar pane' });
+  const filters = calendar.getByRole('button', { name: 'Calendars', exact: true });
+  const sidebar = calendar.getByRole('complementary', { name: 'Calendars', exact: true });
+  await expect(calendar.getByTestId('time-grid')).toBeVisible();
+  await expect(sidebar).toBeHidden();
+  await filters.click();
+  await expect(sidebar).toBeVisible();
+  await filters.click();
+  const week = calendar.getByRole('button', { name: 'Week', exact: true });
+  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Focus current page' }).focus();
+  await page.keyboard.press('d');
+  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  await filters.focus();
+  await page.keyboard.press('d');
+  await expect(calendar.getByRole('button', { name: 'Day', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
+});
+
+test('a settings link from a focused Calendar pane reveals the primary page', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
+  await stubCalendar(page, { events: [], calendars: [], extra: { providers: [], microsoftSharedAccess: null }, list: { providers: [] } });
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('calendar');
+  await launcher.getByRole('button', { name: 'Open Calendar beside', exact: true }).click();
+  const calendar = page.getByRole('region', { name: 'Calendar pane' });
+  await calendar.getByRole('link', { name: 'Settings → Integrations' }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=integrations$/);
+  await expect(calendar).toBeHidden();
+  await expect(page.getByRole('navigation', { name: 'Page location' })).toContainText('Accounts & services');
 });

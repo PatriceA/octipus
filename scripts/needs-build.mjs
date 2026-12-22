@@ -2,7 +2,7 @@
 /**
  * Is a build output older than the sources it was built from?
  *
- *   node scripts/needs-build.mjs [backend|mcp-server|web]   (default: backend)
+ *   node scripts/needs-build.mjs [backend|web]   (default: backend)
  *
  * `octi start` runs `node dist/index.js`, a build artifact that nothing
  * rebuilt, so after a `git pull` the backend went on serving the previous
@@ -67,12 +67,6 @@ export function writeBackendBuildInfo(projectDir, inputsFingerprint, runtimeFile
  */
 const TARGETS = {
   backend: { output: 'dist/index.js', dirs: ['src'], files: ['package.json'], skip: [] },
-  'mcp-server': {
-    output: 'mcp-server/dist/index.js',
-    dirs: ['mcp-server/src'],
-    files: ['mcp-server/package.json', 'mcp-server/tsconfig.json'],
-    skip: [],
-  },
   // The web app imports from the backend's src/ (shared types, protocol,
   // task helpers), so any of it counts. index.html is the last file Vite
   // writes. OCTIPUS_WEB_DIST_DIR is the same override vite.config.ts and

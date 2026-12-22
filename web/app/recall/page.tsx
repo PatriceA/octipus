@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { parseEvalLines } from '@/lib/recall-eval';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import type { NoteIndexEntry } from '@/app/notes/types';
 import {
   type ContextHookEvent,
@@ -468,6 +469,7 @@ const USE_HEADERS = ['answered', 'given passages', 'searched by tool', 'named a 
 const EVENT_HEADERS = ['answered', 'no answer', ...USE_HEADERS.slice(1)];
 
 export default function RecallPage() {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const [days, setDays] = useState(30);
   const hooks = useQuery({ queryKey: ['context-hooks'], queryFn: () => api.get<ContextHooksResponse>('/context-hooks') });
   const stats = useQuery({ queryKey: ['context-hooks', 'stats', days], queryFn: () => api.get<ContextHookStats>(`/context-hooks/stats?days=${days}`) });
@@ -477,8 +479,8 @@ export default function RecallPage() {
   return (
     <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-8">
       <PageHeader
-        title="recall"
-        description="what Octipus puts in front of every agent before it starts — your knowledge base and notes, without the agent having to think of searching them — and how agents use it"
+        title={desktop ? 'Recall rules' : 'recall'}
+        description={desktop ? 'Review and test the knowledge and notes agents receive before they start.' : 'what Octipus puts in front of every agent before it starts — your knowledge base and notes, without the agent having to think of searching them — and how agents use it'}
       />
 
       {hooks.data && !hooks.data.enabled && (

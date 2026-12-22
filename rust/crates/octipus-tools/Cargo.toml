@@ -1,0 +1,101 @@
+[package]
+name = "octipus-tools"
+version = "0.1.0"
+description = "Built-in tools (wave 1: filesystem) and the tool executor's call and result shaping"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+chrono.workspace = true
+# The `data` group's csv_query reads xlsx/xls (SheetJS in Node).
+calamine = { version = "0.39", default-features = false, features = ["chrono"] }
+# The `browser` group drives Chromium over the DevTools protocol (Node uses
+# Playwright). No fetcher: the binary is the install's (Playwright's cache).
+chromiumoxide = { version = "0.9.1", default-features = false }
+futures-util.workspace = true
+# The browser's egress proxy (src/security/egress-proxy.ts, `anyHost`).
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util.workspace = true
+# The search pattern is a JavaScript RegExp in Node: backreferences and
+# lookaround included, which the `regex` crate refuses.
+fancy-regex = "0.20"
+# Node's fs errors name the errno (`ENOENT: …`); the code comes from libc.
+libc = "0.2"
+octipus-agent = { path = "../octipus-agent" }
+# The artifacts group's versions, slugs and row shapes.
+octipus-artifacts = { path = "../octipus-artifacts" }
+octipus-db.workspace = true
+octipus-models.workspace = true
+# `slugify` for binding past meeting links to a new profile.
+octipus-rag = { path = "../octipus-rag" }
+# Inline `node -e` source is parsed to prove a temporary-directory cleanup is
+# the probe's own (Node uses acorn). Pinned: 0.153+ needs rustc 1.98.
+oxc_allocator = "=0.152.0"
+oxc_ast = { version = "=0.152.0", features = ["serialize"] }
+oxc_parser = "=0.152.0"
+oxc_span = "=0.152.0"
+# SIGTERM for a docker run past its deadline (`unsafe` is forbidden).
+rustix = { version = "1", features = ["event", "fs", "process"] }
+# Microsoft Graph and Google API calls of the microsoft365 and google-workspace groups.
+reqwest.workspace = true
+# Codemode scripts run in QuickJS (decision D2); no Node or WebAssembly.
+rquickjs = { version = "0.15.0", default-features = false, features = ["std"] }
+regress = { version = "0.12.0", features = ["utf16"] }
+serde.workspace = true
+# Results are serialised as JSON.stringify did: in key order.
+serde_json = { workspace = true, features = ["preserve_order", "unbounded_depth"] }
+sha2.workspace = true
+sqlx.workspace = true
+# The CLI tool bridge compares its capability in constant time.
+subtle.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tempfile.workspace = true
+# Grok Build and Mistral Vibe read TOML configs (smol-toml in Node).
+toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
+# The worker's abort signal a codemode script stops on.
+tokio-util.workspace = true
+tracing.workspace = true
+# Product-docs search words are NFKC-normalised (`String.prototype.normalize`).
+unicode-normalization = "0.1"
+# Generated images get random names (`randomUUID()`).
+uuid = { workspace = true, features = ["v7"] }
+# WHATWG URL parsing of git remotes, as Node's `new URL`.
+url = "2"
+# The Compose policy reads the raw file as js-yaml does (YAML 1.2, merge keys
+# applied by the caller, duplicate keys refused).
+yaml-rust2 = "0.13"
+# The repo registry's symbol index parses source with the grammar versions
+# Node loads as WASM (package.json: tree-sitter-*).
+tree-sitter = "0.25"
+tree-sitter-go = "=0.25.0"
+tree-sitter-java = "=0.23.5"
+tree-sitter-python = "=0.25.0"
+tree-sitter-rust = "=0.24.0"
+tree-sitter-typescript = "=0.23.2"
+# Maven POMs are read as xmldom reads them (no DTDs, no entity expansion).
+quick-xml = "0.41"
+# The mail group's SMTP send (nodemailer in Node); composition is ours.
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
+# The mail group's IMAP Sent copy (imapflow in Node).
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# `os.hostname()` for the Docker daemon identity.
+whoami = "2"
+
+[dev-dependencies]
+# The mail DB parity test seals the vault's system secrets as Node does.
+octipus-security.workspace = true
+chrono.workspace = true
+# Test images for the vision parity check, and its host's image download.
+regex = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+reqwest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
+
+[lints]
+workspace = true

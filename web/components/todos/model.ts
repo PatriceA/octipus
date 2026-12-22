@@ -4,10 +4,10 @@
  * calendar. List membership and ordering are the shared pure functions of
  * src/core/tasks/smart-lists.ts; this file only formats for this browser.
  */
-import type { NextBucket } from '../../../src/core/tasks/rank';
-import type { TaskRepeat } from '../../../src/core/tasks/repeat';
-import { isAllDayDue } from '../../../src/core/tasks/smart-lists';
-import type { TaskStatus } from '../../../src/core/tasks/status';
+import type { NextBucket } from '../../../src/shared/tasks/rank';
+import type { TaskRepeat } from '../../../src/shared/tasks/repeat';
+import { isAllDayDue } from '../../../src/shared/tasks/smart-lists';
+import type { TaskStatus } from '../../../src/shared/tasks/status';
 import type { BoardFields } from '@/components/tasks/work-board';
 import type { LinkedNote } from '../../../src/shared/note-todos';
 

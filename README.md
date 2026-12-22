@@ -12,6 +12,14 @@ A self-hosted AI workspace for projects, knowledge, and connected tools.
 
 **Website:** [https://octipus.cc](https://octipus.cc)
 
+**Latest release: [v0.8.0](https://github.com/PatriceA/octipus/releases/tag/v0.8.0)
+— the final Node.js backend release.** The backend is being ported to Rust;
+new feature work follows the port. The instructions below describe the Node.js
+application. Use the `v0.8.0` checkout in Quick start to stay on this release;
+the one-command installers follow `main`. See the
+[release notes](CHANGELOG.md#v080--the-final-nodejs-release-2026-12-02) and
+[transition roadmap](ROADMAP.md#big-break-the-backend-moves-to-rust).
+
 ---
 
 ## Install
@@ -23,12 +31,9 @@ A self-hosted AI workspace for projects, knowledge, and connected tools.
 curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
 ```
 
-```powershell
-# Windows PowerShell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.ps1))) -Quick
-```
+On Windows, run the command above inside WSL2 (`wsl --install`), or use the Docker setup in [docs/INSTALLATION.md](docs/INSTALLATION.md); the backend does not run natively on Windows.
 
-Quick start uses embedded storage with default paths and ports, asks for an admin account and one model provider, then runs `octi start web` and opens **http://localhost:3007**. Drop `--quick` / `-Quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
+Quick start uses embedded storage (Linux x86_64; elsewhere set an external PostgreSQL, see the installation guide) with default paths and ports, asks for an admin account, then starts the backend, which serves the web app on **http://localhost:3005**. Drop `--quick` for the full wizard (storage mode, ports, optional tools, voice); it ends with `octi start web` as the next step. Add the printed CLI directory to PATH if your shell needs it.
 
 For Docker without host Node/npm, clone this repository and run `bash scripts/install-docker.sh`; keep the checked-in `.env.docker` template available because Compose loads it into the app container. The web UI is **http://localhost:3017**.
 
@@ -90,7 +95,7 @@ Channels → Gateway (WebSocket, typed Zod protocol)
                   → Postgres + pgvector (or embedded PGlite)
 ```
 
-**Hierarchy:** Tools (executable capabilities) → Skills (domain knowledge) → Roles (a tool set, a permission boundary and a prompt, editable from the Topics page) → Lanes (which model serves a kind of work) → Agents (runtime workers, 3-level Swarm via `spawn_child`) → Pipelines (sequential handover with approval gates).
+**Hierarchy:** Tools (executable capabilities) → Skills (domain knowledge) → Roles (a tool set, a permission boundary and a prompt, editable from the Topics page) → Lanes (which model serves a kind of work) → Agents (runtime workers, 3-level Swarm via `spawn_child`) → Pipelines (staged handover with approval gates and optional parallel plan items).
 
 Deep dive: [docs/AGENT-ARCHITECTURE.md](docs/AGENT-ARCHITECTURE.md).
 
@@ -129,18 +134,16 @@ Full feature breakdown: see the [documentation index](#documentation) below.
 **Embedded (zero external deps, single-user):**
 
 ```bash
-git clone https://github.com/PatriceA/octipus.git
-cd octipus && npm ci
-cd web && npm ci && cd ..
-cd mcp-server && npm ci && cd ..   # standalone MCP server (not a root workspace)
-npm run build
-npm --prefix web run build
-npm run setup        # the single wizard (same as `octi setup`)
-node bin/octi.mjs start web   # backend + web UI (server / browser); works on Windows too
-# …or `node bin/octi.mjs start` for the backend alone, then `npm run tui` / `node bin/octi.mjs desktop`
+git clone --branch v0.8.0 https://github.com/PatriceA/octipus.git
+cd octipus
+(cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)   # the backend: no Node
+npm --prefix web ci && npm --prefix web run build   # the web app the backend serves (client build only)
+bin/octi setup       # the setup wizard
+bin/octi start       # the backend; it serves the web UI on API_PORT
+# terminal clients (Node): npm ci, then `bin/octi tui` or `bin/octi edit`
 ```
 
-Then open [http://localhost:3007](http://localhost:3007) and log in
+Then open [http://localhost:3005](http://localhost:3005) and log in
 with the admin account you registered during `octi setup`. The terminal
 sets up the install; the **setup guide** on the home page then sets Octipus
 up for what you do: coding agents, your mailbox, a chat, separate areas of
@@ -170,18 +173,20 @@ Requirements: **Node ≥ 24.22.1**, **Docker** (for the full stack), **Postgres 
 
 ## Outlook
 
-Highlights from the [roadmap](./ROADMAP.md):
+The [roadmap](./ROADMAP.md) starts with the **Rust backend port**. Version
+**0.8.0 is the final Node.js release**; the port is in progress, and new feature
+work is queued behind it.
 
-- **Execution-code review** — simplify shared dispatch and lifecycle paths without weakening permission boundaries.
-- **Measured workflow baselines** — run the opt-in live-provider suite and record its configuration and limits.
-- **Trajectory learning consumers** — labeled training pairs from recorded runs.
-- **Dynamic role definition from chat** — "define a role that does X with tools Y" → live role.
-- **Skill marketplace** — ratings and a community index (export/import of signed bundles, and browsing operator-configured skill registries, ship: [Skill exchange](docs/SKILL-EXCHANGE.md)).
-- **Pipeline templates from natural language** — describe a workflow, get a runnable pipeline.
-- **First-class human-in-the-loop primitive** — wait-for-input nodes with form schemas.
-- **Mobile clients** — a Flutter client for iOS and Android lives in a separate repository, [PatriceA/mobile-octipus](https://github.com/PatriceA/mobile-octipus) (version 0.1.0, not yet released).
+After the port, the first priorities are provider compliance, usage-limit
+recovery and other small workflow improvements, durable CLI steering, onboarding
+that ends with a real task, and updated agent runtimes. Later work includes MCP
+connections, Companion improvements, store plugins and local-model harness
+adapters. The roadmap links the plans and records what remains exploratory.
 
-Open directions (later): federation between Octipus instances, local-first sync (PGlite + CRDTs), full-duplex voice, sandboxed tool execution (WASI), plugin signing.
+Parallel pipeline items, signed skill exchange and registry browsing, runtime
+plugin roles, project evidence hooks, and Today with linked notes/to-dos ship
+in 0.8.0. The sections below the roadmap's transition divider retain the Node.js
+line's shipped work and remaining directions as context for the port.
 
 ## Documentation
 

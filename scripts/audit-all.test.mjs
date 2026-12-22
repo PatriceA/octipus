@@ -10,7 +10,7 @@ import { auditFindings } from './audit-exceptions.mjs';
 const script = fileURLToPath(new URL('./audit-all.mjs', import.meta.url));
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-for (const failure of ['', '.', 'web', 'mcp-server']) {
+for (const failure of ['', '.', 'web']) {
   test(`audits every package and propagates ${failure || 'no'} failure`, () => {
     const temp = mkdtempSync(join(tmpdir(), 'octipus-audit-'));
     try {
@@ -35,7 +35,7 @@ for (const failure of ['', '.', 'web', 'mcp-server']) {
       });
       assert.equal(result.status, failure ? 1 : 0, result.stderr);
       const calls = readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
-      assert.deepEqual(calls, ['.', 'web', 'mcp-server'].map(folder => ({
+      assert.deepEqual(calls, ['.', 'web'].map(folder => ({
         cwd: join(root, folder),
         args: ['audit', '--include=dev', '--audit-level=low', '--json'],
       })));

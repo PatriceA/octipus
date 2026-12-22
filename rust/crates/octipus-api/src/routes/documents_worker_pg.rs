@@ -1,0 +1,266 @@
+//! The document worker on a real Postgres (Docker, label
+//! `octipus-rust-test=1`, removed on drop): no models configured, so the
+//! document lands in `other`, unsummarised, recorded for index catch-up.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[path = "../../tests/common/mod.rs"]
+#[allow(clippy::duplicate_mod)]
+mod common;
+
+use std::sync::Arc;
+
+use octipus_core::config::Env;
+use sqlx::PgPool;
+
+use super::drain;
+use crate::AppState;
+use crate::pipeline::Native;
+
+const USER: &str = "33333333-3333-4333-8333-333333333333";
+
+async fn doc(db: &PgPool, path: &str, mime: &str, name: &str) -> (String, String) {
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO documents (user_id, filename, original_name, mime_type, size, storage_path)
+         VALUES ($1, $2, $2, $3, 1, $4) RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(name)
+    .bind(mime)
+    .bind(path)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let job: String = sqlx::query_scalar(
+        "INSERT INTO background_jobs (kind, user_id, title, payload)
+         VALUES ('document', $1::uuid, $2, jsonb_build_object('documentId', $3::text)) RETURNING id::text",
+    )
+    .bind(USER)
+    .bind(name)
+    .bind(&id)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    (id, job)
+}
+
+#[tokio::test]
+async fn jobs_finish_and_documents_are_filed_or_failed() {
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'd', 'd@example.test')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("uncategorized");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let file = inbox.join("note.txt");
+    std::fs::write(&file, "Quarterly figures and a few notes about the budget.").unwrap();
+    let (good, good_job) = doc(&db, file.to_str().unwrap(), "text/plain", "note.txt").await;
+    let missing = inbox.join("gone.txt");
+    let (bad, bad_job) = doc(&db, missing.to_str().unwrap(), "text/plain", "gone.txt").await;
+
+    drain(&state, &db).await.unwrap();
+
+    let (status, category, text, path): (String, Option<String>, Option<String>, String) = sqlx::query_as(
+        "SELECT status::text, category, ocr_text, storage_path FROM documents WHERE id = $1::uuid",
+    )
+    .bind(&good)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let filed = dir.path().join("other").join("note.txt");
+    assert_eq!(status, "completed");
+    assert_eq!(category.as_deref(), Some("other"));
+    assert!(text.unwrap().starts_with("Quarterly figures"));
+    assert_eq!(path, filed.to_str().unwrap());
+    assert!(filed.exists() && !file.exists());
+    let backlog: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM index_backlog WHERE kind = 'document' AND source_id = $1 AND purpose = 'document'",
+    )
+    .bind(&good)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(backlog, 1);
+
+    let job = |id: String| {
+        let db = db.clone();
+        async move {
+            sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+                "SELECT status, result_ref, error FROM background_jobs WHERE id = $1::uuid",
+            )
+            .bind(id)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        job(good_job).await,
+        ("done".into(), Some(good.clone()), None)
+    );
+    let (status, _, error) = job(bad_job).await;
+    assert_eq!(status, "error");
+    assert!(
+        error.as_deref().unwrap_or_default().starts_with("Error: "),
+        "{error:?}"
+    );
+    let doc_status: String =
+        sqlx::query_scalar("SELECT status::text FROM documents WHERE id = $1::uuid")
+            .bind(&bad)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(doc_status, "failed");
+    drop(pg);
+}
+
+#[tokio::test]
+async fn document_completion_records_model_id_and_provider_metadata() {
+    use axum::{Json, Router, routing::post};
+    use octipus_models::registry::ModelRegistry;
+    use serde_json::{Value, json};
+
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'd', 'd@example.test')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint)
+         VALUES ('document alias', 'custom-openai', 'document-model', $1)",
+    )
+    .bind(endpoint)
+    .execute(&db)
+    .await
+    .unwrap();
+    let row = ModelRegistry::new(db.clone())
+        .get_all_models()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.model_id == "document-model")
+        .unwrap();
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            Json(json!({
+                "id": "document-call",
+                "model": "actual-document-model",
+                "choices": [{"message": {"role": "assistant", "content": "other"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+            }))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let completed =
+        super::complete(&state, &row, "Classify", "fixture".into(), 0.1, 20, USER).await;
+    server.abort();
+    assert_eq!(completed.unwrap(), "other");
+
+    let (model, metadata): (String, String) =
+        sqlx::query_as("SELECT model_name, metadata::text FROM cost_log WHERE user_id = $1::uuid")
+            .bind(USER)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let metadata: Value = serde_json::from_str(&metadata).unwrap();
+    assert_eq!(model, "document-model");
+    for (key, value) in [
+        ("provider", json!("custom-openai")),
+        ("actualModel", json!("actual-document-model")),
+        ("requestId", json!("document-call")),
+        ("reasoningTokens", json!(0)),
+        ("incomplete", json!(false)),
+        ("unattributed", json!(false)),
+    ] {
+        assert_eq!(metadata[key], value, "{key}");
+    }
+    drop(pg);
+}
+
+/// KI #67: the `documents.categorize` decision site is asked first and its
+/// label files the document (Node's live `preferDecision`); no chat model is
+/// configured, so the LLM classifier could only have answered `other`.
+#[tokio::test]
+async fn the_decision_model_categorises_documents_first() {
+    use axum::{Json, Router, routing::post};
+    use serde_json::{Value, json};
+
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::query("INSERT INTO users (id, username, email) VALUES ($1::uuid, 'd', 'd@example.test')")
+        .bind(USER)
+        .execute(&db)
+        .await
+        .unwrap();
+    // Ollama's decision stand-in: `/api/show` marks the model local, `/api/chat`
+    // answers the letter the prompt gives to the invoices criterion.
+    let app = Router::new()
+        .route(
+            "/api/show",
+            post(|| async { Json(json!({"model_info": {}})) }),
+        )
+        .route(
+            "/api/chat",
+            post(|Json(body): Json<Value>| async move {
+                let user = body["messages"][1]["content"].as_str().unwrap_or_default();
+                let letter = user
+                    .lines()
+                    .find(|l| l.ends_with("= invoices: a bill requesting payment"))
+                    .and_then(|l| l.split(' ').next())
+                    .unwrap_or("Z")
+                    .to_owned();
+                Json(json!({"message": {"role": "assistant", "content": letter},
+                    "logprobs": [{"token": letter, "logprob": 0.99_f64.ln(), "top_logprobs": [
+                        {"token": letter, "logprob": 0.99_f64.ln()}]}]}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, topics, topic_roles)
+         VALUES ('decider', 'ollama', 'decide-model', $1, '{}'::jsonb, true, ARRAY['decision'], '{\"decision\": \"primary\"}')",
+    )
+    .bind(&endpoint)
+    .execute(&db)
+    .await
+    .unwrap();
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(db.clone(), Env::new())),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path().join("uncategorized");
+    std::fs::create_dir_all(&inbox).unwrap();
+    let file = inbox.join("bill.txt");
+    std::fs::write(&file, "Invoice 2026-17: please pay EUR 120 by Friday.").unwrap();
+    let (id, _) = doc(&db, file.to_str().unwrap(), "text/plain", "bill.txt").await;
+
+    drain(&state, &db).await.unwrap();
+
+    let category: Option<String> =
+        sqlx::query_scalar("SELECT category FROM documents WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(category.as_deref(), Some("invoices"));
+    assert!(dir.path().join("invoices").join("bill.txt").exists());
+    drop(pg);
+}

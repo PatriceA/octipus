@@ -1,0 +1,15 @@
+{
+  "seed": {
+    "body": "alpha 🦀\nβeta\n",
+    "state": "AQEpAAQBBGJvZHkRYWxwaGEg8J+mgArOsmV0YQoA",
+    "vector": "ASkO"
+  },
+  "first": "AQEqAEQpAAVsZWZ0IAA=",
+  "second": "AQEqBcQqBCkABfCfkJkgAA==",
+  "concurrent": "AQErAIQpDQZyaWdodAoA",
+  "merged": {
+    "body": "left 🐙 alpha 🦀\nβeta\nright\n",
+    "state": "AwErAIQpDQZyaWdodAoBKgBEKQAKbGVmdCDwn5CZIAEpAAQBBGJvZHkRYWxwaGEg8J+mgArOsmV0YQoA",
+    "vector": "AysGKggpDg=="
+  }
+}

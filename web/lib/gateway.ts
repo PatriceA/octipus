@@ -18,7 +18,7 @@ import type {
   ClientMessage,
   GatewayEvent,
   GatewayMessage,
-} from '../../src/core/gateway/protocol';
+} from '../../src/shared/gateway-protocol';
 import { buildWsBase, getWsToken } from './api';
 
 export type { ClientMessage, GatewayEvent, GatewayMessage };

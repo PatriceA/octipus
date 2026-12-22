@@ -3,7 +3,7 @@
 import { CalendarDays, Clock, Flag, Hash, Plus, Repeat, Star, X } from 'lucide-react';
 import { forwardRef, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { parseQuickAdd, type ParsedQuickAdd, type QuickAddTokenKind, quickAddDueAt } from '../../../src/core/tasks/quick-add';
+import { parseQuickAdd, type ParsedQuickAdd, type QuickAddTokenKind, quickAddDueAt } from '../../../src/shared/tasks/quick-add';
 import { browserTimezone } from './model';
 import type { NewTodo } from './use-todos';
 
@@ -18,9 +18,11 @@ const TOKEN_ICON: Record<QuickAddTokenKind, typeof Clock> = {
 
 /** What a capture line becomes, before the list it was typed in adds its own defaults. */
 export function todoFromCapture(parsed: ParsedQuickAdd): NewTodo {
+  const dueAt = quickAddDueAt(parsed.due, browserTimezone());
   return {
     title: parsed.title,
-    dueAt: quickAddDueAt(parsed.due, browserTimezone()),
+    // Task creation accepts an optional date. Null is reserved for clearing it on update.
+    ...(dueAt ? { dueAt } : {}),
     ...(parsed.priority ? { priority: parsed.priority } : {}),
     ...(parsed.category ? { category: parsed.category } : {}),
     ...(parsed.important ? { important: true } : {}),

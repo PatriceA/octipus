@@ -1,0 +1,438 @@
+//! Inbound routing shared by the adapters: the linked-account lookup
+//! (`ChannelBindingManager.findUserByExternalId`), link codes
+//! (`createPendingLink`), and the `umi.on('message')` turn of
+//! src/channels/index.ts for a direct chat: resolve the channel session,
+//! run the root agent's turn, send the channel-shaped reply.
+//!
+//! A reply to an approval posted in the chat answers it first
+//! (`super::approvals`); attachments go through [`super::media`] before the
+//! turn, and the files the turn made go out with its reply.
+//!
+//! Not ported here: reactions and the stall feedback.
+
+use std::sync::Arc;
+
+use octipus_agent::service::MessageOptions;
+use sqlx::PgPool;
+
+use super::registry::{Channel, Outbound};
+use crate::AppState;
+
+const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const LINK_CODE_TTL_MINUTES: i32 = 15;
+
+/// `LINK_HELP`: the welcome of an unlinked chat.
+pub(crate) const WELCOME: &str = "Welcome! Please link your account:\n1. Send /link here to get a link code\n2. Enter the code in the web UI at Settings → Channels";
+pub(crate) const ALREADY_LINKED: &str = "Your account is already linked!";
+pub(crate) const HELLO: &str = "Hello! I am your AI assistant. How can I help you today?";
+
+/// `Your link code: …` as the adapters send it.
+pub(crate) fn link_reply(code: &str) -> String {
+    format!(
+        "Your link code: *{code}*\n\nEnter this code in the web UI at Settings → Channels within 5 minutes."
+    )
+}
+
+/// `findUserByExternalId`: the local account a chat is linked to.
+pub(crate) async fn find_user(
+    db: &PgPool,
+    kind: &str,
+    external: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let row = identity(db, kind, external).await?;
+    Ok(match row {
+        Some((id, k)) if k == "local" => Some(id),
+        Some((id, _)) => {
+            tracing::warn!(kind, external, user_id = %id, "Channel binding names a remote member; treating it as unlinked");
+            None
+        }
+        None => legacy_owner(db, kind, external).await?,
+    })
+}
+
+async fn identity(
+    db: &PgPool,
+    kind: &str,
+    external: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.user_id::text, u.kind FROM channel_identities c JOIN users u ON u.id = c.user_id
+          WHERE c.channel_type = $1 AND c.external_id = $2 LIMIT 1",
+    )
+    .bind(kind)
+    .bind(external)
+    .fetch_optional(db)
+    .await
+}
+
+async fn legacy_owner(
+    db: &PgPool,
+    kind: &str,
+    external: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    // Escaped IDs cannot be prefiltered on the serialized JSON. Older rows
+    // may contain either a JSON array or a string containing the array.
+    let needle = (!external
+        .chars()
+        .any(|c| matches!(c, '"' | '\\' | '\0'..='\u{1f}')))
+    .then_some(external);
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, channel_bindings::text FROM users
+         WHERE kind = 'local' AND channel_bindings IS NOT NULL
+           AND ($1::text IS NULL OR strpos(channel_bindings::text, $1) > 0)",
+    )
+    .bind(needle)
+    .fetch_all(db)
+    .await?;
+    let mut owner = None;
+    for (id, text) in rows {
+        let mut bindings: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        if let Some(serialized) = bindings.as_str() {
+            bindings = serde_json::from_str(serialized).unwrap_or_default();
+        }
+        let binding = bindings.as_array().and_then(|entries| {
+            entries.iter().find(|entry| {
+                entry["channelType"].as_str() == Some(kind)
+                    && entry["channelUserId"].as_str() == Some(external)
+                    && entry["isVerified"].as_bool() == Some(true)
+            })
+        });
+        if let Some(binding) = binding {
+            if owner.is_some() {
+                tracing::warn!(kind, "Legacy channel binding has multiple owners");
+                return Ok(None);
+            }
+            owner = Some((id, binding["channelUserName"].as_str().map(str::to_owned)));
+        }
+    }
+    let Some((id, handle)) = owner else {
+        return Ok(None);
+    };
+    match sqlx::query(
+        "INSERT INTO channel_identities (user_id, channel_type, external_id, external_handle, verified_at)
+         VALUES ($1::uuid, $2, $3, $4, now()) ON CONFLICT DO NOTHING",
+    )
+    .bind(&id)
+    .bind(kind)
+    .bind(external)
+    .bind(handle)
+    .execute(db)
+    .await
+    {
+        Ok(result) if result.rows_affected() == 0 => {
+            // A concurrent link won. Recheck the authoritative owner.
+            Ok(identity(db, kind, external).await?.and_then(|(id, kind)| {
+                (kind == "local").then_some(id)
+            }))
+        }
+        Ok(_) => Ok(Some(id)),
+        Err(err) => {
+            tracing::warn!(kind, error = %err, "Could not backfill legacy channel binding");
+            Ok(Some(id))
+        }
+    }
+}
+
+fn random_code() -> String {
+    let bytes = uuid::Uuid::new_v4();
+    bytes
+        .as_bytes()
+        .iter()
+        .take(6)
+        .map(|b| char::from(CODE_ALPHABET[usize::from(*b) % CODE_ALPHABET.len()]))
+        .collect()
+}
+
+/// `createPendingLink`: a fresh 6-character code, valid 15 minutes.
+pub(crate) async fn link_code(
+    db: &PgPool,
+    kind: &str,
+    external: &str,
+    handle: Option<&str>,
+) -> Result<String, String> {
+    for _ in 0..5 {
+        let code = random_code();
+        let done = sqlx::query(
+            "INSERT INTO channel_link_codes (code, channel_type, external_id, external_handle, expires_at)
+             VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))",
+        )
+        .bind(&code)
+        .bind(kind)
+        .bind(external)
+        .bind(handle)
+        .bind(LINK_CODE_TTL_MINUTES)
+        .execute(db)
+        .await;
+        match done {
+            Ok(_) => {
+                tracing::info!(kind, external, "Channel link code issued");
+                return Ok(code);
+            }
+            Err(sqlx::Error::Database(e)) if e.code().as_deref() == Some("23505") => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("Could not generate a unique link code after 5 attempts".into())
+}
+
+/// `splitMessage(text, maxLen)` in UTF-16 units: paragraph, then line, then hard cut.
+pub(crate) fn split_message(text: &str, max: usize) -> Vec<String> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() <= max {
+        return vec![text.to_owned()];
+    }
+    let mut chunks = Vec::new();
+    let mut rest: &[u16] = &units;
+    let last_index = |hay: &[u16], needle: &[u16], from: usize| -> Option<usize> {
+        let top = from.min(hay.len().saturating_sub(needle.len()));
+        (0..=top).rev().find(|&i| hay[i..].starts_with(needle))
+    };
+    while !rest.is_empty() {
+        if rest.len() <= max {
+            chunks.push(String::from_utf16_lossy(rest));
+            break;
+        }
+        let split = last_index(rest, &[10, 10], max)
+            .filter(|&i| i > 0)
+            .map(|i| i + 2)
+            .or_else(|| {
+                last_index(rest, &[10], max)
+                    .filter(|&i| i > 0)
+                    .map(|i| i + 1)
+            })
+            .unwrap_or(max);
+        chunks.push(String::from_utf16_lossy(&rest[..split]));
+        rest = &rest[split..];
+    }
+    chunks
+}
+
+/// `summarizeForChannel` without the inline-UI fallback: think blocks and
+/// code blocks out, a pointer to the web UI in their place.
+#[expect(clippy::expect_used, reason = "static patterns")]
+pub(crate) fn for_channel(response: &str) -> String {
+    static THINK: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?is)<think(?:ing)?>.*?</think(?:ing)?>").expect("static regex")
+    });
+    static CODE: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?s)```.*?```").expect("static regex"));
+    static BLANKS: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\n{3,}").expect("static regex"));
+    let text = THINK.replace_all(response, "");
+    let blocks = CODE.find_iter(&text).count();
+    let text = CODE.replace_all(&text, "");
+    let text = BLANKS.replace_all(&text, "\n\n").trim().to_owned();
+    let text = if blocks > 0 {
+        let plural = if blocks > 1 {
+            format!("{blocks} code blocks")
+        } else {
+            "a code block".to_owned()
+        };
+        if text.is_empty() {
+            format!("_(Response contained {plural} — view full output in the web UI.)_")
+        } else {
+            format!("{text}\n\n_(Response included {plural} — view full output in the web UI.)_")
+        }
+    } else {
+        text
+    };
+    if text.is_empty() {
+        "_(Response contained only code — view in the web UI.)_".into()
+    } else {
+        text
+    }
+}
+
+/// `resolveSession('<type>-<chat>', user, type)`: the user's active
+/// personal chat session for this chat, or a new one in their default
+/// workspace.
+pub(crate) async fn resolve_session(
+    db: &PgPool,
+    user: &str,
+    kind: &str,
+    chat: &str,
+) -> Result<String, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let existing: Option<String> = sqlx::query_scalar(
+        "SELECT id::text FROM sessions WHERE user_id = $1::uuid AND channel_type = $2 AND channel_id = $3
+           AND status = 'active' AND group_channel_id IS NULL AND kind <> 'room'
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(user)
+    .bind(kind)
+    .bind(chat)
+    .fetch_optional(db)
+    .await
+    .map_err(e)?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let ws = crate::pipeline::workspace::ensure_personal_default(db, user)
+        .await
+        .map_err(e)?;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, workspace_id, channel_type, channel_id, title, status)
+         VALUES ($1::uuid, $2::uuid, $3, $4, $5, 'active') RETURNING id::text",
+    )
+    .bind(user)
+    .bind(&ws)
+    .bind(kind)
+    .bind(chat)
+    .bind(format!("{kind} conversation"))
+    .fetch_one(db)
+    .await
+    .map_err(e)?;
+    tracing::info!(session_id = %id, kind, chat, workspace_id = %ws, "Created new session for channel");
+    Ok(id)
+}
+
+/// A linked user's direct message.
+pub(crate) struct Inbound {
+    pub(crate) chat: String,
+    pub(crate) user: String,
+    pub(crate) text: String,
+    pub(crate) message_id: Option<String>,
+    /// The photo, document or voice note it carries.
+    pub(crate) attachments: Vec<super::media::Attachment>,
+}
+
+/// The `umi.on('message')` turn of a direct chat.
+pub(crate) async fn route(state: Arc<AppState>, channel: Arc<dyn Channel>, msg: Inbound) {
+    let kind = channel.kind();
+    let reply_to = msg.message_id.clone();
+    let reply = super::approvals::Reply {
+        user: &msg.user,
+        kind,
+        chat: &msg.chat,
+        thread: None,
+        text: &msg.text,
+        has_attachments: !msg.attachments.is_empty(),
+    };
+    match super::permission_prompts::try_resolve_prompt_reply(&state, &reply).await {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, kind, "Could not read an approval reply"),
+    }
+    let result: Result<Option<Outbound>, String> = async {
+        let Some(host) = state.agents.get() else {
+            return Err("the agent runtime is not running in this process".into());
+        };
+        let db = state.db().map_err(|e| e.to_string())?;
+        let session = resolve_session(db, &msg.user, kind, &msg.chat).await?;
+        // The user is in this chat now: approvals the turn raises are posted here.
+        let _attending = super::approvals::attend_chat(&session);
+        channel.typing(&msg.chat).await;
+        // A voice note gets a spoken reply.
+        let voice_in = msg.attachments.iter().any(super::media::is_audio);
+        let ctx = super::media::Ctx {
+            state: &state,
+            channel: &channel,
+            user: &msg.user,
+            chat: &msg.chat,
+            session: &session,
+            reply_to: reply_to.as_deref(),
+            thread: None,
+        };
+        let Some(prepared) =
+            super::media::prepare(&ctx, msg.text.clone(), msg.attachments.clone()).await
+        else {
+            return Ok(None);
+        };
+        let turn = host
+            .service
+            .handle_message(
+                &session,
+                &msg.user,
+                &prepared.text,
+                MessageOptions {
+                    channel: Some(kind.to_owned()),
+                    attached_files: prepared.files,
+                    ..MessageOptions::default()
+                },
+            )
+            .await;
+        Ok(match turn {
+            Ok(r) if r.response.is_empty() => None,
+            Ok(r) => {
+                let media = super::media::turn_media(r.run_id.as_deref()).await;
+                Some(Outbound {
+                    content: for_channel(&r.response),
+                    thread_id: None,
+                    reply_to: reply_to.clone(),
+                    attachments: super::media::with_spoken_reply(
+                        &ctx,
+                        voice_in,
+                        media,
+                        &r.response,
+                    )
+                    .await,
+                })
+            }
+            Err(_) => Some(Outbound {
+                content:
+                    "Not run: /stop dropped this message while it waited for the previous one."
+                        .into(),
+                reply_to: reply_to.clone(),
+                ..Outbound::default()
+            }),
+        })
+    }
+    .await;
+    match result {
+        Ok(Some(out)) => {
+            if let Err(err) = channel.send(&msg.chat, &out).await {
+                tracing::error!(%err, kind, "Failed to process channel message");
+            }
+        }
+        Ok(None) => {}
+        Err(err) => {
+            tracing::error!(%err, kind, "Failed to process channel message");
+            let sorry = Outbound::text(
+                "Sorry, I encountered an error processing your message. Please try again later.",
+            );
+            let _ = channel.send(&msg.chat, &sorry).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_prefers_paragraphs_then_lines() {
+        assert_eq!(split_message("short", 10), vec!["short"]);
+        assert_eq!(split_message("aaaa\n\nbbbb", 8), vec!["aaaa\n\n", "bbbb"]);
+        assert_eq!(split_message("aaaa\nbbbbbb", 8), vec!["aaaa\n", "bbbbbb"]);
+        assert_eq!(split_message("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
+        let parts = split_message(&"x".repeat(9000), 4096);
+        assert_eq!(
+            parts
+                .iter()
+                .map(|p| p.encode_utf16().count())
+                .collect::<Vec<_>>(),
+            [4096, 4096, 808]
+        );
+    }
+
+    #[test]
+    fn channel_text_drops_code_and_thinking() {
+        assert_eq!(for_channel("<think>x</think>Hi"), "Hi");
+        assert_eq!(
+            for_channel("Done\n```rs\nfn x(){}\n```"),
+            "Done\n\n_(Response included a code block — view full output in the web UI.)_"
+        );
+        assert_eq!(
+            for_channel("```a```\n```b```"),
+            "_(Response contained 2 code blocks — view full output in the web UI.)_"
+        );
+        assert_eq!(for_channel("a\n\n\n\nb"), "a\n\nb");
+    }
+
+    #[test]
+    fn link_codes_use_the_unambiguous_alphabet() {
+        let c = random_code();
+        assert_eq!(c.len(), 6);
+        assert!(c.bytes().all(|b| CODE_ALPHABET.contains(&b)));
+    }
+}

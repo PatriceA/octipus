@@ -1,0 +1,313 @@
+{
+ "rules": [
+  {
+   "note": "children (matched first: their user message is the taskBrief, which carries a CHILD-* marker). Children are detached: after spawn_child the parent calls collect_children, then answers. Parallel children CHILD-A/B/C answer after 0/400/800 ms so they always finish in that order.",
+   "match": {
+    "lastUser": "CHILD-SIMPLE"
+   },
+   "reply": {
+    "text": "2 + 2 = 4."
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-AUDIT",
+    "afterTool": false,
+    "tool": "spawn_child"
+   },
+   "reply": {
+    "text": "Delegating the table design review.",
+    "toolCalls": [
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "data",
+       "taskBrief": "CHILD-TABLE: review the refresh-token table design in one sentence."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-AUDIT",
+    "afterTool": true,
+    "lastCall": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "collect_children",
+      "arguments": {}
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-AUDIT",
+    "afterTool": true,
+    "lastCall": "collect_children"
+   },
+   "reply": {
+    "text": "Audit summary: refresh tokens are stored hashed and rotated."
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-AUDIT"
+   },
+   "reply": {
+    "text": "Audit summary without delegation."
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-TABLE"
+   },
+   "reply": {
+    "text": "Store only a hash of each refresh token, with an expiry index."
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-A"
+   },
+   "reply": {
+    "text": "A B-tree index serves range queries."
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-B"
+   },
+   "reply": {
+    "text": "Broken access control is an OWASP top-10 category.",
+    "delayMs": 400
+   }
+  },
+  {
+   "match": {
+    "lastUser": "CHILD-C"
+   },
+   "reply": {
+    "text": "Multi-stage builds keep build tools out of the final image.",
+    "delayMs": 800
+   }
+  },
+  {
+   "note": "root: simple job",
+   "match": {
+    "lastUser": "what is 2 \\+ 2",
+    "afterTool": false,
+    "tool": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "research",
+       "taskBrief": "CHILD-SIMPLE: compute 2 + 2 and answer in one sentence."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "what is 2 \\+ 2",
+    "afterTool": true,
+    "lastCall": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "collect_children",
+      "arguments": {}
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "what is 2 \\+ 2",
+    "afterTool": true,
+    "lastCall": "collect_children"
+   },
+   "reply": {
+    "text": "2 + 2 is 4."
+   }
+  },
+  {
+   "note": "root: complex fan-out",
+   "match": {
+    "lastUser": "delegate each of the three sub-parts",
+    "afterTool": false,
+    "tool": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "data",
+       "taskBrief": "CHILD-A: name one SQL index type for range queries."
+      }
+     },
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "security",
+       "taskBrief": "CHILD-B: name one OWASP top-10 risk category."
+      }
+     },
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "devops",
+       "taskBrief": "CHILD-C: name one Docker multi-stage-build benefit."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "delegate each of the three sub-parts",
+    "afterTool": true,
+    "lastCall": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "collect_children",
+      "arguments": {}
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "delegate each of the three sub-parts",
+    "afterTool": true,
+    "lastCall": "collect_children"
+   },
+   "reply": {
+    "text": "SQL: use keyset pagination. Security: set the session cookie HttpOnly. Docker: a multi-stage build keeps the image small."
+   }
+  },
+  {
+   "note": "root: 3-level chain",
+   "match": {
+    "lastUser": "Act as a security auditor",
+    "afterTool": false,
+    "tool": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "security",
+       "taskBrief": "CHILD-AUDIT: audit the OAuth2 refresh-token flow; delegate the table design to a data specialist."
+      }
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "Act as a security auditor",
+    "afterTool": true,
+    "lastCall": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "collect_children",
+      "arguments": {}
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "Act as a security auditor",
+    "afterTool": true,
+    "lastCall": "collect_children"
+   },
+   "reply": {
+    "text": "The OAuth2 implementation stores hashed, rotated refresh tokens."
+   }
+  },
+  {
+   "note": "root: parallel fan-out",
+   "match": {
+    "lastUser": "THREE TIMES IN THE SAME",
+    "afterTool": false,
+    "tool": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "data",
+       "taskBrief": "CHILD-A: name one SQL index type for range queries.",
+       "parallelGroup": "q1"
+      }
+     },
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "security",
+       "taskBrief": "CHILD-B: name one OWASP top-10 risk category.",
+       "parallelGroup": "q1"
+      }
+     },
+     {
+      "name": "spawn_child",
+      "arguments": {
+       "role": "devops",
+       "taskBrief": "CHILD-C: name one Docker multi-stage-build benefit.",
+       "parallelGroup": "q1"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "THREE TIMES IN THE SAME",
+    "afterTool": true,
+    "lastCall": "spawn_child"
+   },
+   "reply": {
+    "toolCalls": [
+     {
+      "name": "collect_children",
+      "arguments": {}
+     }
+    ]
+   }
+  },
+  {
+   "match": {
+    "lastUser": "THREE TIMES IN THE SAME",
+    "afterTool": true,
+    "lastCall": "collect_children"
+   },
+   "reply": {
+    "text": "A: B-tree. B: broken access control. C: smaller images."
+   }
+  },
+  {
+   "note": "everything else in this scenario (titles, memory extraction, topic hints)",
+   "match": {},
+   "reply": {
+    "text": "Conformance fake reply."
+   }
+  }
+ ]
+}

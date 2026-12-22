@@ -1,0 +1,12 @@
+.desktop-mail { container: mail-window / inline-size; }
+
+@container mail-window (max-width: 64rem) {
+  .desktop-mail .mail-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .desktop-mail .mail-grid[data-reading="false"] { grid-template-rows: auto minmax(0, 1fr); }
+  .desktop-mail .mail-placeholder { display: none; }
+  .desktop-mail .mail-folders { border-right: 0; padding: 0; }
+  .desktop-mail .mail-folders ul { display: flex; padding: 0.375rem 0.5rem; }
+  .desktop-mail .mail-grid[data-reading="true"] :is(.mail-folders, .mail-list),
+  .desktop-mail .mail-grid[data-reading="false"] .mail-reader { display: none; }
+  .desktop-mail .mail-reader-back { display: inline-flex; }
+}

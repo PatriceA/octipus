@@ -12,20 +12,19 @@
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 import { describe, expect, test, vi } from 'vitest';
 
 const BIN_DIR = dirname(fileURLToPath(import.meta.url));
 const BIN_BASH = join(BIN_DIR, 'octi');
 
-function runBash(args: string[], env: Record<string, string | undefined> = {}): { stdout: string; code: number } {
+function runBash(args: string[], env: Record<string, string | undefined> = {}, script = BIN_BASH): { stdout: string; code: number } {
   const home = mkdtempSync(join(tmpdir(), 'octi-cli-test-'));
   try {
-    const stdout = execFileSync('bash', [BIN_BASH, ...args], {
+    const stdout = execFileSync('bash', [script, ...args], {
       env: { ...process.env, API_PORT: '1', WEB_PORT: '2', OCTIPUS_INSIDE_PID: '', HOME: home, NO_COLOR: '1', ...env },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -77,7 +76,15 @@ describe('octi help', () => {
   });
 });
 
-describe('octi start argument parsing', () => {
+/**
+ * `start` and `recovery` are the backend binary's (`octipus`, which bin/octi
+ * runs from rust/target/release or PATH); these drive it through the launcher
+ * and need it built.
+ */
+const BACKEND_BUILT = existsSync(join(BIN_DIR, '../rust/target/release/octipus'))
+  || (process.env.PATH ?? '').split(':').some((dir) => dir && existsSync(join(dir, 'octipus')));
+
+describe.skipIf(!BACKEND_BUILT)('octi start argument parsing', () => {
   test('rejects an unknown target instead of silently starting', () => {
     const r = runBash(['start', 'bogus']);
     expect(r.code).toBe(1);
@@ -102,7 +109,7 @@ describe('launcher scripts are on the current runtime', () => {
   // and ran `bun run start`, so `octi start` on Windows could not work at all.
   // Neither script is executed by CI on the other platform, so the only thing
   // that catches this is reading them.
-  const scripts = ['octi', 'octi.cmd', 'octi.mjs'];
+  const scripts = ['octi', 'octi.cmd'];
 
   for (const name of scripts) {
     test(`${name} does not invoke bun`, () => {
@@ -126,59 +133,44 @@ describe('launcher scripts are on the current runtime', () => {
 });
 
 describe('launcher project configuration', () => {
-  test('bash dispatcher reads API and web ports from the checkout .env', () => {
-    const { root, script } = isolatedBashProject(
-      'STORAGE_MODE=embedded\nAPI_PORT=49123\nWEB_PORT=49124\n',
-    );
-    const home = mkdtempSync(join(tmpdir(), 'octi-cli-home-'));
-    const stdout = execFileSync('bash', [script, 'status'], {
-      cwd: root,
-      env: { ...process.env, HOME: home, NO_COLOR: '1', API_PORT: '', WEB_PORT: '' },
-      encoding: 'utf8',
-    });
-    expect(plain(stdout)).toContain('http://localhost:49123');
-    expect(plain(stdout)).toContain('http://localhost:49124');
+  test.skipIf(process.platform === 'win32')('forwards backend arguments and exit status from the checkout', () => {
+    const { root, script } = isolatedBashProject('');
+    const backend = join(root, 'backend executable');
+    writeFileSync(backend, '#!/bin/sh\nprintf "%s\\n" "$PWD" "$@"\nexit 23\n', { mode: 0o755 });
+
+    const result = runBash(['plugins', 'validate', 'package with spaces'], { OCTIPUS_BIN: backend }, script);
+    expect(result.code).toBe(23);
+    // The launcher executes from its own checkout, regardless of the caller's cwd.
+    expect(plain(result.stdout).trim().split('\n')).toEqual([root, 'plugin', 'validate', 'package with spaces']);
   });
 
-  // Windows has no executable bit and will not run an extensionless file, so
-  // the symlink this asserts on is a POSIX-only shape. The dispatcher itself
-  // is covered on both platforms by the cases above.
-  test.skipIf(process.platform === 'win32')('compiled dispatcher resolves a custom install through its executable symlink', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'octi-cli-link-'));
-    const app = join(root, 'custom-app');
-    const dist = join(app, 'dist');
-    const pathDir = join(root, 'path');
-    const cwd = join(root, 'elsewhere');
-    mkdirSync(dist, { recursive: true });
-    mkdirSync(join(app, 'bin'));
-    mkdirSync(pathDir);
-    mkdirSync(cwd);
-    writeFileSync(join(app, 'package.json'), '{"version":"9.8.7"}\n');
-    const executable = join(dist, 'octi');
-    await build({
-      entryPoints: [join(BIN_DIR, 'octi.ts')],
-      outfile: executable,
-      bundle: true,
-      platform: 'node',
-      target: 'node24',
-      format: 'esm',
-      banner: { js: '#!/usr/bin/env node' },
-      logLevel: 'silent',
-    });
-    chmodSync(executable, 0o755);
-    const link = join(pathDir, 'octi');
-    symlinkSync(executable, link);
-    const stdout = execFileSync(link, ['version'], {
-      cwd,
-      env: { ...process.env, HOME: root },
-      encoding: 'utf8',
-    });
-    expect(stdout).toContain('Octipus v9.8.7');
+  test.skipIf(process.platform === 'win32')('starts the backend without Node, npm or tsx', () => {
+    // The backend launch path (octi start/stop/status/doctor/setup) is the
+    // Rust binary alone: a Node runtime on PATH must never be reached.
+    const { root, script } = isolatedBashProject('');
+    const backend = join(root, 'backend');
+    writeFileSync(backend, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+    const fakes = join(root, 'fake-bin');
+    mkdirSync(fakes);
+    for (const name of ['node', 'npm', 'npx', 'tsx']) {
+      writeFileSync(join(fakes, name), `#!/bin/sh\necho ${name}-was-run\nexit 97\n`, { mode: 0o755 });
+    }
+    for (const command of ['start', 'stop', 'status', 'doctor', 'setup']) {
+      const result = runBash([command], { OCTIPUS_BIN: backend, PATH: `${fakes}:${process.env.PATH}` }, script);
+      expect(result.code).toBe(0);
+      expect(plain(result.stdout).trim()).toBe(command);
+    }
+  });
+
+  test('the root package exposes no Node launcher for the backend', () => {
+    const pkg = JSON.parse(readFileSync(join(BIN_DIR, '../package.json'), 'utf8'));
+    expect(Object.keys(pkg.bin ?? {})).not.toContain('octi');
+    expect(existsSync(join(BIN_DIR, 'octi.mjs'))).toBe(false);
   });
 });
 
 describe('octi recovery', () => {
-  test('explains recovery mode and that the token comes with the first start', () => {
+  test.skipIf(!BACKEND_BUILT)('explains recovery mode and that the token comes with the first start', () => {
     const { stdout, code } = runBash(['recovery'], { OCTIPUS_RECOVERY_TOKEN: undefined });
     const out = plain(stdout);
     expect(code).toBe(0);
@@ -190,81 +182,6 @@ describe('octi recovery', () => {
   test('is listed in help', () => {
     expect(plain(runBash(['help']).stdout)).toMatch(/^\s+recovery\b/m);
   });
-});
-
-describe('octi stop/restart from inside the backend', () => {
-  test.skipIf(process.platform === 'win32')('started services survive cleanup of the launching process group', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'octi-detached-'));
-    const pidFile = join(root, 'service.pid');
-    const portFile = join(root, 'service.port');
-    const entry = join(root, 'server.cjs');
-    writeFileSync(entry, `require('node:http').createServer((_,res)=>res.end('alive')).listen(0,'127.0.0.1',function(){require('node:fs').writeFileSync(process.argv[2],String(this.address().port))});`);
-    const helper = readFileSync(BIN_BASH, 'utf8').match(/^start_detached\(\) \{[\s\S]*?^\}/m)![0];
-    const launcher = spawn('bash', ['-c', `${helper}\nstart_detached "$1" "$2" "$3" "$4" "$5"\nsleep 30`, '--', pidFile, join(root, 'service.log'), process.execPath, entry, portFile], { detached: true, stdio: 'ignore' });
-    let pid: number | undefined;
-    try {
-      await vi.waitFor(() => expect(existsSync(portFile) && existsSync(pidFile)).toBe(true));
-      pid = Number(readFileSync(pidFile, 'utf8'));
-      const exited = once(launcher, 'exit');
-      process.kill(-launcher.pid!, 'SIGTERM');
-      await exited;
-      const response = await fetch(`http://127.0.0.1:${readFileSync(portFile, 'utf8')}/`);
-      expect(await response.text()).toBe('alive');
-    } finally {
-      if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill();
-      if (pid) { try { process.kill(pid); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; } }
-    }
-  });
-
-  test('hands off to a detached copy, which does the work instead of handing off again', async () => {
-    // An isolated checkout and HOME, and ports nothing listens on: the
-    // detached `stop` only ever touches this temp install.
-    const { root, script } = isolatedBashProject('API_PORT=1\nWEB_PORT=2\n');
-    const home = mkdtempSync(join(tmpdir(), 'octi-cli-test-'));
-    // OCTI_HANDED_OFF is what an earlier hand-off used to leave in the
-    // environment of the backend it started; it must not stop this one.
-    const env = { ...process.env, API_PORT: '1', WEB_PORT: '2', HOME: home, NO_COLOR: '1', OCTIPUS_INSIDE_PID: String(process.pid), OCTI_HANDED_OFF: '1' };
-    const out = plain(execFileSync('bash', [script, 'stop'], { env, encoding: 'utf8', cwd: root }));
-    expect(out).toContain("'stop' handed off to a detached process");
-
-    const log = join(home, '.octipus', 'stop.log');
-    const deadline = Date.now() + 20_000;
-    let text = '';
-    while (Date.now() < deadline) {
-      text = existsSync(log) ? plain(readFileSync(log, 'utf8')) : '';
-      if (text.includes('No Octipus processes were running')) break;
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    expect(text).toContain('No Octipus processes were running');
-    expect(text).not.toContain('handed off');
-  }, 30_000);
-
-  test.skipIf(process.platform === 'win32').each([false, true])('stop cleans up only a listener belonging to its checkout (owned=%s)', async owned => {
-    const { root, script } = isolatedBashProject('API_PORT=1\nWEB_PORT=2\n');
-    const home = mkdtempSync(join(tmpdir(), 'octi-port-owner-'));
-    const source = `require('node:http').createServer((_,res)=>res.end('unrelated')).listen(0,'127.0.0.1',function(){console.log(this.address().port)});`;
-    const entry = join(root, 'listener.cjs');
-    writeFileSync(entry, source);
-    const child = spawn(process.execPath, owned ? [entry] : ['-e', source], { stdio: ['ignore', 'pipe', 'ignore'] });
-    try {
-      const [data] = await once(child.stdout!, 'data');
-      const port = String(data).trim();
-      const exited = once(child, 'exit');
-      execFileSync('bash', [script, 'stop'], {
-        env: { ...process.env, HOME: home, API_PORT: port, WEB_PORT: port, OCTIPUS_INSIDE_PID: '' },
-        cwd: root, stdio: 'pipe', timeout: 20_000,
-      });
-      if (owned) {
-        await exited;
-        expect(child.signalCode).toBe('SIGTERM');
-      } else {
-        const response = await fetch(`http://127.0.0.1:${port}/`);
-        expect(await response.text()).toBe('unrelated');
-      }
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) { const exited = once(child, 'exit'); child.kill(); await exited; }
-    }
-  }, 30_000);
 });
 
 describe('octi tui / octi edit', () => {

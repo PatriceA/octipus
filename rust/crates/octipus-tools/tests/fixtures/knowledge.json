@@ -1,0 +1,917 @@
+{
+  "on": [
+    {
+      "result": [
+        {
+          "file": "SETUP-NOTES.md",
+          "title": "Setup notes",
+          "heading": "Configure models",
+          "line": 3,
+          "excerpt": "## Configure models\n\nConfiguring providers: add a model on the Topics page.\nModels need an API key.\n"
+        },
+        {
+          "file": "SETUP_GUIDE.md",
+          "title": "Setup guide",
+          "heading": "Configure models",
+          "line": 5,
+          "excerpt": "## Configure models\n\nConfiguring providers: add a model on the Topics page.\nModels need an API key.\n\n```bash\n# Configure is not a heading here\nocti setup\n```\n"
+        },
+        {
+          "file": "SETUP-NOTES.md",
+          "title": "Setup notes",
+          "heading": "Setup notes",
+          "line": 1,
+          "excerpt": "# Setup notes\n"
+        },
+        {
+          "file": "SETUP_GUIDE.md",
+          "title": "Setup guide",
+          "heading": "Setup guide",
+          "line": 1,
+          "excerpt": "# Setup guide\n\nInstall Octipus with Docker. The installation takes minutes.\n"
+        }
+      ]
+    },
+    {
+      "result": [
+        {
+          "file": "SETUP-NOTES.md",
+          "title": "Setup notes",
+          "heading": "Configure models",
+          "line": 3,
+          "excerpt": "## Configure models\n\nConfiguring providers: add a model on the Topics page.\nModels need an API key.\n"
+        },
+        {
+          "file": "SETUP_GUIDE.md",
+          "title": "Setup guide",
+          "heading": "Configure models",
+          "line": 5,
+          "excerpt": "## Configure models\n\nConfiguring providers: add a model on the Topics page.\nModels need an API key.\n\n```bash\n# Configure is not a heading here\nocti setup\n```\n"
+        },
+        {
+          "file": "SETUP-NOTES.md",
+          "title": "Setup notes",
+          "heading": "Setup notes",
+          "line": 1,
+          "excerpt": "# Setup notes\n"
+        },
+        {
+          "file": "SETUP_GUIDE.md",
+          "title": "Setup guide",
+          "heading": "Setup guide",
+          "line": 1,
+          "excerpt": "# Setup guide\n\nInstall Octipus with Docker. The installation takes minutes.\n"
+        }
+      ]
+    },
+    {
+      "result": []
+    },
+    {
+      "error": "Use a documentation query between 1 and 500 characters."
+    },
+    {
+      "error": "Documentation result limit must be between 1 and 10."
+    },
+    {
+      "error": "Documentation result limit must be between 1 and 10."
+    },
+    {
+      "result": [
+        {
+          "file": "guides/connect-mcp.md",
+          "title": "Connecting MCP servers",
+          "heading": "Connecting MCP servers",
+          "line": 1,
+          "excerpt": "# Connecting MCP servers\n"
+        },
+        {
+          "file": "guides/connect-mcp.md",
+          "title": "Connecting MCP servers",
+          "heading": "Troubleshooting connections",
+          "line": 7,
+          "excerpt": "## Troubleshooting connections\n\nCheck the server logs.\n"
+        },
+        {
+          "file": "SETUP_GUIDE.md",
+          "title": "Setup guide",
+          "heading": "Connections",
+          "line": 15,
+          "excerpt": "## Connections\n\nConnect channels and servers.\n"
+        }
+      ]
+    },
+    {
+      "result": [
+        {
+          "file": "guides/howto/backup.md",
+          "title": "Backups",
+          "heading": "Restore a backup",
+          "line": 3,
+          "excerpt": "## Restore a backup\n\nBackups restore with `octi restore`. Fullwidth ＷＯＲＤＳ normalise too.\n"
+        }
+      ]
+    },
+    {
+      "result": [
+        {
+          "file": "api.md",
+          "title": "API",
+          "heading": "Knowledge search",
+          "line": 5,
+          "excerpt": "### Knowledge search ###\n\nSearch knowledge with POST /api/knowledge/search.\n~~~\n## fenced\n~~~\n"
+        }
+      ]
+    },
+    {
+      "result": [
+        {
+          "file": "architecture/overview.md",
+          "title": "architecture/overview.md",
+          "heading": "Gateway",
+          "line": 3,
+          "excerpt": "## Gateway\n\nThe gateway serves WebSocket clients.\n"
+        }
+      ]
+    },
+    {
+      "result": {
+        "file": "SETUP_GUIDE.md",
+        "line": 1,
+        "totalLines": 18,
+        "content": "1: # Setup guide\n2: \n3: Install Octipus with Docker. The installation takes minutes.\n4: \n5: ## Configure models\n6: \n7: Configuring providers: add a model on the Topics page.\n8: Models need an API key.\n9: \n10: ```bash\n11: # Configure is not a heading here\n12: octi setup\n13: ```\n14: \n15: ## Connections\n16: \n17: Connect channels and servers.\n18: ",
+        "truncated": false
+      }
+    },
+    {
+      "result": {
+        "file": "SETUP_GUIDE.md",
+        "line": 3,
+        "totalLines": 18,
+        "content": "3: Install Octipus with Docker. The installation takes minutes.\n4: ",
+        "truncated": true
+      }
+    },
+    {
+      "result": {
+        "file": "guides/connect-mcp.md",
+        "line": 1,
+        "totalLines": 10,
+        "content": "1: # Connecting MCP servers\n2: \n3: ## Servers\n4: \n5: Add servers in Settings. Each connection needs a name.\n6: \n7: ## Troubleshooting connections\n8: \n9: Check the server logs.\n10: ",
+        "truncated": false
+      }
+    },
+    {
+      "error": "Choose a bundled documentation file returned by search_product_docs."
+    },
+    {
+      "error": "Choose a bundled documentation file returned by search_product_docs."
+    },
+    {
+      "error": "Use a positive start line and 1–120 lines."
+    },
+    {
+      "result": {
+        "file": "api.md",
+        "line": 50,
+        "totalLines": 11,
+        "content": "",
+        "truncated": false
+      }
+    },
+    {
+      "result": {
+        "total": 9,
+        "byPurpose": {
+          "document": 3,
+          "ephemeral": 1,
+          "knowledge_artifact": 1,
+          "message": 1,
+          "note": 3
+        },
+        "models": [
+          "fake",
+          "other"
+        ],
+        "avgContentLength": 69,
+        "oldestEntry": "2020-01-01 00:00:00+00",
+        "newestEntry": "<time>",
+        "ageDistribution": {
+          "last24h": 3,
+          "last7d": 1,
+          "last30d": 1,
+          "older": 4
+        },
+        "abstractCoverage": {
+          "withAbstract": 1,
+          "withoutAbstract": 8
+        },
+        "summary": "9 entries across 5 purposes. Avg content length: 69 chars. Abstract coverage: 1/9."
+      }
+    },
+    {
+      "result": {
+        "total": 2,
+        "byPurpose": {
+          "document": 1,
+          "note": 1
+        },
+        "models": [
+          "fake"
+        ],
+        "avgContentLength": 81,
+        "oldestEntry": "<time>",
+        "newestEntry": "<time>",
+        "ageDistribution": {
+          "last24h": 2,
+          "last7d": 0,
+          "last30d": 0,
+          "older": 0
+        },
+        "abstractCoverage": {
+          "withAbstract": 0,
+          "withoutAbstract": 2
+        },
+        "summary": "2 entries across 2 purposes. Avg content length: 81 chars. Abstract coverage: 0/2."
+      }
+    },
+    {
+      "error": "Knowledge access needs a signed-in user (got \"system\"); the knowledge base is per user"
+    },
+    {
+      "result": {
+        "results": [
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+            "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+            "similarity": "0.200",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+            "abstract": "Invoice terms",
+            "similarity": "0.100",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+            "filePath": "/notes/a.md",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee03",
+            "abstract": "Document chunk about invoices from the uploaded contract, with plenty of text to keep it.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "filePath": "/d/c.pdf",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee06",
+            "abstract": "short invoice",
+            "similarity": "0.100",
+            "purpose": "message",
+            "sourceId": "msg:1",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+            "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "docs/INVOICES.md",
+            "stale": false
+          }
+        ],
+        "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+      }
+    },
+    {
+      "result": {
+        "results": [
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+            "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+            "similarity": "0.200",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+            "abstract": "Invoice terms",
+            "similarity": "0.100",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+            "filePath": "/notes/a.md",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee03",
+            "abstract": "Document chunk about invoices from the uploaded contract, with plenty of text to keep it.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "filePath": "/d/c.pdf",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee06",
+            "abstract": "short invoice",
+            "similarity": "0.100",
+            "purpose": "message",
+            "sourceId": "msg:1",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+            "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "docs/INVOICES.md",
+            "stale": false
+          }
+        ],
+        "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+      }
+    },
+    {
+      "result": {
+        "results": [],
+        "message": "No knowledge above similarity 0.35 matches \"invoice\". The knowledge base may not contain information on this topic — do NOT fabricate an answer."
+      }
+    },
+    {
+      "result": {
+        "results": [
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+            "abstract": "Invoice terms",
+            "similarity": "0.100",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+            "filePath": "/notes/a.md",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+            "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+            "similarity": "0.100",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "stale": false
+          }
+        ],
+        "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id. 'linked' lists entities reached by following authored edges from the matched entries.",
+        "linked": [
+          {
+            "type": "memory",
+            "id": "cccccccc-cccc-4ccc-8ccc-cccccccccc41",
+            "depth": 1,
+            "via": "out"
+          },
+          {
+            "type": "profile",
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "depth": 1,
+            "via": "in"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "results": [
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee03",
+            "abstract": "Document chunk about invoices from the uploaded contract, with plenty of text to keep it.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "dddddddd-dddd-4ddd-8ddd-ddddddddddd1",
+            "filePath": "/d/c.pdf",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+            "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "docs/INVOICES.md",
+            "stale": false
+          }
+        ],
+        "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+      }
+    },
+    {
+      "result": {
+        "results": [],
+        "message": "No knowledge above similarity 0.30 matches \"zebra\". The knowledge base may not contain information on this topic — do NOT fabricate an answer."
+      }
+    },
+    {
+      "result": {
+        "results": [],
+        "message": "No knowledge above similarity 0.13 matches \"zebra\". The knowledge base may not contain information on this topic — do NOT fabricate an answer."
+      }
+    },
+    {
+      "result": {
+        "results": [
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02",
+            "abstract": "Invoice reminders go out weekly when an invoice payment is overdue for customers of the shop.",
+            "similarity": "0.200",
+            "purpose": "note",
+            "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "stale": false
+          }
+        ],
+        "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+      }
+    },
+    {
+      "result": {
+        "results": [
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee09",
+            "abstract": "Invoice for user two about payment, which user one must never see in search.",
+            "similarity": "0.100",
+            "purpose": "note",
+            "sourceId": "note:u2",
+            "stale": false
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+            "abstract": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+            "similarity": "0.100",
+            "purpose": "document",
+            "sourceId": "docs/INVOICES.md",
+            "stale": false
+          }
+        ],
+        "hint": "Use read_knowledge with an entry ID to get the full content. Similarity is cosine (0–1); below 0.3 means the match is weak. ageDays is how long since the fact was written or last confirmed — say so rather than quoting an old entry as current. If you confirm one is still true, call verify_knowledge with its id."
+      }
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: query"
+      }
+    },
+    {
+      "result": {
+        "error": "Knowledge entry not found."
+      }
+    },
+    {
+      "result": {
+        "error": "Knowledge entry not found."
+      }
+    },
+    {
+      "result": {
+        "error": "Knowledge entry not found."
+      }
+    },
+    {
+      "result": {
+        "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01",
+        "content": "Invoice payment terms are thirty days after delivery of the goods to the customer.",
+        "purpose": "note",
+        "sourceId": "note:cccccccc-cccc-4ccc-8ccc-ccccccccccc1",
+        "filePath": "/notes/a.md",
+        "language": "markdown"
+      }
+    },
+    {
+      "result": {
+        "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10",
+        "content": "Invoice documentation from the bundled manual, readable by everyone and never cleaned.",
+        "purpose": "document",
+        "sourceId": "docs/INVOICES.md"
+      }
+    },
+    {
+      "result": {
+        "verified": 1,
+        "missing": 2,
+        "message": "1 entry is now marked verified as of today."
+      }
+    },
+    {
+      "result": {
+        "error": "Pass the ids of the entries you confirmed."
+      }
+    },
+    {
+      "result": {
+        "error": "Pass the ids of the entries you confirmed."
+      }
+    },
+    {
+      "result": {
+        "verified": 0,
+        "missing": 1,
+        "message": "No entries matched those ids — nothing was changed."
+      }
+    },
+    {
+      "result": {
+        "reached": [
+          {
+            "type": "note",
+            "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "depth": 1,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+          },
+          {
+            "type": "profile",
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "depth": 1,
+            "via": "in",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4"
+          },
+          {
+            "type": "memory",
+            "id": "cccccccc-cccc-4ccc-8ccc-cccccccccc41",
+            "depth": 2,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+          }
+        ],
+        "count": 3
+      }
+    },
+    {
+      "result": {
+        "reached": [
+          {
+            "type": "note",
+            "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "depth": 1,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+          },
+          {
+            "type": "memory",
+            "id": "cccccccc-cccc-4ccc-8ccc-cccccccccc41",
+            "depth": 2,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+          }
+        ],
+        "count": 2
+      }
+    },
+    {
+      "result": {
+        "reached": [
+          {
+            "type": "note",
+            "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "depth": 1,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+          },
+          {
+            "type": "profile",
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "depth": 1,
+            "via": "in",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4"
+          }
+        ],
+        "count": 2
+      }
+    },
+    {
+      "result": {
+        "reached": [
+          {
+            "type": "note",
+            "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc2",
+            "depth": 1,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"
+          },
+          {
+            "type": "profile",
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            "depth": 1,
+            "via": "in",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4"
+          },
+          {
+            "type": "memory",
+            "id": "cccccccc-cccc-4ccc-8ccc-cccccccccc41",
+            "depth": 2,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+          }
+        ],
+        "count": 3
+      }
+    },
+    {
+      "result": {
+        "reached": [],
+        "count": 0
+      }
+    },
+    {
+      "result": {
+        "reached": [],
+        "count": 0
+      }
+    },
+    {
+      "result": {
+        "reached": [
+          {
+            "type": "note",
+            "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc3",
+            "depth": 1,
+            "via": "out",
+            "viaEdgeId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5"
+          }
+        ],
+        "count": 1
+      }
+    },
+    {
+      "result": {
+        "backlinks": [
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+            "from": {
+              "type": "note",
+              "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1"
+            },
+            "linkType": "mentions",
+            "label": null,
+            "origin": "wikilink"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "backlinks": [
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4",
+            "from": {
+              "type": "profile",
+              "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"
+            },
+            "linkType": "references",
+            "label": null,
+            "origin": "agent"
+          }
+        ]
+      }
+    },
+    {
+      "error": "get_backlinks requires either ref, or both entity_type and entity_id."
+    },
+    {
+      "error": "get_backlinks requires either ref, or both entity_type and entity_id."
+    },
+    {
+      "result": {
+        "linked": true,
+        "id": "<new 1>",
+        "resolved": false
+      }
+    },
+    {
+      "result": {
+        "linked": true,
+        "id": "<new 1>",
+        "resolved": false
+      }
+    },
+    {
+      "result": {
+        "linked": true,
+        "id": "<new 2>",
+        "resolved": true
+      }
+    },
+    {
+      "result": {
+        "linked": true,
+        "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+        "resolved": true
+      }
+    },
+    {
+      "error": "link_knowledge requires either to_id or to_ref to identify the target."
+    },
+    {
+      "result": {
+        "error": "Missing required parameter: from_id"
+      }
+    },
+    {
+      "result": {
+        "backlinks": [
+          {
+            "id": "<new 1>",
+            "from": {
+              "type": "note",
+              "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc2"
+            },
+            "linkType": "references",
+            "label": "GH",
+            "origin": "agent"
+          },
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+            "from": {
+              "type": "note",
+              "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1"
+            },
+            "linkType": "mentions",
+            "label": null,
+            "origin": "agent"
+          }
+        ]
+      }
+    },
+    {
+      "result": {
+        "orphanedDocuments": 1,
+        "staleAgentOutputs": 1,
+        "shortEntries": 1,
+        "duplicates": 0,
+        "byPurpose": {
+          "knowledge_artifact": 1,
+          "ephemeral": 1
+        },
+        "total": 5,
+        "message": "Would remove 5 entries: 1 orphaned, 1 stale, 1 short, 0 duplicates."
+      }
+    },
+    {
+      "result": {
+        "orphanedDocuments": 0,
+        "staleAgentOutputs": 0,
+        "shortEntries": 1,
+        "duplicates": 0,
+        "byPurpose": {},
+        "total": 1,
+        "message": "Would remove 1 entries: 0 orphaned, 0 stale, 1 short, 0 duplicates."
+      }
+    },
+    {
+      "result": {
+        "orphanedDocuments": 1,
+        "staleAgentOutputs": 0,
+        "shortEntries": 1,
+        "duplicates": 0,
+        "byPurpose": {
+          "knowledge_artifact": 1,
+          "ephemeral": 1
+        },
+        "total": 4,
+        "message": "Removed 4 entries: 1 orphaned, 0 stale, 1 short, 0 duplicates."
+      }
+    },
+    {
+      "result": {
+        "orphanedDocuments": 0,
+        "staleAgentOutputs": 0,
+        "shortEntries": 0,
+        "duplicates": 0,
+        "byPurpose": {},
+        "total": 0,
+        "message": "Knowledge base is clean — nothing to remove."
+      }
+    },
+    {
+      "result": {
+        "total": 5,
+        "byPurpose": {
+          "document": 2,
+          "note": 3
+        },
+        "models": [
+          "fake",
+          "other"
+        ],
+        "avgContentLength": 72,
+        "oldestEntry": "2020-01-01 00:00:00+00",
+        "newestEntry": "<time>",
+        "ageDistribution": {
+          "last24h": 2,
+          "last7d": 1,
+          "last30d": 1,
+          "older": 1
+        },
+        "abstractCoverage": {
+          "withAbstract": 1,
+          "withoutAbstract": 4
+        },
+        "summary": "5 entries across 2 purposes. Avg content length: 72 chars. Abstract coverage: 1/5."
+      }
+    },
+    {
+      "result": {
+        "error": "Tool 'knowledge__nope' not found"
+      }
+    }
+  ],
+  "off": [
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": {
+        "error": "Search & memory is not configured on this install: it needs an embedding model. An admin sets it up on the Topics page. This is not available; do not retry."
+      }
+    },
+    {
+      "result": [
+        {
+          "file": "architecture/overview.md",
+          "title": "architecture/overview.md",
+          "heading": "Gateway",
+          "line": 3,
+          "excerpt": "## Gateway\n\nThe gateway serves WebSocket clients.\n"
+        }
+      ]
+    },
+    {
+      "result": {
+        "backlinks": [
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+            "from": {
+              "type": "note",
+              "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc1"
+            },
+            "linkType": "references",
+            "label": null,
+            "origin": "wikilink"
+          }
+        ]
+      }
+    }
+  ],
+  "rows": {
+    "embeddings": [
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee01 | note | t",
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee02 | note | f",
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee03 | document | f",
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee08 | note | f",
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee09 | note | f",
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee10 | document | f",
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeee11 | note | f"
+    ],
+    "cleanups": [
+      "11111111-1111-4111-8111-111111111111 | - | manual | t | 30 | 50 | 1 | 1 | 1 | 0 | 5 | 8 | 8 | t",
+      "22222222-2222-4222-8222-222222222222 | - | manual | t | 30 | 100 | 0 | 0 | 1 | 0 | 1 | 1 | 1 | t",
+      "11111111-1111-4111-8111-111111111111 | - | manual | f | 30 | 50 | 1 | 0 | 1 | 0 | 4 | 8 | 4 | t",
+      "11111111-1111-4111-8111-111111111111 | - | manual | f | 30 | 50 | 0 | 0 | 0 | 0 | 0 | 4 | 4 | t"
+    ],
+    "links": [
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1 | 11111111-1111-4111-8111-111111111111 | - | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc2 | n2 | references | - | wikilink | - | - | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2 | 11111111-1111-4111-8111-111111111111 | - | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc2 | memory | cccccccc-cccc-4ccc-8ccc-cccccccccc41 | m1 | derived_from | - | agent | - | - | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3 | 11111111-1111-4111-8111-111111111111 | - | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | profile | aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 | grace-hopper | mentions | - | agent | - | - | t",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4 | 11111111-1111-4111-8111-111111111111 | 33333333-3333-4333-8333-333333333331 | profile | aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | n1 | references | - | agent | - | - | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5 | 22222222-2222-4222-8222-222222222222 | - | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc3 | n3 | references | - | agent | - | - | f",
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6 | 11111111-1111-4111-8111-111111111111 | 33333333-3333-4333-8333-333333333332 | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc3 | n3 | references | - | agent | - | - | f",
+      "<new 1> | 11111111-1111-4111-8111-111111111111 | - | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc2 | - | - | grace-hopper | references | GH | agent | - | agent-1 | t",
+      "<new 2> | 11111111-1111-4111-8111-111111111111 | - | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | note | cccccccc-cccc-4ccc-8ccc-ccccccccccc3 | cccccccc-cccc-4ccc-8ccc-ccccccccccc3 | references | - | agent | - | agent-1 | t"
+    ]
+  }
+}

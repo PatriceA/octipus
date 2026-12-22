@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlarmClock, CalendarDays, ChevronRight, CircleCheck, CornerDownLeft, Loader2, MapPin, Maximize2, NotebookPen, Plus, RefreshCw, Sun, Video } from 'lucide-react';
 import Link from 'next/link';
+import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { blockedText, subtaskProgress } from '@/components/tasks/task-board';
@@ -24,8 +25,8 @@ import type { NoteDetail, NoteIndexEntry, TagCount } from '../notes/types';
 import { useNoteDraft } from '../notes/use-note-draft';
 import { useNoteTodos } from '../notes/use-note-todos';
 import type { CalendarEvent } from '../../../src/shared/calendar';
-import { todayParts } from '../../../src/core/tasks/smart-lists';
-import { toLookup } from '../../../src/core/tasks/structure';
+import { todayParts } from '../../../src/shared/tasks/smart-lists';
+import { toLookup } from '../../../src/shared/tasks/structure';
 
 /** A to-do made from today's note is one for today. */
 const TODAY_TODO = { myDay: true };
@@ -69,6 +70,7 @@ function useMinute(): Date {
 }
 
 function Today() {
+  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const router = useRouter();
   const params = useSearchParams();
   const pageOn = usePageOn();
@@ -82,7 +84,7 @@ function Today() {
   const open = useCallback((id: string | null) => router.replace(id ? `/today?task=${encodeURIComponent(id)}` : '/today'), [router]);
 
   return (
-    <div className="today-page">
+    <div className={desktop ? "today-page today-page-desktop" : "today-page"}>
       <div className="today-scroll">
         <div className="today-inner">
           {/* A div, not <header>: the app shell pads every header on phones for its own menu button. */}

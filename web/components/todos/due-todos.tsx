@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useWorkspaceId } from '@/lib/workspace-context';
-import { isAllDayDue } from '../../../src/core/tasks/smart-lists';
+import { isAllDayDue } from '../../../src/shared/tasks/smart-lists';
 import { dueText, localDay, localToday, type Todo } from './model';
 import { TodoCheck } from './todo-row';
 

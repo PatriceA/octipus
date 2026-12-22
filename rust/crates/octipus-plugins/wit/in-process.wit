@@ -1,0 +1,41 @@
+package octipus:plugin@0.1.0;
+
+/// The hook points of an `in-process` plugin (plan §5a): a wasm component
+/// the host calls inside the agent loop, in place of Node's `octi.*` hooks.
+/// Every value crossing is JSON text. The component sees no files, no
+/// network and no environment; each call runs in a fresh instance under
+/// the host's fuel, memory and time limits.
+interface hooks {
+    /// What `tool-before` decides for one call (Node's `tool:before` waterfall).
+    variant before {
+        /// Let the call through unchanged.
+        proceed,
+        /// Let it through with these arguments (a JSON object).
+        rewrite(string),
+        /// Refuse it, with this reason.
+        deny(string),
+        /// Do not run the tool; this is its result (JSON).
+        answer(string),
+    }
+
+    /// Before a tool runs: `tool` is `<group>__<name>`, `args` its arguments.
+    tool-before: func(tool: string, args: string) -> before;
+
+    /// After a tool ran (`status`: `success`, `error` or `denied`): `some`
+    /// replaces its result (JSON).
+    tool-after: func(tool: string, args: string, status: string, output: option<string>) -> option<string>;
+
+    /// The prompt section it adds for an agent of `role`, if any.
+    prompt-section: func(role: string) -> option<string>;
+
+    /// Its own tools: a JSON array of `{ name, description, effect, inputSchema }`
+    /// (`effect`: `read`, `write` or `external`).
+    tools: func() -> string;
+
+    /// Run one of its tools; the result or an error (JSON text either way).
+    call-tool: func(name: string, args: string) -> result<string, string>;
+}
+
+world in-process {
+    export hooks;
+}

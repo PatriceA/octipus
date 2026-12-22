@@ -1,0 +1,62 @@
+[package]
+name = "octipus-plugins"
+version = "0.1.0"
+description = "Plugin runtimes of the Octipus Rust backend: wasm components under wasmtime (D6) and sandboxed stdio packages"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+octipus-core.workspace = true
+octipus-models.workspace = true
+# The manifest schema (`zod`, `manifest`): patterns, `.url()`, record dates.
+regex = "1"
+url = "2"
+chrono.workspace = true
+# The plugin package service (`service`): rows, audit and store SQL.
+sqlx.workspace = true
+serde.workspace = true
+uuid.workspace = true
+# The OS sandbox runner (bwrap/firejail) the shell tool uses, for runtime `package`.
+octipus-tools = { path = "../octipus-tools" }
+anyhow.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+# Package and index signatures (`signing`): Ed25519, PBKDF2 and randomness
+# from ring; AES-CBC of encrypted PKCS#8 keys from aes (already in the
+# workspace through aes-gcm; ring has no CBC).
+ring = "0.17"
+aes = "0.8"
+base64.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+# Refused starts and unenforced network are logged (the registry, the package runtime).
+tracing.workspace = true
+tokio = { workspace = true, features = ["process"] }
+wasmtime = { version = "48.0.12", default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+wasmtime-wasi = { version = "48.0.12", default-features = false, features = ["p2"] }
+wasmtime-wasi-http = { version = "48.0.12", default-features = false, features = ["p2", "default-send-request"] }
+http.workspace = true
+http-body-util.workspace = true
+# Declared hosts of a wasm plugin are connected to by their vetted address.
+reqwest.workspace = true
+flate2 = "1"
+# The testing kit's fake host API.
+axum.workspace = true
+# The throwaway data directory of a package run.
+tempfile.workspace = true
+# A store build points the staged Cargo.toml at the pinned SDK.
+toml = "1"
+# `foldForSearch` of the marketplace listing (NFKD, marks dropped).
+unicode-normalization = "0.1.26"
+
+[dev-dependencies]
+futures-util.workspace = true
+hyper.workspace = true
+# tests/service_parity.rs: the migration runner for its throwaway Postgres.
+octipus-db.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process"] }
+
+[lints]
+workspace = true

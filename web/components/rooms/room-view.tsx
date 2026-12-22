@@ -8,7 +8,7 @@ import MessageTimeline, { type ChatMessageData } from '@/components/chat/message
 import { type InlineUiHost, InlineUiProvider, refreshInlineUiBlock } from '@/components/chat/inline-ui/context';
 import type { InlineUiViewAction, JsonObject } from '../../../src/shared/inline-ui/view';
 import { inlineUiMarkerIds } from '../../../src/shared/inline-ui/fence';
-import type { ResolvedPersona } from '../../../src/core/personas/types';
+import type { ResolvedPersona } from '../../../src/shared/persona-types';
 import { api } from '@/lib/api';
 import type { GatewayMessage } from '@/lib/gateway';
 import { isUuid, withUuidIds } from '@/lib/remote-paths';

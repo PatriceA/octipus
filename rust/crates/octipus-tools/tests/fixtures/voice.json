@@ -1,0 +1,2764 @@
+[
+  {
+    "handlers": [
+      {
+        "name": "make_call",
+        "description": "Make a phone call, deliver a message, and wait for the call to complete. Returns the full outcome including whether the recipient answered and any conversation that occurred. In \"notify\" mode, speaks a message and hangs up. In \"conversation\" mode, enables interactive voice exchange where the recipient can respond.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "to": {
+              "type": "string",
+              "description": "Phone number in E.164 format (e.g., +1234567890)"
+            },
+            "message": {
+              "type": "string",
+              "description": "Message to speak when the call is answered"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "notify",
+                "conversation"
+              ],
+              "description": "notify = one-way message then hangup, conversation = interactive back-and-forth"
+            },
+            "timeout": {
+              "type": "number",
+              "description": "Max seconds to wait for the call to complete (default: 120)"
+            },
+            "instructions": {
+              "type": "string",
+              "description": "conversation mode: who you are on this call and what it is for. Replaces the configured phone prompt for this call only."
+            }
+          },
+          "required": [
+            "to",
+            "message"
+          ]
+        },
+        "action": "initiate_call"
+      },
+      {
+        "name": "end_call",
+        "description": "End an active phone call.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "call_id": {
+              "type": "string",
+              "description": "Call ID"
+            }
+          },
+          "required": [
+            "call_id"
+          ]
+        },
+        "action": "end_call"
+      }
+    ],
+    "permissions": [
+      {
+        "action": "initiate_call",
+        "description": "Make a phone call",
+        "defaultLevel": "ASK"
+      },
+      {
+        "action": "end_call",
+        "description": "End an active call",
+        "defaultLevel": "ALLOW"
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "error": "No telephony provider configured."
+    },
+    "log": [
+      {
+        "op": "provider"
+      }
+    ],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "error": "vault is locked",
+    "log": [
+      {
+        "op": "provider"
+      }
+    ],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "error": "settings table missing",
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      }
+    ],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 8,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": 3000,
+        "endedAt": 9000,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": true,
+      "recipientResponded": true,
+      "recipientResponse": "Thanks. No, bye.",
+      "conversationHistory": [
+        {
+          "role": "assistant",
+          "content": "Your build finished."
+        },
+        {
+          "role": "user",
+          "content": "Thanks."
+        },
+        {
+          "role": "assistant",
+          "content": "Anything else?"
+        },
+        {
+          "role": "user",
+          "content": "No, bye."
+        }
+      ],
+      "durationSeconds": 13,
+      "summary": "Call answered. Recipient said: \"Thanks. No, bye.\""
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "conversation",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "expertPrompt": "You are the build bot.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 60000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": 2000,
+        "endedAt": 14400,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "expertPrompt": "You are the build bot.",
+          "conversationHistory": [
+            {
+              "role": "assistant",
+              "content": "Your build finished."
+            },
+            {
+              "role": "user",
+              "content": "Thanks."
+            },
+            {
+              "role": "assistant",
+              "content": "Anything else?"
+            },
+            {
+              "role": "user",
+              "content": "No, bye."
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "no-answer",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 30,
+      "summary": "Call to +4915112345678 was not answered (no-answer)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "no-answer",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 31000,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "busy",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 1,
+      "summary": "Call to +4915112345678 was not answered (busy)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "busy",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1500,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "failed",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (failed)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "failed",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1100,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "error": "Call failed: Twilio 21211: invalid 'To' number",
+      "to": "+4915112345678"
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      }
+    ],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "answered",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "answered",
+        "startedAt": 1000,
+        "answeredAt": 3000,
+        "endedAt": null,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ringing",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ringing)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ringing",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": null,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "active",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "active",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "active",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": null,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "initiated",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (initiated)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "no-answer",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 2,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "no-answer",
+        "startedAt": 1000,
+        "answeredAt": 2000,
+        "endedAt": 2500,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 2,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": 1200,
+        "endedAt": 2500,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 2,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": 1200,
+        "endedAt": 3499,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 45000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 300000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": -5000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": null
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 1000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 12500
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "http://localhost:4100/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "http://localhost:3005/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "8443/api/voice/webhook/telnyx",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": 7,
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 0,
+      "summary": "Call to +4915112345678 was not answered (ended)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 1001,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "callId": "c1",
+      "to": 4915112345678,
+      "status": "no-answer",
+      "answered": false,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": null,
+      "durationSeconds": 4,
+      "summary": "Call to 4915112345678 was not answered (no-answer)."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": 4915112345678,
+        "message": "hi",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "hi",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "no-answer",
+        "startedAt": 1000,
+        "answeredAt": null,
+        "endedAt": 5000,
+        "metadata": {
+          "pendingMessage": "hi",
+          "conversationHistory": []
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": false,
+      "error": "Call failed: bad number",
+      "to": 4915112345678
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": 4915112345678,
+        "message": [
+          "a",
+          1
+        ],
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      }
+    ],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": true,
+      "recipientResponded": true,
+      "recipientResponse": " 42",
+      "conversationHistory": [
+        {
+          "role": "user",
+          "content": null
+        },
+        {
+          "role": "user",
+          "content": 42
+        },
+        {
+          "role": "system"
+        }
+      ],
+      "durationSeconds": 3,
+      "summary": "Call answered. Recipient said: \" 42\""
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": 1200,
+        "endedAt": 4000,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": [
+            {
+              "role": "user",
+              "content": null
+            },
+            {
+              "role": "user",
+              "content": 42
+            },
+            {
+              "role": "system"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "success": true,
+      "callId": "c1",
+      "to": "+4915112345678",
+      "status": "ended",
+      "answered": true,
+      "recipientResponded": false,
+      "recipientResponse": null,
+      "conversationHistory": [
+        {
+          "role": "assistant",
+          "content": "hello?"
+        }
+      ],
+      "durationSeconds": 3,
+      "summary": "Call answered but recipient hung up without responding. Message was delivered."
+    },
+    "log": [
+      {
+        "op": "provider"
+      },
+      {
+        "op": "setting",
+        "key": "voice.publicUrl"
+      },
+      {
+        "op": "initiate",
+        "to": "+4915112345678",
+        "message": "Your build finished.",
+        "mode": "notify",
+        "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+        "keys": [
+          "to",
+          "message",
+          "mode",
+          "webhookUrl"
+        ]
+      },
+      {
+        "op": "create",
+        "session": {
+          "id": "c1",
+          "providerCallId": "PC-c1",
+          "status": "initiated",
+          "startedAt": 1000,
+          "answeredAt": null,
+          "endedAt": null,
+          "metadata": {
+            "pendingMessage": "Your build finished.",
+            "conversationHistory": []
+          }
+        }
+      },
+      {
+        "op": "wait",
+        "id": "c1",
+        "timeoutMs": 120000
+      },
+      {
+        "op": "get",
+        "id": "c1"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c1",
+        "providerCallId": "PC-c1",
+        "status": "ended",
+        "startedAt": 1000,
+        "answeredAt": 1200,
+        "endedAt": 4000,
+        "metadata": {
+          "pendingMessage": "Your build finished.",
+          "conversationHistory": [
+            {
+              "role": "assistant",
+              "content": "hello?"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "error": "Missing required parameter: message"
+    },
+    "log": [],
+    "calls": []
+  },
+  {
+    "action": "initiate_call",
+    "result": {
+      "error": "Missing required parameters: to, message"
+    },
+    "log": [],
+    "calls": []
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "callId": "c9",
+      "status": "ended"
+    },
+    "log": [
+      {
+        "op": "get",
+        "id": "c9"
+      },
+      {
+        "op": "provider"
+      },
+      {
+        "op": "end",
+        "providerCallId": "PC-c9"
+      },
+      {
+        "op": "update",
+        "id": "c9",
+        "status": "ended"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "ended",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": 7000,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "error": "Call nope not found"
+    },
+    "log": [
+      {
+        "op": "get",
+        "id": "nope"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "active",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": null,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "error": "Call 5 not found"
+    },
+    "log": [],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "active",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": null,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "callId": "c9",
+      "status": "ended",
+      "warning": "Call is not in-progress"
+    },
+    "log": [
+      {
+        "op": "get",
+        "id": "c9"
+      },
+      {
+        "op": "provider"
+      },
+      {
+        "op": "end",
+        "providerCallId": "PC-c9"
+      },
+      {
+        "op": "update",
+        "id": "c9",
+        "status": "ended"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "ended",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": 7000,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "callId": "c9",
+      "status": "ended"
+    },
+    "log": [
+      {
+        "op": "get",
+        "id": "c9"
+      },
+      {
+        "op": "provider"
+      },
+      {
+        "op": "end",
+        "providerCallId": "PC-c9"
+      },
+      {
+        "op": "update",
+        "id": "c9",
+        "status": "ended"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "ended",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": 7000,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "callId": "c9",
+      "status": "ended"
+    },
+    "log": [
+      {
+        "op": "get",
+        "id": "c9"
+      },
+      {
+        "op": "provider"
+      },
+      {
+        "op": "update",
+        "id": "c9",
+        "status": "ended"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "ended",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": 7000,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "error": "vault is locked",
+    "log": [
+      {
+        "op": "get",
+        "id": "c9"
+      },
+      {
+        "op": "provider"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "active",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": null,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "callId": "c8",
+      "status": "ended"
+    },
+    "log": [
+      {
+        "op": "get",
+        "id": "c8"
+      },
+      {
+        "op": "provider"
+      },
+      {
+        "op": "end",
+        "providerCallId": "PC-c8"
+      },
+      {
+        "op": "update",
+        "id": "c8",
+        "status": "ended"
+      }
+    ],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "active",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": null,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  },
+  {
+    "action": "end_call",
+    "result": {
+      "error": "Missing required parameter: call_id"
+    },
+    "log": [],
+    "calls": [
+      {
+        "id": "c9",
+        "providerCallId": "PC-c9",
+        "status": "active",
+        "startedAt": 500,
+        "answeredAt": 800,
+        "endedAt": null,
+        "metadata": {}
+      },
+      {
+        "id": "c8",
+        "providerCallId": "PC-c8",
+        "status": "ended",
+        "startedAt": 100,
+        "answeredAt": null,
+        "endedAt": 400,
+        "metadata": {}
+      }
+    ]
+  }
+]

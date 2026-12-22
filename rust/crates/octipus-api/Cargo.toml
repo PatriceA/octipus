@@ -1,0 +1,83 @@
+[package]
+name = "octipus-api"
+version = "0.1.0"
+description = "HTTP front of the Octipus Rust backend: native routes, strangler proxy to Node, static web app"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+calamine = { version = "0.39", default-features = false, features = ["chrono"] }
+quick-xml = "0.41"
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+cfb = "0.16"
+# The cron's daily trajectory gzip (`compressTrajectoryForDate`).
+flate2 = "1"
+mail-parser = { version = "0.11", features = ["full_encoding"] }
+octipus-cli = { path = "../octipus-cli" }
+octipus-core.workspace = true
+octipus-db.workspace = true
+octipus-security.workspace = true
+octipus-models.workspace = true
+octipus-tools = { path = "../octipus-tools" }
+octipus-artifacts = { path = "../octipus-artifacts" }
+octipus-memory = { path = "../octipus-memory" }
+octipus-rag = { path = "../octipus-rag" }
+# The gateway sockets fan out the agent runtime's event hub.
+octipus-agent = { path = "../octipus-agent" }
+octipus-collab = { path = "../octipus-collab" }
+octipus-plugins = { path = "../octipus-plugins" }
+async-trait = "0.1"
+axum = { workspace = true, features = ["matched-path", "ws"] }
+futures-util.workspace = true
+chrono.workspace = true
+base64.workspace = true
+# Carrier webhook signatures: Twilio/Plivo HMAC, Telnyx Ed25519.
+hmac = "0.12"
+sha1 = "0.10"
+ring = "0.17"
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util.workspace = true
+ipnet.workspace = true
+prometheus.workspace = true
+regex = "1"
+unicode-normalization = "0.1.26"
+# `[[wikilink]]`/`#tag` parsing keeps its JavaScript RegExps (backreference, lookahead, \s).
+regress = "0.12.0"
+rustix = { version = "1", features = ["fs"] }
+reqwest.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+serde_urlencoded.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+# The web:read article extraction of the plugin host API (src/core/web-read).
+html5ever = "0.40"
+markup5ever_rcdom = "=0.40.1"
+# The pinned-certificate verifier of the host API's connection reads (connection-tls.ts).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tokio-util.workspace = true
+# The realtime transcription sockets of the live speech engines (wss).
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url = "2"
+uuid.workspace = true
+whoami = "2"
+yaml-rust2 = "0.13"
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "test-util"] }
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true

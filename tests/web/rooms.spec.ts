@@ -816,3 +816,23 @@ test('shared brainstorm drafts, public progress, working companion, and output i
   expect(await ben.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expectNoConsoleErrors(consoleErrors);
 });
+
+test('desktop Rooms switches between the list and selected room in a narrow window', async ({ browser, consoleErrors }) => {
+  const page = await memberPage(browser, new Relay(), ALICE, consoleErrors);
+  await page.setViewportSize({ width: 580, height: 900 });
+  await page.addInitScript(() => {
+    if (window === window.top) localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 }));
+  });
+  await openRoom(page);
+  const list = page.getByRole('navigation', { name: 'Rooms', exact: true });
+  await expect(list).toBeHidden();
+  await page.getByRole('button', { name: 'Show room list' }).click();
+  await expect(list).toBeVisible();
+  await expect(composer(page)).toBeHidden();
+  await list.getByRole('link', { name: 'Secret' }).click();
+  await expect(page).toHaveURL(new RegExp(`/rooms\\?room=${SECRET}$`));
+  await expect(page.getByTestId('room-title')).toHaveText('Secret');
+  await expect(list).toBeHidden();
+  await expect(composer(page)).toBeVisible();
+  expectNoConsoleErrors(consoleErrors);
+});

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
-import { buildEmbedCsp, embedCspHeader } from '../../src/core/artifacts/csp';
-import { promotedPage } from '../../src/core/inline-ui/promote';
+import { buildEmbedCsp, embedCspHeader } from './fixtures/server-pages/csp';
+import { promotedPage } from './fixtures/server-pages/promote';
 
 /**
  * An interactive answer saved as an artifact, in a real browser (spec §7):

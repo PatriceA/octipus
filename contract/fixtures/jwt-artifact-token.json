@@ -1,0 +1,46 @@
+{
+  "checks": {
+    "verify": {
+      "aid": "00000000-0000-4000-8000-0000000000a1",
+      "aud": "artifact:00000000-0000-4000-8000-0000000000a1",
+      "exp": 4102444800,
+      "iat": 1767225600,
+      "scope": "view",
+      "slid": "share-link-1",
+      "wid": "00000000-0000-4000-8000-000000000002"
+    },
+    "verifyWrongAid": null
+  },
+  "derived": {
+    "keyHex": "17d9cbc96b789d4881919248754dc87bd080f32e7daa6d70bd174791f6fb1285"
+  },
+  "description": "The only JWT-shaped token the backend signs (src/core/artifacts/token.ts): HS256, header {\"alg\":\"HS256\",\"typ\":\"AT\"}, compact base64url without padding. Key: settings artifacts.tokenSecret when >= 16 chars, else HKDF-SHA256(ikm=JWT_SECRET, salt=\"octipus-artifact-token-v1\", info=\"artifact\", 32). This fixture uses the JWT_SECRET path. Sessions are opaque tokens, not JWTs.",
+  "inputs": {
+    "claims": {
+      "aid": "00000000-0000-4000-8000-0000000000a1",
+      "exp": 4102444800,
+      "iat": 1767225600,
+      "scope": "view",
+      "slid": "share-link-1",
+      "wid": "00000000-0000-4000-8000-000000000002"
+    },
+    "jwtSecret": "contract-jwt-secret-0123456789abcdef"
+  },
+  "outputs": {
+    "header": {
+      "alg": "HS256",
+      "typ": "AT"
+    },
+    "payload": {
+      "aid": "00000000-0000-4000-8000-0000000000a1",
+      "aud": "artifact:00000000-0000-4000-8000-0000000000a1",
+      "exp": 4102444800,
+      "iat": 1767225600,
+      "scope": "view",
+      "slid": "share-link-1",
+      "wid": "00000000-0000-4000-8000-000000000002"
+    },
+    "signature": "yg6lzSpNJTvzS6tqRCTCdz-LrYkOlpQ6_CLRPh5vXZE",
+    "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkFUIn0.eyJhaWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYTEiLCJ3aWQiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDIiLCJzY29wZSI6InZpZXciLCJpYXQiOjE3NjcyMjU2MDAsImV4cCI6NDEwMjQ0NDgwMCwic2xpZCI6InNoYXJlLWxpbmstMSIsImF1ZCI6ImFydGlmYWN0OjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhMSJ9.yg6lzSpNJTvzS6tqRCTCdz-LrYkOlpQ6_CLRPh5vXZE"
+  }
+}

@@ -1,0 +1,2504 @@
+[
+  {},
+  {},
+  {},
+  {},
+  {
+    "delivered": [
+      [
+        "all",
+        "e1"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e2"
+      ],
+      [
+        "swarm",
+        "e2"
+      ],
+      [
+        "swarm2",
+        "e2"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e3"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e4"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e5"
+      ],
+      [
+        "exact",
+        "e5"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e6"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e7"
+      ]
+    ]
+  },
+  {
+    "events": [
+      "e1",
+      "e2",
+      "e5",
+      "e7"
+    ],
+    "gap": false
+  },
+  {
+    "events": [
+      "e5",
+      "e7"
+    ],
+    "gap": false
+  },
+  {
+    "events": [],
+    "gap": false
+  },
+  {
+    "events": [
+      "e1",
+      "e2",
+      "e5",
+      "e7"
+    ],
+    "gap": true
+  },
+  {
+    "events": [
+      "e1",
+      "e2",
+      "e5",
+      "e7"
+    ],
+    "gap": false
+  },
+  {
+    "events": [],
+    "gap": true
+  },
+  {
+    "events": [
+      "e1",
+      "e2",
+      "e5",
+      "e7"
+    ]
+  },
+  {
+    "events": [
+      "e7"
+    ]
+  },
+  {
+    "events": [
+      "e2"
+    ]
+  },
+  {
+    "events": []
+  },
+  {
+    "events": []
+  },
+  {
+    "totalPublished": 7,
+    "activeSubscriptions": 4,
+    "replayBufferSessions": 1
+  },
+  {},
+  {},
+  {
+    "delivered": [
+      [
+        "all",
+        "e8"
+      ],
+      [
+        "swarm2",
+        "e8"
+      ]
+    ]
+  },
+  {
+    "totalPublished": 8,
+    "activeSubscriptions": 2,
+    "replayBufferSessions": 1
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "big"
+      ],
+      [
+        "swarm2",
+        "big"
+      ]
+    ]
+  },
+  {
+    "events": [],
+    "gap": true
+  },
+  {
+    "events": []
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "e9"
+      ],
+      [
+        "swarm2",
+        "e9"
+      ]
+    ]
+  },
+  {
+    "events": [
+      "e9"
+    ],
+    "gap": false
+  },
+  {},
+  {
+    "delivered": [
+      [
+        "all",
+        "s2a"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "s1b"
+      ],
+      [
+        "swarm2",
+        "s1b"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "s3a"
+      ]
+    ]
+  },
+  {
+    "events": [],
+    "gap": false
+  },
+  {
+    "events": [
+      "e9",
+      "s1b"
+    ],
+    "gap": false
+  },
+  {
+    "events": [
+      "e9",
+      "s1b"
+    ]
+  },
+  {
+    "totalPublished": 13,
+    "activeSubscriptions": 2,
+    "replayBufferSessions": 2
+  },
+  {},
+  {
+    "delivered": [
+      [
+        "all",
+        "s4a"
+      ]
+    ]
+  },
+  {
+    "totalPublished": 14,
+    "activeSubscriptions": 2,
+    "replayBufferSessions": 1
+  },
+  {},
+  {
+    "delivered": [
+      [
+        "all",
+        "s5a"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "s5b"
+      ]
+    ]
+  },
+  {
+    "events": [],
+    "gap": false
+  },
+  {
+    "events": [
+      "s5a",
+      "s5b"
+    ],
+    "gap": false
+  },
+  {
+    "totalPublished": 16,
+    "activeSubscriptions": 2,
+    "replayBufferSessions": 1
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "s6a"
+      ]
+    ]
+  },
+  {
+    "totalPublished": 17,
+    "activeSubscriptions": 2,
+    "replayBufferSessions": 1
+  },
+  {},
+  {
+    "events": [],
+    "gap": true
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r0"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r1"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r2"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r3"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r4"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r5"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r6"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r7"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r8"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r9"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r10"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r11"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r12"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r13"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r14"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r15"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r16"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r17"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r18"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r19"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r20"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r21"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r22"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r23"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r24"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r25"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r26"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r27"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r28"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r29"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r30"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r31"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r32"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r33"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r34"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r35"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r36"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r37"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r38"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r39"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r40"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r41"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r42"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r43"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r44"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r45"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r46"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r47"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r48"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r49"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r50"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r51"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r52"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r53"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r54"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r55"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r56"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r57"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r58"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r59"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r60"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r61"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r62"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r63"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r64"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r65"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r66"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r67"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r68"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r69"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r70"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r71"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r72"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r73"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r74"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r75"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r76"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r77"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r78"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r79"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r80"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r81"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r82"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r83"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r84"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r85"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r86"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r87"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r88"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r89"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r90"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r91"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r92"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r93"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r94"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r95"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r96"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r97"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r98"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r99"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r100"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r101"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r102"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r103"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r104"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r105"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r106"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r107"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r108"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r109"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r110"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r111"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r112"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r113"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r114"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r115"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r116"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r117"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r118"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r119"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r120"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r121"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r122"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r123"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r124"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r125"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r126"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r127"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r128"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r129"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r130"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r131"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r132"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r133"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r134"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r135"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r136"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r137"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r138"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r139"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r140"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r141"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r142"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r143"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r144"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r145"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r146"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r147"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r148"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r149"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r150"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r151"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r152"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r153"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r154"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r155"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r156"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r157"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r158"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r159"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r160"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r161"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r162"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r163"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r164"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r165"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r166"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r167"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r168"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r169"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r170"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r171"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r172"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r173"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r174"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r175"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r176"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r177"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r178"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r179"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r180"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r181"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r182"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r183"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r184"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r185"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r186"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r187"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r188"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r189"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r190"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r191"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r192"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r193"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r194"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r195"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r196"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r197"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r198"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r199"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r200"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r201"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r202"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r203"
+      ]
+    ]
+  },
+  {
+    "delivered": [
+      [
+        "all",
+        "r204"
+      ]
+    ]
+  },
+  {
+    "events": [
+      "r5",
+      "r6",
+      "r7",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "r16",
+      "r17",
+      "r18",
+      "r19",
+      "r20",
+      "r21",
+      "r22",
+      "r23",
+      "r24",
+      "r25",
+      "r26",
+      "r27",
+      "r28",
+      "r29",
+      "r30",
+      "r31",
+      "r32",
+      "r33",
+      "r34",
+      "r35",
+      "r36",
+      "r37",
+      "r38",
+      "r39",
+      "r40",
+      "r41",
+      "r42",
+      "r43",
+      "r44",
+      "r45",
+      "r46",
+      "r47",
+      "r48",
+      "r49",
+      "r50",
+      "r51",
+      "r52",
+      "r53",
+      "r54",
+      "r55",
+      "r56",
+      "r57",
+      "r58",
+      "r59",
+      "r60",
+      "r61",
+      "r62",
+      "r63",
+      "r64",
+      "r65",
+      "r66",
+      "r67",
+      "r68",
+      "r69",
+      "r70",
+      "r71",
+      "r72",
+      "r73",
+      "r74",
+      "r75",
+      "r76",
+      "r77",
+      "r78",
+      "r79",
+      "r80",
+      "r81",
+      "r82",
+      "r83",
+      "r84",
+      "r85",
+      "r86",
+      "r87",
+      "r88",
+      "r89",
+      "r90",
+      "r91",
+      "r92",
+      "r93",
+      "r94",
+      "r95",
+      "r96",
+      "r97",
+      "r98",
+      "r99",
+      "r100",
+      "r101",
+      "r102",
+      "r103",
+      "r104",
+      "r105",
+      "r106",
+      "r107",
+      "r108",
+      "r109",
+      "r110",
+      "r111",
+      "r112",
+      "r113",
+      "r114",
+      "r115",
+      "r116",
+      "r117",
+      "r118",
+      "r119",
+      "r120",
+      "r121",
+      "r122",
+      "r123",
+      "r124",
+      "r125",
+      "r126",
+      "r127",
+      "r128",
+      "r129",
+      "r130",
+      "r131",
+      "r132",
+      "r133",
+      "r134",
+      "r135",
+      "r136",
+      "r137",
+      "r138",
+      "r139",
+      "r140",
+      "r141",
+      "r142",
+      "r143",
+      "r144",
+      "r145",
+      "r146",
+      "r147",
+      "r148",
+      "r149",
+      "r150",
+      "r151",
+      "r152",
+      "r153",
+      "r154",
+      "r155",
+      "r156",
+      "r157",
+      "r158",
+      "r159",
+      "r160",
+      "r161",
+      "r162",
+      "r163",
+      "r164",
+      "r165",
+      "r166",
+      "r167",
+      "r168",
+      "r169",
+      "r170",
+      "r171",
+      "r172",
+      "r173",
+      "r174",
+      "r175",
+      "r176",
+      "r177",
+      "r178",
+      "r179",
+      "r180",
+      "r181",
+      "r182",
+      "r183",
+      "r184",
+      "r185",
+      "r186",
+      "r187",
+      "r188",
+      "r189",
+      "r190",
+      "r191",
+      "r192",
+      "r193",
+      "r194",
+      "r195",
+      "r196",
+      "r197",
+      "r198",
+      "r199",
+      "r200",
+      "r201",
+      "r202",
+      "r203",
+      "r204"
+    ],
+    "gap": true
+  },
+  {
+    "events": [
+      "r6",
+      "r7",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "r12",
+      "r13",
+      "r14",
+      "r15",
+      "r16",
+      "r17",
+      "r18",
+      "r19",
+      "r20",
+      "r21",
+      "r22",
+      "r23",
+      "r24",
+      "r25",
+      "r26",
+      "r27",
+      "r28",
+      "r29",
+      "r30",
+      "r31",
+      "r32",
+      "r33",
+      "r34",
+      "r35",
+      "r36",
+      "r37",
+      "r38",
+      "r39",
+      "r40",
+      "r41",
+      "r42",
+      "r43",
+      "r44",
+      "r45",
+      "r46",
+      "r47",
+      "r48",
+      "r49",
+      "r50",
+      "r51",
+      "r52",
+      "r53",
+      "r54",
+      "r55",
+      "r56",
+      "r57",
+      "r58",
+      "r59",
+      "r60",
+      "r61",
+      "r62",
+      "r63",
+      "r64",
+      "r65",
+      "r66",
+      "r67",
+      "r68",
+      "r69",
+      "r70",
+      "r71",
+      "r72",
+      "r73",
+      "r74",
+      "r75",
+      "r76",
+      "r77",
+      "r78",
+      "r79",
+      "r80",
+      "r81",
+      "r82",
+      "r83",
+      "r84",
+      "r85",
+      "r86",
+      "r87",
+      "r88",
+      "r89",
+      "r90",
+      "r91",
+      "r92",
+      "r93",
+      "r94",
+      "r95",
+      "r96",
+      "r97",
+      "r98",
+      "r99",
+      "r100",
+      "r101",
+      "r102",
+      "r103",
+      "r104",
+      "r105",
+      "r106",
+      "r107",
+      "r108",
+      "r109",
+      "r110",
+      "r111",
+      "r112",
+      "r113",
+      "r114",
+      "r115",
+      "r116",
+      "r117",
+      "r118",
+      "r119",
+      "r120",
+      "r121",
+      "r122",
+      "r123",
+      "r124",
+      "r125",
+      "r126",
+      "r127",
+      "r128",
+      "r129",
+      "r130",
+      "r131",
+      "r132",
+      "r133",
+      "r134",
+      "r135",
+      "r136",
+      "r137",
+      "r138",
+      "r139",
+      "r140",
+      "r141",
+      "r142",
+      "r143",
+      "r144",
+      "r145",
+      "r146",
+      "r147",
+      "r148",
+      "r149",
+      "r150",
+      "r151",
+      "r152",
+      "r153",
+      "r154",
+      "r155",
+      "r156",
+      "r157",
+      "r158",
+      "r159",
+      "r160",
+      "r161",
+      "r162",
+      "r163",
+      "r164",
+      "r165",
+      "r166",
+      "r167",
+      "r168",
+      "r169",
+      "r170",
+      "r171",
+      "r172",
+      "r173",
+      "r174",
+      "r175",
+      "r176",
+      "r177",
+      "r178",
+      "r179",
+      "r180",
+      "r181",
+      "r182",
+      "r183",
+      "r184",
+      "r185",
+      "r186",
+      "r187",
+      "r188",
+      "r189",
+      "r190",
+      "r191",
+      "r192",
+      "r193",
+      "r194",
+      "r195",
+      "r196",
+      "r197",
+      "r198",
+      "r199",
+      "r200",
+      "r201",
+      "r202",
+      "r203",
+      "r204"
+    ],
+    "gap": false
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "agent:a1",
+        "userId": "u1",
+        "sessionId": "s1",
+        "payload": {
+          "agentId": "a1",
+          "delta": "Hello",
+          "iteration": 1
+        }
+      }
+    ]
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "agent:a1",
+        "userId": "u1",
+        "sessionId": "s1",
+        "payload": {
+          "agentId": "a1",
+          "delta": " next0123456789012345",
+          "iteration": 2
+        }
+      }
+    ]
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "agent:a2",
+        "userId": "u1",
+        "sessionId": "s1",
+        "payload": {
+          "agentId": "a2",
+          "delta": "other",
+          "iteration": 1
+        }
+      },
+      {
+        "type": "chat.delta",
+        "source": "x",
+        "userId": "u1",
+        "sessionId": "s1",
+        "payload": {
+          "agentId": "a1"
+        }
+      }
+    ]
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "agent:a1",
+        "userId": "u1",
+        "sessionId": "s9",
+        "payload": {
+          "agentId": "a1",
+          "delta": "😀😀😀😀😀😀😀😀😀😀",
+          "iteration": 1
+        }
+      }
+    ]
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "x",
+        "userId": "u1",
+        "payload": {
+          "delta": "no session"
+        }
+      }
+    ]
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "agent:a1",
+        "userId": "u2",
+        "sessionId": "s1",
+        "payload": {
+          "agentId": "a1",
+          "delta": "theirs",
+          "iteration": 1
+        }
+      }
+    ]
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": []
+  },
+  {
+    "emitted": [
+      {
+        "type": "chat.delta",
+        "source": "x",
+        "userId": "u1",
+        "sessionId": "s1",
+        "payload": {
+          "agentId": "a1",
+          "delta": "it!",
+          "iteration": "1"
+        }
+      }
+    ]
+  }
+]

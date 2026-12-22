@@ -96,6 +96,8 @@ plugins/          the example plugin package only (plugins/reader, plugins/READM
 eval/             YAML eval scenarios
 scripts/          migrate, setup, backup, doctor, e2e, integration, key rotation
 docs/             feature & architecture docs (see README Documentation table)
+rust/             Rust port of the backend (Cargo workspace; see rust/README.md, docs/plans/rust-port-plan.md)
+contract/ conformance/  Node contract capture + differential conformance suite for the Rust port
 AGENT.md          canonical contributor guidance for coding agents
 ```
 
@@ -110,6 +112,7 @@ AGENT.md          canonical contributor guidance for coding agents
 | Type check       | `npm run typecheck`              |
 | Lint             | `npm run lint` (fix: `npm run lint:fix`) |
 | Unit tests       | `npm run test` (Vitest; `-- --coverage` for the ratchet) |
+| Unit tests, pinned env | `npm run test:reference` (POSIX; locale, git/gh config, short TMPDIR, no retries; see `contract/QA.md`) |
 | TUI tests        | `npm run test:tui`               |
 | Integration      | `npm run test:integration` (Docker Postgres) |
 | E2E (API/WS)     | `npm run test:e2e`               |
@@ -173,6 +176,16 @@ think you need to break one, open an issue first.
     installs), say so and show it passes once provided. If a fix is too large
     or too risky to do now, open an issue, link it in the PR, and say so; never
     drop it silently.
+
+## Tests inside pipeline lanes
+
+A pipeline lane removes everything it started when a stage ends and when the
+lane finishes (`src/core/agent/lane-teardown.ts`). It stops processes that run
+in or reference the lane worktree, and Docker containers and networks labelled
+with the lane id. When `OCTIPUS_LANE_ID` is set, label every container and
+network a test starts with `--label octipus.lane=$OCTIPUS_LANE_ID`. Unlabelled
+containers are not cleaned up. Do not start background services that a later
+stage expects to find still running; each stage starts what it needs.
 
 ## Workflow expectations
 

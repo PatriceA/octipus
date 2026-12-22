@@ -5,7 +5,7 @@
  * the bottom of the screen, the editor at the top.
  */
 import { type Component, truncateToWidth, wrapTextWithAnsi, displayLine, displayText } from '@/tui-kit';
-import type { ConnectionStatus } from '@/core/gateway/client';
+import type { ConnectionStatus } from '@/client/gateway-client';
 import { chalk, getPalette } from '../theme/defaults';
 import { getGlyphs } from '../theme/glyphs';
 

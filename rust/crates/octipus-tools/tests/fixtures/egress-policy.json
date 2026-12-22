@@ -1,0 +1,807 @@
+{
+  "decisions": [
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "api.example.com",
+      "rule": "global rule 1 (allow api.example.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "api.example.com",
+      "rule": "global rule 1 (allow api.example.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "v2.docs.example.com",
+      "rule": "global rule 2 (allow *.docs.example.com ports 443 https)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "v2.docs.example.com",
+      "rule": "global rule 2 (allow *.docs.example.com ports 443 https)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "docs.example.com",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "docs.example.com",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evildocs.example.com",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evildocs.example.com",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "api.example.com.evil.net",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "api.example.com.evil.net",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "other.net",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "other.net",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "secret.docs.example.com",
+      "rule": "global rule 3 (deny secret.docs.example.com): internal docs"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "secret.docs.example.com",
+      "rule": "global rule 3 (deny secret.docs.example.com): internal docs"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "api.example.com",
+      "rule": "global rule 1 (allow api.example.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "api.example.com",
+      "rule": "global rule 1 (allow api.example.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny evil.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny evil.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny evil.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny evil.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny evil.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny evil.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "shop.xn--bcher-kva.example",
+      "rule": "global rule 2 (deny *.bücher.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "shop.xn--bcher-kva.example",
+      "rule": "global rule 2 (deny *.bücher.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "good.com",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "innocent.example",
+      "rule": "global rule 1 (deny 93.184.216.0/24): that provider"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "innocent.example",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "innocent.example",
+      "rule": "global rule 1 (deny 93.184.216.0/24): that provider"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "innocent.example",
+      "rule": "name not denied; addresses not yet known",
+      "provisional": true
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "rebound.example",
+      "rule": "global rule 1 (deny 93.184.216.34)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "rebound.example",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "8.8.8.8",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "8.8.8.8",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "8.8.8.8",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "8.8.8.8",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "8.8.8.8",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "8.8.8.8",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "::ffff:808:808",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "::ffff:808:808",
+      "rule": "global rule 1 (deny 8.8.8.8)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "2001:4860:4860::8888",
+      "rule": "global rule 2 (deny 2001:4860::/32)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "2001:4860:4860::8888",
+      "rule": "global rule 2 (deny 2001:4860::/32)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "2001:4860:4860::8888",
+      "rule": "global rule 2 (deny 2001:4860::/32)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "2001:4861::1",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "8.8.8.9",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "a.example",
+      "rule": "global rule 1 (allow 93.184.216.0/24)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "a.example",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "a.example",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "a.example",
+      "rule": "name not denied; addresses not yet known",
+      "provisional": true
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "a.example",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "good.com",
+      "rule": "name not denied; addresses not yet known",
+      "provisional": true
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "good.com",
+      "rule": "global rule 2 (deny 203.0.113.0/24)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "good.com",
+      "rule": "global rule 1 (allow good.com)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "evil.com",
+      "rule": "global rule 1 (deny *)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "1.1.1.1",
+      "rule": "global rule 1 (deny *)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "never.example",
+      "rule": "global rule 1 (deny *)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "any.example",
+      "rule": "global rule 1 (allow * ports 443)"
+    },
+    {
+      "port": 80,
+      "scheme": "http",
+      "allowed": false,
+      "host": "any.example",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "2002:808:808::1",
+      "rule": "global rule 1 (deny 8.8.8.0/24)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "::808:808",
+      "rule": "global rule 1 (deny 8.8.8.0/24)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "name.example",
+      "rule": "global rule 1 (deny 8.8.8.0/24)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "name.example",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.example",
+      "rule": "global rule 1 (deny ::ffff:203.0.113.0/120)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.example",
+      "rule": "global rule 1 (deny ::ffff:203.0.113.0/120)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "x.example",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.example",
+      "rule": "global rule 1 (deny ::/0)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.example",
+      "rule": "global rule 1 (deny ::/0)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "x.example",
+      "rule": "global rule 1 (allow 2001:db8::/32)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.example",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "x.example",
+      "rule": "global rule 2 (allow ::/80)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "registry.npmjs.org",
+      "rule": "tool shell rule 1 (allow registry.npmjs.org)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "registry.npmjs.org",
+      "rule": "tool shell rule 1 (allow registry.npmjs.org)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "tool shell default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "tool shell default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "tool shell default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "tool shell default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.social.example",
+      "rule": "role research rule 1 (deny *.social.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.social.example",
+      "rule": "role research rule 1 (deny *.social.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "role coding default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "role coding default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "pypi.org",
+      "rule": "role research default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "pypi.org",
+      "rule": "role research default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "pypi.org",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "pypi.org",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "blocked.example",
+      "rule": "global rule 1 (deny blocked.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "blocked.example",
+      "rule": "global rule 1 (deny blocked.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "role coding default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "role coding default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "role coding default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "pypi.org",
+      "rule": "role coding default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.social.example",
+      "rule": "role research rule 1 (deny *.social.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.social.example",
+      "rule": "role research rule 1 (deny *.social.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "blocked.example",
+      "rule": "global rule 1 (deny blocked.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "blocked.example",
+      "rule": "global rule 1 (deny blocked.example)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "x.example",
+      "rule": "name not denied; addresses not yet known",
+      "provisional": true
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "x.example",
+      "rule": "global rule 1 (deny x.example)"
+    },
+    {
+      "port": 22,
+      "scheme": "ssh",
+      "allowed": true,
+      "host": "git.example",
+      "rule": "global rule 1 (allow git.example ports 22,2222 ssh)"
+    },
+    {
+      "port": 2222,
+      "scheme": "ssh",
+      "allowed": true,
+      "host": "git.example",
+      "rule": "global rule 1 (allow git.example ports 22,2222 ssh)"
+    },
+    {
+      "port": 2200,
+      "scheme": "ssh",
+      "allowed": false,
+      "host": "git.example",
+      "rule": "default (deny)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "git.example",
+      "rule": "global rule 2 (deny *.example http/https)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "user@host",
+      "rule": "malformed host or port"
+    },
+    {
+      "port": 0,
+      "scheme": "https",
+      "allowed": false,
+      "host": "example.com",
+      "rule": "malformed host or port"
+    },
+    {
+      "port": 65536,
+      "scheme": "https",
+      "allowed": false,
+      "host": "example.com",
+      "rule": "malformed host or port"
+    },
+    {
+      "port": 65535,
+      "scheme": "https",
+      "allowed": true,
+      "host": "example.com",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "example.com",
+      "rule": "malformed resolved address"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "example.com",
+      "rule": "malformed resolved address"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": true,
+      "host": "example.com",
+      "rule": "default (allow)"
+    },
+    {
+      "port": 443,
+      "scheme": "https",
+      "allowed": false,
+      "host": "",
+      "rule": "malformed host or port"
+    }
+  ],
+  "hosts": [
+    "example.com",
+    "example.com",
+    "example.com",
+    "xn--bcher-kva.example",
+    "example.com",
+    "example.com",
+    "example.com",
+    "8.8.8.8",
+    "8.8.8.8",
+    "127.0.0.1",
+    "1.2.0.3",
+    "192.168.0.1",
+    "2001:4860:4860::8888",
+    "2001:4860:4860::8888",
+    "::ffff:808:808",
+    "::1",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "a.com",
+    null,
+    null,
+    null,
+    "xn--bcher-kva.example",
+    "a_b.example",
+    "1e100.example"
+  ],
+  "addresses": [
+    "8.8.8.8",
+    "8.8.8.8",
+    "::1",
+    "8.8.8.8",
+    "::5",
+    "8.8.8.1",
+    "2001:db8::1",
+    "8.8.8.8",
+    "not-an-ip"
+  ]
+}

@@ -1,0 +1,4294 @@
+{
+  "categories": [
+    "agent",
+    "litellm",
+    "notifications",
+    "ollama",
+    "channels",
+    "swarm",
+    "providers",
+    "workspace",
+    "logging",
+    "voice",
+    "integrations",
+    "skills",
+    "api",
+    "security",
+    "multiuser",
+    "artifacts",
+    "sessions",
+    "backup",
+    "modules",
+    "protection",
+    "spaces",
+    "rooms",
+    "gateway",
+    "federation",
+    "models",
+    "media",
+    "learning",
+    "heartbeat"
+  ],
+  "registry": [
+    {
+      "key": "cliModels.path",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "PATH used by CLI agents and pipeline shells. Empty uses the login PATH. Restart after changing.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_CLI_PATH",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "cliModels.claudeCode.binaryPath",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "claude",
+      "description": "Claude executable name or absolute path. Validated at startup.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_CLAUDE_BINARY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "cliModels.codexCli.binaryPath",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "codex",
+      "description": "Codex executable name or absolute path. Validated at startup.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_CODEX_BINARY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "cliModels.grokBuild.binaryPath",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "grok",
+      "description": "Grok Build executable name or absolute path. Validated at startup.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_GROK_BINARY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "cliModels.antigravityCli.binaryPath",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "agy",
+      "description": "Antigravity executable name or absolute path. Validated at startup.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_ANTIGRAVITY_BINARY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "cliModels.museCli.binaryPath",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "muse",
+      "description": "Muse Code executable name or absolute path. Validated at startup.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_MUSE_BINARY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "litellm.proxyUrl",
+      "category": "litellm",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "LiteLLM proxy URL",
+      "isSecret": false,
+      "envVar": "LITELLM_URL",
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "litellm.apiKey",
+      "category": "litellm",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "LiteLLM API key",
+      "isSecret": true,
+      "vaultName": "litellm_api_key",
+      "envVar": "LITELLM_API_KEY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "push.fcmServiceAccount",
+      "category": "notifications",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Firebase service-account JSON (with project_id) used to push approvals and permission requests to paired phones. Empty disables push.",
+      "isSecret": true,
+      "vaultName": "fcm_service_account",
+      "envVar": "FCM_SERVICE_ACCOUNT_JSON",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "push.appwrite",
+      "category": "notifications",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Appwrite Messaging push config JSON: {\"endpoint\":\"https://…/v1\",\"projectId\":\"…\",\"providerId\":\"<FCM provider id>\",\"apiKey\":\"<server key with users.write, targets.write, messages.write>\"}. Takes precedence over the FCM service account. Empty disables it.",
+      "isSecret": true,
+      "vaultName": "appwrite_push",
+      "envVar": "APPWRITE_PUSH_JSON",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "litellm.timeout",
+      "category": "litellm",
+      "valueType": "number",
+      "defaultValue": 120000,
+      "description": "LiteLLM request timeout (ms)",
+      "isSecret": false,
+      "envVar": "LITELLM_TIMEOUT",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "litellm.maxRetries",
+      "category": "litellm",
+      "valueType": "number",
+      "defaultValue": 3,
+      "description": "Maximum automatic retries for failed LiteLLM requests. Separate from recovery review for tool actions with uncertain outcomes.",
+      "isSecret": false,
+      "envVar": "LITELLM_MAX_RETRIES",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "ollama.url",
+      "category": "ollama",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Ollama service URL (leave empty if not using Ollama)",
+      "isSecret": false,
+      "envVar": "OLLAMA_URL",
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "ollama.defaultModel",
+      "category": "ollama",
+      "valueType": "string",
+      "defaultValue": "llama3.2",
+      "description": "Default Ollama model",
+      "isSecret": false,
+      "envVar": "OLLAMA_DEFAULT_MODEL",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "ollama.unifiedMemory",
+      "category": "ollama",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "This host shares one memory pool between GPU and CPU (an APU, or any unified-memory design). Model recommendations are then scored against the whole pool instead of the firmware VRAM carve-out, which is not a speed boundary on such a machine. Auto-detected on Apple Silicon; set it by hand on an AMD APU, where Linux exposes no way to tell one from a discrete card.",
+      "isSecret": false,
+      "envVar": "OLLAMA_UNIFIED_MEMORY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "ollama.requestTimeout",
+      "category": "ollama",
+      "valueType": "number",
+      "defaultValue": 300000,
+      "description": "Ollama load + inference timeout in ms (raise for slow GPUs/iGPUs that cold-load large models slowly)",
+      "isSecret": false,
+      "envVar": "OLLAMA_REQUEST_TIMEOUT",
+      "constraints": {
+        "min": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "ollama.keepAlive",
+      "category": "ollama",
+      "valueType": "string",
+      "defaultValue": "10m",
+      "description": "How long Ollama keeps a model warm in VRAM between calls (duration string like 10m/1h, or -1 for indefinitely)",
+      "isSecret": false,
+      "envVar": "OLLAMA_KEEP_ALIVE",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "ollama.contextLength",
+      "category": "ollama",
+      "valueType": "number",
+      "defaultValue": null,
+      "description": "Context window (num_ctx) Ollama allocates for every call, e.g. 32768. Unset leaves the server default (4096 unless OLLAMA_CONTEXT_LENGTH is set), which silently truncates long prompts. Set, calls go through native /api/chat and a prompt that cannot fit fails with a clear error.",
+      "isSecret": false,
+      "envVar": "OCTIPUS_OLLAMA_CONTEXT_LENGTH",
+      "constraints": {
+        "min": 512,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 512,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "telegram.botToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Telegram bot token",
+      "isSecret": true,
+      "vaultName": "telegram_bot_token",
+      "envVar": "TELEGRAM_BOT_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "telegram.allowedUsers",
+      "category": "channels",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Telegram allowed user IDs",
+      "isSecret": false,
+      "envVar": "TELEGRAM_ALLOWED_USERS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "slack.botToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Slack bot token",
+      "isSecret": true,
+      "vaultName": "slack_bot_token",
+      "envVar": "SLACK_BOT_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "slack.appToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Slack app token",
+      "isSecret": true,
+      "vaultName": "slack_app_token",
+      "envVar": "SLACK_APP_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "slack.signingSecret",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Slack signing secret",
+      "isSecret": true,
+      "vaultName": "slack_signing_secret",
+      "envVar": "SLACK_SIGNING_SECRET",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "slack.userToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Slack user token (xoxp-) — only needed for channel_search, which Slack does not expose to bot tokens",
+      "isSecret": true,
+      "vaultName": "slack_user_token",
+      "envVar": "SLACK_USER_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "teams.appId",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Microsoft Teams app ID",
+      "isSecret": false,
+      "envVar": "TEAMS_APP_ID",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "teams.appPassword",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Microsoft Teams app password",
+      "isSecret": true,
+      "vaultName": "teams_app_password",
+      "envVar": "TEAMS_APP_PASSWORD",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "teams.tenantId",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Microsoft Teams tenant ID",
+      "isSecret": false,
+      "envVar": "TEAMS_TENANT_ID",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "whatsapp.accessToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "WhatsApp Cloud API access token",
+      "isSecret": true,
+      "vaultName": "whatsapp_access_token",
+      "envVar": "WHATSAPP_ACCESS_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "whatsapp.phoneNumberId",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "WhatsApp phone number ID",
+      "isSecret": false,
+      "envVar": "WHATSAPP_PHONE_NUMBER_ID",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "whatsapp.verifyToken",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "octipus-whatsapp-verify",
+      "description": "Webhook verification token",
+      "isSecret": false,
+      "envVar": "WHATSAPP_VERIFY_TOKEN",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "whatsapp.appSecret",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Meta app secret for webhook signature verification",
+      "isSecret": true,
+      "vaultName": "whatsapp_app_secret",
+      "envVar": "WHATSAPP_APP_SECRET",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "agent.maxConcurrentAgents",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 10,
+      "description": "Maximum concurrent agents",
+      "isSecret": false,
+      "envVar": "MAX_CONCURRENT_AGENTS",
+      "constraints": {
+        "min": 1,
+        "max": 100
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 100,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.defaultTimeout",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 3600000,
+      "description": "Agent default timeout in ms (0 = no timeout)",
+      "isSecret": false,
+      "envVar": "AGENT_DEFAULT_TIMEOUT",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.maxIterations",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 0,
+      "description": "Agent max tool-loop iterations per turn (0 = unlimited)",
+      "isSecret": false,
+      "envVar": "AGENT_MAX_ITERATIONS",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.contextWindowSize",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 32000,
+      "description": "Fallback context window in tokens, for a model that declares none. A registered model’s own context_window wins.",
+      "isSecret": false,
+      "envVar": "CONTEXT_WINDOW_SIZE",
+      "constraints": {
+        "min": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.maxTokenBudget",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 10000000,
+      "description": "Default per-user daily token cap (resets at midnight UTC), and default per-agent/session token budget (0 = unlimited). Per-user overrides are in Settings → System → Administration → Quotas & budgets (/admin/quotas). The root’s shared swarm pool is separately configured by swarm.levelDefaults.root.tokens. New agents use the updated cap; running agents keep their spawn-time budget.",
+      "isSecret": false,
+      "envVar": "AGENT_MAX_TOKEN_BUDGET",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.streaming",
+      "category": "agent",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Stream the root agent's reply text to the web chat and TUI, and `/v1/chat/completions` passthrough replies to API clients, as they are produced. Turn off if a provider misbehaves on streamed calls; replies then arrive whole.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "agent.promptDumps",
+      "category": "agent",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Write every agent run's full prompt to ~/.octipus/prompts for post-mortems (owner-only files, swept after 7 days). Off = nothing is written.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "agent.cliShellGuard",
+      "category": "agent",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Block network/API calls from managed CLI agents' shells (curl, Invoke-RestMethod, python/node fetch one-liners, local MCP endpoints) with a per-launch pre-tool hook, so they use Octipus tools. A command carrying `# octipus-fallback: <reason>` passes. Claude Code, Codex and Antigravity; Mistral Vibe has no hooks and Muse Code hooks are not wired.",
+      "isSecret": false,
+      "envVar": "AGENT_CLI_SHELL_GUARD",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "agent.flowGuard",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "ask",
+      "description": "Information-flow guard: ask (default) requires approval before a session that read credentials sends anything out, or before one that mixed private data (mail, chat, drive) with untrusted content (web, issues, MCP) sends, posts or pushes. off disables it. Applies to direct providers and CLI agents; adds no prompt tokens.",
+      "isSecret": false,
+      "envVar": "AGENT_FLOW_GUARD",
+      "constraints": {
+        "enumValues": [
+          "ask",
+          "off"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "ask",
+          "off"
+        ]
+      }
+    },
+    {
+      "key": "agent.promptTier",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "auto",
+      "description": "Root-agent prompt tier: auto (pick by model size, re-derived live), full (whole toolset, swarms), lite (trimmed prompt, capped tools and iterations)",
+      "isSecret": false,
+      "envVar": "AGENT_PROMPT_TIER",
+      "constraints": {
+        "enumValues": [
+          "auto",
+          "full",
+          "lite"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "auto",
+          "full",
+          "lite"
+        ]
+      }
+    },
+    {
+      "key": "agent.interactiveAnswers",
+      "category": "agent",
+      "valueType": "string",
+      "defaultValue": "auto",
+      "description": "Interactive answers (forms, tables, charts, calculators inside a reply in the web app): auto (default) offers them where the reply is read in the web app; prefer also asks the agent to use one whenever an answer has structure; off never offers them.",
+      "isSecret": false,
+      "envVar": "AGENT_INTERACTIVE_ANSWERS",
+      "constraints": {
+        "enumValues": [
+          "off",
+          "auto",
+          "prefer"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "off",
+          "auto",
+          "prefer"
+        ]
+      }
+    },
+    {
+      "key": "agent.lazyToolDiscovery",
+      "category": "agent",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Advertise a core tool set plus list_tools/describe_tool instead of every tool schema. 73% of the root prompt was tool schema; turn off to restore the full block on every request.",
+      "isSecret": false,
+      "envVar": "AGENT_LAZY_TOOLS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "agent.nativeToolSearch",
+      "category": "agent",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "With lazy tool discovery on a first-party Claude model: send every tool and defer the long tail behind Anthropic's tool search, so the tool block stays identical for the whole conversation. Turn off to use the core set plus list_tools/describe_tool there too.",
+      "isSecret": false,
+      "envVar": "AGENT_NATIVE_TOOL_SEARCH",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "agent.liteMaxIterations",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 20,
+      "description": "Iteration cap for the lite root loop (full mode uses agent.maxIterations)",
+      "isSecret": false,
+      "envVar": "AGENT_LITE_MAX_ITERATIONS",
+      "constraints": {
+        "min": 1,
+        "max": 25
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 25,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.smallModelMaxParams",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 10000000000,
+      "description": "The \"small model\" threshold: trimmed prompts and tool sets below this",
+      "isSecret": false,
+      "envVar": "AGENT_SMALL_MODEL_MAX_PARAMS",
+      "check": {
+        "kind": "number",
+        "checks": []
+      }
+    },
+    {
+      "key": "agent.liteModelMaxParams",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 30000000000,
+      "description": "auto mode: models with fewer params than this run in the lite tier",
+      "isSecret": false,
+      "envVar": "AGENT_LITE_MAX_PARAMS",
+      "check": {
+        "kind": "number",
+        "checks": []
+      }
+    },
+    {
+      "key": "agent.smallModelMaxTools",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 7,
+      "description": "Max tools handed to a worker whose bound model is in the small tier; trims the tool surface for weak local models",
+      "isSecret": false,
+      "envVar": "AGENT_SMALL_MODEL_MAX_TOOLS",
+      "constraints": {
+        "min": 1,
+        "max": 50
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 50,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.turnTimeoutMs",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 36000000,
+      "description": "Hard wall-clock for one root turn (ms)",
+      "isSecret": false,
+      "envVar": "AGENT_TURN_TIMEOUT_MS",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.pipelineTokenBudget",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 10000000,
+      "description": "Token pool for one pipeline RUN, summed over every node visit (0 = unlimited). Per-node caps bound a single visit; this is the only bound a foreach loop respects.",
+      "isSecret": false,
+      "envVar": "PIPELINE_TOKEN_BUDGET",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "agent.evidenceHooks",
+      "category": "agent",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Project evidence hooks: [{\"name\":\"test\",\"command\":\"npm test\",\"root\":\"/abs/project\",\"timeoutMs\":120000}]. A hook applies to every pipeline run whose working folder is root or contains it (in a whole-workspace session, every project's hooks run), and runs in root, argv only and under the shell tool's permission and sandbox, before the pipeline accepts a deliverable. A failing hook sends the work back for repair; still failing after the repair limit, the run fails.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "agent.hookTurnTimeoutMs",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 36000000,
+      "description": "Root-turn wall-clock when the turn was triggered by a hook (ms)",
+      "isSecret": false,
+      "envVar": "AGENT_HOOK_TURN_TIMEOUT_MS",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.perUserSpawnsPerMinute",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Max swarm child spawns per user per minute",
+      "isSecret": false,
+      "envVar": "SWARM_PER_USER_SPAWNS_PER_MINUTE",
+      "constraints": {
+        "min": 1,
+        "max": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.orphanReaperIntervalMs",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 600000,
+      "description": "Age (ms) after which a running swarm node with no live worker is reaped as an orphan (checked every 2 min)",
+      "isSecret": false,
+      "envVar": "SWARM_ORPHAN_REAPER_INTERVAL_MS",
+      "constraints": {
+        "min": 30000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 30000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.contractRetries",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 1,
+      "description": "Re-dispatches of a child whose scorer gate failed (0 disables)",
+      "isSecret": false,
+      "envVar": "SWARM_CONTRACT_RETRIES",
+      "constraints": {
+        "min": 0,
+        "max": 5
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 5,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.worktreeIsolation",
+      "category": "swarm",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Run each coding CLI child (Claude Code, Codex) in its own git worktree on an octipus/<id> branch, merged back into the project branch when it finishes cleanly and the project tree is clean. Needs a dev-mode project that is a git repository root.",
+      "isSecret": false,
+      "envVar": "SWARM_WORKTREE_ISOLATION",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "swarm.worktreeLinkNodeModules",
+      "category": "swarm",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "With worktree isolation: symlink each worktree's node_modules to the project's so builds and tests work. Shared, not isolated: an install inside a worktree changes the project's real node_modules. Off = worktrees have no node_modules.",
+      "isSecret": false,
+      "envVar": "SWARM_WORKTREE_LINK_NODE_MODULES",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.root.tokens",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 2000000,
+      "description": "Initial shared token pool for the root and its descendants per turn, recorded in the swarm tree. Separate from agent.maxTokenBudget. Applies to new root turns; existing tree nodes retain their original cap.",
+      "isSecret": false,
+      "constraints": {
+        "min": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.root.wallMs",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 36000000,
+      "description": "Root swarm wall-clock budget (ms), snapshotted for new turns. The root worker timeout is separately set by agent.turnTimeoutMs (or hookTurnTimeoutMs for hooks).",
+      "isSecret": false,
+      "constraints": {
+        "min": 10000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 10000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.root.fanOut",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 6,
+      "description": "Root agent max direct children",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 20
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 20,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.root.maxPendingDetached",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 6,
+      "description": "Max detached (fire-and-collect) children the rootAgent can have in flight. 0 forces blocking await on every spawn.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 10
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.agent.tokens",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 800000,
+      "description": "Agent (depth 1) token cap",
+      "isSecret": false,
+      "constraints": {
+        "min": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.agent.wallMs",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 3600000,
+      "description": "Agent (depth 1) wall-clock cap (ms)",
+      "isSecret": false,
+      "constraints": {
+        "min": 10000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 10000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.agent.fanOut",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 4,
+      "description": "Agent max direct children (subagents)",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 20
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 20,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.agent.maxPendingDetached",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 3,
+      "description": "Max detached (fire-and-collect) subagents an agent can have in flight",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 10
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.subagent.tokens",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 300000,
+      "description": "Subagent (depth 2) token cap",
+      "isSecret": false,
+      "constraints": {
+        "min": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "swarm.levelDefaults.subagent.wallMs",
+      "category": "swarm",
+      "valueType": "number",
+      "defaultValue": 3600000,
+      "description": "Subagent (depth 2) wall-clock cap (ms)",
+      "isSecret": false,
+      "constraints": {
+        "min": 10000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 10000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "openrouter.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "OpenRouter API key (get one at openrouter.ai/keys)",
+      "isSecret": true,
+      "vaultName": "openrouter_api_key",
+      "envVar": "OPENROUTER_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "openai.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "OpenAI API key",
+      "isSecret": true,
+      "vaultName": "openai_api_key",
+      "envVar": "OPENAI_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "anthropic.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Anthropic API key",
+      "isSecret": true,
+      "vaultName": "anthropic_api_key",
+      "envVar": "ANTHROPIC_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "gemini.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Google Gemini API key",
+      "isSecret": true,
+      "vaultName": "gemini_api_key",
+      "envVar": "GEMINI_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "grok.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "xAI Grok API key",
+      "isSecret": true,
+      "vaultName": "xai_api_key",
+      "envVar": "XAI_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "deepseek.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "DeepSeek API key",
+      "isSecret": true,
+      "vaultName": "deepseek_api_key",
+      "envVar": "DEEPSEEK_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "mistral.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Mistral AI API key",
+      "isSecret": true,
+      "vaultName": "mistral_api_key",
+      "envVar": "MISTRAL_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "zai.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "z.ai (GLM) API key",
+      "isSecret": true,
+      "vaultName": "zai_api_key",
+      "envVar": "ZAI_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "moonshot.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Moonshot (Kimi) API key",
+      "isSecret": true,
+      "vaultName": "moonshot_api_key",
+      "envVar": "MOONSHOT_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "meta.apiKey",
+      "category": "providers",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Meta (Muse) API key (pay-as-you-go; a Muse Code subscription key is refused outside Muse Code)",
+      "isSecret": true,
+      "vaultName": "meta_api_key",
+      "envVar": "META_API_KEY",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "workspace.rootPath",
+      "category": "workspace",
+      "valueType": "string",
+      "defaultValue": null,
+      "homeRelativeDefault": ".octipus/workspace",
+      "description": "Workspace root directory",
+      "isSecret": false,
+      "envVar": "WORKSPACE_PATH",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "workspace.additionalPaths",
+      "category": "workspace",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Additional workspace paths",
+      "isSecret": false,
+      "envVar": "WORKSPACE_ADDITIONAL_PATHS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "workspace.sessionFolders",
+      "category": "workspace",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Create per-session output directories (workspace/sessions/<date>-<topic>/)",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "workspace.autoIndexFiles",
+      "category": "workspace",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Auto-index written prose/doc files (.md/.txt/.rst/.csv/.log) into the RAG knowledge base. Code is indexed on demand only (knowledge tool).",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "logging.level",
+      "category": "logging",
+      "valueType": "string",
+      "defaultValue": "info",
+      "description": "Log level (trace|debug|info|warn|error|fatal)",
+      "isSecret": false,
+      "envVar": "LOG_LEVEL",
+      "constraints": {
+        "enumValues": [
+          "trace",
+          "debug",
+          "info",
+          "warn",
+          "error",
+          "fatal"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "trace",
+          "debug",
+          "info",
+          "warn",
+          "error",
+          "fatal"
+        ]
+      }
+    },
+    {
+      "key": "logging.format",
+      "category": "logging",
+      "valueType": "string",
+      "defaultValue": "pretty",
+      "description": "Log format (pretty|json). Unset: pretty on a terminal, json otherwise",
+      "isSecret": false,
+      "envVar": "LOG_FORMAT",
+      "constraints": {
+        "enumValues": [
+          "pretty",
+          "json"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "pretty",
+          "json"
+        ]
+      }
+    },
+    {
+      "key": "voice.whisperModelPath",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "./models/whisper/ggml-base.bin",
+      "description": "Path to Whisper STT model (ggml format)",
+      "isSecret": false,
+      "envVar": "WHISPER_MODEL_PATH",
+      "retired": "Speech engines are models on the Transcription and Speech lanes (Topics page); docs/VOICE.md",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "voice.piperModelPath",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Path to Piper TTS model",
+      "isSecret": false,
+      "envVar": "PIPER_MODEL_PATH",
+      "retired": "Speech engines are models on the Transcription and Speech lanes (Topics page); docs/VOICE.md",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "voice.sttProvider",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "auto",
+      "description": "Which engine transcribes your speech in realtime voice chat",
+      "isSecret": false,
+      "retired": "Speech engines are models on the Transcription and Speech lanes (Topics page); docs/VOICE.md",
+      "constraints": {
+        "enumValues": [
+          "auto",
+          "whisper",
+          "fasterwhisper",
+          "mistral",
+          "openai"
+        ],
+        "enumOptions": [
+          {
+            "value": "auto",
+            "label": "Automatic (recommended)",
+            "description": "Picks the best available: cloud realtime if a key is set, otherwise local Whisper."
+          },
+          {
+            "value": "whisper",
+            "label": "Local Whisper.cpp (offline)",
+            "description": "Runs on this machine, no API key, free. Capped at the `base` model on CPU; lowest accuracy of the local options."
+          },
+          {
+            "value": "fasterwhisper",
+            "label": "Local faster-whisper (offline)",
+            "description": "Runs on this machine, no API key, free. ~4x faster than Whisper.cpp so it runs the `small`/`medium` model in realtime — best local accuracy. Needs `uv` (auto-provisions the rest on first use)."
+          },
+          {
+            "value": "mistral",
+            "label": "Voxtral (Mistral cloud)",
+            "description": "Low-latency realtime streaming. Requires a Mistral API key."
+          },
+          {
+            "value": "openai",
+            "label": "OpenAI (gpt-4o-transcribe)",
+            "description": "Low-latency realtime streaming. Requires an OpenAI API key."
+          }
+        ]
+      },
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.fasterWhisperModel",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "small",
+      "description": "Model for the local faster-whisper STT engine (tiny/base/small/medium/large)",
+      "isSecret": false,
+      "retired": "Speech engines are models on the Transcription and Speech lanes (Topics page); docs/VOICE.md",
+      "constraints": {
+        "enumValues": [
+          "tiny",
+          "base",
+          "small",
+          "medium",
+          "large"
+        ],
+        "enumOptions": [
+          {
+            "value": "tiny",
+            "label": "tiny",
+            "description": "Fastest, lowest accuracy."
+          },
+          {
+            "value": "base",
+            "label": "base",
+            "description": "Fast, low accuracy."
+          },
+          {
+            "value": "small",
+            "label": "small (recommended)",
+            "description": "Big accuracy jump over base, comfortably realtime on CPU."
+          },
+          {
+            "value": "medium",
+            "label": "medium",
+            "description": "Near-best accuracy; realtime only on a fast multi-core CPU."
+          },
+          {
+            "value": "large",
+            "label": "large",
+            "description": "Best accuracy; needs a GPU or a very fast CPU for realtime."
+          }
+        ]
+      },
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.ttsProvider",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "mistral",
+      "description": "Which engine speaks replies aloud",
+      "isSecret": false,
+      "retired": "Speech engines are models on the Transcription and Speech lanes (Topics page); docs/VOICE.md",
+      "constraints": {
+        "enumValues": [
+          "mistral",
+          "openai",
+          "kokoro",
+          "piper"
+        ],
+        "enumOptions": [
+          {
+            "value": "mistral",
+            "label": "Voxtral (Mistral cloud)",
+            "description": "Cloud voice, the default. Requires a Mistral API key."
+          },
+          {
+            "value": "openai",
+            "label": "OpenAI (gpt-4o-mini-tts)",
+            "description": "Cloud voice. Requires an OpenAI API key."
+          },
+          {
+            "value": "kokoro",
+            "label": "Kokoro (offline)",
+            "description": "Runs on this machine, no API key, free. Best-quality local voice in 2026. Needs the kokoro-tts CLI installed."
+          },
+          {
+            "value": "piper",
+            "label": "Piper (offline)",
+            "description": "Runs on this machine, no API key, free. Fastest/smallest local voice for low-end hardware. Needs the Piper binary + a .onnx voice file installed."
+          }
+        ]
+      },
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.ttsVoice",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "A voice of the bound speech engine, used when no voice profile is chosen (kept for installs that set it; prefer a voice profile)",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "voice.profile",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "The voice profile replies, voice notes and phone calls are spoken in (Settings → Voice → Voices); empty = the speech engine's own default voice",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.profiles",
+      "category": "voice",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Voice profiles: a voice the engine offers, a description of a voice, or a reference clip to clone (managed on Settings → Voice → Voices)",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.endpointSilenceMs",
+      "category": "voice",
+      "valueType": "number",
+      "defaultValue": 700,
+      "description": "Live conversation: how long a pause ends your turn, in milliseconds. Raise it if you are cut off mid-sentence; lower it for faster replies.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.bargeIn",
+      "category": "voice",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Live conversation: talking over a spoken reply stops it",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.language",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "en",
+      "description": "Voice language code",
+      "isSecret": false,
+      "envVar": "VOICE_LANGUAGE",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "n8n.url",
+      "category": "integrations",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "N8N service URL",
+      "isSecret": false,
+      "envVar": "N8N_URL",
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "n8n.apiKey",
+      "category": "integrations",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "N8N API key",
+      "isSecret": true,
+      "vaultName": "n8n_api_key",
+      "envVar": "N8N_API_KEY",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "mcp.serversConfigPath",
+      "category": "integrations",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Path to MCP servers JSON config (leave empty to use database storage)",
+      "isSecret": false,
+      "envVar": "MCP_SERVERS_CONFIG",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "mcp.servers",
+      "category": "integrations",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "MCP server configurations (stored in database)",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "mcp.autoStart",
+      "category": "integrations",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Auto-connect to MCP servers on startup",
+      "isSecret": false,
+      "envVar": "MCP_AUTO_START",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "oauth.publicUrl",
+      "category": "integrations",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Public URL for OAuth callbacks",
+      "isSecret": false,
+      "envVar": "PUBLIC_URL",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "skills.externalEnabled",
+      "category": "skills",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Discover skills from filesystem dirs (~/.octipus/agent/skills, .octipus/skills, etc.) per agentskills.io spec",
+      "isSecret": false,
+      "envVar": "SKILLS_EXTERNAL_ENABLED",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "skills.externalDirectories",
+      "category": "skills",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Extra skill dirs to scan (absolute or ~-prefixed). Recursively finds SKILL.md; root *.md treated as flat skills in pi-style locations.",
+      "isSecret": false,
+      "envVar": "SKILLS_EXTERNAL_DIRS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "skills.registries",
+      "category": "skills",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Skill registries to browse on the Skills page: [{ \"name\": \"...\", \"url\": \"https://.../skills/index.json\", \"publishers\": [\"<name in plugins.trustedPublishers>\"] }]. None by default: no registry is contacted unless listed here. A bundle installs from a registry only after a preview, when its bytes match the index digest and it carries a valid signature by a key of one of that registry's publishers (docs/SKILL-EXCHANGE.md#registries).",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "api.corsOrigins",
+      "category": "api",
+      "valueType": "string_array",
+      "defaultValue": [
+        "http://localhost:3001"
+      ],
+      "description": "CORS allowed origins",
+      "isSecret": false,
+      "envVar": "CORS_ORIGINS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "api.rateLimitMax",
+      "category": "api",
+      "valueType": "number",
+      "defaultValue": 600,
+      "description": "Per-user API-call ceiling per window (default maxApiCallsPerMinute). Counts all /api/* calls incl. dashboard polling; ~10 req/s. Lower per-user via /admin/quotas for multi-tenant.",
+      "isSecret": false,
+      "envVar": "RATE_LIMIT_MAX",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "api.streamStallTimeoutMs",
+      "category": "api",
+      "valueType": "number",
+      "defaultValue": 60000,
+      "description": "How long (ms) a streamed /v1/chat/completions reply waits for its client to read the next chunk before the provider call is dropped and its rate-limit slot freed. Min 1000.",
+      "isSecret": false,
+      "constraints": {
+        "min": 1000
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "security.executionEnvironments",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Owner-approved execution environments, project folders, host identities and persistent approval policy. Manage in Settings → Environments & Access.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "security.companionMaintenance",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": {
+        "enabled": false,
+        "userId": null,
+        "roots": [],
+        "hostServices": false,
+        "sshAgent": false,
+        "allowActivation": false,
+        "interruptionPolicy": "wait"
+      },
+      "description": "Operator-approved Companion maintenance runtime. Configure in Settings → CLI tools. Grants scoped host maintenance independently of project runtimes.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "security.cliKubeconfigs",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Owner-approved existing kubeconfig paths for personal shell commands and verification gates. Manage in Settings → CLI tools. Only paths/context names are stored; shared spaces never receive them.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "security.cliRuntimes",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Executable runtimes approved for sandboxed shell commands and test runners. Manage discovery and approval in Settings → CLI tools. Does not grant credentials or network access.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "security.shellSandbox",
+      "category": "security",
+      "valueType": "string",
+      "defaultValue": "off",
+      "description": "Confine shell commands with bubblewrap/firejail (Linux) or sandbox-exec (macOS): off (no confinement), auto (use a runner when one is on PATH, otherwise run unconfined; on macOS only plugin package servers use sandbox-exec, shell commands stay unconfined), required (refuse to run commands when no runner is found; on macOS shell commands use sandbox-exec). Sandboxed commands get a read-only OS, a writable workspace and no network unless the call asks for it.",
+      "isSecret": false,
+      "envVar": "SHELL_SANDBOX",
+      "constraints": {
+        "enumValues": [
+          "off",
+          "auto",
+          "required"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "off",
+          "auto",
+          "required"
+        ]
+      }
+    },
+    {
+      "key": "security.egressPolicy",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": {
+        "default": "allow",
+        "rules": [],
+        "tools": {},
+        "roles": {},
+        "requireEnforcement": false
+      },
+      "description": "What tools may reach on the network: { default: allow|deny, rules: [{ action: allow|deny, host: \"api.example.com\" | \"*.example.com\" | IP, or cidr: \"203.0.113.0/24\", ports?: [443], schemes?: [\"https\"], note? }], tools: { <toolId or plugin:<name>>: { default?, rules } }, roles: { <role>: { default?, rules } }, requireEnforcement }. Deny wins; private and metadata addresses stay blocked whatever it says. Applies to web fetch, browser pages, sandboxed shell network (through the egress proxy) and plugin packages. See docs/EGRESS-POLICY.md; status at GET /api/settings/egress.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "security.shellSshAgent",
+      "category": "security",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Forward the host SSH_AUTH_SOCK agent into personal shell sandboxes, with ~/.ssh/known_hosts read-only. Allows signing with agent-loaded keys without exposing private key files. Shared spaces never receive the host agent. Octipus must inherit a live SSH_AUTH_SOCK when started.",
+      "isSecret": false,
+      "envVar": "SHELL_SSH_AGENT",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "security.sessionMaxAge",
+      "category": "security",
+      "valueType": "number",
+      "defaultValue": 86400000,
+      "description": "Session max age (ms)",
+      "isSecret": false,
+      "envVar": "SESSION_MAX_AGE",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "security.mobileSessionMaxAge",
+      "category": "security",
+      "valueType": "number",
+      "defaultValue": 2592000000,
+      "description": "Lifetime (ms) of sessions minted for paired mobile devices (QR pairing and mobile login). Phones cannot refresh a session, so a short value forces a daily login.",
+      "isSecret": false,
+      "envVar": "MOBILE_SESSION_MAX_AGE",
+      "constraints": {
+        "min": 0
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "security.trustedProxies",
+      "category": "security",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Reverse proxies (addresses or CIDR ranges, e.g. 127.0.0.1 or 10.0.0.0/8) whose X-Forwarded-For / X-Real-IP headers are believed. Empty: the socket address is the client address and forwarded headers are ignored. Set this to your proxy when Octipus runs behind nginx, Caddy or a load balancer, or every client shares the proxy address for rate limits, lockouts and audit.",
+      "isSecret": false,
+      "envVar": "TRUSTED_PROXIES",
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "security.registration",
+      "category": "security",
+      "valueType": "string",
+      "defaultValue": "open",
+      "description": "Who may create an account on the sign-in page: open (anyone), invite_only (only with a valid space invite link, redeemed together with the account) or closed (nobody). The first account of an install may always register. SAML, SCIM and admin-created accounts are not affected.",
+      "isSecret": false,
+      "envVar": "REGISTRATION_MODE",
+      "constraints": {
+        "enumValues": [
+          "open",
+          "invite_only",
+          "closed"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "open",
+          "invite_only",
+          "closed"
+        ]
+      }
+    },
+    {
+      "key": "security.selfRegisteredInstallModels",
+      "category": "security",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Whether accounts created on the sign-in page (open registration or a space invite link) may run on this install's models and keys. Off: they see and use only their own models (Settings → My models) and the models a space sponsors, until an admin allows it under Users. Admins, SAML, SCIM and admin-created accounts may always.",
+      "isSecret": false,
+      "envVar": "SELF_REGISTERED_INSTALL_MODELS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "security.totpIssuer",
+      "category": "security",
+      "valueType": "string",
+      "defaultValue": "Octipus",
+      "description": "TOTP issuer name",
+      "isSecret": false,
+      "envVar": "TOTP_ISSUER",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "notifications.agentCompletion",
+      "category": "notifications",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Notify when an agent completes its task",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "notifications.permissionRequest",
+      "category": "notifications",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Notify when an agent requests permission",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "notifications.pipelineApproval",
+      "category": "notifications",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Notify when a pipeline stage needs approval",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "notifications.errors",
+      "category": "notifications",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Notify on agent or pipeline errors",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.expertPrompt",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Phone calls: how Octipus should behave on a call (who it is, what it may and may not do). Empty = a general assistant that keeps answers short.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.telephonyProvider",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "disabled",
+      "description": "Telephony provider: twilio, telnyx, plivo, or disabled. Store credentials in the vault (e.g., twilio_account_sid, twilio_auth_token). The phone number is auto-detected from the provider after connecting.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.phoneNumber",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": null,
+      "description": "Caller ID for OUTBOUND calls — the provider number to call FROM (E.164, e.g. +14155551234). Must be a number you own on your telephony account, NOT your personal number: if it equals the person being called, the provider rejects the call (Twilio 21210, From == To). Leave empty to fall back to the vault secret twilio_phone_number.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.publicUrl",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": null,
+      "description": "Public base URL for receiving call webhooks — just the origin, no path (e.g., \"https://example.ngrok.io\" or \"https://app.example.com\"). The webhook path /api/voice/webhook/:provider is appended automatically.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.streaming",
+      "category": "voice",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Answer incoming calls (Twilio, Telnyx, Plivo) as a live conversation over a media stream (your speech engines, lower latency, talking over a reply stops it) instead of the carrier's turn-by-turn speech gathering. Needs voice.publicUrl to be reachable by the carrier over wss.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.callAssistant",
+      "category": "voice",
+      "valueType": "json",
+      "defaultValue": null,
+      "description": "Numbers whose calls reach the full assistant (the root agent with its tools, on a new chat of the named user) instead of the restricted phone reply: [{\"number\":\"+14155551234\",\"user\":\"alice\"}]. Only when the carrier verified the caller ID with full STIR/SHAKEN attestation (A) and live audio (voice.streaming) is on; every other call, and every outbound call, gets the restricted reply. Empty: off.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.inboundPolicy",
+      "category": "voice",
+      "valueType": "string",
+      "defaultValue": "disabled",
+      "description": "Inbound call policy: disabled, allowlist, or open",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "voice.inboundAllowFrom",
+      "category": "voice",
+      "valueType": "json",
+      "defaultValue": null,
+      "description": "Allowed inbound phone numbers (E.164 format, e.g., [\"+1234567890\"])",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "permissions.rules",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": null,
+      "description": "Permission rules for tool access control. Format: { allow: [\"shell(git:*)\"], deny: [\"shell(rm -rf:*)\"], ask: [\"shell(sudo:*)\"] }. Rules use tool(matcher) syntax with wildcards.",
+      "isSecret": false,
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "multiuser.auditShadow",
+      "category": "multiuser",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "When true, the audit middleware records every state-changing request without enforcing anything. Lets operators inspect audit data before enforcing.",
+      "isSecret": false,
+      "envVar": "MULTIUSER_AUDIT_SHADOW",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "multiuser.enforcePermissions",
+      "category": "multiuser",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "When true, the agent consults skill_permissions before invoking tools (ALLOW/ASK/DENY). Default since v0.3.",
+      "isSecret": false,
+      "envVar": "MULTIUSER_ENFORCE_PERMISSIONS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "multiuser.rlsEnabled",
+      "category": "multiuser",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Postgres Row-Level Security (Phase 3b). When true, authenticated queries open a transaction with SET LOCAL app.current_user_id = <principal>; the policies installed by migration 0034 enforce per-row ownership in addition to the application-layer scoped repos. Requires external Postgres + a non-superuser app role for the policies to actually fire — PGlite ignores RLS, so embedded installs are unaffected.",
+      "isSecret": false,
+      "envVar": "MULTIUSER_RLS",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "artifacts.host",
+      "category": "artifacts",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Subdomain that serves hosted artifact pages (e.g. \"artifacts.octipus.cc\"). Empty → fall back to /__artifacts__/* on the main host with weaker isolation. Add the DNS record in your provider before setting this. Honoured only when the public URL (oauth.publicUrl / PUBLIC_URL) is set to a different host; it can never be the address the app is used at.",
+      "isSecret": false,
+      "envVar": "ARTIFACTS_HOST",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.proto",
+      "category": "artifacts",
+      "valueType": "string",
+      "defaultValue": "https",
+      "description": "Protocol for artifact embed URLs (\"https\" or \"http\"). Use \"http\" only for local dev.",
+      "isSecret": false,
+      "envVar": "ARTIFACTS_PROTO",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.gatewayWss",
+      "category": "artifacts",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Gateway WebSocket origin baked into embed CSP connect-src (e.g. \"wss://octipus.cc/gateway\"). Leave empty to skip the connect-src pin (live updates may be blocked).",
+      "isSecret": false,
+      "envVar": "ARTIFACTS_GATEWAY_WSS",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.tokenSecret",
+      "category": "artifacts",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "HMAC key for artifact-scoped JWTs. Auto-generated on first boot — you don't need to set this. Rotate (clear + save to regenerate on next boot) to invalidate all in-flight embed tokens.",
+      "isSecret": true,
+      "envVar": "ARTIFACT_TOKEN_SECRET",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.sdkSha256",
+      "category": "artifacts",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Sha256 of /octipus-artifact-client.js, pinned in the embed CSP. Read from web/public/octipus-artifact-client.sha256.txt (the file this server serves) and stored at boot; this value is used only when that file is missing.",
+      "isSecret": false,
+      "envVar": "ARTIFACT_SDK_SHA256",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.retentionDays",
+      "category": "artifacts",
+      "valueType": "number",
+      "defaultValue": 0,
+      "description": "Move artifacts with no activity (no edit, no view and no data refresh) for this many days to the trash, from where they are deleted after artifacts.trashDays. 0 = never expire (default).",
+      "isSecret": false,
+      "envVar": "ARTIFACTS_RETENTION_DAYS",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.trashDays",
+      "category": "artifacts",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Days a deleted (or expired) artifact stays in the trash before it is removed for good with its versions, data, share links and bundle files. Minimum 1.",
+      "isSecret": false,
+      "envVar": "ARTIFACTS_TRASH_DAYS",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "artifacts.bundlesDir",
+      "category": "artifacts",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Filesystem root for custom JS bundles. Empty → defaults to ./data/artifacts under the project root.",
+      "isSecret": false,
+      "envVar": "ARTIFACT_BUNDLES_DIR",
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "sessions.retentionDays",
+      "category": "sessions",
+      "valueType": "number",
+      "defaultValue": 14,
+      "description": "Delete chat sessions idle for more than this many days (0 = keep forever). Sessions marked \"keep\" are never deleted.",
+      "isSecret": false,
+      "envVar": "SESSION_RETENTION_DAYS",
+      "constraints": {
+        "min": 0,
+        "max": 3650,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 3650,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "backup.enabled",
+      "category": "backup",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Run the daily backup of the database (with the encrypted vault) and the workspace files.",
+      "isSecret": false,
+      "envVar": "BACKUP_ENABLED",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "backup.path",
+      "category": "backup",
+      "valueType": "string",
+      "defaultValue": null,
+      "homeRelativeDefault": ".octipus/backups",
+      "description": "Directory backups are written to. Put it on another disk, or copy it off the machine.",
+      "isSecret": false,
+      "envVar": "BACKUP_PATH",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "backup.hour",
+      "category": "backup",
+      "valueType": "number",
+      "defaultValue": 2,
+      "description": "Hour of the day (0-23, server time) the daily backup runs.",
+      "isSecret": false,
+      "envVar": "BACKUP_HOUR",
+      "constraints": {
+        "min": 0,
+        "max": 23,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 23,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "backup.keep",
+      "category": "backup",
+      "valueType": "number",
+      "defaultValue": 7,
+      "description": "How many complete backups are kept; older ones are removed after a good backup.",
+      "isSecret": false,
+      "envVar": "BACKUP_KEEP",
+      "constraints": {
+        "min": 1,
+        "max": 365,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 365,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "backup.includeFiles",
+      "category": "backup",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Include the workspace files (documents, space files, plugin packages), not only the database.",
+      "isSecret": false,
+      "envVar": "BACKUP_INCLUDE_FILES",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "modules.enabled",
+      "category": "modules",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "The modules that are on (Settings → Modules). Empty: the core only.",
+      "isSecret": false,
+      "envVar": "MODULES_ENABLED",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "plugins.trustedPublishers",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Publishers whose signed plugin packages are trusted: [{ \"name\": \"...\", \"publicKey\": \"<Ed25519 public key, PEM or base64>\", \"notAfter\": \"2027-12-31\" (optional), \"revoked\": true (optional) }]. A package signed by one of these keys shows who signed it; an invalid signature is always refused. A revoked or expired entry trusts nothing. Rotate a key by listing the new one, then revoking or removing the old.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "plugins.revokedKeys",
+      "category": "security",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Signing key ids (ed25519:<64 hex>) that trust nothing, listed in plugins.trustedPublishers or not: a package signed by one is refused at install and, under plugins.requireSignature, at every start.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "plugins.requireSignature",
+      "category": "security",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Run only plugin packages signed by a trusted publisher: an unsigned package, or one signed by an unlisted key, is refused at install, upgrade and content approval, and does not start.",
+      "isSecret": false,
+      "envVar": "PLUGINS_REQUIRE_SIGNATURE",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "plugins.sandbox",
+      "category": "security",
+      "valueType": "string",
+      "defaultValue": "required",
+      "description": "The sandbox of plugin package servers, apart from security.shellSandbox: required (default; a plugin never starts without bwrap or firejail on Linux, or sandbox-exec on macOS, and enabling or consenting to one is refused) or off (a plugin not from the marketplace runs unsandboxed, as the Octipus server's user, with its files, environment and network; the only way to run a local plugin on Windows). A marketplace plugin always needs a sandbox.",
+      "isSecret": false,
+      "envVar": "PLUGINS_SANDBOX",
+      "constraints": {
+        "enumValues": [
+          "required",
+          "off"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "required",
+          "off"
+        ]
+      }
+    },
+    {
+      "key": "plugins.registries",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": [],
+      "description": "Plugin package indexes to browse: [{ \"name\": \"...\", \"url\": \"https://.../index.json\", \"publisher\": \"...\" }]. Each index lists { packages: [{ name, version, description, url, sha256 }] }; installing from one downloads the https tarball, checks its sha256 and requires a valid signature by a trusted publisher. With \"publisher\" (a name in plugins.trustedPublishers), the index itself must carry a valid signature by that publisher at <url>.sig (octi plugin sign-index), or it is not listed.",
+      "isSecret": false,
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "plugins.hostModelDailyTokens",
+      "category": "security",
+      "valueType": "number",
+      "defaultValue": 10000000,
+      "description": "Tokens (input + output) one user's plugin model:complete calls and background runs may use per UTC day, all plugin packages together (docs/PLUGIN-PACKAGES.md#host-api). 0 turns plugin model calls off.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 100000000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 100000000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "plugins.hostAgentRunTokens",
+      "category": "security",
+      "valueType": "number",
+      "defaultValue": 1000000,
+      "description": "Tokens one plugin background run (host scope agent:run) may use; its tokens also count in plugins.hostModelDailyTokens (docs/PLUGIN-PACKAGES.md#host-api). 0 turns plugin background runs off.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 10000000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10000000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "plugins.calendarProtectionLevel",
+      "category": "security",
+      "valueType": "number",
+      "defaultValue": 3,
+      "description": "The protection level (1-4) plugin packages see the connected calendars' events at (host scopes calendar:read and calendar:write, docs/PLUGIN-PACKAGES.md#mail-and-calendar): events carry no level of their own. A plugin reads them only if it may see this level, and writes to them only from a call that read nothing above it. Default 3 (confidential: events name people).",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 4,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 4,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "plugins.marketplace",
+      "category": "security",
+      "valueType": "json",
+      "defaultValue": true,
+      "description": "The built-in Octipus marketplace (plugins.octipus.cc): true (default) lists and installs from its signed index, false turns it off entirely (never fetched, never trusted). An object { \"url\": \"https://.../index.json\", \"rootKeys\": { \"root\": \"<PEM>\", \"rootBackup\": \"<PEM>\" } } points it at another index or root keys, for testing or self-hosting. A build without root keys keeps it off. Its signing keys (listed in its root-signed keys.json) are trusted only for packages installed from it.",
+      "isSecret": false,
+      "envVar": "PLUGINS_MARKETPLACE",
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "protection.remoteAtLevel3",
+      "category": "protection",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Let conversations holding level 3 content (personal data) use remote models, pseudonymized. Off: level 3 stays on local models, like level 4.",
+      "isSecret": false,
+      "envVar": "PROTECTION_REMOTE_AT_LEVEL3",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "spaces.creation",
+      "category": "spaces",
+      "valueType": "string",
+      "defaultValue": "any_user",
+      "description": "Who may create a shared space: any_user (every signed-in user) or admins.",
+      "isSecret": false,
+      "envVar": "SPACES_CREATION",
+      "constraints": {
+        "enumValues": [
+          "any_user",
+          "admins"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "any_user",
+          "admins"
+        ]
+      }
+    },
+    {
+      "key": "spaces.maxMembers",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 50,
+      "description": "Most members one shared space may have. Accepting an invite into a full space fails.",
+      "isSecret": false,
+      "envVar": "SPACES_MAX_MEMBERS",
+      "constraints": {
+        "min": 2,
+        "max": 10000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 2,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.inviteMaxTtlHours",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 720,
+      "description": "Longest lifetime of a space invite link, in hours (default 30 days). Longer requests are clamped.",
+      "isSecret": false,
+      "envVar": "SPACES_INVITE_MAX_TTL_HOURS",
+      "constraints": {
+        "min": 1,
+        "max": 8760,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 8760,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.purgeAfterArchiveDays",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 7,
+      "description": "Days a shared space must stay archived before its owner can delete it for good.",
+      "isSecret": false,
+      "envVar": "SPACES_PURGE_AFTER_ARCHIVE_DAYS",
+      "constraints": {
+        "min": 0,
+        "max": 3650,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 3650,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.noteMaxBytes",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 114688,
+      "description": "Largest shared-space note, in bytes (default 112 KiB). Must be at most half of gateway.maxFrameBytes, or the server refuses to start. Restart required.",
+      "isSecret": false,
+      "envVar": "SPACES_NOTE_MAX_BYTES",
+      "constraints": {
+        "min": 1024,
+        "max": 33554432,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1024,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 33554432,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.docMaxUpdatesPerSecond",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Edits per second one browser tab may send to a live note; faster edits are refused.",
+      "isSecret": false,
+      "envVar": "SPACES_DOC_MAX_UPDATES_PER_SECOND",
+      "constraints": {
+        "min": 1,
+        "max": 1000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.docPersistDebounceMs",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 2000,
+      "description": "Milliseconds of no typing before a live note is saved (it is also saved when the last editor leaves).",
+      "isSecret": false,
+      "envVar": "SPACES_DOC_PERSIST_DEBOUNCE_MS",
+      "constraints": {
+        "min": 100,
+        "max": 600000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 100,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 600000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.docReindexMinutes",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 10,
+      "description": "How often an open live note refreshes its links and search index, in minutes (also when the last editor leaves).",
+      "isSecret": false,
+      "envVar": "SPACES_DOC_REINDEX_MINUTES",
+      "constraints": {
+        "min": 1,
+        "max": 1440,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1440,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.docBaseTtlMinutes",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Minutes a writer may hold the text of an open note before its change is refused as stale (it reads the note again).",
+      "isSecret": false,
+      "envVar": "SPACES_DOC_BASE_TTL_MINUTES",
+      "constraints": {
+        "min": 1,
+        "max": 1440,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1440,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.fileLeaseTtlSeconds",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 180,
+      "description": "Seconds a \"someone is editing\" lease on a shared-space file lasts without being renewed.",
+      "isSecret": false,
+      "envVar": "SPACES_FILE_LEASE_TTL_SECONDS",
+      "constraints": {
+        "min": 10,
+        "max": 86400,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 10,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 86400,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "spaces.memoryMaxItems",
+      "category": "spaces",
+      "valueType": "number",
+      "defaultValue": 50,
+      "description": "Most space-memory entries given to the agent in one turn of a space session (newest first).",
+      "isSecret": false,
+      "envVar": "SPACES_MEMORY_MAX_ITEMS",
+      "constraints": {
+        "min": 1,
+        "max": 500,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 500,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "rooms.maxQueuedPerMember",
+      "category": "rooms",
+      "valueType": "number",
+      "defaultValue": 3,
+      "description": "Requests to Octipus one member may have waiting in a room at once.",
+      "isSecret": false,
+      "envVar": "ROOMS_MAX_QUEUED_PER_MEMBER",
+      "constraints": {
+        "min": 1,
+        "max": 50,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 50,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "rooms.approvalTimeoutMinutes",
+      "category": "rooms",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Minutes a room turn waits for its requester to answer an approval before it gives up and frees the room.",
+      "isSecret": false,
+      "envVar": "ROOMS_APPROVAL_TIMEOUT_MINUTES",
+      "constraints": {
+        "min": 1,
+        "max": 1440,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1440,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "rooms.transcriptWindowChars",
+      "category": "rooms",
+      "valueType": "number",
+      "defaultValue": 6000,
+      "description": "Characters of room transcript kept verbatim after the last summary; past this the room is compacted.",
+      "isSecret": false,
+      "envVar": "ROOMS_TRANSCRIPT_WINDOW_CHARS",
+      "constraints": {
+        "min": 1000,
+        "max": 200000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1000,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 200000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "gateway.maxConnectionsPerUser",
+      "category": "gateway",
+      "valueType": "number",
+      "defaultValue": 20,
+      "description": "Gateway connections one user may hold at once (each browser tab holds one). A tab over the cap shows \"Too many open tabs\".",
+      "isSecret": false,
+      "envVar": "GATEWAY_MAX_CONNECTIONS_PER_USER",
+      "constraints": {
+        "min": 1,
+        "max": 1000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "gateway.maxFrameBytes",
+      "category": "gateway",
+      "valueType": "number",
+      "defaultValue": 262144,
+      "description": "Largest WebSocket frame a gateway client may send, in bytes. Read at server start (restart to apply).",
+      "isSecret": false,
+      "envVar": "GATEWAY_MAX_FRAME_BYTES",
+      "constraints": {
+        "min": 16384,
+        "max": 67108864,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 16384,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 67108864,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "gateway.replayMaxSessions",
+      "category": "gateway",
+      "valueType": "number",
+      "defaultValue": 500,
+      "description": "Sessions whose recent events are kept in memory so a reconnecting tab can replay what it missed. The least recently active is dropped first.",
+      "isSecret": false,
+      "envVar": "GATEWAY_REPLAY_MAX_SESSIONS",
+      "constraints": {
+        "min": 1,
+        "max": 100000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 100000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "federation.mode",
+      "category": "federation",
+      "valueType": "string",
+      "defaultValue": "off",
+      "description": "Spaces across installs: off, visit (members join spaces on other installs), host (members of other installs join spaces here) or both. Hosting needs a public URL. Turning a side off closes its links at once.",
+      "isSecret": false,
+      "envVar": "FEDERATION_MODE",
+      "constraints": {
+        "enumValues": [
+          "off",
+          "visit",
+          "host",
+          "both"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "off",
+          "visit",
+          "host",
+          "both"
+        ]
+      }
+    },
+    {
+      "key": "federation.lanCidrs",
+      "category": "federation",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Private address ranges (e.g. 192.168.1.0/24) a link to another install may use over plain ws://, dialled or accepted. Loopback and link-local addresses are refused unless listed here. Everything else needs wss:// to a public address.",
+      "isSecret": false,
+      "envVar": "FEDERATION_LAN_CIDRS",
+      "check": {
+        "kind": "node"
+      }
+    },
+    {
+      "key": "federation.heartbeatSeconds",
+      "category": "federation",
+      "valueType": "number",
+      "defaultValue": 15,
+      "description": "Seconds between pings on a link to another install; three missed pings close the link.",
+      "isSecret": false,
+      "envVar": "FEDERATION_HEARTBEAT_SECONDS",
+      "constraints": {
+        "min": 5,
+        "max": 300,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 5,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 300,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "federation.maxVisitorsPerInstance",
+      "category": "federation",
+      "valueType": "number",
+      "defaultValue": 50,
+      "description": "Live space memberships the members of one other install may hold here.",
+      "isSecret": false,
+      "envVar": "FEDERATION_MAX_VISITORS_PER_INSTANCE",
+      "constraints": {
+        "min": 1,
+        "max": 10000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "federation.maxRemoteTurnsPerInstance",
+      "category": "federation",
+      "valueType": "number",
+      "defaultValue": 5,
+      "description": "Queued or running agent turns here that members of one other install may have started.",
+      "isSecret": false,
+      "envVar": "FEDERATION_MAX_REMOTE_TURNS_PER_INSTANCE",
+      "constraints": {
+        "min": 1,
+        "max": 100,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 100,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "federation.agentPostsPerHour",
+      "category": "federation",
+      "valueType": "number",
+      "defaultValue": 20,
+      "description": "Posts labelled as a visitor's agent that one room accepts per hour from the visitors of one install.",
+      "isSecret": false,
+      "envVar": "FEDERATION_AGENT_POSTS_PER_HOUR",
+      "constraints": {
+        "min": 0,
+        "max": 1000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "federation.remotePostsPerHour",
+      "category": "federation",
+      "valueType": "number",
+      "defaultValue": 120,
+      "description": "All posts, agent-labelled or not, that one room accepts per hour from the visitors of one install. The visiting install decides the agent label, so this is the bound it cannot dodge.",
+      "isSecret": false,
+      "envVar": "FEDERATION_REMOTE_POSTS_PER_HOUR",
+      "constraints": {
+        "min": 0,
+        "max": 10000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "groupChannels.unpromptedEnabled",
+      "category": "channels",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Allow group channels in listen or proactive mode to post unprompted (offers, short answers). Off by default; each channel still has its own quiet hours, rate limit and budget.",
+      "isSecret": false,
+      "envVar": "GROUP_CHANNELS_UNPROMPTED_ENABLED",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "emailChannel.enabled",
+      "category": "channels",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Talk to Octipus by mail: mail to the channel mailbox from an allowed, authenticated, linked sender starts or continues a conversation, answered by mail. Off by default.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "emailChannel.replyMode",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "draft",
+      "description": "draft (default): each answer is saved as a draft reply in the channel mailbox for a person to review and send. send: answers are sent at once, with no person in between.",
+      "isSecret": false,
+      "constraints": {
+        "enumValues": [
+          "draft",
+          "send"
+        ]
+      },
+      "check": {
+        "kind": "enum",
+        "values": [
+          "draft",
+          "send"
+        ]
+      }
+    },
+    {
+      "key": "emailChannel.accountId",
+      "category": "channels",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "Id of the IMAP mail account the channel reads and answers from: a personal mailbox of an admin, used for nothing else, with an outgoing (SMTP) server. Automatic triage and the owner's mail tool skip it.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "emailChannel.allowedSenders",
+      "category": "channels",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "Sender addresses allowed to use the email channel. Mail from any other address is dropped and recorded, never answered.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "emailChannel.trustedAuthservIds",
+      "category": "channels",
+      "valueType": "string_array",
+      "defaultValue": [],
+      "description": "The authserv-id your receiving mail server writes in Authentication-Results (e.g. mx.example.com). Only its DMARC/DKIM/SPF verdict is believed; with none set, no mail is accepted.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "emailChannel.pollSeconds",
+      "category": "channels",
+      "valueType": "number",
+      "defaultValue": 60,
+      "description": "How often the channel mailbox is checked for new mail (seconds, 15 to 3600).",
+      "isSecret": false,
+      "constraints": {
+        "min": 15,
+        "max": 3600,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 15,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 3600,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "emailChannel.maxMessageBytes",
+      "category": "channels",
+      "valueType": "number",
+      "defaultValue": 10485760,
+      "description": "Largest mail (attachments included) the channel runs as a turn; the sender of a larger one is told so.",
+      "isSecret": false,
+      "constraints": {
+        "min": 1024,
+        "max": 26214400,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1024,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 26214400,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "emailChannel.maxPerSenderPerHour",
+      "category": "channels",
+      "valueType": "number",
+      "defaultValue": 20,
+      "description": "Mails one sender may start turns with per hour; more are dropped and recorded without an answer.",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 1000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "localEngine.idleStopMinutes",
+      "category": "models",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "The local embedding engine (llama-server) stops after this many idle minutes and starts again on the next embedding; 0 keeps it running",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 1440,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1440,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "media.imageInput",
+      "category": "media",
+      "valueType": "string",
+      "defaultValue": "auto",
+      "description": "Images in chats: auto/native = a model that reads images sees them itself, one that cannot gets view_image; describe = every image is described up front by the Vision lane",
+      "isSecret": false,
+      "constraints": {
+        "enumValues": [
+          "auto",
+          "native",
+          "describe"
+        ]
+      },
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "media.audioInput",
+      "category": "media",
+      "valueType": "string",
+      "defaultValue": "transcribe",
+      "description": "Recordings in chats: transcribe = the model gets the transcript; native = a model that hears audio also gets the recording (WAV/MP3)",
+      "isSecret": false,
+      "constraints": {
+        "enumValues": [
+          "transcribe",
+          "native"
+        ]
+      },
+      "check": {
+        "kind": "any"
+      }
+    },
+    {
+      "key": "media.replayRecentImages",
+      "category": "media",
+      "valueType": "number",
+      "defaultValue": 3,
+      "description": "How many of the newest image-bearing messages are re-sent as images with each request (older ones become a line to look again from)",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 10,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 10,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "media.fileChannelImages",
+      "category": "media",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Also file images sent alone on a channel (Telegram, Slack, WhatsApp, Teams) as documents. They always reach the agent; off, they are not added to the document library.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "contextHooks.enabled",
+      "category": "agent",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Run context hooks: knowledge-base recall, the notes index and pinned context notes are put in front of every agent before it starts (docs/CONTEXT-HOOKS.md).",
+      "isSecret": false,
+      "envVar": "CONTEXT_HOOKS_ENABLED",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "contextHooks.maxTokens",
+      "category": "agent",
+      "valueType": "number",
+      "defaultValue": 2000,
+      "description": "Most tokens the context hooks of one turn may inject together (100–8000).",
+      "isSecret": false,
+      "envVar": "CONTEXT_HOOKS_MAX_TOKENS",
+      "constraints": {
+        "min": 100,
+        "max": 8000,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 100,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 8000,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.reviewEveryToolCalls",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 40,
+      "description": "Tool calls a session runs between automatic learning reviews, counted across turns (at least 1).",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.minReviewIntervalMinutes",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "No automatic tool-count learning review sooner than this many minutes after the session's previous check. Plan-completed and manual checks are not held back (0 or more).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.localIdleMs",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 60000,
+      "description": "With the background model on a local provider, a learning review starts only after that provider has been idle this many milliseconds (0 or more).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.recurrenceSessions",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 2,
+      "description": "Sessions a learned skill proposal must be seen in before it is shown for review; until then it waits as a candidate. 1 turns the gate off (at least 1).",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.maxSkillProposalsPerDay",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 2,
+      "description": "Learned skill proposals shown per user per rolling 24 hours; the rest wait as candidates (0 or more).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.maxPendingSkillProposals",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 10,
+      "description": "Above this many pending skill proposals of a user, learned ones wait as candidates (0 or more).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.duplicateSimilarity",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 0.85,
+      "description": "Similarity (0–1) of name and description at or above which two skill proposals are the same skill and merge.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.relatedSimilarity",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 0.7,
+      "description": "Similarity (0–1) from which, up to the duplicate threshold, the merge model decides whether two skill proposals are one skill.",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 1
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.candidateTtlDays",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Days after which a candidate skill proposal never seen in a second session is deleted by the daily consolidation (at least 1).",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.lessonTtlDays",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 90,
+      "description": "Days after which a lesson note from a learning review that is not pinned and was neither updated (edited, merged, seen again) nor shown to an agent in that time is archived by the daily consolidation (0: never).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.maxLessonsPerReview",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 2,
+      "description": "Lesson notes one learning review may write or merge into (0 to 2; 0: no lesson notes).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 2,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 2,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.distillNudge",
+      "category": "learning",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "After a complex, successful turn, offer in the web chat to distil it into a skill proposal. Nothing is distilled until the user accepts; each user can also turn the offers off.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "learning.distillNudgeMinToolCalls",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 8,
+      "description": "Tool calls, child agents included, a turn needs to be offered for distilling, unless it delegated (at least 1).",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.distillNudgeMinDistinctTools",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 3,
+      "description": "Different tools a turn needs to be offered for distilling (at least 1).",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "learning.distillNudgeCooldownHours",
+      "category": "learning",
+      "valueType": "number",
+      "defaultValue": 24,
+      "description": "At most one distil offer per user in this many hours (0: no cool-down).",
+      "isSecret": false,
+      "constraints": {
+        "min": 0,
+        "max": 9007199254740991,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "heartbeat.enabled",
+      "category": "heartbeat",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Master switch for the periodic per-user heartbeat loop. Off by default.",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_ENABLED",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "heartbeat.intervalMinutes",
+      "category": "heartbeat",
+      "valueType": "number",
+      "defaultValue": 60,
+      "description": "Minutes between heartbeat runs per user (5–1440).",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_INTERVAL_MINUTES",
+      "constraints": {
+        "min": 5,
+        "max": 1440,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 5,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1440,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "heartbeat.quietHoursStart",
+      "category": "heartbeat",
+      "valueType": "number",
+      "defaultValue": 22,
+      "description": "Quiet-hours start hour (0–23, local to quietHoursTimezone). No runs in [start, end).",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_QUIET_HOURS_START",
+      "constraints": {
+        "min": 0,
+        "max": 23,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 23,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "heartbeat.quietHoursEnd",
+      "category": "heartbeat",
+      "valueType": "number",
+      "defaultValue": 7,
+      "description": "Quiet-hours end hour (0–23). Equal to start disables quiet hours.",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_QUIET_HOURS_END",
+      "constraints": {
+        "min": 0,
+        "max": 23,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 0,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 23,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "heartbeat.quietHoursTimezone",
+      "category": "heartbeat",
+      "valueType": "string",
+      "defaultValue": "UTC",
+      "description": "IANA timezone the quiet-hours window and daily cap are evaluated in.",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_QUIET_HOURS_TZ",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "heartbeat.maxRunsPerDay",
+      "category": "heartbeat",
+      "valueType": "number",
+      "defaultValue": 24,
+      "description": "Hard cap on heartbeat runs per user per calendar day (1–288).",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_MAX_RUNS_PER_DAY",
+      "constraints": {
+        "min": 1,
+        "max": 288,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 288,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "heartbeat.probeGithub",
+      "category": "heartbeat",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Heartbeat probe: wake for open pull requests of yours whose checks are failing (one gh call per run; silently off when gh is not authenticated).",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_PROBE_GITHUB",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "heartbeat.probeCalendar",
+      "category": "heartbeat",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Heartbeat probe: wake for calendar events starting soon on a connected Google or Microsoft calendar.",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_PROBE_CALENDAR",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "heartbeat.calendarLookaheadMinutes",
+      "category": "heartbeat",
+      "valueType": "number",
+      "defaultValue": 60,
+      "description": "How far ahead the calendar probe looks for events about to start (5–1440 minutes).",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_CALENDAR_LOOKAHEAD_MINUTES",
+      "constraints": {
+        "min": 5,
+        "max": 1440,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 5,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1440,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "heartbeat.probeEmail",
+      "category": "heartbeat",
+      "valueType": "boolean",
+      "defaultValue": true,
+      "description": "Heartbeat probe: wake for new inbox mail no agent has handled yet. Applies only to users who turned on \"Watch my inbox\" on their heartbeat settings.",
+      "isSecret": false,
+      "envVar": "HEARTBEAT_PROBE_EMAIL",
+      "check": {
+        "kind": "plain"
+      }
+    }
+  ]
+}

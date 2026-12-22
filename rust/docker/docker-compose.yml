@@ -1,0 +1,81 @@
+# Octipus with the Rust backend: no Node process at runtime (plan §5 Phase 5).
+#
+#   docker compose -f rust/docker/docker-compose.yml up -d
+#
+# Upgrading a Node install (the root docker-compose.yml): stop it with
+# `docker compose down` (without -v), then start this file under the same
+# project name (`-p <name>`, default `octipus`), so it mounts the same
+# volumes. The database keeps its data; migrations and seeds that are already
+# applied are skipped. rust/scripts/upgrade-from-node.sh runs that path.
+name: octipus
+
+services:
+  octipus:
+    build:
+      context: ../..
+      dockerfile: rust/Dockerfile
+      args:
+        NEXT_PUBLIC_API_PORT: ${OCTIPUS_API_PORT:-3015}
+    image: ${OCTIPUS_IMAGE:-octipus-rust:local}
+    restart: unless-stopped
+    env_file:
+      - path: ../../.env.docker
+        required: false
+    ports:
+      # The web app is served on the API port; the old web port maps there too.
+      - "${OCTIPUS_API_PORT:-3015}:3005"
+      - "${OCTIPUS_WEB_PORT:-3017}:3005"
+    environment:
+      - DATABASE_URL=postgresql://octipus:${POSTGRES_PASSWORD:-octipus}@octipus-db:5432/octipus
+      - MASTER_KEY=${MASTER_KEY}
+      - JWT_SECRET=${JWT_SECRET}
+      - SESSION_SECRET=${SESSION_SECRET}
+      - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-}
+      - OLLAMA_URL=${OLLAMA_URL:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - ZAI_API_KEY=${ZAI_API_KEY:-}
+      - MOONSHOT_API_KEY=${MOONSHOT_API_KEY:-}
+      - META_API_KEY=${META_API_KEY:-}
+      - VOYAGE_API_KEY=${VOYAGE_API_KEY:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - WORKSPACE_PATH=/data/workspace
+      - DOCUMENTS_PATH=/data/documents
+    volumes:
+      - octipus-workspace:/data/workspace
+      - octipus-documents:/data/documents
+      - octipus-extensions:/data/extensions
+      - octipus-models:/data/models
+      - octipus-voices:/data/voices
+      # Docker socket: opt-in, same warning as in the root docker-compose.yml.
+      # - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      octipus-db:
+        condition: service_healthy
+
+  octipus-db:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=octipus
+      - POSTGRES_USER=octipus
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-octipus}
+    volumes:
+      - octipus-pgdata18:/var/lib/postgresql
+    ports:
+      - "${POSTGRES_PORT:-5442}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U octipus"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  octipus-pgdata18:
+  octipus-workspace:
+  octipus-documents:
+  octipus-extensions:
+  octipus-models:
+  octipus-voices:

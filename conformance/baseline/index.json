@@ -1,0 +1,353 @@
+{
+ "target": "node",
+ "scenarios": [
+  {
+   "name": "health",
+   "tests": 5,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "auth",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "model-setup",
+   "tests": 1,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "models",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "vault",
+   "tests": 3,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "sessions",
+   "tests": 8,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "agents",
+   "tests": 8,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "tools",
+   "tests": 9,
+   "failed": 2,
+   "unmatched": 0
+  },
+  {
+   "name": "mcp",
+   "tests": 2,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "pipelines",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "notifications",
+   "tests": 2,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "hooks",
+   "tests": 8,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "settings",
+   "tests": 13,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "audit",
+   "tests": 1,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "experts",
+   "tests": 8,
+   "failed": 2,
+   "unmatched": 0
+  },
+  {
+   "name": "skills",
+   "tests": 6,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "recurring-tasks",
+   "tests": 7,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "chat",
+   "tests": 3,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "documents",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "browser-ext",
+   "tests": 2,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "messaging",
+   "tests": 2,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "knowledge",
+   "tests": 4,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "channels",
+   "tests": 3,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "gateway",
+   "tests": 5,
+   "failed": 1,
+   "unmatched": 0
+  },
+  {
+   "name": "gateway-ws",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "mcp-tools",
+   "tests": 91,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "expert-routing-flow",
+   "tests": 4,
+   "failed": 4,
+   "unmatched": 0
+  },
+  {
+   "name": "expert-registry-parity",
+   "tests": 4,
+   "failed": 4,
+   "unmatched": 0
+  },
+  {
+   "name": "swarm-flow",
+   "tests": 7,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "notifications-native",
+   "tests": 23,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "notifications-tenancy",
+   "tests": 5,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "settings-native",
+   "tests": 79,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "persona-native",
+   "tests": 95,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "notes-native",
+   "tests": 219,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "tasks-native",
+   "tests": 352,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "skills-native",
+   "tests": 160,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "knowledge-native",
+   "tests": 148,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "audit-native",
+   "tests": 33,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "vault-native",
+   "tests": 119,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "gateway-native",
+   "tests": 15,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "remote-link",
+   "tests": 6,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "shell-native",
+   "tests": 88,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "history-native",
+   "tests": 93,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "channels-native",
+   "tests": 56,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "mcp-native",
+   "tests": 93,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "documents-native",
+   "tests": 129,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "voice-recording",
+   "tests": 82,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "models-recording",
+   "tests": 157,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "mail-recording",
+   "tests": 307,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "spaces-recording",
+   "tests": 323,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "admin-recording",
+   "tests": 333,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "remaining-recording",
+   "tests": 289,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "agents-recording",
+   "tests": 225,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "artifacts-recording",
+   "tests": 337,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "settings-leftovers",
+   "tests": 64,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "artifact-engines",
+   "tests": 48,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "plugins-recording",
+   "tests": 214,
+   "failed": 0,
+   "unmatched": 0
+  },
+  {
+   "name": "health-native",
+   "tests": 21,
+   "failed": 0,
+   "unmatched": 0
+  }
+ ]
+}

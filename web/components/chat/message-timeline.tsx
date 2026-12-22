@@ -69,6 +69,7 @@ export interface ChatMessageData {
   inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
   /** A reply received in this open tab, never reconstructed from history. */
   arrivedLiveAt?: number;
+  activityOnly?: boolean;
   /**
    * Images and speech the turn made for the person, shown under the answer:
    * live from the turn result's `media`, on reload from the row's
@@ -165,7 +166,7 @@ const ROLE_BADGE_COLORS: Record<string, string> = {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function formatDuration(ms: number): string {
+export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
   const mins = Math.floor(ms / 60_000);
@@ -185,7 +186,7 @@ function getRoleBadgeColor(role: string): string {
 // ElapsedTimer
 // ---------------------------------------------------------------------------
 
-function ElapsedTimer({ startTime, active = true }: { startTime: number; active?: boolean }) {
+export function ElapsedTimer({ startTime, active = true }: { startTime: number; active?: boolean }) {
   // Stopwatch seed — intentionally time-based and re-synced every 100ms by the
   // interval below; an inactive (completed) timer must still show its frozen
   // elapsed, so the initial value has to read the clock.
@@ -548,7 +549,7 @@ function statusDot(status?: string, terminal?: boolean) {
 // One tool call in the expanded list: a human title (falls back to the raw
 // name), an inline input subject / args summary as a secondary line, a
 // duration, and a collapsible result preview.
-function ToolCallRow({ tc, onOpenFile, terminal }: { tc: ToolCall; onOpenFile?: (path: string) => void; terminal?: boolean }) {
+export function ToolCallRow({ tc, onOpenFile, terminal }: { tc: ToolCall; onOpenFile?: (path: string) => void; terminal?: boolean }) {
   const [open, setOpen] = useState(false);
   const label = tc.title || tc.name;
   // Secondary line: the input subject (Thread 1) or the CLI args summary
@@ -891,7 +892,15 @@ interface FileChangeGroup {
   timestamp: number;
 }
 
+export interface TranscriptPosition {
+  top: number;
+  following: boolean;
+}
+
 interface MessageTimelineProps {
+  transcriptPositions?: Map<string, TranscriptPosition>;
+  historyReady?: boolean;
+  separateActivity?: boolean;
   /** Public room activity; answer deltas keep their existing audience. */
   companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
   companionAppearance?: CompanionAppearance;
@@ -946,6 +955,9 @@ export default function MessageTimeline({
   streamingText,
   onOpenFile,
   sessionId,
+  transcriptPositions,
+  historyReady,
+  separateActivity = false,
   emptyLabel = 'Start a conversation',
   untrusted = false,
   companionName = 'Octipus',
@@ -958,8 +970,10 @@ export default function MessageTimeline({
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const [showScrollBtn, setShowScrollBtn] = useState(false);
-  const isNearBottomRef = useRef(true);
+  const savedPosition = sessionId ? transcriptPositions?.get(sessionId) : undefined;
+  const [showScrollBtn, setShowScrollBtn] = useState(savedPosition?.following === false);
+  const isNearBottomRef = useRef(savedPosition?.following ?? true);
+  const pendingTop = useRef(savedPosition?.following === false ? savedPosition.top : null);
   const [motionPaused, setMotionPaused] = useState(false);
 
   const backgroundWorkRunning = Array.from(trackedAgents.values()).some(agent => agent.status === 'running')
@@ -1058,33 +1072,46 @@ export default function MessageTimeline({
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
-  useLayoutEffect(() => {
-    if (isNearBottomRef.current) scrollToBottom();
-  }, [timeline, streamingText, isLoading, scrollToBottom]);
+  const restorePosition = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (pendingTop.current !== null && (historyReady || el.scrollHeight - el.clientHeight >= pendingTop.current)) {
+      el.scrollTop = pendingTop.current;
+      pendingTop.current = null;
+    } else if (isNearBottomRef.current) {
+      scrollToBottom();
+    }
+  }, [historyReady, scrollToBottom]);
+
+  useLayoutEffect(restorePosition, [timeline, streamingText, isLoading, restorePosition]);
 
   useEffect(() => {
     const observer = new ResizeObserver(() => {
-      if (isNearBottomRef.current) scrollToBottom();
+      restorePosition();
     });
     if (contentRef.current) observer.observe(contentRef.current);
     if (scrollRef.current) observer.observe(scrollRef.current);
     return () => observer.disconnect();
-  }, [scrollToBottom]);
+  }, [restorePosition]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    if (pendingTop.current !== null) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom < 120;
     isNearBottomRef.current = nearBottom;
+    if (sessionId) transcriptPositions?.set(sessionId, { top: el.scrollTop, following: nearBottom });
     setShowScrollBtn(!nearBottom);
-  }, []);
+  }, [sessionId, transcriptPositions]);
 
   return (
     <div
       ref={scrollRef}
       data-testid="chat-timeline"
       onScroll={handleScroll}
+      onWheel={() => { pendingTop.current = null; }}
+      onPointerDown={() => { pendingTop.current = null; }}
       className="flex-1 overflow-y-auto px-4 py-4 relative"
     >
       <div ref={contentRef} className="space-y-1">
@@ -1105,6 +1132,7 @@ export default function MessageTimeline({
 
       {/* Timeline entries */}
       {timeline.map((entry, idx) => {
+        if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
             return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} companionName={companionName} companionAppearance={companionAppearance} motionPaused={motionPaused} /></div>;
@@ -1132,14 +1160,14 @@ export default function MessageTimeline({
           appearance={companionActivity ? companionActivity.appearance : companionAppearance}
           state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : 'working')}
           animated={connected && !motionPaused} streaming>
-          {(!connected || waitingForInput) && <p role="status" className="text-sm text-on-surface-variant">
+          {!separateActivity && (!connected || waitingForInput) && <p role="status" className="text-sm text-on-surface-variant">
             {!connected ? 'Connection lost — activity may be out of date.' : 'Waiting for your input'}
           </p>}
           <div className={assistantBubbleClass} data-testid="assistant-message-body">
             <StreamingContent text={streamingText} untrusted={untrusted} onOpenFile={onOpenFile} />
           </div>
         </AssistantMessageFrame>
-      ) : (messages.length > 0 || isLoading || waitingForInput || listening || companionActivity || backgroundWorkRunning) && (
+      ) : !separateActivity && (messages.length > 0 || isLoading || waitingForInput || listening || companionActivity || backgroundWorkRunning) && (
         <div className="flex items-start gap-3 py-3" data-testid="companion-activity">
           <CompanionAvatar appearance={companionActivity ? companionActivity.appearance : companionAppearance} state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : isLoading || backgroundWorkRunning ? 'working' : listening ? 'listening' : 'idle')} animated={connected && !motionPaused} />
           <div className="min-w-0 flex-1">
@@ -1161,7 +1189,7 @@ export default function MessageTimeline({
       {/* Scroll-to-bottom button */}
       {showScrollBtn && (
         <button
-          onClick={scrollToBottom}
+          onClick={() => { pendingTop.current = null; scrollToBottom(); }}
           className="sticky bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container/90 border border-outline-variant/10 shadow-lg text-xs text-on-surface-variant hover:text-on-surface transition-colors backdrop-blur-xs"
         >
           <ChevronDown className="h-3.5 w-3.5" />

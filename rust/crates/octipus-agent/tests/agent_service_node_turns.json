@@ -1,0 +1,668 @@
+{
+ "note": "Recorded from Node by tests/agent-service-record-peer.ts; see its header.",
+ "script": {
+  "rules": [
+   {
+    "note": "The steer is the last user message of the replanned call.",
+    "match": {
+     "lastUser": "^Keep going\\.$"
+    },
+    "reply": {
+     "text": "Second."
+    }
+   },
+   {
+    "note": "The steered turn: its first call is held so the steer lands while the root runs.",
+    "match": {
+     "anyText": "Start the work\\."
+    },
+    "reply": {
+     "text": "First.",
+     "delayMs": 3000
+    },
+    "times": 1
+   },
+   {
+    "note": "Catch-all, as conformance/scenarios/default.json.",
+    "match": {},
+    "reply": {
+     "text": "Conformance fake reply."
+    }
+   }
+  ]
+ },
+ "chat": {
+  "send": {
+   "type": "chat.send",
+   "sessionId": "<session:a>",
+   "content": "Reply with just the word \"ok\"."
+  },
+  "in": [
+   {
+    "type": "chat.delivery",
+    "sessionId": "<session:a>",
+    "mode": "auto",
+    "outcome": "queued",
+    "ahead": 0
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.node_spawned",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "rootSessionId": "<session:a>",
+      "nodeId": "<hex>",
+      "parentNodeId": null,
+      "kind": "root",
+      "depth": 0,
+      "topicPath": "root",
+      "role": "general",
+      "model": "fake-model",
+      "budgets": {
+       "tokens": {
+        "cap": 2000000,
+        "used": 0
+       },
+       "wallClockMs": {
+        "cap": 36000000,
+        "startedAt": "<time>"
+       },
+       "fanOut": {
+        "cap": 6,
+        "used": 0
+       },
+       "depth": 0
+      },
+      "taskBriefPreview": "Reply with just the word \"ok\"."
+     },
+     "id": "<id:1>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.spawned",
+     "source": "root",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "agentId": "<hex>",
+      "role": "general",
+      "root": true,
+      "model": "fake-model"
+     },
+     "id": "<id:2>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.narration",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "text": "Octipus dispatches a general arm. to handle this.",
+      "sourceEventId": "<id:1>",
+      "sourceEventType": "swarm.node_spawned"
+     },
+     "id": "<id:3>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.event",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "agentId": "<hex>",
+      "agentEvent": "status_change",
+      "status": "running"
+     },
+     "id": "<id:4>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.iteration",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "agentId": "<hex>",
+      "iteration": 1
+     },
+     "id": "<id:5>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "chat.delta",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "agentId": "<hex>",
+      "delta": "Conformance fake reply.",
+      "iteration": 1
+     },
+     "id": "<id:6>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.event",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "agentId": "<hex>",
+      "agentEvent": "status_change",
+      "status": "completed"
+     },
+     "id": "<id:7>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.event",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "agentId": "<hex>",
+      "agentEvent": "complete",
+      "result": "Conformance fake reply."
+     },
+     "id": "<id:8>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.completed",
+     "source": "root",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "workerId": "<hex>",
+      "role": "general",
+      "root": true,
+      "result": "",
+      "model": "fake-model",
+      "durationMs": "<num>",
+      "totalTokens": 125,
+      "iterations": 1
+     },
+     "id": "<id:9>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.node_completed",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "rootSessionId": "<session:a>",
+      "nodeId": "<hex>",
+      "parentNodeId": null,
+      "kind": "root",
+      "depth": 0,
+      "topicPath": "root",
+      "role": "general",
+      "status": "completed",
+      "usedTokens": 125,
+      "durationMs": "<num>"
+     },
+     "id": "<id:10>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.narration",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "text": "general arm returned.",
+      "sourceEventId": "<id:10>",
+      "sourceEventType": "swarm.node_completed"
+     },
+     "id": "<id:11>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "chat.response",
+     "source": "rootAgent",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "response": {
+       "response": "Conformance fake reply.\n\n_Sources: classifier(communication)_",
+       "sessionId": "<session:a>",
+       "agentId": "<hex>",
+       "outcome": "success",
+       "classification": {
+        "type": "task",
+        "confidence": 0.4,
+        "complexity": "simple",
+        "topic": "communication",
+        "outputMode": "inline"
+       },
+       "metadata": {
+        "latencyMs": "<num>"
+       }
+      }
+     },
+     "id": "<id:12>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "session.stats",
+     "source": "rootAgent",
+     "userId": "<user>",
+     "sessionId": "<session:a>",
+     "payload": {
+      "totalTokens": 125,
+      "inputTokens": 100,
+      "outputTokens": 25,
+      "totalCostUsd": 0,
+      "requestCount": 1,
+      "contextTokens": 6976,
+      "contextWindow": 128000
+     },
+     "id": "<id:13>",
+     "timestamp": "<time>"
+    }
+   }
+  ]
+ },
+ "steered": {
+  "send": {
+   "type": "chat.send",
+   "sessionId": "<session:b>",
+   "content": "Start the work."
+  },
+  "steer": {
+   "type": "chat.steer",
+   "sessionId": "<session:b>",
+   "content": "Keep going.",
+   "mode": "steer"
+  },
+  "in": [
+   {
+    "type": "chat.delivery",
+    "sessionId": "<session:b>",
+    "mode": "auto",
+    "outcome": "queued",
+    "ahead": 0
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.node_spawned",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "rootSessionId": "<session:b>",
+      "nodeId": "<hex>",
+      "parentNodeId": null,
+      "kind": "root",
+      "depth": 0,
+      "topicPath": "root",
+      "role": "general",
+      "model": "fake-model",
+      "budgets": {
+       "tokens": {
+        "cap": 2000000,
+        "used": 0
+       },
+       "wallClockMs": {
+        "cap": 36000000,
+        "startedAt": "<time>"
+       },
+       "fanOut": {
+        "cap": 6,
+        "used": 0
+       },
+       "depth": 0
+      },
+      "taskBriefPreview": "Start the work."
+     },
+     "id": "<id:1>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.spawned",
+     "source": "root",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "role": "general",
+      "root": true,
+      "model": "fake-model"
+     },
+     "id": "<id:2>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.narration",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "text": "Octipus dispatches a general arm. to handle this.",
+      "sourceEventId": "<id:1>",
+      "sourceEventType": "swarm.node_spawned"
+     },
+     "id": "<id:3>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.event",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "agentEvent": "status_change",
+      "status": "running"
+     },
+     "id": "<id:4>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.iteration",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "iteration": 1
+     },
+     "id": "<id:5>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "chat.message",
+     "source": "steer:<connection>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "role": "user",
+      "content": "Keep going.",
+      "injected": true
+     },
+     "id": "<id:6>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "chat.delivery",
+    "sessionId": "<session:b>",
+    "mode": "steer",
+    "outcome": "steered"
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "chat.delta",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "delta": "First.",
+      "iteration": 1
+     },
+     "id": "<id:7>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.iteration",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "iteration": 2
+     },
+     "id": "<id:8>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "chat.delta",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "delta": "Second.",
+      "iteration": 2
+     },
+     "id": "<id:9>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.event",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "agentEvent": "status_change",
+      "status": "completed"
+     },
+     "id": "<id:10>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.event",
+     "source": "agent:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "agentId": "<hex>",
+      "agentEvent": "complete",
+      "result": "Second."
+     },
+     "id": "<id:11>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "agent.completed",
+     "source": "root",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "workerId": "<hex>",
+      "role": "general",
+      "root": true,
+      "result": "",
+      "model": "fake-model",
+      "durationMs": "<num>",
+      "totalTokens": 250,
+      "iterations": 2
+     },
+     "id": "<id:12>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.node_completed",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "rootSessionId": "<session:b>",
+      "nodeId": "<hex>",
+      "parentNodeId": null,
+      "kind": "root",
+      "depth": 0,
+      "topicPath": "root",
+      "role": "general",
+      "status": "completed",
+      "usedTokens": 250,
+      "durationMs": "<num>"
+     },
+     "id": "<id:13>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "swarm.narration",
+     "source": "swarm:<hex>",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "text": "general arm returned.",
+      "sourceEventId": "<id:13>",
+      "sourceEventType": "swarm.node_completed"
+     },
+     "id": "<id:14>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "chat.response",
+     "source": "rootAgent",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "response": {
+       "response": "Second.",
+       "sessionId": "<session:b>",
+       "agentId": "<hex>",
+       "outcome": "success",
+       "classification": {
+        "type": "casual",
+        "confidence": 0.6,
+        "complexity": "simple",
+        "outputMode": "inline"
+       },
+       "metadata": {
+        "latencyMs": "<num>"
+       }
+      }
+     },
+     "id": "<id:15>",
+     "timestamp": "<time>"
+    }
+   },
+   {
+    "type": "event",
+    "event": {
+     "type": "session.stats",
+     "source": "rootAgent",
+     "userId": "<user>",
+     "sessionId": "<session:b>",
+     "payload": {
+      "totalTokens": 250,
+      "inputTokens": 200,
+      "outputTokens": 50,
+      "totalCostUsd": 0,
+      "requestCount": 2,
+      "contextTokens": 6937,
+      "contextWindow": 128000
+     },
+     "id": "<id:16>",
+     "timestamp": "<time>"
+    }
+   }
+  ],
+  "rows": [
+   {
+    "role": "user",
+    "content": "Start the work.",
+    "metadata": {
+     "trigger": "user",
+     "sessionGeneration": ""
+    }
+   },
+   {
+    "role": "user",
+    "content": "Keep going.",
+    "metadata": {}
+   },
+   {
+    "role": "assistant",
+    "content": "Second.",
+    "metadata": {
+     "sessionGeneration": ""
+    }
+   }
+  ]
+ },
+ "provider": [
+  2,
+  1,
+  0
+ ],
+ "unmatched": 0
+}

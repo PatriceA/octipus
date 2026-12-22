@@ -20,7 +20,7 @@ import { consentView, HASH, perms, tickAll } from './fixtures/plugin-consent';
  *     is disabled.
  */
 
-const UI_DIR = join(import.meta.dirname, '..', '..', 'src', 'plugins', 'packages', 'fixtures', 'host-plugin', 'ui');
+const UI_DIR = join(import.meta.dirname, 'fixtures', 'host-plugin-ui');
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
 /** What src/plugins/packages/ui.ts sends with a file: the same CSP, for this origin. */

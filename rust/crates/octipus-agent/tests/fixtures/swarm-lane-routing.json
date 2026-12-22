@@ -1,0 +1,3158 @@
+{
+  "host": {
+    "cli/claude": {
+      "binary": "claude",
+      "spaceMode": true
+    },
+    "cli/codex": {
+      "binary": "codex",
+      "spaceMode": true
+    }
+  },
+  "answers": [
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    null,
+    "u/m/mine (gpt-p)",
+    "build-backup (claude-b)",
+    "u/m/mine (gpt-p)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    "u/m/mine (gpt-p)",
+    null,
+    null,
+    "org-row (gpt-org)",
+    "org-row (gpt-org)",
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    null,
+    "u/n/own (gpt-n)",
+    null,
+    "u/n/own (gpt-n)",
+    null,
+    "u/n/own (gpt-n)",
+    null,
+    "u/n/own (gpt-n)",
+    null,
+    "u/n/own (gpt-n)",
+    null,
+    "u/n/own (gpt-n)",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "u/s/spons (claude-s)",
+    null,
+    "u/s/cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "u/s/cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    null,
+    "u/s/spons (claude-s)",
+    "u/s/cli (cli/claude)",
+    null,
+    null,
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "u/s/spons (claude-s)",
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    "u/m/mine (gpt-p)",
+    "build-backup (claude-b)",
+    "u/m/mine (gpt-p)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    null,
+    "verify-shared (cli/codex)",
+    null,
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    "u/m/mine (gpt-p)",
+    null,
+    null,
+    "org-row (gpt-org)",
+    "org-row (gpt-org)",
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    null,
+    "verify-shared (cli/codex)",
+    null,
+    "u/m/mine (gpt-p)",
+    "build-backup (claude-b)",
+    "u/m/mine (gpt-p)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    "u/m/mine (gpt-p)",
+    null,
+    null,
+    "org-row (gpt-org)",
+    "org-row (gpt-org)",
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "u/s/spons (claude-s)",
+    null,
+    "u/s/cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "u/s/cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    null,
+    "u/s/spons (claude-s)",
+    "u/s/cli (cli/claude)",
+    null,
+    null,
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    null,
+    "verify-shared (cli/codex)",
+    "u/s/spons (claude-s)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "u/s/spons (claude-s)",
+    null,
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    null,
+    "u/s/spons (claude-s)",
+    null,
+    null,
+    null,
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    null,
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "u/s/spons (claude-s)",
+    null,
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    null,
+    "u/s/spons (claude-s)",
+    null,
+    "org-row (gpt-org)",
+    "org-row (gpt-org)",
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    "verify-cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    null,
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "build-primary (gpt-b)",
+    "build-backup (claude-b)",
+    "everyday-primary (gpt-e)",
+    null,
+    "u/s/cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "u/s/cli (cli/claude)",
+    "verify-shared (cli/codex)",
+    "research-primary (ll-r)",
+    "research-backup (gpt-b2)",
+    null,
+    null,
+    null,
+    null,
+    "build-primary (gpt-b)",
+    "build-primary (gpt-b)",
+    null,
+    null,
+    "u/s/cli (cli/claude)",
+    null,
+    null,
+    null,
+    "ext/demo:fast (ext/demo:fast)",
+    null,
+    "verify-shared (cli/codex)",
+    null,
+    "verify-shared (cli/codex)",
+    null,
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: qwen-small,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-p",
+        "name": "u/m/mine",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model u/m/mine (gpt-p) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-p",
+        "name": "u/m/mine",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model u/m/mine (gpt-p) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-p",
+        "name": "u/m/mine",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model u/m/mine (gpt-p) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'coding' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "verify",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'coding' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'coding' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'coding' has executorModel 'exec-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'verify' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'coding' has executorModel 'exec-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'coding' has executorModel 'exec-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "review",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'review' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'review' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "verify",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "review",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'review' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'review' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "review",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'review' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'review' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'review' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'verify' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'review' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'review' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "research",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'research' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "verify",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "research",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'research' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "research",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'research' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'research' has executorModel 'ext/demo:fast' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'verify' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'research' has executorModel 'ext/demo:fast' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'research' has executorModel 'ext/demo:fast' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "verify",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'verify' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "verify",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'verify' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-n",
+      "modelName": "u/n/own",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-n",
+        "name": "u/n/own",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model u/n/own (gpt-n) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'verify' has executorModel 'qwen-small' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "claude-s",
+      "modelName": "u/s/spons",
+      "lane": "general",
+      "routed": {
+        "modelId": "claude-s",
+        "name": "u/s/spons",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-s",
+      "modelName": "u/s/spons",
+      "lane": "general",
+      "routed": {
+        "modelId": "claude-s",
+        "name": "u/s/spons",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-s",
+      "modelName": "u/s/spons",
+      "lane": "general",
+      "routed": {
+        "modelId": "claude-s",
+        "name": "u/s/spons",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "claude-s",
+      "modelName": "u/s/spons",
+      "lane": "writing",
+      "routed": {
+        "modelId": "claude-s",
+        "name": "u/s/spons",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "verify",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-s",
+      "modelName": "u/s/spons",
+      "lane": "writing",
+      "routed": {
+        "modelId": "claude-s",
+        "name": "u/s/spons",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-s",
+      "modelName": "u/s/spons",
+      "lane": "writing",
+      "routed": {
+        "modelId": "claude-s",
+        "name": "u/s/spons",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-p",
+        "name": "u/m/mine",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model u/m/mine (gpt-p) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "No model bound to the 'verify' lane, which is where a 'coding' child runs. Bind one on the Topics page."
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-p",
+        "name": "u/m/mine",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model u/m/mine (gpt-p) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-p",
+        "name": "u/m/mine",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model u/m/mine (gpt-p) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "No model bound to the 'review' lane, which is where a 'review' child runs. Bind one on the Topics page."
+    },
+    {
+      "error": "No model bound to the 'verify' lane, which is where a 'review' child runs. Bind one on the Topics page."
+    },
+    {
+      "error": "No model bound to the 'review' lane, which is where a 'review' child runs. Bind one on the Topics page."
+    },
+    {
+      "error": "No model bound to the 'review' lane, which is where a 'review' child runs. Bind one on the Topics page."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "review",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "No model bound to the 'verify' lane, which is where a 'research' child runs. Bind one on the Topics page."
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ll-r",
+      "modelName": "research-primary",
+      "lane": "research",
+      "routed": {
+        "modelId": "ll-r",
+        "name": "research-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "No model bound to the 'verify' lane, which is where a 'general' child runs. Bind one on the Topics page."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "general",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'general' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'general' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "No model bound to the 'verify' lane, which is where a 'writing' child runs. Bind one on the Topics page."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-e",
+      "modelName": "everyday-primary",
+      "lane": "writing",
+      "routed": {
+        "modelId": "gpt-e",
+        "name": "everyday-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound",
+      "refusal": "lane 'writing' model everyday-primary (gpt-e) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "verify",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "error": "Topic 'writing' has executorModel 'missing-row' but no such model is registered. Fix it on the Topics page or clear the executor binding."
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup disabled by routePolicy",
+      "refusal": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup disabled by routePolicy. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup build-backup (claude-b) also unavailable: circuit breaker for 'anthropic' open since 2025-12-03T12:00:00.000Z",
+      "refusal": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup build-backup (claude-b) also unavailable: circuit breaker for 'anthropic' open since 2025-12-03T12:00:00.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "claude-b",
+      "modelName": "build-backup",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since recently",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/codex",
+      "modelName": "verify-shared",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": "lane 'review' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed",
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'review' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed; backup verify-shared (cli/codex) also unavailable: CLI 'codex' not installed",
+      "refusal": "lane 'review' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed; backup verify-shared (cli/codex) also unavailable: CLI 'codex' not installed. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "cli/claude",
+      "modelName": "verify-cli",
+      "lane": "review",
+      "routed": {
+        "modelId": "cli/claude",
+        "name": "verify-cli",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'review' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed; backup disabled by routePolicy",
+      "refusal": "lane 'review' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed; backup disabled by routePolicy. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "No model bound to the 'review' lane, which is where a 'review' child runs. Bind one on the Topics page."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "ext/demo:fast",
+      "modelName": "ext/demo:fast",
+      "lane": "research",
+      "routed": {
+        "modelId": "ext/demo:fast",
+        "name": "ext/demo:fast",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup disabled by routePolicy",
+      "refusal": "lane 'research' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; backup disabled by routePolicy. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": "Requested primaryModel 'claude-b' does not match the configured route. No child was started. The 'coding' lane is bound to 'build-primary (gpt-b)'; pass that, omit routePolicy.primaryModel, or ask the user to change the binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": "Requested primaryModel 'build-primary' does not match the configured route. No child was started. Planned children of the 'coding' lane run on its executor 'exec-row (qwen-small)' (primary 'build-primary (gpt-b)'); pass that, omit routePolicy.primaryModel, or ask the user to change the binding."
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": null
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "coding",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": "Requested primaryModel 'gpt-p' does not match the configured route. No child was started. Planned children of the 'coding' lane run on its executor 'exec-row (qwen-small)' (primary 'u/m/mine (gpt-p)'); pass that, omit routePolicy.primaryModel, or ask the user to change the binding."
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup disabled by routePolicy",
+      "refusal": "Requested primaryModel 'nope' does not match the configured route. No child was started. The 'coding' lane is bound to 'build-primary (gpt-b)'; pass that, omit routePolicy.primaryModel, or ask the user to change the binding."
+    },
+    {
+      "model": "gpt-b",
+      "modelName": "build-primary",
+      "lane": "coding",
+      "routed": {
+        "modelId": "gpt-b",
+        "name": "build-primary",
+        "viaExecutor": false
+      },
+      "fallbackReason": null,
+      "unavailable": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup disabled by routePolicy",
+      "refusal": "lane 'coding' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup disabled by routePolicy. No child was started; ask the user to fix or rebind the lane."
+    },
+    {
+      "error": "No model bound to the 'nobody' lane, which is where a 'nobody' child runs. Bind one on the Topics page."
+    },
+    {
+      "error": "Failed query: select \"id\", \"name\", \"provider\", \"model_id\", \"endpoint\", \"api_key_ref\", \"org_id\", \"owner_user_id\", \"max_tokens\", \"context_window\", \"supports_vision\", \"supports_audio_input\", \"supports_tools\", \"supports_streaming\", \"default_temperature\", \"default_top_p\", \"default_max_tokens\", \"topics\", \"priority\", \"topic_roles\", \"cost_per_input_token\", \"cost_per_output_token\", \"is_enabled\", \"is_default\", \"metadata\", \"created_at\", \"updated_at\" from \"model_config\" where (\"model_config\".\"model_id\" = $1 and (\"model_config\".\"owner_user_id\" is null or \"model_config\".\"owner_user_id\" = $2)) order by \"model_config\".\"owner_user_id\" IS NOT NULL, \"model_config\".\"is_enabled\" desc, \"model_config\".\"name\" asc\nparams: missing-row,system"
+    },
+    {
+      "model": "qwen-small",
+      "modelName": "exec-row",
+      "lane": "build",
+      "routed": {
+        "modelId": "qwen-small",
+        "name": "exec-row",
+        "viaExecutor": true
+      },
+      "fallbackReason": null,
+      "unavailable": null,
+      "refusal": "Requested primaryModel 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+    },
+    {
+      "route": "primary"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound"
+    },
+    {
+      "route": "backup",
+      "modelId": "gpt-b",
+      "modelName": "other-row",
+      "provider": "anthropic",
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup research-backup (gpt-b2) also unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z"
+    },
+    {
+      "route": "backup",
+      "modelId": "claude-b",
+      "modelName": "build-backup",
+      "provider": null,
+      "reason": "lane 'build' model build-primary (gpt-b) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model gpt-b unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; backup disabled by routePolicy"
+    },
+    {
+      "route": "primary"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model ext/demo:fast unavailable: circuit breaker for 'ext:demo:fast' open since recently; no backup bound"
+    },
+    {
+      "route": "backup",
+      "modelId": "cli/codex",
+      "modelName": "verify-shared",
+      "provider": "cli",
+      "reason": "lane 'build' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model verify-cli (cli/claude) unavailable: CLI 'claude' not installed; backup verify-shared (cli/codex) also unavailable: CLI 'codex' not installed"
+    },
+    {
+      "route": "deny",
+      "reason": "lane 'build' model verify-cli (cli/claude) unavailable: circuit breaker for 'openai' open since 2025-12-03T12:00:00.000Z, retry after 2025-12-03T12:00:30.000Z; no backup bound"
+    },
+    {
+      "route": "primary"
+    }
+  ]
+}

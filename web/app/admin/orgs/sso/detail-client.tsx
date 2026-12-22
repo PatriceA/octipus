@@ -24,16 +24,39 @@ const DEFAULT_ATTRS: Record<string, string> = {
 };
 
 export default function OrgSsoPage() {
-  const id = useSearchParams().get('id') ?? '';
+  const id = useSearchParams().get('id');
+  return id ? <OrgSsoDetail key={id} id={id} /> : <OrgSsoPicker />;
+}
+
+function OrgSsoPicker() {
+  const { data, isLoading, error } = useQuery({
+    queryKey: ['admin', 'orgs'],
+    queryFn: () => api.get<{ orgs: Array<{ id: string; name: string }> }>('/admin/orgs'),
+  });
+  const organizations = data?.orgs ?? [];
+  return <section className="space-y-3">
+    <h2 className="section-label">Single sign-on</h2>
+    {isLoading ? <p>Loading organizations…</p>
+      : error ? <p role="alert" className="text-error">{error.message}</p>
+      : organizations.length ? <ul className="divide-y divide-outline-variant overflow-hidden rounded-xl border border-outline-variant bg-surface-container-low">
+        {organizations.map(org => <li key={org.id}>
+          <Link className="block p-3 text-primary hover:underline" href={`/admin/orgs/sso?${new URLSearchParams({ id: org.id })}`}>{org.name}</Link>
+        </li>)}
+      </ul>
+      : <p className="text-on-surface-variant">Create an organization in <Link href="/admin/orgs" className="text-primary underline">Organizations</Link> before configuring single sign-on.</p>}
+  </section>;
+}
+
+function OrgSsoDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<SsoConfig | null>(null);
   const [seededFrom, setSeededFrom] = useState<SsoConfig | null>(null);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error: loadError } = useQuery({
     queryKey: ['admin', 'orgs', id, 'sso'],
-    queryFn: () => api.get<SsoConfig>(`/admin/orgs/${id}/sso`),
+    queryFn: () => api.get<SsoConfig>(`/admin/orgs/${encodeURIComponent(id)}/sso`),
   });
 
   // Seed the editable draft from freshly-loaded data — adjusting state during
@@ -44,7 +67,7 @@ export default function OrgSsoPage() {
   }
 
   const saveMutation = useMutation({
-    mutationFn: (body: SsoConfig) => api.patch<SsoConfig>(`/admin/orgs/${id}/sso`, {
+    mutationFn: (body: SsoConfig) => api.patch<SsoConfig>(`/admin/orgs/${encodeURIComponent(id)}/sso`, {
       samlEnabled: body.samlEnabled,
       samlEntityId: body.samlEntityId ?? undefined,
       samlSsoUrl: body.samlSsoUrl ?? undefined,
@@ -62,6 +85,7 @@ export default function OrgSsoPage() {
     onError: (err: Error) => setError(err.message),
   });
 
+  if (loadError) return <p role="alert" className="text-error">Could not load single sign-on settings. <Link href="/admin/orgs/sso" className="text-primary underline">Choose an organization</Link>.</p>;
   if (isLoading || !draft) return <div className="p-8 text-on-surface-variant">Loading…</div>;
 
   const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';

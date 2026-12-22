@@ -6,7 +6,8 @@
  * `redirect`. This provides exactly those, so the framework changed without the
  * pages changing with it. The module is aliased in `vite.config.ts`.
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useContext, useMemo } from 'react';
+import { PaneNavigation } from './pane-navigation';
 import {
   useLocation,
   useNavigate,
@@ -28,7 +29,8 @@ export interface AppRouter {
 
 export function useRouter(): AppRouter {
   const navigate = useNavigate();
-  return useMemo(
+  const pane = useContext(PaneNavigation);
+  const browser = useMemo(
     () => ({
       push: (href: string) => navigate(href),
       replace: (href: string) => navigate(href, { replace: true }),
@@ -39,6 +41,7 @@ export function useRouter(): AppRouter {
     }),
     [navigate],
   );
+  return pane ?? browser;
 }
 
 export function usePathname(): string {

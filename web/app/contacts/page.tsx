@@ -2,6 +2,8 @@
 
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Building2, Plus, Search, Trash2, User, X } from 'lucide-react';
+import Link from 'next/link';
+import { businessDetailHref, useBusinessSelection } from '@/components/business/use-selection';
 import { useState } from 'react';
 import { BUTTON, CARD, ErrorText, INPUT, LABEL, PRIMARY, problemsOf, useDebounced } from '@/components/business/common';
 import { PageHeader } from '@/components/ui/page-header';
@@ -74,10 +76,7 @@ export default function ContactsPage() {
   const { canWrite } = useWorkspaceAccess();
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState('');
-  // The selection belongs to the workspace it was made in: switching drops it.
-  const [selection, setSelection] = useState<{ workspaceId: string | null; id: string } | null>(null);
-  const selected = selection?.workspaceId === workspaceId ? selection.id : null;
-  const setSelected = (id: string | null) => setSelection(id ? { workspaceId, id } : null);
+  const [selected, setSelected] = useBusinessSelection('contact');
   const [creating, setCreating] = useState(false);
   const term = useDebounced(query.trim());
   const tagTerm = useDebounced(tag.trim());
@@ -108,7 +107,7 @@ export default function ContactsPage() {
         </div>
         <input className={cn(INPUT, 'w-40')} placeholder="tag" value={tag} onChange={(e) => setTag(e.target.value)} aria-label="Tag" />
       </div>
-      <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="business-detail-grid grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="space-y-2">
           {list.isLoading && <p className="text-sm text-on-surface-variant">Loading…</p>}
           {list.error && <ErrorText error={problemsOf(list.error)} />}
@@ -116,7 +115,7 @@ export default function ContactsPage() {
           {list.data?.map((c) => {
             const Icon = c.kind === 'organization' ? Building2 : User;
             return (
-              <button type="button" key={c.id} onClick={() => { setSelected(c.id); setCreating(false); }} className={cn(CARD, 'w-full text-left p-3 cursor-pointer hover:border-primary/30', selected === c.id && 'border-primary/50')}>
+              <button type="button" key={c.id} aria-pressed={selected === c.id} onClick={() => { setSelected(c.id); setCreating(false); }} className={cn(CARD, 'w-full text-left p-3 cursor-pointer hover:border-primary/30', selected === c.id && 'border-primary/50')}>
                 <div className="flex items-center gap-2 text-sm font-medium text-on-surface"><Icon className="w-4 h-4 text-on-surface-variant" />{c.name}</div>
                 <div className="text-xs text-on-surface-variant mt-0.5">{[c.email, c.phone].filter(Boolean).join(' · ')}</div>
                 {c.tags.length > 0 && <div className="flex gap-1 mt-1">{c.tags.map((t) => <span key={t} className="text-xs px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant">{t}</span>)}</div>}
@@ -126,7 +125,10 @@ export default function ContactsPage() {
         </div>
         <div>
           {creating && <ContactForm organizations={organizations.data ?? []} onClose={() => setCreating(false)} onSaved={(id) => { setCreating(false); setSelected(id); }} />}
-          {!creating && selected && <ContactDetail key={selected} id={selected} canWrite={canWrite} organizations={organizations.data ?? []} onDeleted={() => setSelected(null)} />}
+          {!creating && selected && <>
+            <div className="mb-2 flex justify-end"><button type="button" className={BUTTON} onClick={() => setSelected(null)}><X className="size-4" />Close contact</button></div>
+            <ContactDetail key={selected} id={selected} canWrite={canWrite} organizations={organizations.data ?? []} onDeleted={() => setSelected(null)} />
+          </>}
           {!creating && !selected && <p className="text-sm text-on-surface-variant">Pick a contact to see their details and cases.</p>}
         </div>
       </div>
@@ -248,7 +250,7 @@ function ContactDetail({ id, canWrite, organizations, onDeleted }: { id: string;
         <h3 className="text-sm font-semibold text-on-surface mb-1">Cases</h3>
         {c.cases.length === 0 && <p className="text-sm text-on-surface-variant">Not linked to a case.</p>}
         <ul className="space-y-1 text-sm">
-          {c.cases.map((k) => <li key={k.id} className="text-on-surface">{k.title} <span className="text-on-surface-variant">· {k.status}{k.role ? ` · ${k.role}` : ''}</span></li>)}
+          {c.cases.map((k) => <li key={k.id} className="text-on-surface"><Link className="text-primary hover:underline" href={businessDetailHref('/cases', 'case', k.id, workspaceId)}>{k.title}</Link> <span className="text-on-surface-variant">· {k.status}{k.role ? ` · ${k.role}` : ''}</span></li>)}
         </ul>
       </section>
       <ErrorText error={error} />

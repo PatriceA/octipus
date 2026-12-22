@@ -1,0 +1,389 @@
+{
+  "cases": {
+    "bad-tool-effect": {
+      "input": {
+        "apiVersion": "1.0.0",
+        "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+        "host": [
+          "web:read",
+          "model:complete",
+          "notes:write",
+          "tasks:write"
+        ],
+        "name": "reader",
+        "publisher": "Octipus",
+        "server": {
+          "args": [
+            "server.mjs"
+          ],
+          "command": "node",
+          "requestTimeoutMs": 120000
+        },
+        "title": "Reader",
+        "tools": {
+          "read_url": {
+            "description": "x",
+            "effect": "delete"
+          }
+        },
+        "ui": {
+          "pages": [
+            {
+              "entry": "index.html",
+              "icon": "newspaper",
+              "path": "read",
+              "title": "Reader"
+            }
+          ]
+        },
+        "version": "1.0.0"
+      },
+      "result": {
+        "error": "Invalid option: expected one of \"read\"|\"write\"|\"external\"",
+        "ok": false
+      }
+    },
+    "future-api-version": {
+      "input": {
+        "apiVersion": "99.0.0",
+        "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+        "host": [
+          "web:read",
+          "model:complete",
+          "notes:write",
+          "tasks:write"
+        ],
+        "name": "reader",
+        "publisher": "Octipus",
+        "server": {
+          "args": [
+            "server.mjs"
+          ],
+          "command": "node",
+          "requestTimeoutMs": 120000
+        },
+        "title": "Reader",
+        "tools": {
+          "create_tasks": {
+            "description": "Add action items to the user's to-do list, filed under Reading and linked to the article",
+            "effect": "write"
+          },
+          "read_url": {
+            "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+            "effect": "read"
+          },
+          "reader_action": {
+            "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+            "effect": "read"
+          },
+          "save_note": {
+            "description": "Save an article, or what the reader made of it, as a note of the user's",
+            "effect": "write"
+          }
+        },
+        "ui": {
+          "pages": [
+            {
+              "entry": "index.html",
+              "icon": "newspaper",
+              "path": "read",
+              "title": "Reader"
+            }
+          ]
+        },
+        "version": "1.0.0"
+      },
+      "result": {
+        "error": "apiVersion 99.0.0 is not supported (this host reads 1.x)",
+        "ok": false
+      }
+    },
+    "in-process-runtime": {
+      "input": {
+        "apiVersion": "1.0.0",
+        "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+        "entry": "index.mjs",
+        "name": "reader",
+        "publisher": "Octipus",
+        "runtime": "in-process",
+        "title": "Reader",
+        "version": "1.0.0"
+      },
+      "result": {
+        "manifest": {
+          "apiVersion": "1.0.0",
+          "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+          "entry": "index.mjs",
+          "name": "reader",
+          "publisher": "Octipus",
+          "runtime": "in-process",
+          "title": "Reader",
+          "version": "1.0.0"
+        },
+        "ok": true
+      }
+    },
+    "in-process-with-tools-rejected": {
+      "input": {
+        "apiVersion": "1.0.0",
+        "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+        "entry": "index.mjs",
+        "host": [
+          "web:read",
+          "model:complete",
+          "notes:write",
+          "tasks:write"
+        ],
+        "name": "reader",
+        "publisher": "Octipus",
+        "runtime": "in-process",
+        "title": "Reader",
+        "tools": {
+          "create_tasks": {
+            "description": "Add action items to the user's to-do list, filed under Reading and linked to the article",
+            "effect": "write"
+          },
+          "read_url": {
+            "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+            "effect": "read"
+          },
+          "reader_action": {
+            "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+            "effect": "read"
+          },
+          "save_note": {
+            "description": "Save an article, or what the reader made of it, as a note of the user's",
+            "effect": "write"
+          }
+        },
+        "ui": {
+          "pages": [
+            {
+              "entry": "index.html",
+              "icon": "newspaper",
+              "path": "read",
+              "title": "Reader"
+            }
+          ]
+        },
+        "version": "1.0.0"
+      },
+      "result": {
+        "error": "tools: an in-process plugin registers its tools with octi.registerTool (each with its effect); remove tools; ui, host and dashboards apply to the package runtime only; an in-process plugin has no sandboxed tools to serve them",
+        "ok": false
+      }
+    },
+    "missing-name": {
+      "input": {
+        "apiVersion": "1.0.0",
+        "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+        "host": [
+          "web:read",
+          "model:complete",
+          "notes:write",
+          "tasks:write"
+        ],
+        "publisher": "Octipus",
+        "server": {
+          "args": [
+            "server.mjs"
+          ],
+          "command": "node",
+          "requestTimeoutMs": 120000
+        },
+        "title": "Reader",
+        "tools": {
+          "create_tasks": {
+            "description": "Add action items to the user's to-do list, filed under Reading and linked to the article",
+            "effect": "write"
+          },
+          "read_url": {
+            "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+            "effect": "read"
+          },
+          "reader_action": {
+            "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+            "effect": "read"
+          },
+          "save_note": {
+            "description": "Save an article, or what the reader made of it, as a note of the user's",
+            "effect": "write"
+          }
+        },
+        "ui": {
+          "pages": [
+            {
+              "entry": "index.html",
+              "icon": "newspaper",
+              "path": "read",
+              "title": "Reader"
+            }
+          ]
+        },
+        "version": "1.0.0"
+      },
+      "result": {
+        "error": "Invalid input: expected string, received undefined",
+        "ok": false
+      }
+    },
+    "reader": {
+      "input": "plugin-manifests/reader.octipus-plugin.json",
+      "result": {
+        "manifest": {
+          "apiVersion": "1.0.0",
+          "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+          "host": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "name": "reader",
+          "publisher": "Octipus",
+          "server": {
+            "args": [
+              "server.mjs"
+            ],
+            "command": "node",
+            "requestTimeoutMs": 120000
+          },
+          "title": "Reader",
+          "tools": {
+            "create_tasks": {
+              "description": "Add action items to the user's to-do list, filed under Reading and linked to the article",
+              "effect": "write"
+            },
+            "read_url": {
+              "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+              "effect": "read"
+            },
+            "reader_action": {
+              "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+              "effect": "read"
+            },
+            "save_note": {
+              "description": "Save an article, or what the reader made of it, as a note of the user's",
+              "effect": "write"
+            }
+          },
+          "ui": {
+            "pages": [
+              {
+                "entry": "index.html",
+                "icon": "newspaper",
+                "path": "read",
+                "title": "Reader"
+              }
+            ]
+          },
+          "version": "1.0.0"
+        },
+        "ok": true
+      }
+    },
+    "research": {
+      "input": "plugin-manifests/research.octipus-plugin.json",
+      "result": {
+        "manifest": {
+          "apiVersion": "1.0.0",
+          "description": "Deep research in the background on a question: Octipus's research agent searches the web and your knowledge, reads the sources and writes a cited report, which you can save to your documents.",
+          "host": [
+            "agent:run",
+            "documents:write"
+          ],
+          "name": "research",
+          "publisher": "Octipus",
+          "server": {
+            "args": [
+              "server.mjs"
+            ],
+            "command": "node",
+            "requestTimeoutMs": 30000
+          },
+          "title": "Research",
+          "tools": {
+            "research_status": {
+              "description": "Read a research run: its status, stage and, once done, the cited report",
+              "effect": "read"
+            },
+            "save_report": {
+              "description": "Save a finished research report as a document of the user's, or update the one saved before",
+              "effect": "write"
+            },
+            "start_research": {
+              "description": "Start deep research on a question in the background (a run of Octipus's research agent, as the user); returns its run id",
+              "effect": "write"
+            }
+          },
+          "ui": {
+            "pages": [
+              {
+                "entry": "index.html",
+                "icon": "telescope",
+                "path": "run",
+                "title": "Research"
+              }
+            ]
+          },
+          "version": "1.0.0"
+        },
+        "ok": true
+      }
+    },
+    "wasm-runtime-rejected-today": {
+      "input": {
+        "apiVersion": "1.0.0",
+        "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it.",
+        "entry": "plugin.wasm",
+        "host": [
+          "web:read",
+          "model:complete",
+          "notes:write",
+          "tasks:write"
+        ],
+        "name": "reader",
+        "publisher": "Octipus",
+        "runtime": "wasm",
+        "title": "Reader",
+        "tools": {
+          "create_tasks": {
+            "description": "Add action items to the user's to-do list, filed under Reading and linked to the article",
+            "effect": "write"
+          },
+          "read_url": {
+            "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text",
+            "effect": "read"
+          },
+          "reader_action": {
+            "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)",
+            "effect": "read"
+          },
+          "save_note": {
+            "description": "Save an article, or what the reader made of it, as a note of the user's",
+            "effect": "write"
+          }
+        },
+        "ui": {
+          "pages": [
+            {
+              "entry": "index.html",
+              "icon": "newspaper",
+              "path": "read",
+              "title": "Reader"
+            }
+          ]
+        },
+        "version": "1.0.0"
+      },
+      "result": {
+        "error": "Invalid option: expected one of \"package\"|\"in-process\"; entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs",
+        "ok": false
+      }
+    }
+  },
+  "constants": {
+    "manifestFile": "octipus-plugin.json"
+  },
+  "description": "Plugin package manifests (octipus-plugin.json) through parseManifest (src/plugins/packages/manifest.ts): the shipped examples and edge variants, with the normalised manifest or the exact refusal message."
+}

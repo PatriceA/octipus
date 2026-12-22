@@ -1,0 +1,1753 @@
+[
+  {
+    "name": "auth-and-routes",
+    "trace": {
+      "responses": [
+        {
+          "id": "wrong",
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "Invalid agent capability"
+            }
+          }
+        },
+        {
+          "id": "none",
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "Invalid agent capability"
+            }
+          }
+        },
+        {
+          "id": "origin",
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "Invalid agent capability"
+            }
+          }
+        },
+        {
+          "id": "empty-origin",
+          "response": {
+            "status": 200,
+            "body": {
+              "tools": [
+                {
+                  "name": "read_context",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "clientRequestId": {
+                        "type": "string",
+                        "description": "Optional retry key. Retrying this same call after a lost response? Pass the same value to get the original result instead of running it again."
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "nf",
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "Not found"
+            }
+          }
+        },
+        {
+          "id": "post-tools",
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "Not found"
+            }
+          }
+        },
+        {
+          "id": "query",
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "Not found"
+            }
+          }
+        },
+        {
+          "id": "put",
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "Not found"
+            }
+          }
+        },
+        {
+          "id": "get-call",
+          "response": {
+            "status": 404,
+            "body": {
+              "error": "Not found"
+            }
+          }
+        },
+        {
+          "id": "ok",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"read_context\",\"args\":{\"a\":1}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "a": 1
+          },
+          "name": "read_context"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 10
+    }
+  },
+  {
+    "name": "listing-and-retry-key-schemas",
+    "trace": {
+      "responses": [
+        {
+          "id": "list",
+          "response": {
+            "status": 200,
+            "body": {
+              "tools": [
+                {
+                  "name": "create_task",
+                  "description": "Create",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "clientRequestId": {
+                        "type": "string",
+                        "description": "Optional retry key. Retrying this same call after a lost response? Pass the same value to get the original result instead of running it again."
+                      }
+                    },
+                    "required": [
+                      "title"
+                    ]
+                  }
+                },
+                {
+                  "name": "read_file",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "search",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "write_note",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "clientRequestId": {
+                        "type": "string",
+                        "description": "Optional retry key. Retrying this same call after a lost response? Pass the same value to get the original result instead of running it again."
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "plain",
+                  "description": "",
+                  "inputSchema": {}
+                },
+                {
+                  "name": "keeps",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "clientRequestId": {
+                        "type": "string",
+                        "description": "own"
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "falsy_key",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "clientRequestId": {
+                        "type": "string",
+                        "description": "Optional retry key. Retrying this same call after a lost response? Pass the same value to get the original result instead of running it again."
+                      },
+                      "b": 1
+                    }
+                  }
+                },
+                {
+                  "name": "get_pipeline_status",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "custom_unq",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object"
+                  }
+                },
+                {
+                  "name": "notype",
+                  "description": "",
+                  "inputSchema": {
+                    "properties": {
+                      "a": 1
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "cmd": "toolNames",
+          "reply": [
+            "create_task",
+            "read_file",
+            "search",
+            "write_note",
+            "plain",
+            "keeps",
+            "falsy_key",
+            "get_pipeline_status",
+            "custom_unq",
+            "notype"
+          ]
+        }
+      ],
+      "executes": [],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 1
+    }
+  },
+  {
+    "name": "discovered-tools",
+    "trace": {
+      "responses": [
+        {
+          "id": "list",
+          "response": {
+            "status": 200,
+            "body": {
+              "tools": [
+                {
+                  "name": "core",
+                  "description": "",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "clientRequestId": {
+                        "type": "string",
+                        "description": "Optional retry key. Retrying this same call after a lost response? Pass the same value to get the original result instead of running it again."
+                      }
+                    }
+                  }
+                },
+                {
+                  "name": "call_discovered_tool",
+                  "description": "Call an Octipus tool discovered through list_tools/describe_tool using its exact name and arguments.",
+                  "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "arguments": {
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "cmd": "toolNames",
+          "reply": [
+            "core",
+            "call_discovered_tool"
+          ]
+        },
+        {
+          "id": "hit",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"long_tail\",\"args\":{\"value\":1}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "typo",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool is not registered in this agent authorized tool set. Call list_tools; this does not establish whether the tool exists elsewhere in Octipus.",
+              "code": "TOOL_NOT_REGISTERED_FOR_AGENT",
+              "executed": false
+            }
+          }
+        },
+        {
+          "id": "bad",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Invalid input: expected string, received undefined; Invalid input: expected record, received array"
+            }
+          }
+        },
+        {
+          "id": "extra",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Unrecognized key: \"clientRequestId\""
+            }
+          }
+        },
+        {
+          "id": "direct",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"long_tail\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "gone",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool is not registered in this agent authorized tool set. Call list_tools; this does not establish whether the tool exists elsewhere in Octipus.",
+              "code": "TOOL_NOT_REGISTERED_FOR_AGENT",
+              "executed": false
+            }
+          }
+        },
+        {
+          "id": "empty",
+          "response": {
+            "status": 200,
+            "body": {
+              "tools": []
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "value": 1
+          },
+          "name": "long_tail"
+        },
+        {
+          "args": {},
+          "name": "long_tail"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 8
+    }
+  },
+  {
+    "name": "refusals-and-faults",
+    "trace": {
+      "responses": [
+        {
+          "id": "unknown",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool is not registered in this agent authorized tool set. Call list_tools; this does not establish whether the tool exists elsewhere in Octipus.",
+              "code": "TOOL_NOT_REGISTERED_FOR_AGENT",
+              "executed": false
+            }
+          }
+        },
+        {
+          "id": "blocked",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool shell__run is blocked for this run after failing the same way repeatedly; use other tools and report the failure",
+              "code": "TOOL_BLOCKED",
+              "executed": false
+            }
+          }
+        },
+        {
+          "id": "denied",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool is registered but unavailable under this run permission state",
+              "code": "TOOL_PERMISSION_DENIED",
+              "executed": false
+            }
+          }
+        },
+        {
+          "id": "broken",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid JSON tool call"
+            }
+          }
+        },
+        {
+          "id": "empty",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid JSON tool call"
+            }
+          }
+        },
+        {
+          "id": "null",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Invalid input: expected object, received null"
+            }
+          }
+        },
+        {
+          "id": "array",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Invalid input: expected object, received array"
+            }
+          }
+        },
+        {
+          "id": "blank-name",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Too small: expected string to have >=1 characters"
+            }
+          }
+        },
+        {
+          "id": "forged",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Unrecognized key: \"userId\""
+            }
+          }
+        },
+        {
+          "id": "multi",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Invalid input: expected string, received number; Invalid input: expected record, received number; Unrecognized keys: \"x\", \"y\""
+            }
+          }
+        },
+        {
+          "id": "args-array",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Invalid tool call: Invalid input: expected record, received array"
+            }
+          }
+        },
+        {
+          "id": "no-args",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "ok"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "boom",
+          "response": {
+            "status": 500,
+            "body": {
+              "error": "Tool call failed"
+            }
+          }
+        },
+        {
+          "id": "errres",
+          "response": {
+            "status": 200,
+            "body": {
+              "isError": true,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "tool failed"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "exact",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "ok"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "over",
+          "response": {
+            "status": 413,
+            "body": {
+              "error": "Tool arguments exceed 1 MiB"
+            }
+          }
+        },
+        {
+          "id": "after",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "ok"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "ok"
+        },
+        {
+          "args": {},
+          "name": "boom"
+        },
+        {
+          "args": {},
+          "name": "errres"
+        },
+        {
+          "args": {
+            "value": "<1048538 chars>"
+          },
+          "name": "ok"
+        },
+        {
+          "args": {},
+          "name": "ok"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 17
+    }
+  },
+  {
+    "name": "inactive-run",
+    "trace": {
+      "responses": [
+        {
+          "id": "list",
+          "response": {
+            "status": 410,
+            "body": {
+              "error": "Agent run is no longer active"
+            }
+          }
+        },
+        {
+          "id": "call",
+          "response": {
+            "status": 410,
+            "body": {
+              "error": "Agent run is no longer active"
+            }
+          }
+        },
+        {
+          "id": "wrong",
+          "response": {
+            "status": 401,
+            "body": {
+              "error": "Invalid agent capability"
+            }
+          }
+        }
+      ],
+      "executes": [],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 3
+    }
+  },
+  {
+    "name": "inactive-while-queued",
+    "trace": {
+      "responses": [
+        {
+          "id": "w",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"wait\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "q",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Agent run is no longer active"
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "wait"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 2
+    }
+  },
+  {
+    "name": "retry-replays-lost-response",
+    "trace": {
+      "responses": [
+        {
+          "id": "b",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+                },
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"a\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "c",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+                },
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"a\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "d",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"a\"}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "title": "a"
+          },
+          "name": "create_task"
+        },
+        {
+          "args": {
+            "title": "a"
+          },
+          "name": "create_task"
+        }
+      ],
+      "abandoned": [
+        {
+          "name": "create_task"
+        }
+      ],
+      "undelivered": [
+        {
+          "name": "create_task"
+        }
+      ],
+      "delivered": 4
+    }
+  },
+  {
+    "name": "retry-key-empty-conflict-and-order",
+    "trace": {
+      "responses": [
+        {
+          "id": "blank",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"a\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "empty",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"b\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "nonstring",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"n\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "first",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"a\",\"priority\":1}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "same",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+                },
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{\"title\":\"a\",\"priority\":1}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "other",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "clientRequestId \"k\" was already used for a different create_task call in this run. Use a new clientRequestId for new work.",
+              "code": "CLIENT_REQUEST_ID_REUSED",
+              "executed": false
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "title": "a"
+          },
+          "name": "create_task"
+        },
+        {
+          "args": {
+            "title": "b"
+          },
+          "name": "create_task"
+        },
+        {
+          "args": {
+            "title": "n"
+          },
+          "name": "create_task"
+        },
+        {
+          "args": {
+            "title": "a",
+            "priority": 1
+          },
+          "name": "create_task"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 6
+    }
+  },
+  {
+    "name": "retry-key-failed-call-not-kept",
+    "trace": {
+      "responses": [
+        {
+          "id": "a",
+          "response": {
+            "status": 200,
+            "body": {
+              "isError": true,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "boom"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "b",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "ok"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "c",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+                },
+                {
+                  "type": "text",
+                  "text": "ok"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "create_task"
+        },
+        {
+          "args": {},
+          "name": "create_task"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 3
+    }
+  },
+  {
+    "name": "retry-joins-dropped-queued-call",
+    "trace": {
+      "responses": [
+        {
+          "id": "slow",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"slow\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "retry",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_task\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "slow"
+        },
+        {
+          "args": {},
+          "name": "create_task"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 2
+    }
+  },
+  {
+    "name": "retry-key-ownership",
+    "trace": {
+      "responses": [
+        {
+          "id": "p1",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_pipeline\",\"args\":{\"goal\":\"x\",\"clientRequestId\":\"k\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "p2",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+                },
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"create_pipeline\",\"args\":{\"goal\":\"x\",\"clientRequestId\":\"k\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "r1",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"read_file\",\"args\":{\"path\":\"a\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "r2",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"read_file\",\"args\":{\"path\":\"a\"}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "m1",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"monitor__list\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "m2",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"monitor__list\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "u",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool is not registered in this agent authorized tool set. Call list_tools; this does not establish whether the tool exists elsewhere in Octipus.",
+              "code": "TOOL_NOT_REGISTERED_FOR_AGENT",
+              "executed": false
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "goal": "x",
+            "clientRequestId": "k"
+          },
+          "name": "create_pipeline"
+        },
+        {
+          "args": {
+            "path": "a"
+          },
+          "name": "read_file"
+        },
+        {
+          "args": {
+            "path": "a"
+          },
+          "name": "read_file"
+        },
+        {
+          "args": {},
+          "name": "monitor__list"
+        },
+        {
+          "args": {},
+          "name": "monitor__list"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 7
+    }
+  },
+  {
+    "name": "queue-bound-and-unqueued-reads",
+    "trace": {
+      "responses": [
+        {
+          "id": "l",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"monitor__list\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "m",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool mutation timed out after 200ms. The queued call was not executed."
+            }
+          }
+        },
+        {
+          "id": "w",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool wait timed out after 200ms. Execution may have started; inspect its outcome before retrying."
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "wait"
+        },
+        {
+          "args": {},
+          "name": "monitor__list"
+        }
+      ],
+      "abandoned": [
+        {
+          "name": "wait"
+        }
+      ],
+      "undelivered": [],
+      "delivered": 3
+    }
+  },
+  {
+    "name": "unqueued-option-skips-queue",
+    "trace": {
+      "responses": [
+        {
+          "id": "ctx",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"get_context\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "slow",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"slow_delegation\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "write",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"write\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "slow_delegation"
+        },
+        {
+          "args": {},
+          "name": "get_context"
+        },
+        {
+          "args": {},
+          "name": "write"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 3
+    }
+  },
+  {
+    "name": "execution-timeout",
+    "trace": {
+      "responses": [
+        {
+          "id": "s",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool slowplain timed out after 100ms. Execution may have started; inspect its outcome before retrying."
+            }
+          }
+        },
+        {
+          "id": "n",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Tool next timed out after 100ms. The queued call was not executed."
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "slowplain"
+        }
+      ],
+      "abandoned": [
+        {
+          "name": "slowplain"
+        }
+      ],
+      "undelivered": [],
+      "delivered": 2
+    }
+  },
+  {
+    "name": "own-timeout-and-default",
+    "trace": {
+      "responses": [
+        {
+          "id": "gate",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"shell__run\",\"args\":{\"timeout\":300}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "queued",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"next\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "default",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"shell__run\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "nullt",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"shell__run\",\"args\":{\"timeout\":null}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "timeout": 300
+          },
+          "name": "shell__run"
+        },
+        {
+          "args": {},
+          "name": "next"
+        },
+        {
+          "args": {},
+          "name": "shell__run"
+        },
+        {
+          "args": {
+            "timeout": null
+          },
+          "name": "shell__run"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 4
+    }
+  },
+  {
+    "name": "tool-timeout-floor",
+    "trace": {
+      "responses": [
+        {
+          "id": "s",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"shell__run\",\"args\":{\"timeout\":10}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {
+            "timeout": 10
+          },
+          "name": "shell__run"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 1
+    }
+  },
+  {
+    "name": "long-wait-delegation",
+    "trace": {
+      "responses": [
+        {
+          "id": "child",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"spawn_child\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "next",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"next\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "spawn_child"
+        },
+        {
+          "args": {},
+          "name": "next"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 2
+    }
+  },
+  {
+    "name": "execution-timeout-metadata",
+    "trace": {
+      "responses": [
+        {
+          "id": "m",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "completed"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "mcp_call_tool"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 1
+    }
+  },
+  {
+    "name": "approval-approved-beyond-deadline",
+    "trace": {
+      "responses": [
+        {
+          "id": "m",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "remote result"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "mcp_call_tool"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 1
+    }
+  },
+  {
+    "name": "approval-denied",
+    "trace": {
+      "responses": [
+        {
+          "id": "m",
+          "response": {
+            "status": 200,
+            "body": {
+              "isError": true,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Approval denied. The command was not run."
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "mcp_call_tool"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 1
+    }
+  },
+  {
+    "name": "approval-timeout",
+    "trace": {
+      "responses": [
+        {
+          "cmd": "endApproval",
+          "reply": false
+        },
+        {
+          "id": "s",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"get_pipeline_status\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "cmd": "endApproval",
+          "reply": true
+        },
+        {
+          "id": "m",
+          "response": {
+            "status": 400,
+            "body": {
+              "error": "Approval timed out. The command was not run.",
+              "code": "approval_timeout",
+              "executed": false
+            }
+          }
+        },
+        {
+          "cmd": "endApproval",
+          "reply": false
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "mcp_call_tool"
+        },
+        {
+          "args": {},
+          "name": "get_pipeline_status"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 2
+    }
+  },
+  {
+    "name": "undelivered-result",
+    "trace": {
+      "responses": [
+        {
+          "id": "b",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"collect_children\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "collect_children"
+        },
+        {
+          "args": {},
+          "name": "collect_children"
+        }
+      ],
+      "abandoned": [
+        {
+          "name": "collect_children"
+        }
+      ],
+      "undelivered": [
+        {
+          "name": "collect_children"
+        }
+      ],
+      "delivered": 2
+    }
+  },
+  {
+    "name": "queued-write-dropped-never-runs",
+    "trace": {
+      "responses": [
+        {
+          "id": "w",
+          "response": {
+            "status": 200,
+            "body": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"name\":\"wait\",\"args\":{}}"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "wait"
+        }
+      ],
+      "abandoned": [],
+      "undelivered": [],
+      "delivered": 1
+    }
+  },
+  {
+    "name": "close-cuts-in-flight-calls",
+    "trace": {
+      "responses": [
+        {
+          "cmd": "close",
+          "reply": "closed"
+        },
+        {
+          "id": "a",
+          "response": {
+            "error": true
+          }
+        },
+        {
+          "id": "b",
+          "response": {
+            "error": true
+          }
+        },
+        {
+          "cmd": "close",
+          "reply": "closed"
+        }
+      ],
+      "executes": [
+        {
+          "args": {},
+          "name": "slow"
+        }
+      ],
+      "abandoned": [
+        {
+          "name": "slow"
+        }
+      ],
+      "undelivered": [
+        {
+          "name": "slow"
+        }
+      ],
+      "delivered": 1
+    }
+  }
+]

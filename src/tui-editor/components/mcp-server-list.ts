@@ -5,9 +5,8 @@
  * connection state. Useful for spotting "MCP brought down a server"
  * during a long-running session without leaving the TUI.
  *
- * The component takes a small provider interface rather than a
- * direct dependency on `src/mcp/bridge.ts` so it can be tested
- * without wiring up the real bridge.
+ * The component takes a small provider interface so it can be tested
+ * without a backend; `ApiMcpProvider` reads the backend's REST API.
  */
 import {
   type Component,
@@ -16,6 +15,7 @@ import {
 } from '@/tui-kit';
 import { drawBox, fitBoxWidth } from '@/tui-kit/overlay-frame';
 import { chalk, getPalette } from '@/tui-pi/theme/defaults';
+import type { ApiClient } from '../api-client';
 
 export type MCPConnectionStatus = 'connected' | 'connecting' | 'disconnected' | 'error';
 
@@ -113,24 +113,39 @@ function statusColor(status: MCPConnectionStatus, palette: ReturnType<typeof get
   }
 }
 
+/** A server row of the API's `GET /api/mcp/servers`. */
+interface McpServerRow { id: string; name?: string; transport?: string; status: MCPConnectionStatus; toolCount?: number; error?: string }
+
 /**
- * Adapter that turns the runtime `MCPBridge` into a provider this
- * overlay understands. Imported lazily by the app so unit tests for
- * the overlay don't pull in the bridge module.
+ * The MCP servers the backend holds, read over its REST API
+ * (`GET /api/mcp/servers`; `r` posts `/api/mcp/servers/:id/connect`). The
+ * list shows the last good read; `refresh` returns why a read failed.
  */
-export function bridgeProvider(bridge: {
-  getAllConnections(): { id: string; server: { name?: string; type?: string }; status: MCPConnectionStatus; tools: unknown[]; error?: string }[];
-  reconnect?: (id: string) => Promise<void>;
-}): MCPServerListProvider {
-  return {
-    list: () => bridge.getAllConnections().map((c) => ({
-      id: c.id,
-      name: c.server.name ?? c.id,
-      transport: c.server.type,
-      status: c.status,
-      toolCount: c.tools.length,
-      error: c.error,
-    })),
-    reload: bridge.reconnect ? (id: string) => (bridge.reconnect as (i: string) => Promise<void>)(id) : undefined,
-  };
+export class ApiMcpProvider implements MCPServerListProvider {
+  private rows: MCPServerSummary[] = [];
+
+  constructor(private readonly api: Pick<ApiClient, 'getJson' | 'postJson'>) {}
+
+  list(): readonly MCPServerSummary[] {
+    return this.rows;
+  }
+
+  async refresh(): Promise<string | null> {
+    const result = await this.api.getJson<{ servers?: McpServerRow[] }>('/mcp/servers');
+    if (!result.ok) return result.error;
+    this.rows = (result.data.servers ?? []).map((s) => ({
+      id: s.id,
+      name: s.name ?? s.id,
+      transport: s.transport,
+      status: s.status,
+      toolCount: s.toolCount,
+      error: s.error,
+    }));
+    return null;
+  }
+
+  async reload(serverId: string): Promise<void> {
+    await this.api.postJson(`/mcp/servers/${encodeURIComponent(serverId)}/connect`, {});
+    await this.refresh();
+  }
 }

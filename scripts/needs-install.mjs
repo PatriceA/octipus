@@ -2,7 +2,7 @@
 /**
  * Are a package's installed dependencies older than its lockfile?
  *
- *   node scripts/needs-install.mjs [root|web|mcp-server]   (default: root)
+ *   node scripts/needs-install.mjs [root|web]   (default: root)
  *
  * `octi start` rebuilds the backend when its sources changed (needs-build.mjs),
  * but nothing installed the dependencies a `git pull` brought: the new build
@@ -19,7 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const FOLDERS = { root: '.', web: 'web', 'mcp-server': 'mcp-server' };
+const FOLDERS = { root: '.', web: 'web' };
 
 export function needsInstall(dir) {
   let locked;

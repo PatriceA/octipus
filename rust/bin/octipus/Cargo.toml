@@ -1,0 +1,40 @@
+[package]
+name = "octipus"
+version = "0.1.0"
+description = "Octipus server binary (Rust port, strangler front)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+octipus-core.workspace = true
+octipus-db.workspace = true
+octipus-api.workspace = true
+octipus-cli = { path = "../../crates/octipus-cli" }
+# `cli-shell-guard`: the CLI agents' shell guard hook.
+octipus-tools = { path = "../../crates/octipus-tools" }
+# `octipus plugin new|validate|pack|test`.
+octipus-plugins = { path = "../../crates/octipus-plugins" }
+sqlx.workspace = true
+anyhow.workspace = true
+# STORAGE_MODE=embedded (decision D1): Postgres + pgvector bundled by build.rs,
+# never downloaded (no `bundled`/`theseus` feature: we install the bundle).
+postgresql_embedded = { version = "0.22", default-features = false, features = ["tokio"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+axum.workspace = true
+clap.workspace = true
+tokio = { workspace = true, features = ["process"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[lints]
+workspace = true

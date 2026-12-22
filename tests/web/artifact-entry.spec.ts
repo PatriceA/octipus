@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { artifactEntryPage } from '../../src/core/artifacts/entry-page';
+import { artifactEntryPage } from './fixtures/server-pages/entry-page';
 
 for (const signedIn of [true, false]) {
   test(`external artifact links recover Strict-cookie access: signed in = ${signedIn}`, async ({ page, context }) => {
