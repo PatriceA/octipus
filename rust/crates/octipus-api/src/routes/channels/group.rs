@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use futures_util::future::BoxFuture;
+use async_trait::async_trait;
 use regex::Regex;
 use sqlx::PgPool;
 
@@ -115,8 +115,7 @@ pub(crate) struct ContextQuery {
 type R<T> = Result<T, String>;
 
 /// `GroupDeps`: the platform calls, plus store calls that default to the database.
-// Boxed futures by hand, not `async_trait`: its outlives bounds make rustc
-// prove `AppState: Send + Sync` again for every method (over a second each).
+#[async_trait]
 pub(crate) trait GroupDeps: Send + Sync {
     fn kind(&self) -> &'static str;
     fn db(&self) -> Option<&PgPool>;
@@ -125,129 +124,96 @@ pub(crate) trait GroupDeps: Send + Sync {
     fn bot(&self) -> &str;
     fn hints(&self) -> &Hints;
 
-    fn find_group<'a>(&'a self, chat: &'a str) -> BoxFuture<'a, R<Option<GroupChannel>>> {
-        Box::pin(async move {
-            group_store::find(self.pool()?, self.kind(), chat)
-                .await
-                .map_err(|x| x.to_string())
-        })
-    }
-    fn is_group_active<'a>(&'a self, g: &'a GroupChannel) -> BoxFuture<'a, R<bool>> {
-        Box::pin(async move {
-            group_store::is_active(self.pool()?, g)
-                .await
-                .map_err(|x| x.to_string())
-        })
-    }
-    fn is_thread_active<'a>(&'a self, group: &'a str, thread: &'a str) -> BoxFuture<'a, R<bool>> {
-        Box::pin(async move {
-            group_store::is_thread_active(self.pool()?, group, thread)
-                .await
-                .map_err(|x| x.to_string())
-        })
-    }
-    fn find_member<'a>(&'a self, platform_user: &'a str) -> BoxFuture<'a, R<Option<Member>>> {
-        Box::pin(async move {
-            let db = self.pool()?;
-            let Some(id) = super::inbound::find_user(db, self.kind(), platform_user)
-                .await
-                .map_err(|x| x.to_string())?
-            else {
-                return Ok(None);
-            };
-            let row: Option<(String, bool, bool)> = sqlx::query_as(
-                "SELECT username, is_active, is_admin FROM users WHERE id = $1::uuid LIMIT 1",
-            )
-            .bind(&id)
-            .fetch_optional(db)
+    async fn find_group(&self, chat: &str) -> R<Option<GroupChannel>> {
+        group_store::find(self.pool()?, self.kind(), chat)
             .await
-            .map_err(|x| x.to_string())?;
-            Ok(row.map(|(username, is_active, is_admin)| Member {
-                id,
-                username,
-                is_active,
-                is_admin,
-            }))
-        })
+            .map_err(|x| x.to_string())
     }
-    fn join<'a>(
-        &'a self,
-        chat: &'a str,
-        label: Option<&'a str>,
-        user: &'a str,
-    ) -> BoxFuture<'a, R<Join>> {
-        Box::pin(async move {
-            group_store::join(self.pool()?, self.kind(), chat, label, user)
-                .await
-                .map_err(|x| x.to_string())
-        })
+    async fn is_group_active(&self, g: &GroupChannel) -> R<bool> {
+        group_store::is_active(self.pool()?, g)
+            .await
+            .map_err(|x| x.to_string())
     }
-    fn leave<'a>(&'a self, chat: &'a str, user: &'a str, admin: bool) -> BoxFuture<'a, R<Leave>> {
-        Box::pin(async move {
-            group_store::leave(self.pool()?, self.kind(), chat, user, admin)
-                .await
-                .map_err(|x| x.to_string())
-        })
+    async fn is_thread_active(&self, group: &str, thread: &str) -> R<bool> {
+        group_store::is_thread_active(self.pool()?, group, thread)
+            .await
+            .map_err(|x| x.to_string())
+    }
+    async fn find_member(&self, platform_user: &str) -> R<Option<Member>> {
+        let db = self.pool()?;
+        let Some(id) = super::inbound::find_user(db, self.kind(), platform_user)
+            .await
+            .map_err(|x| x.to_string())?
+        else {
+            return Ok(None);
+        };
+        let row: Option<(String, bool, bool)> = sqlx::query_as(
+            "SELECT username, is_active, is_admin FROM users WHERE id = $1::uuid LIMIT 1",
+        )
+        .bind(&id)
+        .fetch_optional(db)
+        .await
+        .map_err(|x| x.to_string())?;
+        Ok(row.map(|(username, is_active, is_admin)| Member {
+            id,
+            username,
+            is_active,
+            is_admin,
+        }))
+    }
+    async fn join(&self, chat: &str, label: Option<&str>, user: &str) -> R<Join> {
+        group_store::join(self.pool()?, self.kind(), chat, label, user)
+            .await
+            .map_err(|x| x.to_string())
+    }
+    async fn leave(&self, chat: &str, user: &str, admin: bool) -> R<Leave> {
+        group_store::leave(self.pool()?, self.kind(), chat, user, admin)
+            .await
+            .map_err(|x| x.to_string())
     }
     /// `budgetPause`: `None` while turns may run. A failed check does not pause.
-    fn budget_pause<'a>(&'a self, g: &'a GroupChannel) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move {
-            let db = self.db()?;
-            group_store::budget_pause(db, g).await.unwrap_or_else(|err| {
+    async fn budget_pause(&self, g: &GroupChannel) -> Option<String> {
+        let db = self.db()?;
+        group_store::budget_pause(db, g).await.unwrap_or_else(|err| {
             tracing::warn!(%err, group_id = %g.id, "Group channel budget check failed — not pausing");
             None
         })
-        })
     }
-    fn bridge_access<'a>(&'a self, g: &'a GroupChannel, user: &'a str) -> BoxFuture<'a, R<Access>> {
-        Box::pin(async move {
-            group_store::bridge_access(self.pool()?, g, user)
-                .await
-                .map_err(|x| x.to_string())
-        })
+    async fn bridge_access(&self, g: &GroupChannel, user: &str) -> R<Access> {
+        group_store::bridge_access(self.pool()?, g, user)
+            .await
+            .map_err(|x| x.to_string())
     }
-    fn feedback<'a>(
-        &'a self,
-        group: &'a str,
-        message: &'a str,
-        thread: Option<&'a str>,
-        user: &'a str,
+    async fn feedback(
+        &self,
+        group: &str,
+        message: &str,
+        thread: Option<&str>,
+        user: &str,
         value: i16,
         removed: bool,
-    ) -> BoxFuture<'a, R<()>> {
-        Box::pin(async move {
-            group_store::feedback(self.pool()?, group, message, thread, user, value, removed)
-                .await
-                .map_err(|x| x.to_string())
-        })
+    ) -> R<()> {
+        group_store::feedback(self.pool()?, group, message, thread, user, value, removed)
+            .await
+            .map_err(|x| x.to_string())
     }
     fn should_send_hint(&self, key: &str) -> bool {
         group_store::should_send_hint(key)
     }
 
-    fn channel_label<'a>(&'a self, chat: &'a str) -> BoxFuture<'a, Option<String>>;
-    fn display_name<'a>(&'a self, platform_user: &'a str) -> BoxFuture<'a, String>;
+    async fn channel_label(&self, chat: &str) -> Option<String>;
+    async fn display_name(&self, platform_user: &str) -> String;
     /// A message only this member sees (ephemeral, or a direct message).
-    fn post_private<'a>(
-        &'a self,
-        platform_user: &'a str,
-        text: &'a str,
-        at: &'a HintTarget,
-    ) -> BoxFuture<'a, ()>;
-    fn post_in_thread<'a>(
-        &'a self,
-        chat: &'a str,
-        thread: &'a str,
-        text: &'a str,
-    ) -> BoxFuture<'a, ()>;
-    fn read_context<'a>(&'a self, q: &'a ContextQuery) -> BoxFuture<'a, String>;
-    fn read_message<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<Post>>;
-    fn permalink<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<String>>;
+    async fn post_private(&self, platform_user: &str, text: &str, at: &HintTarget);
+    async fn post_in_thread(&self, chat: &str, thread: &str, text: &str);
+    async fn read_context(&self, q: &ContextQuery) -> String;
+    async fn read_message(&self, chat: &str, id: &str) -> Option<Post>;
+    async fn permalink(&self, chat: &str, id: &str) -> Option<String>;
     /// Every message in an enrolled chat that reaches the bot.
     fn seen(&self, _msg: &GroupInbound, _group: &GroupChannel) {}
     /// The chat was enrolled or left.
     fn forget(&self, _chat: &str) {}
-    fn dispatch<'a>(&'a self, d: Dispatch) -> BoxFuture<'a, ()>;
+    async fn dispatch(&self, d: Dispatch);
 
     fn pool(&self) -> R<&PgPool> {
         self.db()

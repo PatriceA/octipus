@@ -9,10 +9,10 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
 
+use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 /// `CHANNEL_MODULES` of src/channels/discovery.ts: the registration order.
@@ -38,8 +38,7 @@ impl Outbound {
 }
 
 /// One registered adapter (`BaseChannel`).
-// Boxed futures by hand, not `async_trait`: its outlives bounds make rustc
-// prove `AppState: Send + Sync` again for every method (over a second each).
+#[async_trait]
 pub(crate) trait Channel: Send + Sync {
     /// `type`.
     fn kind(&self) -> &'static str;
@@ -53,23 +52,17 @@ pub(crate) trait Channel: Send + Sync {
         (404, "Channel not configured".into())
     }
     /// `POST /api/channels/<kind>/webhook`: the adapter's whole answer.
-    fn webhook<'a>(&'a self, headers: &'a HeaderMap, body: Bytes) -> BoxFuture<'a, Response>;
+    async fn webhook(&self, headers: &HeaderMap, body: Bytes) -> Response;
     /// `send(channelId, response)`: the platform's id of the last message.
-    fn send<'a>(
-        &'a self,
-        _channel_id: &'a str,
-        _msg: &'a Outbound,
-    ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { Err(format!("{} cannot send messages", self.name())) })
+    async fn send(&self, _channel_id: &str, _msg: &Outbound) -> Result<String, String> {
+        Err(format!("{} cannot send messages", self.name()))
     }
     /// `sendTyping(channelId)`; failures are ignored, as in Node.
-    fn typing<'a>(&'a self, _channel_id: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(async move {})
-    }
+    async fn typing(&self, _channel_id: &str) {}
     /// `downloadAttachment`: an inbound file's bytes (the adapter adds its
     /// credentials where the platform needs them).
-    fn fetch_media<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<Vec<u8>, String>> {
-        Box::pin(async move { super::media::download(url, None).await })
+    async fn fetch_media(&self, url: &str) -> Result<Vec<u8>, String> {
+        super::media::download(url, None).await
     }
     /// `disconnect()`.
     fn stop(&self) {}
@@ -78,6 +71,7 @@ pub(crate) trait Channel: Send + Sync {
 /// The always-registered web chat: it only bridges this process's gateway.
 struct WebChat;
 
+#[async_trait]
 impl Channel for WebChat {
     fn kind(&self) -> &'static str {
         "webchat"
@@ -88,8 +82,8 @@ impl Channel for WebChat {
     fn connected(&self) -> bool {
         true
     }
-    fn webhook<'a>(&'a self, _: &'a HeaderMap, _: Bytes) -> BoxFuture<'a, Response> {
-        Box::pin(async move { StatusCode::NOT_FOUND.into_response() })
+    async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
+        StatusCode::NOT_FOUND.into_response()
     }
 }
 
@@ -155,6 +149,7 @@ mod tests {
 
     struct Fake(&'static str, bool);
 
+    #[async_trait]
     impl Channel for Fake {
         fn kind(&self) -> &'static str {
             self.0
@@ -165,8 +160,8 @@ mod tests {
         fn connected(&self) -> bool {
             self.1
         }
-        fn webhook<'a>(&'a self, _: &'a HeaderMap, _: Bytes) -> BoxFuture<'a, Response> {
-            Box::pin(async move { StatusCode::OK.into_response() })
+        async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
+            StatusCode::OK.into_response()
         }
     }
 

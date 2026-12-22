@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use futures_util::future::BoxFuture;
+use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -236,6 +236,7 @@ impl Deps {
     }
 }
 
+#[async_trait]
 impl GroupDeps for Deps {
     fn kind(&self) -> &'static str {
         "telegram"
@@ -255,86 +256,66 @@ impl GroupDeps for Deps {
     fn should_send_hint(&self, key: &str) -> bool {
         group_store::should_send_hint(&format!("telegram:{key}"))
     }
-    fn channel_label<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move {
-            self.msg
-                .pointer("/chat/title")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
+    async fn channel_label(&self, _: &str) -> Option<String> {
+        self.msg
+            .pointer("/chat/title")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+    async fn display_name(&self, user: &str) -> String {
+        self.tg.name(user).unwrap_or_else(|| "a member".into())
+    }
+    async fn post_private(&self, user: &str, text: &str, at: &HintTarget) {
+        if self.send_direct(user, text).await {
+            return;
+        }
+        // No private chat with the bot yet: answer in place. Hints carry no secrets.
+        let out = Outbound {
+            content: text.into(),
+            thread_id: Some(thread_of(&self.msg)),
+            reply_to: Some(at.message.clone()),
+            attachments: Vec::new(),
+        };
+        if let Err(err) = self.tg.send(&at.channel, &out).await {
+            tracing::error!(%err, "Telegram group: hint failed");
+        }
+    }
+    async fn post_in_thread(&self, chat: &str, thread: &str, text: &str) {
+        let out = Outbound {
+            content: text.into(),
+            thread_id: Some(thread.into()),
+            reply_to: None,
+            attachments: Vec::new(),
+        };
+        if let Err(err) = self.tg.send(chat, &out).await {
+            tracing::error!(%err, "Telegram group: posting failed");
+        }
+    }
+    async fn read_context(&self, q: &ContextQuery) -> String {
+        group::render_context(
+            &group::messages("telegram", &q.channel, &q.reply_thread),
+            &q.message,
+            &[BUFFER_BOT_ID],
+            q.label.as_deref(),
+            q.reply_thread != MAIN_THREAD,
+            &group::fence_tag(),
+        )
+    }
+    async fn read_message(&self, chat: &str, id: &str) -> Option<Post> {
+        let m = group::find_message("telegram", chat, &thread_of(&self.msg), id)?;
+        Some(Post {
+            id: m.id,
+            text: m.text,
+            user: if m.author_id.as_deref() == Some(BUFFER_BOT_ID) {
+                Some(self.bot_id.clone())
+            } else {
+                m.author_id
+            },
+            thread: None,
         })
     }
-    fn display_name<'a>(&'a self, user: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(async move { self.tg.name(user).unwrap_or_else(|| "a member".into()) })
-    }
-    fn post_private<'a>(
-        &'a self,
-        user: &'a str,
-        text: &'a str,
-        at: &'a HintTarget,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if self.send_direct(user, text).await {
-                return;
-            }
-            // No private chat with the bot yet: answer in place. Hints carry no secrets.
-            let out = Outbound {
-                content: text.into(),
-                thread_id: Some(thread_of(&self.msg)),
-                reply_to: Some(at.message.clone()),
-                attachments: Vec::new(),
-            };
-            if let Err(err) = self.tg.send(&at.channel, &out).await {
-                tracing::error!(%err, "Telegram group: hint failed");
-            }
-        })
-    }
-    fn post_in_thread<'a>(
-        &'a self,
-        chat: &'a str,
-        thread: &'a str,
-        text: &'a str,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let out = Outbound {
-                content: text.into(),
-                thread_id: Some(thread.into()),
-                reply_to: None,
-                attachments: Vec::new(),
-            };
-            if let Err(err) = self.tg.send(chat, &out).await {
-                tracing::error!(%err, "Telegram group: posting failed");
-            }
-        })
-    }
-    fn read_context<'a>(&'a self, q: &'a ContextQuery) -> BoxFuture<'a, String> {
-        Box::pin(async move {
-            group::render_context(
-                &group::messages("telegram", &q.channel, &q.reply_thread),
-                &q.message,
-                &[BUFFER_BOT_ID],
-                q.label.as_deref(),
-                q.reply_thread != MAIN_THREAD,
-                &group::fence_tag(),
-            )
-        })
-    }
-    fn read_message<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<Post>> {
-        Box::pin(async move {
-            let m = group::find_message("telegram", chat, &thread_of(&self.msg), id)?;
-            Some(Post {
-                id: m.id,
-                text: m.text,
-                user: if m.author_id.as_deref() == Some(BUFFER_BOT_ID) {
-                    Some(self.bot_id.clone())
-                } else {
-                    m.author_id
-                },
-                thread: None,
-            })
-        })
-    }
-    fn permalink<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { permalink(chat, id) })
+    async fn permalink(&self, chat: &str, id: &str) -> Option<String> {
+        permalink(chat, id)
     }
     fn forget(&self, chat: &str) {
         self.tg.forget_group(chat);
@@ -388,15 +369,13 @@ impl GroupDeps for Deps {
             );
         }
     }
-    fn dispatch<'a>(&'a self, mut d: Dispatch) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            // The files are resolved only for a message that becomes a turn.
-            if d.message.has_files {
-                d.message.attachments = self.tg.attachments(&self.msg).await;
-            }
-            let ch: Arc<dyn Channel> = self.tg.clone();
-            group::run_turn(&self.state, &ch, d).await;
-        })
+    async fn dispatch(&self, mut d: Dispatch) {
+        // The files are resolved only for a message that becomes a turn.
+        if d.message.has_files {
+            d.message.attachments = self.tg.attachments(&self.msg).await;
+        }
+        let ch: Arc<dyn Channel> = self.tg.clone();
+        group::run_turn(&self.state, &ch, d).await;
     }
 }
 

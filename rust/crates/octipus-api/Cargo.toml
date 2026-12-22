@@ -28,6 +28,7 @@ octipus-rag = { path = "../octipus-rag" }
 octipus-agent = { path = "../octipus-agent" }
 octipus-collab = { path = "../octipus-collab" }
 octipus-plugins = { path = "../octipus-plugins" }
+async-trait = "0.1"
 axum = { workspace = true, features = ["matched-path", "ws"] }
 futures-util.workspace = true
 chrono.workspace = true

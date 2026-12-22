@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use futures_util::future::BoxFuture;
+use async_trait::async_trait;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -135,6 +135,7 @@ impl Deps {
     }
 }
 
+#[async_trait]
 impl GroupDeps for Deps {
     fn kind(&self) -> &'static str {
         "slack"
@@ -151,139 +152,117 @@ impl GroupDeps for Deps {
     fn hints(&self) -> &Hints {
         &HINTS
     }
-    fn channel_label<'a>(&'a self, chat: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move {
-            // Needs channels:read / groups:read; the label is cosmetic.
-            let v = self
-                .call("conversations.info", &json!({ "channel": chat }))
-                .await
-                .ok()?;
-            v.pointer("/channel/name")
-                .and_then(Value::as_str)
-                .filter(|n| !n.is_empty())
-                .map(|n| format!("#{n}"))
-        })
+    async fn channel_label(&self, chat: &str) -> Option<String> {
+        // Needs channels:read / groups:read; the label is cosmetic.
+        let v = self
+            .call("conversations.info", &json!({ "channel": chat }))
+            .await
+            .ok()?;
+        v.pointer("/channel/name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .map(|n| format!("#{n}"))
     }
-    fn display_name<'a>(&'a self, user: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(async move { self.slack.user_name(user).await })
+    async fn display_name(&self, user: &str) -> String {
+        self.slack.user_name(user).await
     }
-    fn post_private<'a>(
-        &'a self,
-        user: &'a str,
-        text: &'a str,
-        at: &'a HintTarget,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let mut body = json!({ "channel": at.channel, "user": user, "text": text });
-            if let Some(t) = &at.thread {
-                body["thread_ts"] = json!(t);
+    async fn post_private(&self, user: &str, text: &str, at: &HintTarget) {
+        let mut body = json!({ "channel": at.channel, "user": user, "text": text });
+        if let Some(t) = &at.thread {
+            body["thread_ts"] = json!(t);
+        }
+        if let Err(err) = self.call("chat.postEphemeral", &body).await {
+            tracing::error!(%err, "Slack group: chat.postEphemeral failed");
+        }
+    }
+    async fn post_in_thread(&self, chat: &str, thread: &str, text: &str) {
+        let body = json!({ "channel": chat, "thread_ts": thread, "text": text });
+        if let Err(err) = self.call("chat.postMessage", &body).await {
+            tracing::error!(%err, "Slack group: chat.postMessage failed");
+        }
+    }
+    async fn read_context(&self, q: &ContextQuery) -> String {
+        let (method, body) = match &q.thread {
+            Some(t) => (
+                "conversations.replies",
+                json!({ "channel": q.channel, "ts": t, "limit": 40 }),
+            ),
+            None => (
+                "conversations.history",
+                json!({ "channel": q.channel, "limit": 15 }),
+            ),
+        };
+        let raw = match self.call(method, &body).await {
+            Ok(v) => v.get("messages").cloned().unwrap_or(Value::Null),
+            Err(err) => {
+                // Answering without the transcript beats not answering.
+                tracing::warn!(%err, channel = %q.channel, "Slack group: reading channel context failed — answering without it");
+                return String::new();
             }
-            if let Err(err) = self.call("chat.postEphemeral", &body).await {
-                tracing::error!(%err, "Slack group: chat.postEphemeral failed");
-            }
-        })
-    }
-    fn post_in_thread<'a>(
-        &'a self,
-        chat: &'a str,
-        thread: &'a str,
-        text: &'a str,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let body = json!({ "channel": chat, "thread_ts": thread, "text": text });
-            if let Err(err) = self.call("chat.postMessage", &body).await {
-                tracing::error!(%err, "Slack group: chat.postMessage failed");
-            }
-        })
-    }
-    fn read_context<'a>(&'a self, q: &'a ContextQuery) -> BoxFuture<'a, String> {
-        Box::pin(async move {
-            let (method, body) = match &q.thread {
-                Some(t) => (
-                    "conversations.replies",
-                    json!({ "channel": q.channel, "ts": t, "limit": 40 }),
-                ),
-                None => (
-                    "conversations.history",
-                    json!({ "channel": q.channel, "limit": 15 }),
-                ),
+        };
+        let mut messages = Vec::new();
+        for m in raw.as_array().map(Vec::as_slice).unwrap_or_default() {
+            let s = |k: &str| m.get(k).and_then(Value::as_str);
+            let author_id = s("user").or_else(|| s("bot_id")).map(str::to_owned);
+            let author = match s("user") {
+                Some(u) => self.slack.user_name(u).await,
+                None => s("username").unwrap_or("an app").to_owned(),
             };
-            let raw = match self.call(method, &body).await {
-                Ok(v) => v.get("messages").cloned().unwrap_or(Value::Null),
-                Err(err) => {
-                    // Answering without the transcript beats not answering.
-                    tracing::warn!(%err, channel = %q.channel, "Slack group: reading channel context failed — answering without it");
-                    return String::new();
-                }
-            };
-            let mut messages = Vec::new();
-            for m in raw.as_array().map(Vec::as_slice).unwrap_or_default() {
-                let s = |k: &str| m.get(k).and_then(Value::as_str);
-                let author_id = s("user").or_else(|| s("bot_id")).map(str::to_owned);
-                let author = match s("user") {
-                    Some(u) => self.slack.user_name(u).await,
-                    None => s("username").unwrap_or("an app").to_owned(),
-                };
-                messages.push(Buffered {
-                    id: s("ts").unwrap_or_default().to_owned(),
-                    author,
-                    author_id,
-                    text: s("text").unwrap_or_default().to_owned(),
-                    at: ts_iso(s("ts").unwrap_or_default()),
-                    addressed: false,
-                });
+            messages.push(Buffered {
+                id: s("ts").unwrap_or_default().to_owned(),
+                author,
+                author_id,
+                text: s("text").unwrap_or_default().to_owned(),
+                at: ts_iso(s("ts").unwrap_or_default()),
+                addressed: false,
+            });
+        }
+        let bots: Vec<&str> = self
+            .me
+            .iter()
+            .flat_map(|(u, b)| std::iter::once(u.as_str()).chain(b.as_deref()))
+            .collect();
+        group::render_context(
+            &messages,
+            &q.message,
+            &bots,
+            q.label.as_deref(),
+            q.thread.is_some(),
+            &group::fence_tag(),
+        )
+    }
+    async fn read_message(&self, chat: &str, id: &str) -> Option<Post> {
+        // A top-level message or a reply: Slack returns the thread from its parent.
+        let body =
+            json!({ "channel": chat, "ts": id, "oldest": id, "inclusive": true, "limit": 2 });
+        let v = match self.call("conversations.replies", &body).await {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::warn!(%err, chat, id, "Slack conversations.replies failed — cannot read the message");
+                return None;
             }
-            let bots: Vec<&str> = self
-                .me
-                .iter()
-                .flat_map(|(u, b)| std::iter::once(u.as_str()).chain(b.as_deref()))
-                .collect();
-            group::render_context(
-                &messages,
-                &q.message,
-                &bots,
-                q.label.as_deref(),
-                q.thread.is_some(),
-                &group::fence_tag(),
-            )
+        };
+        let m = v
+            .get("messages")?
+            .as_array()?
+            .iter()
+            .find(|m| m.get("ts").and_then(Value::as_str) == Some(id))?;
+        let s = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_owned);
+        Some(Post {
+            id: id.to_owned(),
+            text: s("text").unwrap_or_default(),
+            user: s("user"),
+            thread: s("thread_ts").filter(|t| t != id),
         })
     }
-    fn read_message<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<Post>> {
-        Box::pin(async move {
-            // A top-level message or a reply: Slack returns the thread from its parent.
-            let body =
-                json!({ "channel": chat, "ts": id, "oldest": id, "inclusive": true, "limit": 2 });
-            let v = match self.call("conversations.replies", &body).await {
-                Ok(v) => v,
-                Err(err) => {
-                    tracing::warn!(%err, chat, id, "Slack conversations.replies failed — cannot read the message");
-                    return None;
-                }
-            };
-            let m = v
-                .get("messages")?
-                .as_array()?
-                .iter()
-                .find(|m| m.get("ts").and_then(Value::as_str) == Some(id))?;
-            let s = |k: &str| m.get(k).and_then(Value::as_str).map(str::to_owned);
-            Some(Post {
-                id: id.to_owned(),
-                text: s("text").unwrap_or_default(),
-                user: s("user"),
-                thread: s("thread_ts").filter(|t| t != id),
-            })
-        })
-    }
-    fn permalink<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move {
-            let body = json!({ "channel": chat, "message_ts": id });
-            self.call("chat.getPermalink", &body)
-                .await
-                .ok()?
-                .get("permalink")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
+    async fn permalink(&self, chat: &str, id: &str) -> Option<String> {
+        let body = json!({ "channel": chat, "message_ts": id });
+        self.call("chat.getPermalink", &body)
+            .await
+            .ok()?
+            .get("permalink")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     }
     /// `recordForListen`: listen and proactive channels keep what members
     /// say for the unprompted-post probe; mention channels keep nothing.
@@ -316,11 +295,9 @@ impl GroupDeps for Deps {
             },
         );
     }
-    fn dispatch<'a>(&'a self, d: Dispatch) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let ch: Arc<dyn Channel> = self.slack.clone();
-            group::run_turn(&self.state, &ch, d).await;
-        })
+    async fn dispatch(&self, d: Dispatch) {
+        let ch: Arc<dyn Channel> = self.slack.clone();
+        group::run_turn(&self.state, &ch, d).await;
     }
 }
 

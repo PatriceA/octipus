@@ -17,10 +17,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 
 #[path = "telegram_group.rs"]
@@ -476,6 +476,7 @@ fn message_text(m: &Value) -> String {
         .to_owned()
 }
 
+#[async_trait]
 impl Channel for Telegram {
     fn kind(&self) -> &'static str {
         "telegram"
@@ -486,109 +487,101 @@ impl Channel for Telegram {
     fn connected(&self) -> bool {
         self.connected.load(Ordering::Acquire)
     }
-    fn webhook<'a>(&'a self, _: &'a HeaderMap, _: Bytes) -> BoxFuture<'a, Response> {
-        Box::pin(async move { StatusCode::NOT_FOUND.into_response() })
+    async fn webhook(&self, _: &HeaderMap, _: Bytes) -> Response {
+        StatusCode::NOT_FOUND.into_response()
     }
     fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
     }
 
-    fn send<'a>(
-        &'a self,
-        channel_id: &'a str,
-        msg: &'a Outbound,
-    ) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move {
-            let chat: i64 = channel_id
-                .parse()
-                .map_err(|_| format!("Bad Telegram chat id {channel_id}"))?;
-            let mut last = String::new();
-            let group = self
-                .group_chats
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .contains(channel_id);
-            // Files first. One that cannot be sent (too large, a format Telegram
-            // refuses) never loses the reply: logged, and the text goes out.
-            for a in &msg.attachments {
-                if let Err(err) = self
-                    .send_attachment(chat, a, msg.reply_to.as_deref(), msg.thread_id.as_deref())
-                    .await
-                {
-                    tracing::warn!(%err, kind = a.kind, filename = ?a.filename, "Telegram attachment could not be sent");
-                }
-            }
-            if msg.content.is_empty() && !msg.attachments.is_empty() {
-                return Ok(last);
-            }
-            for (i, chunk) in inbound::split_message(&msg.content, MAX_LEN)
-                .into_iter()
-                .enumerate()
+    async fn send(&self, channel_id: &str, msg: &Outbound) -> Result<String, String> {
+        let chat: i64 = channel_id
+            .parse()
+            .map_err(|_| format!("Bad Telegram chat id {channel_id}"))?;
+        let mut last = String::new();
+        let group = self
+            .group_chats
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(channel_id);
+        // Files first. One that cannot be sent (too large, a format Telegram
+        // refuses) never loses the reply: logged, and the text goes out.
+        for a in &msg.attachments {
+            if let Err(err) = self
+                .send_attachment(chat, a, msg.reply_to.as_deref(), msg.thread_id.as_deref())
+                .await
             {
-                let mut body = json!({ "chat_id": chat, "text": &chunk, "parse_mode": "Markdown" });
-                if let Some(t) = msg
-                    .thread_id
-                    .as_deref()
-                    .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
-                {
-                    body["message_thread_id"] = json!(t.parse::<i64>().unwrap_or_default());
-                }
-                if i == 0
-                    && let Some(r) = msg.reply_to.as_deref().and_then(|r| r.parse::<i64>().ok())
-                {
-                    body["reply_to_message_id"] = json!(r);
-                }
-                let sent = match self.call("sendMessage", &body).await {
-                    Ok(v) => v,
-                    Err((Some(400), err)) => {
-                        if let Some(o) = body.as_object_mut() {
-                            o.remove("reply_to_message_id");
-                            if err.contains("can't parse entities") {
-                                o.remove("parse_mode");
-                            }
-                        }
-                        self.call("sendMessage", &body).await.map_err(|(_, e)| e)?
-                    }
-                    Err((_, err)) => return Err(err),
-                };
-                last = sent
-                    .get("message_id")
-                    .map(Value::to_string)
-                    .unwrap_or_default();
-                if group {
-                    // One entry per message, so a reply to any part is found as the bot's.
-                    rules::record(
-                        "telegram",
-                        channel_id,
-                        msg.thread_id.as_deref().unwrap_or(MAIN_THREAD),
-                        rules::Buffered {
-                            id: last.clone(),
-                            author: "Octipus".into(),
-                            author_id: Some(rules::BUFFER_BOT_ID.into()),
-                            text: chunk.clone(),
-                            at: chrono::Utc::now()
-                                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-                                .to_string(),
-                            addressed: false,
-                        },
-                    );
-                }
+                tracing::warn!(%err, kind = a.kind, filename = ?a.filename, "Telegram attachment could not be sent");
             }
-            Ok(last)
-        })
+        }
+        if msg.content.is_empty() && !msg.attachments.is_empty() {
+            return Ok(last);
+        }
+        for (i, chunk) in inbound::split_message(&msg.content, MAX_LEN)
+            .into_iter()
+            .enumerate()
+        {
+            let mut body = json!({ "chat_id": chat, "text": &chunk, "parse_mode": "Markdown" });
+            if let Some(t) = msg
+                .thread_id
+                .as_deref()
+                .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+            {
+                body["message_thread_id"] = json!(t.parse::<i64>().unwrap_or_default());
+            }
+            if i == 0
+                && let Some(r) = msg.reply_to.as_deref().and_then(|r| r.parse::<i64>().ok())
+            {
+                body["reply_to_message_id"] = json!(r);
+            }
+            let sent = match self.call("sendMessage", &body).await {
+                Ok(v) => v,
+                Err((Some(400), err)) => {
+                    if let Some(o) = body.as_object_mut() {
+                        o.remove("reply_to_message_id");
+                        if err.contains("can't parse entities") {
+                            o.remove("parse_mode");
+                        }
+                    }
+                    self.call("sendMessage", &body).await.map_err(|(_, e)| e)?
+                }
+                Err((_, err)) => return Err(err),
+            };
+            last = sent
+                .get("message_id")
+                .map(Value::to_string)
+                .unwrap_or_default();
+            if group {
+                // One entry per message, so a reply to any part is found as the bot's.
+                rules::record(
+                    "telegram",
+                    channel_id,
+                    msg.thread_id.as_deref().unwrap_or(MAIN_THREAD),
+                    rules::Buffered {
+                        id: last.clone(),
+                        author: "Octipus".into(),
+                        author_id: Some(rules::BUFFER_BOT_ID.into()),
+                        text: chunk.clone(),
+                        at: chrono::Utc::now()
+                            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+                            .to_string(),
+                        addressed: false,
+                    },
+                );
+            }
+        }
+        Ok(last)
     }
 
-    fn typing<'a>(&'a self, channel_id: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if let Ok(chat) = channel_id.parse::<i64>() {
-                let _ = self
-                    .call(
-                        "sendChatAction",
-                        &json!({ "chat_id": chat, "action": "typing" }),
-                    )
-                    .await;
-            }
-        })
+    async fn typing(&self, channel_id: &str) {
+        if let Ok(chat) = channel_id.parse::<i64>() {
+            let _ = self
+                .call(
+                    "sendChatAction",
+                    &json!({ "chat_id": chat, "action": "typing" }),
+                )
+                .await;
+        }
     }
 }
 

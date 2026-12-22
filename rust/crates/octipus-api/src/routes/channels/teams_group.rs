@@ -12,7 +12,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use futures_util::future::BoxFuture;
+use async_trait::async_trait;
 use regex::Regex;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -191,6 +191,7 @@ impl Deps {
     }
 }
 
+#[async_trait]
 impl GroupDeps for Deps {
     fn kind(&self) -> &'static str {
         "teams"
@@ -210,97 +211,75 @@ impl GroupDeps for Deps {
     fn should_send_hint(&self, key: &str) -> bool {
         group_store::should_send_hint(&format!("teams:{key}"))
     }
-    fn channel_label<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move {
-            let name = self
-                .activity
-                .pointer("/channelData/channel/name")
-                .or_else(|| self.activity.pointer("/conversation/name"))
-                .and_then(Value::as_str)
-                .filter(|n| !n.is_empty())?;
-            Some(if self.in_channel {
-                format!("#{name}")
-            } else {
-                name.to_owned()
-            })
+    async fn channel_label(&self, _: &str) -> Option<String> {
+        let name = self
+            .activity
+            .pointer("/channelData/channel/name")
+            .or_else(|| self.activity.pointer("/conversation/name"))
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())?;
+        Some(if self.in_channel {
+            format!("#{name}")
+        } else {
+            name.to_owned()
         })
     }
-    fn display_name<'a>(&'a self, user: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(async move {
-            self.teams
-                .name_of(user)
-                .unwrap_or_else(|| "a member".into())
-        })
+    async fn display_name(&self, user: &str) -> String {
+        self.teams
+            .name_of(user)
+            .unwrap_or_else(|| "a member".into())
     }
-    fn post_private<'a>(
-        &'a self,
-        user: &'a str,
-        text: &'a str,
-        at: &'a HintTarget,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if self.teams.send_direct(user, text).await {
-                return;
-            }
-            // No way to reach them privately: answer in place. Hints carry no secrets.
-            let thread = at
-                .thread
-                .clone()
-                .or_else(|| self.in_channel.then(|| at.message.clone()));
-            if let Err(err) = self.send(&at.channel, thread.as_deref(), text).await {
-                tracing::error!(%err, "Teams group: hint failed");
-            }
-        })
+    async fn post_private(&self, user: &str, text: &str, at: &HintTarget) {
+        if self.teams.send_direct(user, text).await {
+            return;
+        }
+        // No way to reach them privately: answer in place. Hints carry no secrets.
+        let thread = at
+            .thread
+            .clone()
+            .or_else(|| self.in_channel.then(|| at.message.clone()));
+        if let Err(err) = self.send(&at.channel, thread.as_deref(), text).await {
+            tracing::error!(%err, "Teams group: hint failed");
+        }
     }
-    fn post_in_thread<'a>(
-        &'a self,
-        chat: &'a str,
-        thread: &'a str,
-        text: &'a str,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            if let Err(err) = self.send(chat, Some(thread), text).await {
-                tracing::error!(%err, "Teams group: posting in the thread failed");
-            }
-        })
+    async fn post_in_thread(&self, chat: &str, thread: &str, text: &str) {
+        if let Err(err) = self.send(chat, Some(thread), text).await {
+            tracing::error!(%err, "Teams group: posting in the thread failed");
+        }
     }
-    fn read_context<'a>(&'a self, q: &'a ContextQuery) -> BoxFuture<'a, String> {
-        Box::pin(async move {
-            group::render_context(
-                &group::messages("teams", &q.channel, &q.reply_thread),
-                &q.message,
-                &[BUFFER_BOT_ID],
-                q.label.as_deref(),
-                self.in_channel,
-                &group::fence_tag(),
-            )
-        })
+    async fn read_context(&self, q: &ContextQuery) -> String {
+        group::render_context(
+            &group::messages("teams", &q.channel, &q.reply_thread),
+            &q.message,
+            &[BUFFER_BOT_ID],
+            q.label.as_deref(),
+            self.in_channel,
+            &group::fence_tag(),
+        )
     }
     /// Only messages the bot saw can be read back.
-    fn read_message<'a>(&'a self, chat: &'a str, id: &'a str) -> BoxFuture<'a, Option<Post>> {
-        Box::pin(async move {
-            // ponytail: Node searches every buffered thread of the chat
-            // (`findGroupMessageAnywhere`); the root's own thread, then this
-            // message's thread, then `main` cover what `take this` reads.
-            let here = to_inbound(&self.activity).map(|i| i.reply_thread);
-            let (thread, m) = [Some(id.to_owned()), here, Some(MAIN_THREAD.to_owned())]
-                .into_iter()
-                .flatten()
-                .find_map(|t| group::find_message("teams", chat, &t, id).map(|m| (t, m)))?;
-            Some(Post {
-                id: m.id,
-                text: m.text,
-                user: if m.author_id.as_deref() == Some(BUFFER_BOT_ID) {
-                    Some(self.bot_id.clone())
-                } else {
-                    m.author_id
-                },
-                thread: (self.in_channel && thread != id).then_some(thread),
-            })
+    async fn read_message(&self, chat: &str, id: &str) -> Option<Post> {
+        // ponytail: Node searches every buffered thread of the chat
+        // (`findGroupMessageAnywhere`); the root's own thread, then this
+        // message's thread, then `main` cover what `take this` reads.
+        let here = to_inbound(&self.activity).map(|i| i.reply_thread);
+        let (thread, m) = [Some(id.to_owned()), here, Some(MAIN_THREAD.to_owned())]
+            .into_iter()
+            .flatten()
+            .find_map(|t| group::find_message("teams", chat, &t, id).map(|m| (t, m)))?;
+        Some(Post {
+            id: m.id,
+            text: m.text,
+            user: if m.author_id.as_deref() == Some(BUFFER_BOT_ID) {
+                Some(self.bot_id.clone())
+            } else {
+                m.author_id
+            },
+            thread: (self.in_channel && thread != id).then_some(thread),
         })
     }
-    fn permalink<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { None })
+    async fn permalink(&self, _: &str, _: &str) -> Option<String> {
+        None
     }
     fn forget(&self, chat: &str) {
         self.teams.mark_group(chat, false);
@@ -328,11 +307,9 @@ impl GroupDeps for Deps {
             },
         );
     }
-    fn dispatch<'a>(&'a self, d: Dispatch) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            let ch: Arc<dyn Channel> = self.teams.clone();
-            group::run_turn(&self.state, &ch, d).await;
-        })
+    async fn dispatch(&self, d: Dispatch) {
+        let ch: Arc<dyn Channel> = self.teams.clone();
+        group::run_turn(&self.state, &ch, d).await;
     }
 }
 

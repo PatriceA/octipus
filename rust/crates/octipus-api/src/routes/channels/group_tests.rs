@@ -81,6 +81,7 @@ impl Fake {
     }
 }
 
+#[async_trait]
 impl GroupDeps for Fake {
     fn kind(&self) -> &'static str {
         "telegram"
@@ -97,76 +98,65 @@ impl GroupDeps for Fake {
     fn hints(&self) -> &Hints {
         &self.hints
     }
-    fn find_group<'a>(&'a self, _: &'a str) -> BoxFuture<'a, R<Option<GroupChannel>>> {
-        Box::pin(async move { Ok(self.group.clone()) })
+    async fn find_group(&self, _: &str) -> R<Option<GroupChannel>> {
+        Ok(self.group.clone())
     }
-    fn is_group_active<'a>(&'a self, _: &'a GroupChannel) -> BoxFuture<'a, R<bool>> {
-        Box::pin(async move { Ok(true) })
+    async fn is_group_active(&self, _: &GroupChannel) -> R<bool> {
+        Ok(true)
     }
-    fn is_thread_active<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, R<bool>> {
-        Box::pin(async move { Ok(true) })
+    async fn is_thread_active(&self, _: &str, _: &str) -> R<bool> {
+        Ok(true)
     }
-    fn find_member<'a>(&'a self, id: &'a str) -> BoxFuture<'a, R<Option<Member>>> {
-        Box::pin(async move { Ok((id == "7").then(anna)) })
+    async fn find_member(&self, id: &str) -> R<Option<Member>> {
+        Ok((id == "7").then(anna))
     }
-    fn join<'a>(&'a self, _: &'a str, _: Option<&'a str>, _: &'a str) -> BoxFuture<'a, R<Join>> {
-        Box::pin(async move { Ok(self.join.clone()) })
+    async fn join(&self, _: &str, _: Option<&str>, _: &str) -> R<Join> {
+        Ok(self.join.clone())
     }
-    fn leave<'a>(&'a self, _: &'a str, _: &'a str, _: bool) -> BoxFuture<'a, R<Leave>> {
-        Box::pin(async move { Ok(Leave::Left) })
+    async fn leave(&self, _: &str, _: &str, _: bool) -> R<Leave> {
+        Ok(Leave::Left)
     }
-    fn budget_pause<'a>(&'a self, _: &'a GroupChannel) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { self.pause.clone() })
+    async fn budget_pause(&self, _: &GroupChannel) -> Option<String> {
+        self.pause.clone()
     }
-    fn bridge_access<'a>(&'a self, _: &'a GroupChannel, _: &'a str) -> BoxFuture<'a, R<Access>> {
-        Box::pin(async move { Ok(self.access) })
+    async fn bridge_access(&self, _: &GroupChannel, _: &str) -> R<Access> {
+        Ok(self.access)
     }
-    fn feedback<'a>(
-        &'a self,
-        _: &'a str,
-        m: &'a str,
-        _: Option<&'a str>,
-        _: &'a str,
+    async fn feedback(
+        &self,
+        _: &str,
+        m: &str,
+        _: Option<&str>,
+        _: &str,
         v: i16,
         removed: bool,
-    ) -> BoxFuture<'a, R<()>> {
-        Box::pin(async move {
-            self.calls().feedback.push((m.to_owned(), v, removed));
-            Ok(())
-        })
+    ) -> R<()> {
+        self.calls().feedback.push((m.to_owned(), v, removed));
+        Ok(())
     }
     fn should_send_hint(&self, key: &str) -> bool {
         self.calls().sent.insert(key.to_owned())
     }
-    fn channel_label<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { Some("Release crew".into()) })
+    async fn channel_label(&self, _: &str) -> Option<String> {
+        Some("Release crew".into())
     }
-    fn display_name<'a>(&'a self, id: &'a str) -> BoxFuture<'a, String> {
-        Box::pin(async move { if id == "8" { "Bob" } else { "Anna" }.into() })
+    async fn display_name(&self, id: &str) -> String {
+        if id == "8" { "Bob" } else { "Anna" }.into()
     }
-    fn post_private<'a>(
-        &'a self,
-        _: &'a str,
-        text: &'a str,
-        _: &'a HintTarget,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            self.calls().private.push(text.to_owned());
-        })
+    async fn post_private(&self, _: &str, text: &str, _: &HintTarget) {
+        self.calls().private.push(text.to_owned());
     }
-    fn post_in_thread<'a>(&'a self, _: &'a str, _: &'a str, text: &'a str) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            self.calls().posted.push(text.to_owned());
-        })
+    async fn post_in_thread(&self, _: &str, _: &str, text: &str) {
+        self.calls().posted.push(text.to_owned());
     }
-    fn read_context<'a>(&'a self, _: &'a ContextQuery) -> BoxFuture<'a, String> {
-        Box::pin(async move { String::new() })
+    async fn read_context(&self, _: &ContextQuery) -> String {
+        String::new()
     }
-    fn read_message<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Option<Post>> {
-        Box::pin(async move { self.read.clone() })
+    async fn read_message(&self, _: &str, _: &str) -> Option<Post> {
+        self.read.clone()
     }
-    fn permalink<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async move { None })
+    async fn permalink(&self, _: &str, _: &str) -> Option<String> {
+        None
     }
     fn seen(&self, m: &GroupInbound, _: &GroupChannel) {
         self.calls().seen.push(m.message.clone());
@@ -174,10 +164,8 @@ impl GroupDeps for Fake {
     fn forget(&self, _: &str) {
         self.calls().forgot += 1;
     }
-    fn dispatch<'a>(&'a self, d: Dispatch) -> BoxFuture<'a, ()> {
-        Box::pin(async move {
-            self.calls().dispatched.push(d);
-        })
+    async fn dispatch(&self, d: Dispatch) {
+        self.calls().dispatched.push(d);
     }
 }
 
