@@ -380,8 +380,10 @@ pub async fn route_approval(
     {
         return Ok(denied);
     }
-    let attended = !background
-        || (environment.is_some_and(|e| e.background == "ask") && !caller.session_id.is_empty());
+    let can_request_background_approval = environment.is_some_and(|e| e.background == "ask")
+        && !caller.session_id.is_empty()
+        && !(caller.trigger == "monitor" && caller.attended == Some(false));
+    let attended = !background || can_request_background_approval;
     let (route, why) = route_level(level, attended);
     // The user already approved this exact call for this stage: only a
     // plain policy ASK (a DENY never gets here).
@@ -1006,8 +1008,17 @@ pub async fn dispatch(
     // A read-only turn refuses everything but reads and the notify step
     // before the permission check (security/read-only-turn.ts).
     let flow_args = flow_args(id, name, args);
-    if let Some(refused) =
-        crate::read_only_turn::refusal(&caller.session_id, &caller.user_id, id, action, flow_args)
+    // ponytail: `replaySafety: 'read_only'` is one handler, the briefing's
+    // `companion__read_report`; a `Handler` flag when a second one appears.
+    let reads = id == "companion" && name == "read_report";
+    if !reads
+        && let Some(refused) = crate::read_only_turn::refusal(
+            &caller.session_id,
+            &caller.user_id,
+            id,
+            action,
+            flow_args,
+        )
     {
         return Err(DispatchError::NotExecuted(refused));
     }

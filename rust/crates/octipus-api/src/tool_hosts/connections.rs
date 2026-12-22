@@ -406,6 +406,13 @@ impl ToolGroup for Connections {
                 Ok(Value::Array(list))
             })?,
             "request" => block(self.request(args, ctx, false))?,
+            // The scheduler bounds the whole probe, but dispatch runs this
+            // handler on the blocking pool. Bound the HTTP body there as well.
+            "get" if ctx.trigger == "monitor" => block(async {
+                tokio::time::timeout(Duration::from_secs(30), self.request(args, ctx, true))
+                    .await
+                    .map_err(|_| failed(REQUEST_FAILED))?
+            })?,
             "get" => block(self.request(args, ctx, true))?,
             "git_fetch" => block(self.transfer(args, ctx, Op::Fetch))?,
             "git_push" => block(self.transfer(args, ctx, Op::Push))?,

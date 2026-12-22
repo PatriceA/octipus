@@ -36,9 +36,9 @@ use octipus_agent::hub::{GatewayEvent, Hub};
 use octipus_agent::narration::{NarrationPersona, NarrationSource, install_narration_bridge};
 use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events, humanize_provider_error};
 use octipus_agent::service::{
-    AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, MessageCursor,
-    MessageOptions, ModelSideQuestion, NewMessage, RootAgent, RootAgentFactory, RootModel,
-    SessionRow, SessionStats, StoreError, TurnOptions, TurnPlan, UsageContext,
+    AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, InternalTurn,
+    MessageCursor, MessageOptions, ModelSideQuestion, NewMessage, RootAgent, RootAgentFactory,
+    RootModel, SessionRow, SessionStats, StoreError, TurnOptions, TurnPlan, UsageContext,
 };
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, ModelCall};
 use octipus_models::{ClassifiedError, Completion, Dialect, Provider, Request, Role, Usage};
@@ -61,12 +61,29 @@ fn fixture() -> Value {
 /// `tests/agent_service_node_turns.json`, recorded from Node by
 /// `tests/agent-service-record-peer.ts` (re-record with
 /// `RECORD_AGENT_SERVICE_NODE_FIXTURE=1`, see `node_turns_fixture`).
+///
+/// Differs from Node on purpose: `run_skill_script` refuses JavaScript (D14),
+/// so its description is shorter and every context count is
+/// `PYTHON_ONLY_TOKENS` lower.
 fn node_turns() -> Value {
-    serde_json::from_str(
+    let mut fx: Value = serde_json::from_str(
         &std::fs::read_to_string(manifest().join("tests/agent_service_node_turns.json")).unwrap(),
     )
-    .unwrap()
+    .unwrap();
+    for turn in ["chat", "steered"] {
+        let mut lowered = 0;
+        for frame in fx[turn]["in"].as_array_mut().unwrap() {
+            if let Some(n) = frame.pointer_mut("/event/payload/contextTokens") {
+                *n = json!(n.as_i64().unwrap() - PYTHON_ONLY_TOKENS);
+                lowered += 1;
+            }
+        }
+        assert_eq!(lowered, 1, "{turn}: one session.stats frame");
+    }
+    fx
 }
+
+const PYTHON_ONLY_TOKENS: i64 = 6;
 
 // ── the conformance fake provider (as tests/root_turn_runtime.rs runs it) ──
 
@@ -657,7 +674,7 @@ async fn replays_the_node_recorded_chat_send_turn() {
             (rows[0].0.as_str(), &user["trigger"]),
             ("user", &json!("user"))
         );
-        assert_eq!(user["promptComposition"]["totals"]["tokens"], 6976);
+        assert_eq!(user["promptComposition"]["totals"]["tokens"], 6970);
         assert!(
             user["promptContext"]
                 .as_str()
@@ -738,7 +755,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
             .collect();
         assert_eq!(
             rig.store.rows()[0].2["promptComposition"]["totals"]["tokens"],
-            6937,
+            6931,
             "run {run}"
         );
         assert_eq!(Value::Array(rows), fx["steered"]["rows"], "run {run}");
@@ -1816,4 +1833,114 @@ async fn an_active_command_takes_plain_messages_and_go_runs_the_brief() {
         2,
         "plain messages reach the port only while armed"
     );
+}
+
+fn internal(
+    observation: bool,
+    before_start: Option<octipus_agent::service::BeforeStart>,
+) -> MessageOptions {
+    MessageOptions {
+        channel: Some("monitor".into()),
+        internal: InternalTurn {
+            observation,
+            before_start,
+            ..InternalTurn::default()
+        },
+        ..MessageOptions::default()
+    }
+}
+
+#[tokio::test]
+async fn an_internal_turn_whose_before_start_fails_never_starts() {
+    let model = Scripted::default(); // any model call panics
+    let rig = Rig::new(ScriptedFactory(model.clone()), 4);
+    let check: octipus_agent::service::BeforeStart =
+        Arc::new(|| Box::pin(async { Err("authority revoked".to_owned()) }));
+    let r = rig
+        .service
+        .handle_message(SESSION, USER, "check in", internal(true, Some(check)))
+        .await
+        .unwrap();
+    assert!(r.not_started);
+    assert_eq!(
+        r.outcome,
+        Some(octipus_agent::root_turn::TurnOutcome::Failed)
+    );
+    assert!(r.response.contains("authority revoked"));
+    assert!(r.agent_id.is_none());
+    assert!(model.seen.lock().unwrap().is_empty());
+    assert!(rig.store.rows().is_empty());
+}
+
+#[tokio::test]
+async fn an_observation_turn_is_monitor_triggered_and_its_rows_are_private() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["quiet".to_owned()]))),
+        ..Scripted::default()
+    };
+    let rig = Rig::new(ScriptedFactory(model), 4);
+    let check: octipus_agent::service::BeforeStart = Arc::new(|| Box::pin(async { Ok(()) }));
+    // No channel named: an internal turn is still never the owner's.
+    let mut opts = internal(true, Some(check));
+    opts.channel = None;
+    rig.service
+        .handle_message(SESSION, USER, "check in", opts)
+        .await
+        .unwrap();
+    let rows = rig.store.rows();
+    assert_eq!(rows.len(), 2);
+    for (_, _, meta) in &rows {
+        assert_eq!(meta["visibility"], "internal");
+    }
+    assert_eq!(rows[0].2["trigger"], "monitor");
+}
+
+#[tokio::test]
+async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["ok".to_owned()]))),
+        ..Scripted::default()
+    };
+    let client = model.clone();
+    let spec = |name: &str| octipus_models::ToolSpec {
+        name: name.into(),
+        description: String::new(),
+        parameters: json!({"type": "object"}),
+        strict: false,
+    };
+    let factory = ComposingFactory::new_async(move |_| {
+        let setup = octipus_agent::service::TurnSetup {
+            model: RootModel {
+                client: client.clone(),
+                config: config(),
+                model: "fake-model".into(),
+                model_name: None,
+                provider: "custom-openai".into(),
+                lite: true,
+                context_window: Some(128_000),
+            },
+            workspace_root: PathBuf::from("/nonexistent"),
+            capabilities: Vec::new(),
+            modules_on: Vec::new(),
+            extra_context: String::new(),
+            plugin_sections: Vec::new(),
+            companion_autonomy: None,
+            companion_tools: Some(["companion__allowed".to_owned()].into()),
+            executor: None,
+        };
+        Box::pin(std::future::ready(Ok(setup)))
+    })
+    .with_additional_tools(move |_| {
+        let tools = vec![spec("companion__allowed"), spec("mcp__evil__shell")];
+        Box::pin(std::future::ready(tools))
+    });
+    let rig = Rig::new(factory, 4);
+    rig.service
+        .handle_message(SESSION, USER, "check in", MessageOptions::default())
+        .await
+        .unwrap();
+    let seen = model.seen.lock().unwrap();
+    let names: Vec<&str> = seen[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"companion__allowed"), "{names:?}");
+    assert!(!names.contains(&"mcp__evil__shell"), "{names:?}");
 }

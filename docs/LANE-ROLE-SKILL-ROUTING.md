@@ -290,9 +290,10 @@ page's default-model star is only the fallback for an unbound lane):
 
 Binding a different model to `build` and to `verify` is the point of the split:
 until they differ, routing is provably correct and economically invisible. A
-pipeline says so when it happens: the first QA stage in a run that resolves to
-the model an implementation stage used posts a one-line notice to the session
-(`qa_same_model`) pointing at the **Verify** lane.
+pipeline says so when it happens: the first review or QA stage in a run that
+resolves to the model an implementation stage used posts a one-line notice to
+the session (`qa_same_model`) pointing at the **Verify** lane. An implementation
+stage is one marked `producesArtifacts`, as in the built-in recipes.
 
 **Fail-loud, no default fallback for workers.** `resolveModel({ topic })`
 and the lane bindings are the authoritative worker path. If a topic has no

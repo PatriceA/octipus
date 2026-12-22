@@ -21,6 +21,14 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
+  turn's root agent on the named model, or answers 400 `model_unavailable`
+  before a session is created. `toolsUsed` and `routedRoles` are answered again,
+  and `usage: true` adds token, model call and tool call counts, child agents
+  included. `octipus eval --integration --model X` therefore tests X; before, it
+  ran the default model whatever X was. The row of a failed tool call carries
+  `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
+
 - **Evals that judge the work, not the answer** (`octipus eval`). A test can
   name a fixture repository; with `--integration --workspace-dir <folder>` each
   attempt gets a fresh copy, and the new `command_passes` check runs a command
@@ -55,6 +63,12 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **`/model` takes effect.** In the Rust backend the command confirmed the switch
+  but every turn still ran on the configured model. The session's choice now
+  applies on the socket and over REST, until `/model clear`, the end of the
+  session (completed, archived or deleted) or a server restart. An embedding or
+  media model, or one bound to no text topic, is refused.
 
 - **`uses_tool` and `not_uses_tool` see the tools the backend reports.**
   `octipus eval` looked for `tasks` or `tasks/...`, but the names are

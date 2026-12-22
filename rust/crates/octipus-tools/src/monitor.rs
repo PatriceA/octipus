@@ -10,17 +10,8 @@
 //! the probe (`readProbe`) against the role's tool scope, and a time source's
 //! wake time.
 //!
-//! What stays Node-owned (consistency audit, plan item 20a34fbe): checking,
-//! delivering and event matching (`tickMonitors`, `startMonitors`). Node's
-//! in-process `eventTypes` set, which `create` extends for an event source,
-//! is refilled from `eventSources()` only on Node's next tick with work, and
-//! Node's `hasWork` idle verdict is trusted for up to 30 s. Until then Node's
-//! gateway subscriber drops events of a type it has not learnt: an event
-//! monitor created here misses, for good, every matching event published in
-//! that window (up to about 35 s; none if Node already knows the type), and
-//! a one-shot event lost there leaves the monitor waiting for its fallback
-//! or deadline. A monitor written here is first checked within the same
-//! window. Test: `rust_created_event_monitor_misses_events_until_nodes_refill`.
+//! The API's native background worker consumes these persisted rows to check,
+//! match events, and deliver continuations.
 //!
 //! Role tool scope is read from the `roles` table (the rows Node's
 //! `loadRolesFromDb` overlays onto its built-in roles at boot). A plugin's
@@ -45,13 +36,16 @@ use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema};
 
 const ID: &str = "monitor";
 
+/// The permission for monitor-owned reads, including pipeline status probes.
+pub const READ_PERMISSION: Permission = Permission {
+    action: "read",
+    description: "List session monitors",
+    default_level: Level::Allow,
+    dangerous: false,
+};
+
 const PERMISSIONS: &[Permission] = &[
-    Permission {
-        action: "read",
-        description: "List session monitors",
-        default_level: Level::Allow,
-        dangerous: false,
-    },
+    READ_PERMISSION,
     Permission {
         action: "write",
         description: "Manage session continuation monitors",
@@ -667,9 +661,17 @@ fn iso(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-/// `isReadOnlyAction` (`src/core/action-recovery.ts`).
-fn is_read_only_action(action: &str) -> bool {
-    ["read", "list", "search", "inspect"].contains(&action)
+/// Declared non-mutating actions allowed for a repeating probe.
+#[must_use]
+pub fn read_only_probe(
+    group: &dyn ToolGroup,
+    handler: &Handler,
+    args: &Map<String, Value>,
+) -> bool {
+    let action = group.permission_action(handler, args);
+    // The browser's exact observe handler has its own extract permission.
+    crate::recovery::is_read_only_action(action)
+        || (group.id() == "browser-ext" && handler.name == "observe")
 }
 
 impl Monitor {
@@ -694,12 +696,7 @@ impl Monitor {
         let Some((group, handler)) = found else {
             return Err(ToolError::Failed(format!("Unknown monitor probe: {name}")));
         };
-        let action = group.permission_action(handler, args);
-        // ponytail: `replaySafety: 'read_only'` (a handler registered with
-        // `readOnly: true`) widens only `browser-ext__observe` beyond the
-        // read actions; list it here until handlers carry the flag.
-        let read_only = group.id() == "browser-ext" && handler.name == "observe";
-        if !is_read_only_action(action) && !read_only {
+        if !read_only_probe(group.as_ref(), handler, args) {
             return Err(ToolError::Failed(format!(
                 "Monitor probe must be a declared read-only action: {name}"
             )));

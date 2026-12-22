@@ -876,6 +876,12 @@ pub struct ComposeInput<'a> {
     pub extra_context: &'a str,
     /// `pluginPromptSections(ROOT_ROLE)`: `(label, fenced text)`, install tier.
     pub plugin_sections: &'a [(String, String)],
+    /// The session is the Companion supervisor's, at this autonomy level: its
+    /// root prompt is the controller's, not the role's.
+    pub companion_autonomy: Option<&'a str>,
+    /// The supervisor's whole toolbox (`companionControllerTools`): nothing
+    /// else is registered or shown.
+    pub companion_tools: Option<&'a std::collections::BTreeSet<String>>,
     pub now: DateTime<Utc>,
 }
 
@@ -939,11 +945,25 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         groups["ids"] = json!(group_ids);
         context_patch.insert("toolGroups".into(), groups);
     }
-    let registered = registered_root_tools(lite, input.modules_on);
-    let tools: Vec<ToolSpec> = advertised_root_tools(&registered, input.capabilities)
-        .iter()
-        .map(CatalogTool::spec)
-        .collect();
+    let mut registered = registered_root_tools(lite, input.modules_on);
+    let allowed = |t: &CatalogTool| input.companion_tools.is_none_or(|a| a.contains(&t.name));
+    registered.retain(allowed);
+    // The supervisor's few tools are all shown (Node hands it the handlers
+    // outright); a root's are the lazy path's advertised ones.
+    let shown: Vec<CatalogTool> = if input.companion_tools.is_some() {
+        registered
+            .iter()
+            .filter(|t| {
+                t.requires
+                    .iter()
+                    .all(|r| input.capabilities.contains(&r.as_str()))
+            })
+            .cloned()
+            .collect()
+    } else {
+        advertised_root_tools(&registered, input.capabilities)
+    };
+    let tools: Vec<ToolSpec> = shown.iter().map(CatalogTool::spec).collect();
 
     // The turn tier, tagged for the inspector.
     let c = input.classification;
@@ -989,9 +1009,12 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
 
     // The static tiers: role prompt and delegation (install), persona
     // (user), the workspace (session).
-    let base = role_prompt(ROOT_ROLE, lite)
-        .or_else(|| role_prompt(ROOT_ROLE, false))
-        .unwrap_or_default();
+    let base = match input.companion_autonomy {
+        Some(autonomy) => crate::companion_prompt::supervisor_prompt(autonomy),
+        None => role_prompt(ROOT_ROLE, lite)
+            .or_else(|| role_prompt(ROOT_ROLE, false))
+            .unwrap_or_default(),
+    };
     let hooked = if let Some(body) = base.strip_prefix(SECURITY_PREAMBLE) {
         format!("{SECURITY_PREAMBLE}{}{body}", input.persona_block)
     } else {
@@ -1402,6 +1425,10 @@ pub struct TurnSetup<M> {
     pub extra_context: String,
     /// [`ComposeInput::plugin_sections`].
     pub plugin_sections: Vec<(String, String)>,
+    /// [`ComposeInput::companion_autonomy`].
+    pub companion_autonomy: Option<String>,
+    /// [`ComposeInput::companion_tools`].
+    pub companion_tools: Option<std::collections::BTreeSet<String>>,
     /// The native tool groups of the turn: a call by name, `None` for a
     /// name no group serves (it answers that it is not available).
     pub executor: Option<ToolExecutor>,
@@ -1473,9 +1500,11 @@ fn lazy_tools<M: crate::ChatModel + 'static>(
     lite: bool,
     modules: &[&str],
     capabilities: &[&str],
+    only: Option<&std::collections::BTreeSet<String>>,
 ) -> crate::Agent<M> {
     let registered: Vec<String> = registered_root_tools(lite, modules)
         .into_iter()
+        .filter(|tool| only.is_none_or(|o| o.contains(&tool.name)))
         .filter(|tool| {
             tool.requires
                 .iter()
@@ -1523,6 +1552,8 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 modules_on: modules_on.clone(),
                 extra_context: String::new(),
                 plugin_sections: Vec::new(),
+                companion_autonomy: None,
+                companion_tools: None,
                 executor: None,
             });
             Box::pin(std::future::ready(picked))
@@ -1561,6 +1592,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
 impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory<M> {
     type Model = M;
 
+    #[allow(clippy::too_many_lines)] // one port of runRootAgent's spawn
     async fn build(&self, plan: &super::TurnPlan<'_>) -> Result<super::RootAgent<M>, String> {
         let TurnSetup {
             model: m,
@@ -1569,6 +1601,8 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             modules_on,
             extra_context,
             plugin_sections,
+            companion_autonomy,
+            companion_tools,
             executor,
         } = (self.select)(plan).await?;
         let persona = default_persona_block().unwrap_or_default();
@@ -1591,6 +1625,8 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             modules_on: &modules_on,
             extra_context: &extra_context,
             plugin_sections: &plugin_sections,
+            companion_autonomy: companion_autonomy.as_deref(),
+            companion_tools: companion_tools.as_ref(),
             now: Utc::now(),
         });
         let remote = plan
@@ -1631,7 +1667,12 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
                 tools,
             );
         } else if let Some(additional) = &self.additional_tools {
-            composed.tools.extend(additional(plan).await);
+            let mut extra = additional(plan).await;
+            // Companion supervisor / maintenance turns get only the toolbox.
+            if let Some(allowed) = &companion_tools {
+                extra.retain(|t| allowed.contains(&t.name));
+            }
+            composed.tools.extend(extra);
         }
         // A group without a native executor answers that it is not available.
         let tools = executed_tools(&composed.tools, executor.as_ref());
@@ -1647,7 +1688,14 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             && group.is_none()
             && let Some(executor) = executor.as_ref()
         {
-            agent = lazy_tools(agent, executor, m.lite, &modules_on, &capabilities);
+            agent = lazy_tools(
+                agent,
+                executor,
+                m.lite,
+                &modules_on,
+                &capabilities,
+                companion_tools.as_ref(),
+            );
         }
         if let Some((shared, rest)) =
             split_shared_prefix(&composed.system_prompt, &composed.install_prefix)

@@ -493,6 +493,135 @@ async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     .unwrap();
 }
 
+async fn insert_monitor_fixtures(pool: &PgPool) {
+    let now = chrono::Utc::now();
+    let at = (now - chrono::Duration::minutes(1)).to_rfc3339();
+    let event = json!({
+        "kind": "event", "type": "monitor.test",
+        "condition": {"path": "payload.state", "operator": "equals", "value": "finished"}
+    });
+    for (name, generation, source, minutes, status) in [
+        (
+            "due timer",
+            "",
+            json!({"kind": "time", "at": at}),
+            5,
+            "armed",
+        ),
+        (
+            "expired timer",
+            "",
+            json!({"kind": "time", "at": at}),
+            -1,
+            "armed",
+        ),
+        (
+            "old generation",
+            "cleared",
+            json!({"kind": "time", "at": at}),
+            5,
+            "armed",
+        ),
+        (
+            "interrupted delivery",
+            "",
+            json!({"kind": "time", "at": at}),
+            5,
+            "delivering",
+        ),
+        ("gateway signal", "", event, 5, "armed"),
+    ] {
+        sqlx::query(
+            "INSERT INTO monitors (user_id, session_id, generation, role, name, continuation, source,
+                                   interval_seconds, deadline, status, lease_until)
+             VALUES ($1::uuid, $2::uuid, $3, 'general', $4, 'Report this fixture result', $5::jsonb,
+                     30, $6::timestamptz, $7, CASE WHEN $7 = 'delivering' THEN now() - interval '1 minute' END)",
+        )
+        .bind(ALICE)
+        .bind(CHAT)
+        .bind(generation)
+        .bind(name)
+        .bind(source.to_string())
+        .bind((now + chrono::Duration::minutes(minutes)).to_rfc3339())
+        .bind(status)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn boot_workers_check_and_deliver_session_monitors() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "monitor-test", "cloud", true).await;
+    insert_monitor_fixtures(&pool).await;
+
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let _router = router(Arc::clone(&state));
+    let tasks = octipus_api::boot_workers::start(&state);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        let mut signalled = false;
+        loop {
+            let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT name, status, observation->>'reason' FROM monitors ORDER BY name",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let has = |name: &str, status: &str, reason: Option<&str>| {
+                rows.iter()
+                    .any(|(n, s, r)| n == name && s == status && r.as_deref() == reason)
+            };
+            if has("due timer", "completed", Some("matched"))
+                && has("expired timer", "completed", Some("timeout"))
+                && has("interrupted delivery", "blocked", None)
+                && has("old generation", "cancelled", None)
+            {
+                if has("gateway signal", "completed", Some("matched")) {
+                    break;
+                }
+                if !signalled {
+                    let hub = state.gateway().unwrap().hub();
+                    hub.publish_event(octipus_agent::hub::NewEvent::new(
+                        "monitor.test",
+                        "fixture",
+                        Some(ALICE),
+                        Some(CHAT),
+                        json!({"state": "finished"}),
+                    ));
+                    signalled = true;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+    if result.is_err() {
+        let rows: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT name, status, last_error FROM monitors ORDER BY name")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        panic!("session monitor workers did not finish in time: {rows:?}");
+    }
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| sent_text(call).contains("Monitor wake-up"))
+    );
+}
+
 type GatewaySocket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -1273,6 +1402,365 @@ async fn attachment_numeric_levels_match_validation_with_protection_on_and_off()
             assert_eq!(stored, expected, "{enabled} {number}: {body}");
         }
     }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `app` with the gateway, whose handler owns the `/model` overrides.
+fn chat_app(pool: &PgPool) -> Router {
+    app(pool, &["gateway", "agents", "chat", "sessions"])
+}
+
+async fn turn(app: &Router, body: Value) -> Value {
+    let (status, reply) = send(app, "POST", "/api/chat", "alice", body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    reply
+}
+
+/// The models the provider was asked for since call `from`.
+fn models_from(fake: &FakeProvider, from: usize) -> Vec<Value> {
+    fake.calls()[from..]
+        .iter()
+        .map(|c| c["model"].clone())
+        .collect()
+}
+
+/// `model` picks the root's model for one turn; the session keeps its own.
+/// One the caller cannot use is refused before anything is stored.
+#[tokio::test]
+async fn a_turn_runs_on_the_model_its_request_names() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    for (name, default) in [("first-model", true), ("Second-Model", false)] {
+        model_row(&pool, &fake, name, "cloud", default).await;
+    }
+    for name in ["off-model", "bob-model"] {
+        model_row(&pool, &fake, name, "cloud", false).await;
+    }
+    sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'off-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE model_config SET owner_user_id = $1::uuid WHERE name = 'bob-model'")
+        .bind(BOB)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+
+    let before = counts(&pool).await;
+    for name in ["missing", "off-model", "bob-model", ""] {
+        let (status, reply) = keyed(&app, "alice", json!({"message": "hi", "model": name})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {reply}");
+        assert_eq!(
+            reply,
+            json!({"error": format!("Model `{name}` is not available"), "code": "model_unavailable"})
+        );
+    }
+    assert_eq!(counts(&pool).await, before);
+    assert!(fake.calls().is_empty());
+
+    // The refusals left the key free; a replay runs nothing, and the same key
+    // for another model is another request.
+    let asked = json!({"message": "hello there", "model": "second-model"});
+    let first = keyed(&app, "alice", asked.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    let ran = models_from(&fake, 0);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "Second-Model"),
+        "{ran:?}"
+    );
+    assert_eq!(keyed(&app, "alice", asked).await, first);
+    let other = keyed(
+        &app,
+        "alice",
+        json!({"message": "hello there", "model": "first-model"}),
+    )
+    .await;
+    assert_eq!(other.0, StatusCode::UNPROCESSABLE_ENTITY, "{other:?}");
+    assert_eq!(fake.calls().len(), ran.len());
+
+    // The next turn of that session is back on the configured model.
+    let from = fake.calls().len();
+    turn(
+        &app,
+        json!({"message": "and now", "sessionId": first.1["sessionId"]}),
+    )
+    .await;
+    let ran = models_from(&fake, from);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "first-model"),
+        "{ran:?}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `/model` switches the session's root model, a request's own `model` goes
+/// before it, and `clear` (or losing the model) reverts to the configured one.
+#[tokio::test]
+async fn the_model_command_switches_the_turns_model_until_cleared() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    for (name, default) in [
+        ("first-model", true),
+        ("second-model", false),
+        ("third-model", false),
+    ] {
+        model_row(&pool, &fake, name, "cloud", default).await;
+    }
+    let app = chat_app(&pool);
+    let say = |message: &str| json!({"message": message, "sessionId": CHAT});
+    let ran = async |body: Value| {
+        let from = fake.calls().len();
+        turn(&app, body).await;
+        let mut models = models_from(&fake, from);
+        models.dedup();
+        models
+    };
+
+    let reply = turn(&app, say("/model second-model")).await;
+    assert_eq!(
+        reply["response"],
+        "Root agent model switched to `second-model` for this session. Use `/model clear` to revert."
+    );
+    assert_eq!(ran(say("hello there")).await, ["second-model"]);
+    let mut named = say("this one elsewhere");
+    named["model"] = json!("third-model");
+    assert_eq!(ran(named).await, ["third-model"]);
+    assert_eq!(ran(say("and again")).await, ["second-model"]);
+    // The override is this session's alone.
+    assert_eq!(
+        ran(json!({"message": "hello there"})).await,
+        ["first-model"]
+    );
+
+    turn(&app, say("/model clear")).await;
+    assert_eq!(ran(say("back to normal")).await, ["first-model"]);
+
+    // The override goes with the session.
+    turn(&app, say("/model second-model")).await;
+    let (status, done) = send(
+        &app,
+        "POST",
+        &format!("/api/sessions/{CHAT}/complete"),
+        "alice",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(ran(say("starting over")).await, ["first-model"]);
+
+    turn(&app, say("/model second-model")).await;
+    sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'second-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ran(say("it is gone now")).await, ["first-model"]);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A protected session keeps a remote model out. The session's `/model`
+/// choice moves to the local model as the configured one does; a model the
+/// request names fails the turn instead of answering in another's name.
+#[tokio::test]
+async fn a_named_model_is_never_swapped_for_the_local_one() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    model_row(&pool, &fake, "local-model", "local", false).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    sqlx::query("UPDATE sessions SET protection_level = 4 WHERE id = $1::uuid")
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+
+    let reply = turn(
+        &app,
+        json!({"message": "hello there", "sessionId": CHAT, "model": "remote-model",
+               "toolsUsed": true, "routedRoles": true, "usage": true}),
+    )
+    .await;
+    assert!(fake.calls().is_empty(), "{reply}");
+    assert!(
+        reply["response"]
+            .as_str()
+            .unwrap()
+            .contains("Model `remote-model` cannot run this conversation"),
+        "{reply}"
+    );
+    // Nothing ran: no counts, rather than zeros.
+    for field in ["toolsUsed", "routedRoles", "usage"] {
+        assert!(reply.get(field).is_none(), "{reply}");
+    }
+
+    turn(
+        &app,
+        json!({"message": "/model remote-model", "sessionId": CHAT}),
+    )
+    .await;
+    turn(&app, json!({"message": "hello there", "sessionId": CHAT})).await;
+    let ran = models_from(&fake, 0);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "local-model"),
+        "{ran:?}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A Companion supervisor session stays on its bound model: neither `/model`
+/// nor the request's own `model` moves it, and the latter is refused.
+#[tokio::test]
+async fn a_supervisor_session_keeps_its_bound_model() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    for (name, default) in [
+        ("first-model", true),
+        ("bound-model", false),
+        ("other-model", false),
+    ] {
+        model_row(&pool, &fake, name, "cloud", default).await;
+    }
+    sqlx::query("UPDATE sessions SET context = $2::jsonb WHERE id = $1::uuid")
+        .bind(CHAT)
+        .bind(json!({"companionSupervisor": {"modelName": "bound-model"}}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+    let say = |message: &str| json!({"message": message, "sessionId": CHAT});
+
+    turn(&app, say("hello there")).await;
+    turn(&app, say("/model other-model")).await;
+    turn(&app, say("and again")).await;
+    let ran = models_from(&fake, 0);
+    assert!(
+        ran.len() >= 2 && ran.iter().all(|m| m == "bound-model"),
+        "{ran:?}"
+    );
+
+    let mut named = say("this one elsewhere");
+    named["model"] = json!("other-model");
+    let reply = turn(&app, named).await;
+    assert_eq!(fake.calls().len(), ran.len(), "{reply}");
+    assert!(
+        reply["response"]
+            .as_str()
+            .unwrap()
+            .contains("runs on its bound model"),
+        "{reply}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A turn whose provider fails measured nothing: the diagnostics are left
+/// out, not answered with zeros that read as a result.
+#[tokio::test]
+async fn a_failed_turn_reports_no_diagnostics() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "good-model", "cloud", true).await;
+    model_row(&pool, &fake, "bad-model", "cloud", false).await;
+    let refusing = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(|| async {
+            (
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":{"message":"bad key"}}"#,
+            )
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let v1 = format!("http://{}/v1", listener.local_addr().unwrap());
+    let provider = tokio::spawn(async move { axum::serve(listener, refusing).await });
+    sqlx::query("UPDATE model_config SET endpoint = $1 WHERE name = 'bad-model'")
+        .bind(v1)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+    let ask = |model: &str| {
+        json!({"message": "hello there", "model": model,
+               "toolsUsed": true, "routedRoles": true, "usage": true})
+    };
+
+    let reply = turn(&app, ask("bad-model")).await;
+    for field in ["toolsUsed", "routedRoles", "usage"] {
+        assert!(reply.get(field).is_none(), "{reply}");
+    }
+    assert!(fake.calls().is_empty(), "{reply}");
+    let reply = turn(&app, ask("good-model")).await;
+    assert_eq!(reply["usage"]["modelCalls"], 1, "{reply}");
+    provider.abort();
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// An embedding or media row would fail every turn of the session, so both
+/// ways to choose a model refuse it; a chat model without tools is fine.
+#[tokio::test]
+async fn a_model_that_cannot_chat_is_refused() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "first-model", "cloud", true).await;
+    for name in ["vectors", "nomic-embed-text", "plain-chat"] {
+        model_row(&pool, &fake, name, "cloud", false).await;
+    }
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['embedding'] WHERE name = 'vectors';
+         UPDATE model_config SET supports_tools = false WHERE name = 'plain-chat';",
+    )
+    .await;
+    let app = chat_app(&pool);
+    for name in ["vectors", "VECTORS", "nomic-embed-text"] {
+        let before = counts(&pool).await;
+        let (status, reply) = send(
+            &app,
+            "POST",
+            "/api/chat",
+            "alice",
+            json!({"message": "hi", "model": name}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {reply}");
+        assert_eq!(reply["code"], "model_unavailable");
+        let why = reply["error"].as_str().unwrap();
+        assert!(why.contains("cannot run a chat"), "{why}");
+        assert_eq!(counts(&pool).await, before);
+        let said = turn(
+            &app,
+            json!({"message": format!("/model {name}"), "sessionId": CHAT}),
+        )
+        .await;
+        assert_eq!(said["response"], why);
+    }
+    turn(&app, json!({"message": "hello there", "sessionId": CHAT})).await;
+    turn(
+        &app,
+        json!({"message": "hello there", "model": "plain-chat"}),
+    )
+    .await;
+    let mut ran = models_from(&fake, 0);
+    ran.dedup();
+    assert_eq!(ran, ["first-model", "plain-chat"]);
     drop(fake);
     pool.close().await;
     drop(pg);

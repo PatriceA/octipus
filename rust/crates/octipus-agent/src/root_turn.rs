@@ -244,6 +244,8 @@ pub struct TurnExtras {
     /// The turn's lane (`agents.topic`, the session's `currentTopic`);
     /// `general` when unset.
     pub topic: Option<String>,
+    /// A read-only Companion briefing (`agents.metadata.companionBriefing`).
+    pub companion_briefing: bool,
 }
 
 /// `humanizeProviderError` (`src/core/errors/humanize.ts`): a provider
@@ -496,6 +498,7 @@ impl RootTurnRunner {
             model_name: extras.model_name.clone(),
             run_id: extras.run_id.clone(),
             origin: extras.origin.clone(),
+            companion_briefing: extras.companion_briefing,
             ..SpawnOptions::default()
         }
     }

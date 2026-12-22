@@ -48,7 +48,7 @@ fn media_model_id(id: &str) -> bool {
 
 /// `serves(row, 'text')`: enabled, not an embedding or media model, bound to
 /// no lane or to a text one (`canServeText`).
-fn serves_text(row: &ModelConfigRow) -> bool {
+pub(crate) fn serves_text(row: &ModelConfigRow) -> bool {
     if !row.is_enabled || media_model_id(&row.model_id) {
         return false;
     }
@@ -76,7 +76,7 @@ fn serves_text(row: &ModelConfigRow) -> bool {
 }
 
 /// `serves(row, 'tools')`: a text row that calls tools and is no reasoner.
-fn serves_tools(row: &ModelConfigRow) -> bool {
+pub(crate) fn serves_tools(row: &ModelConfigRow) -> bool {
     serves_text(row)
         && row.supports_tools
         && !row.model_id.contains("reasoner")

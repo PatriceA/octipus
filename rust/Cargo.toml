@@ -63,6 +63,12 @@ expect_used = "deny"
 # Full debuginfo made every test binary ~1.4 GB; the ~60 of them filled the
 # CI runner's disk (and 130-200 GB per local worktree). Line tables keep
 # backtraces readable; dependencies carry none.
+# The image check in CI (rust/scripts/install-fresh.sh): release settings
+# without the optimiser, which is most of the build time. Never shipped.
+[profile.smoke]
+inherits = "release"
+opt-level = 0
+
 [profile.dev]
 debug = "line-tables-only"
 

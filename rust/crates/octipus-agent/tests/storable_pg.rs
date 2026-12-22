@@ -39,6 +39,7 @@ async fn migrated() -> (Pg, PgPool) {
 
 fn usage(session: &str) -> UsageContext {
     UsageContext {
+        hidden: false,
         user_id: USER.into(),
         session_id: session.into(),
         agent_id: "agent-nul".into(),
@@ -69,7 +70,10 @@ async fn nul_bytes_are_stored_as_replacement_characters_issue18() {
         .unwrap();
     // A tool result with NUL, through the loop's sink.
     let sink = tool_sink(Arc::clone(&store), usage(SESSION));
-    assert_eq!(sink("call-1".into(), "t".into(), "a\0b".into()).await, None);
+    assert_eq!(
+        sink("call-1".into(), "t".into(), Ok("a\0b".into())).await,
+        None
+    );
 
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT content, metadata::text FROM messages WHERE session_id = $1::uuid ORDER BY created_at, role",
@@ -112,7 +116,7 @@ async fn nul_bytes_are_stored_as_replacement_characters_issue18() {
     // A tool row that cannot be saved (here: a session id the column
     // refuses) is reported back without the payload, and nothing panics.
     let broken = tool_sink(Arc::clone(&store), usage("not-a-uuid"));
-    let reason = broken("call-2".into(), "t".into(), "secret\0payload".into())
+    let reason = broken("call-2".into(), "t".into(), Ok("secret\0payload".into()))
         .await
         .expect("a failed save is reported");
     assert!(!reason.contains("secret"), "{reason}");
