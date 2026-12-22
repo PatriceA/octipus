@@ -873,19 +873,16 @@ pub(crate) async fn create_run(
     }
 }
 
-/// `createAndRunPipeline` for a background caller (a role heartbeat): the
-/// run is unattended and awaited to its end. `on_created` gets the id before
-/// any stage runs.
+/// What `createAndRunPipeline` needs before it can start: a default model and
+/// the template's stages. A background caller checks it before it claims work.
 ///
 /// # Errors
-/// The template or default model is missing, or the run could not start.
-pub(crate) async fn run_unattended(
+/// The default model or the template is missing.
+pub(crate) async fn unattended_specs(
     state: &Arc<AppState>,
-    (user, session): (&str, &str),
+    user: &str,
     (template_id, template_name): (&str, &str),
-    (title, description): (&str, &str),
-    on_created: impl FnOnce(&str),
-) -> Result<String, String> {
+) -> Result<Vec<octipus_agent::pipeline_walk::StageSpec>, String> {
     let db = state.db().map_err(|f| f.to_string())?;
     if octipus_models::registry::ModelRegistry::new(db.clone())
         .get_default_model()
@@ -899,7 +896,23 @@ pub(crate) async fn run_unattended(
         .await
         .map_err(|_| "pipeline template unreadable".to_owned())?
         .ok_or_else(|| format!("Unknown pipeline template \"{template_name}\""))?;
-    let specs = crate::agent_host::pipeline_effects::template_specs(db, &steps).await?;
+    crate::agent_host::pipeline_effects::template_specs(db, &steps).await
+}
+
+/// `createAndRunPipeline` for a background caller (a role heartbeat): the
+/// run is unattended and awaited to its end. `on_created` gets the id before
+/// any stage runs.
+///
+/// # Errors
+/// The run could not start.
+pub(crate) async fn run_unattended(
+    state: &Arc<AppState>,
+    (user, session): (&str, &str),
+    (template_name, specs): (&str, &[octipus_agent::pipeline_walk::StageSpec]),
+    (title, description): (&str, &str),
+    on_created: impl FnOnce(&str),
+) -> Result<String, String> {
+    let db = state.db().map_err(|f| f.to_string())?;
     let workspace_id: Option<String> =
         sqlx::query_scalar("SELECT workspace_id::text FROM sessions WHERE id = $1::uuid")
             .bind(session)
@@ -934,7 +947,7 @@ pub(crate) async fn run_unattended(
         space: false,
     };
     let walk = walker(state).map_err(|_| "agent runtime not ready".to_owned())?;
-    let (id, _) = Box::pin(walk.create_and_run(&cfg, &specs, on_created))
+    let (id, _) = Box::pin(walk.create_and_run(&cfg, specs, on_created))
         .await
         .map_err(|e| e.to_string())?;
     Ok(id)

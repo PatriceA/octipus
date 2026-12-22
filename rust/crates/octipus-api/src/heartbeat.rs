@@ -2621,6 +2621,7 @@ async fn run_task(
         }
     };
     renew.abort();
+    let _ = renew.await;
     // Work left in progress goes back to the owner, not round again.
     let current: Option<HeldRow> = sqlx::query_as(
         "SELECT status::text, assignee_kind, assignee_ref, checked_out_by FROM tasks WHERE id = $1::uuid",
@@ -2794,6 +2795,14 @@ async fn run_role_pipeline(
             .fetch_one(db)
             .await
             .unwrap_or_else(|_| template_ref.to_owned());
+    // Nothing is claimed that the run cannot start.
+    let specs =
+        match crate::routes::pipelines::unattended_specs(state, user, (&template_id, &template))
+            .await
+        {
+            Ok(s) => s,
+            Err(e) => return refused(e),
+        };
     let ready = match probe_role_work(db, user, role).await {
         Ok(r) => r,
         Err(e) => return refused(e),
@@ -2877,10 +2886,17 @@ async fn run_role_pipeline(
                     json!({ "id": id }),
                 )
                 .await;
-                if !matches!(&r, Ok(v) if v.get("error").is_none()) {
-                    tracing::error!(task_id = %id, "Role pipeline task checkout lost");
-                    lost.cancel();
-                    return;
+                match r {
+                    Ok(v) if v.get("error").is_some() => {
+                        tracing::error!(task_id = %id, "Role pipeline task checkout lost");
+                        lost.cancel();
+                        return;
+                    }
+                    // A failed call is not a lost claim: try again next tick.
+                    Err(err) => {
+                        tracing::warn!(task_id = %id, %err, "role pipeline: checkout renewal failed");
+                    }
+                    Ok(_) => {}
                 }
             }
         })
@@ -2929,14 +2945,16 @@ async fn run_role_pipeline(
             crate::routes::pipelines::run_unattended(
                 state,
                 (user, session),
-                (&template_id, &template),
+                (&template, &specs),
                 (&title, &description),
                 started,
             )
             .await
         }
     };
+    // Awaited: a renewal in flight cannot re-claim the task after release.
     renew.abort();
+    let _ = renew.await;
     watch.abort();
     let (mut status, mut summary) = ("failed".to_owned(), String::new());
     match ran {
