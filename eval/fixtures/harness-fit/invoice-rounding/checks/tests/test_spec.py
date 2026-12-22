@@ -42,6 +42,6 @@ class SpecTest(unittest.TestCase):
 
     def test_impossible_discounts_are_refused(self):
         line = Line("a", D(1), 100)
-        for invoice in [Invoice([line], 101), Invoice([line], -1), Invoice([Line("a", D(-1), 100)], 5), Invoice([], 5)]:
+        for lines, discount in [([line], 101), ([line], -1), ([Line("a", D(-1), 100)], 5), ([], 5)]:
             with self.assertRaises(ValueError):
-                invoice.discounted_nets()
+                Invoice(lines, discount).discounted_nets()

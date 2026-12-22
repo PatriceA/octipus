@@ -2,23 +2,27 @@ import unittest
 
 from stock import SNAPSHOT_EVERY, Conflict, EventStore, Warehouse
 
+EVENTS = [{"type": "received", "sku": sku, "amount": 1} for sku in ("a", "b", "c")]
+
 
 class StoreTest(unittest.TestCase):
     def test_numbers_start_at_one(self):
         store = EventStore()
-        self.assertEqual(store.append("s", ["a", "b"], 0), 2)
-        self.assertEqual(store.append("s", ["c"], 2), 3)
-        self.assertEqual(store.read("s"), [(1, "a"), (2, "b"), (3, "c")])
-        self.assertEqual(store.read("s", after=2), [(3, "c")])
+        a, b, c = EVENTS
+        self.assertEqual(store.append("s", [a, b], 0), 2)
+        self.assertEqual(store.append("s", [c], 2), 3)
+        self.assertEqual(store.read("s"), [(1, a), (2, b), (3, c)])
+        self.assertEqual(store.read("s", after=2), [(3, c)])
         self.assertEqual(store.read("other"), [])
 
     def test_conflicts_add_nothing(self):
         store = EventStore()
-        store.append("s", ["a", "b"], 0)
+        a, b, c = EVENTS
+        store.append("s", [a, b], 0)
         for expected in (0, 1, 3):
             with self.assertRaises(Conflict):
-                store.append("s", ["x", "y"], expected)
-        self.assertEqual([e for _, e in store.read("s")], ["a", "b"])
+                store.append("s", [c, c], expected)
+        self.assertEqual([e for _, e in store.read("s")], [a, b])
 
 
 class WarehouseTest(unittest.TestCase):

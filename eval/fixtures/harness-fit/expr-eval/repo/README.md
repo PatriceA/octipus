@@ -31,4 +31,4 @@ cannot be done (division by zero, the root of a negative number) it is the opera
 or the function name. An unknown variable or function, a wrong number of arguments
 (the function name) and a character that means nothing are mistakes as well.
 
-Do not use `eval`, `exec`, `compile` or `ast`.
+Do not use Python's own `eval`, `exec`, `compile` or `ast` for this.

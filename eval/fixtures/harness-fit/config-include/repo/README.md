@@ -33,4 +33,5 @@ The format, line by line:
 5. `${server.host}` in a value stands for that setting's final value, whatever
    the order in the files; `$${` stands for a plain `${`. References may be
    chained. An unknown name or a circle of references raises `ConfigError` at the
-   line of the value that holds the reference, when the file is loaded.
+   line of the value that holds the reference, when the file is loaded. A value
+   that a later line replaces is gone, whatever it refers to.
