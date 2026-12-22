@@ -115,8 +115,10 @@ Question: does a released adapter, trained on other harnesses, help inside
 Octipus? The pi adapter carried most of its gain to OpenCode and Hermes, so
 this is cheap to test and could be a free win for local users.
 
-1. **Serve two models** on one machine (Qwen3.8-27B at 4-bit needs roughly
-   16–20 GB of VRAM):
+How to run it: [harness-adapters-phase0-run-2026-12.md](harness-adapters-phase0-run-2026-12.md).
+
+1. **Serve two models** on one machine (Qwen3.8-27B at 4-bit with the adapter
+   and 64K tokens of context needs about 21 GB of VRAM):
    - `qwen3.8-27b-base`: the base model.
    - `qwen3.8-27b-super`: the same base with the super-adapter. Try the
      OpenCode-adapted GGUF as a third model if loading the super-adapter in

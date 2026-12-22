@@ -264,6 +264,23 @@ fn deviation(node: &Value, dev: &Value) -> Value {
     expected
 }
 
+/// Node's request with its system messages as one at the front (known issue 93).
+fn with_one_system_message(node: &Value) -> Value {
+    let mut expected = node.clone();
+    let messages = expected["body"]["messages"].as_array_mut().unwrap();
+    let texts: Vec<String> = messages
+        .iter()
+        .filter(|m| m["role"] == "system")
+        .map(|m| m["content"].as_str().unwrap().to_owned())
+        .collect();
+    messages.retain(|m| m["role"] != "system");
+    messages.insert(
+        0,
+        json!({ "role": "system", "content": texts.join("\n\n") }),
+    );
+    expected
+}
+
 // ── scripted HTTP reply ─────────────────────────────────────────────────
 
 /// Answer every request with `status` and `reply`; returns the base URL.
@@ -422,6 +439,16 @@ async fn providers_match_node() {
                     }
                 };
                 let rust = json!({ "url": prepared.url, "headers": headers_of(&prepared, case), "body": prepared.body });
+                let fixed = case.get("rustDeviation").map(|dev| {
+                    assert_eq!(dev["systemMessages"], "merged", "{name}");
+                    with_one_system_message(expected)
+                });
+                assert_ne!(
+                    fixed.as_ref(),
+                    Some(expected),
+                    "{name}: Node no longer differs"
+                );
+                let expected = fixed.as_ref().unwrap_or(expected);
                 if &rust != expected {
                     failures.push(format!(
                         "{name} ({key})\n  rust: {rust}\n  node: {expected}"

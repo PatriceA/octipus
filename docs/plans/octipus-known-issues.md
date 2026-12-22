@@ -102,6 +102,7 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 90 | A secret setting's `settings:changed` event carries no value | fixed in `4288d6d0`; tests in `docs/handoffs/ad09077b.md` |
 | 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; belongs with group F1/F5 of KI-C `ad09077b` if that item takes it, otherwise the final summary lists it |
 | 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; host-side mitigation in place, the final summary lists it |
+| 93 | A model with a strict chat template gets several system messages and refuses every turn | fixed; tests `a_custom_model_gets_one_system_message_at_the_front` and the declared deviations in `node_parity.rs` |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -964,3 +965,12 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 **Cause.** Nothing limits how many worktrees build or run the test gate at once, nothing checks free disk or memory before a build, and worktrees are never cleaned of build output after their branch merges. Host-side mitigation (not part of Octipus): `~/.cargo/config.toml` now sets line-tables-only debuginfo, no incremental builds, 12 jobs, and a global rustc slot limit (`~/.local/bin/rustc-slot`, 12 slots).
 
 **Rust requirement.** Cap concurrent heavy commands (builds, test gates) across all lanes and subagents with a configurable limit. Refuse to start a build when free disk or memory is below a threshold, and report it instead of starting. Delete build output from a subagent or lane worktree once its branch has merged. Regression: with the cap at 2, three subagents starting a gate at once run at most two at a time, and a merged worktree has no build directory left.
+
+
+## 93. A model with a strict chat template gets several system messages and refuses every turn
+
+**Symptom.** 22 Dec 2026, Qwen3.5 on `llama-server` build 13597 as a `custom-openai` model: every turn ends with HTTP 500, "System message must be at the beginning." The chat template of Qwen3.8-27B has the same rule.
+
+**Cause.** Node and the port send the static prompt as two system messages (install tier first, for prompt caching), and a compaction adds more. A server that applies the model's own template refuses all but one at the front.
+
+**Rust behaviour.** `custom-openai` requests carry one system message at the front, with the texts in their order, except for Claude models, whose cache breakpoints need them apart. `litellm`, Ollama and the hosted providers are unchanged.

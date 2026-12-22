@@ -20,6 +20,12 @@ use crate::{Completion, Request, StreamChunk, ToolCall, ToolCallDelta, Usage};
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// Node: 120 s for a whole request; a stream may run longer as long as bytes keep coming.
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(2);
+/// A reasoning model on the user's own hardware may write for many minutes; an
+/// agent turn asks for the whole reply, so a shorter limit cuts it off and asks
+/// again. Node gives the vendors' reasoning models as long.
+const CUSTOM_REQUEST_TIMEOUT: Duration = Duration::from_mins(30);
+/// The default of `ollama.requestTimeout`.
+const OLLAMA_REQUEST_TIMEOUT: Duration = Duration::from_mins(5);
 const IDLE_TIMEOUT: Duration = Duration::from_mins(3);
 /// Node keeps the first 500 characters of an error body.
 const ERROR_BODY_CHARS: usize = 500;
@@ -284,6 +290,11 @@ impl Provider {
         api_key: Option<String>,
     ) -> Result<Self, ClassifiedError> {
         let name = name.into();
+        let request_timeout = match name.as_str() {
+            "custom-openai" => CUSTOM_REQUEST_TIMEOUT,
+            "ollama" => OLLAMA_REQUEST_TIMEOUT,
+            _ => REQUEST_TIMEOUT,
+        };
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
             .redirect(same_origin_redirects())
@@ -295,7 +306,7 @@ impl Provider {
             dialect,
             api_key: api_key.filter(|k| !k.is_empty()),
             http,
-            request_timeout: REQUEST_TIMEOUT,
+            request_timeout,
             idle_timeout: IDLE_TIMEOUT,
             settings: Settings {
                 ollama: OllamaOptions::default(),
@@ -347,9 +358,17 @@ impl Provider {
 
     /// A custom-provider row (`custom-openai`, `custom-anthropic`,
     /// `custom-gemini`): the base URL is the row's endpoint, and `custom`
-    /// carries its auth placement, path override and extra headers.
+    /// carries its auth placement, path override and extra headers. An
+    /// `OpenAI`-compatible endpoint may be given with its `/v1`, as those servers
+    /// print it, or without.
     #[must_use]
-    pub fn with_custom(mut self, custom: CustomEndpoint) -> Self {
+    pub fn with_custom(mut self, mut custom: CustomEndpoint) -> Self {
+        if self.dialect == Dialect::OpenAi
+            && custom.path_override.is_none()
+            && self.base_url.ends_with("/v1")
+        {
+            custom.path_override = Some("/chat/completions".into());
+        }
         self.settings.custom = Some(custom);
         self
     }
@@ -1158,6 +1177,15 @@ fn finish_collected(
 #[cfg(test)]
 mod tests {
     use super::sse_data;
+
+    #[test]
+    fn a_model_on_the_users_machine_has_time_to_think() {
+        for (name, minutes) in [("custom-openai", 30), ("ollama", 5), ("openai", 2)] {
+            let provider =
+                super::Provider::new(name, super::Dialect::OpenAi, "http://x", None).unwrap();
+            assert_eq!(provider.request_timeout.as_secs(), minutes * 60, "{name}");
+        }
+    }
 
     #[tokio::test]
     async fn pinned_transport_uses_checked_address_and_returns_redirect() {

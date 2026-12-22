@@ -643,6 +643,12 @@ fn gateway_body(provider: &str, req: &Request, stream: bool) -> Obj {
         b.insert("stream_options".into(), json!({ "include_usage": true }));
     }
     let claude = is_anthropic_family(&req.model);
+    if provider == "custom-openai"
+        && !claude
+        && let Some(Value::Array(messages)) = b.get_mut("messages")
+    {
+        merge_system_messages(messages);
+    }
     if claude
         && req.cache_policy != Some(CachePolicy::Off)
         && let Some(Value::Array(messages)) = b.get_mut("messages")
@@ -673,6 +679,25 @@ fn gateway_body(provider: &str, req: &Request, stream: bool) -> Obj {
         drop_claude_sampling(&mut b);
     }
     b
+}
+
+/// All system messages as one at the front, in their order. A server that
+/// applies the model's own chat template (llama.cpp, `vLLM`) refuses the request
+/// when the template takes a single system message, as Qwen's does; the agent
+/// sends two, and more after a compaction.
+fn merge_system_messages(messages: &mut Vec<Value>) {
+    let is_system = |m: &Value| m["role"] == "system";
+    let texts: Vec<&str> = messages
+        .iter()
+        .filter(|m| is_system(m))
+        .filter_map(|m| m["content"].as_str())
+        .collect();
+    if texts.is_empty() || (texts.len() == 1 && messages.first().is_some_and(is_system)) {
+        return;
+    }
+    let merged = json!({ "role": "system", "content": texts.join("\n\n") });
+    messages.retain(|m| !is_system(m));
+    messages.insert(0, merged);
 }
 
 /// `custom-openai`'s path: the `OpenAI` SDK requests `{baseURL}/chat/completions`,

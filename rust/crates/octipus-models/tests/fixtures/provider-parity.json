@@ -2270,6 +2270,10 @@
   {
    "name": "custom-openai bearer",
    "kind": "body",
+   "rustDeviation": {
+    "issue": 93,
+    "systemMessages": "merged"
+   },
    "provider": "custom-openai",
    "options": {
     "model": "llama-3.3-70b",
@@ -2298,6 +2302,10 @@
   {
    "name": "custom-openai header auth path override extra headers",
    "kind": "body",
+   "rustDeviation": {
+    "issue": 93,
+    "systemMessages": "merged"
+   },
    "provider": "custom-openai",
    "options": {
     "model": "llama-3.3-70b",
@@ -2333,6 +2341,10 @@
   {
    "name": "custom-openai query auth bare path",
    "kind": "body",
+   "rustDeviation": {
+    "issue": 93,
+    "systemMessages": "merged"
+   },
    "provider": "custom-openai",
    "options": {
     "model": "llama-3.3-70b",
