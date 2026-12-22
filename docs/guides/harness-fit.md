@@ -6,7 +6,8 @@ Phase 0 of
 [the plan](../plans/harness-adapters-local-models-2026-12.md).
 
 **State:** nobody has run this with a real model yet. The harness, the 20 tasks
-and the comparison are tested with a fake backend and the reference solutions.
+and the comparison are tested with a real Octipus backend, a scripted model
+server and the reference solutions.
 Steps marked **(not tried)** are written from the documentation of the tools they
 name; correct them here when you run them.
 
@@ -64,16 +65,28 @@ vllm serve Qwen/Qwen3.8-27B --served-model-name qwen3.8-27b-base \
 
 Add both on the **Models** page as `qwen3.8-27b-base` and `qwen3.8-27b-super`:
 provider `ollama`, or **Custom (OpenAI-compatible)** with the server's `/v1`
-address ([CUSTOM-PROVIDERS.md](../CUSTOM-PROVIDERS.md)). Check each:
+address ([CUSTOM-PROVIDERS.md](../CUSTOM-PROVIDERS.md)). Enter as **Context
+window** what the server really gives, 32768 for the llama.cpp lines above. Left
+empty it counts as 128000, and long turns then fail at the server instead of being
+compacted. Check each (`$URL` is the backend, `$TOKEN` an admin's API token):
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" "$URL/api/models/qwen3.8-27b-super/check-capabilities"
 ```
 
-Child agents use the model bound to their topic, not `--model`. For a fair run,
-bind the text lanes to the model under test before each run. The comparison names
-every other model that took part, and does not trust attempts with a model that
-only one of the runs used.
+Child agents use the model bound to their topic, not `--model`. A backend without
+a default model answers no turn at all, and a child whose lane has no model fails.
+So before each run make the model under test the default and bind the text lanes to
+it:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "$URL/api/models/qwen3.8-27b-base/default"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.8-27b-base"}' "$URL/api/topics/assign-all"
+```
+
+The comparison names every other model that took part, and does not trust attempts
+with a model that only one of the runs used.
 
 ## 3. Prepare an eval user
 
@@ -90,7 +103,7 @@ does ends up in that user's data.
    File access is allowed by default, running commands is not:
 
    ```bash
-   WS=...                     # the personal workspace's id, GET /api/workspaces
+   WS=...                     # the personal workspace's id, GET /api/me/workspaces
    END=...                    # when the permission ends, as 2027-01-31T00:00:00Z
    allow() {
      curl -X PUT "$URL/api/tools/permissions" -H "Authorization: Bearer $OCTIPUS_API_KEY" \
@@ -105,7 +118,18 @@ does ends up in that user's data.
    This lets the agent run any command as the backend's user. Do it only on a
    machine you can afford to lose, and remove the permissions afterwards
    (`DELETE /api/tools/permissions/shell/execute`, ...).
-4. Hide the answers. The checks and solutions lie in `eval/fixtures/`, and an
+4. Let the agent go on after a tool call that ended unclearly. A command that
+   runs into its time limit, for example because the model's code never ends,
+   makes Octipus ask before the next change (`action_recovery/retry`); in a run
+   that is a setup error, and one of them spoils the file:
+
+   ```bash
+   curl -X PUT "$URL/api/auth/recovery-policy" -H "Authorization: Bearer $OCTIPUS_API_KEY" \
+     -H 'Content-Type: application/json' -d '{"autoApproveRecovery":true}'
+   ```
+
+   Set it back to `false` when the user is to be used for anything else.
+5. Hide the answers. The checks and solutions lie in `eval/fixtures/`, and an
    agent's shell can read them unless you do one of these:
    - Install bubblewrap, set `security.shellSandbox` to `required`, and keep the
      repository outside the workspace, `/usr`, `/etc`, `/opt`, `/tmp` and the
@@ -118,8 +142,9 @@ does ends up in that user's data.
 
    The sandbox holds for the shell tool. Leave CLI agents and the Docker tool off
    for this user.
-5. Set `memory.extractionCadence` to `off` while you measure, so that one attempt
-   cannot teach the next. Learning checks skip eval sessions by themselves.
+6. Bind no embedding model (**Topics** page) while you measure. Without one
+   Octipus stores no memories, so one attempt cannot teach the next. Learning
+   checks skip eval sessions by themselves.
 
 ## 4. Run
 
@@ -127,6 +152,9 @@ Run `octipus eval` as the same system user as the backend: both write to the
 copies. A backend in a container has its own user; the folders `octipus eval`
 makes under the mount must be writable for it (run the command with that user's
 id, `sudo -u '#<uid>'`).
+
+Run it from the root of the repository, where the tasks are in `eval/`, or name
+that folder with `--eval-dir`.
 
 **First a pilot** with the base model, the 20 tasks once:
 
@@ -162,10 +190,24 @@ octipus eval harness-fit --integration --base-url "$URL" --workspace-dir "$DIR" 
   crash) leaves `eval-runs/` in `$DIR`: remove it before the next run.
 - `--turn-timeout 600` shortens the longest wait. Use the same value for both.
 - On one GPU, do not use the backend for anything else meanwhile.
+- Use no other chat of the eval user during a run. The backend does not say which
+  chat a question comes from, so a question there ends the running attempt as if
+  its agent had asked.
+- The run puts a file `build.gradle` in `eval-runs/`, above the copies, and removes
+  it at the end. It makes Octipus take the copies for projects; without it the
+  agent's file tool writes to a folder of its session instead.
+- A file that an agent writes under a bare name (`cache.py` instead of the whole
+  path) still goes to such a folder, `sessions/` in `$DIR`. It is not judged, and it
+  stays: empty `sessions/` between the two runs, so that nobody finds a solution
+  there.
 
 Look at the first attempts before you wait for all 60. The comparison refuses
-files with setup errors. A turn that fails at the model server is repeated twice;
-if attempts still end as `TURN FAILED`, fix the server and repeat the run.
+files with setup errors. A turn that fails at the model server, or gets no answer
+from the backend, is repeated twice; if attempts still end as `TURN FAILED`, fix
+the server and repeat the run. After three attempts in a row without an answer
+from the backend the run stops. A tool call of the model that nobody can read is
+its own failure: the attempt has failed and is not repeated. When nearly every
+attempt ends that way, look at the server's tool-call parser first.
 
 ## 5. Compare
 

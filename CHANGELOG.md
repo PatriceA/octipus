@@ -27,7 +27,8 @@ labels reflect blast radius, not contract guarantees.
   over the agent's files with the original tests. The `harness-fit` suite has 20
   such coding tasks. Integration results now hold the turn's token and tool-call
   counts, an attempt that another model than `--model` answered is a setup
-  error, and a turn that failed at the provider is repeated instead of graded.
+  error, and a turn that failed at the provider or got no answer is repeated
+  instead of graded; a tool call the server cannot read fails the attempt.
   `octipus eval compare <base> <candidate>` pairs two runs and decides whether
   the second model is better, or says that the runs do not decide it
   ([EVALUATIONS.md](docs/EVALUATIONS.md#workspace-tests),
@@ -59,6 +60,10 @@ labels reflect blast radius, not contract guarantees.
   `octipus eval` looked for `tasks` or `tasks/...`, but the names are
   `tasks__list_tasks`. So `uses_tool: tasks` failed always, and
   `not_uses_tool: tasks` passed always.
+
+- **A broken tool call is reported as one.** When the model server or Octipus could
+  not read the arguments of a tool call, the reply quoted them, and could say that
+  the provider limits requests because the quoted text read like it.
 
 - **The PII filter no longer stalls on long unbroken text.** Its e-mail pattern
   took time quadratic in the length of a run of letters or digits: 80 KB of hex

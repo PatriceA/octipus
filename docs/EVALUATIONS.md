@@ -194,7 +194,10 @@ octipus eval my-suite --integration --workspace-dir ~/.octipus/workspace/users/<
 - **Copies.** Every attempt gets its own copy in `eval-runs/` there;
   `{{workspace}}` becomes its path. It is removed afterwards, on Ctrl-C too.
   A killed run leaves it behind; the next run then stops until you remove it.
-  `--keep-workspaces <dir>` keeps the agent's files in another folder.
+  `--keep-workspaces <dir>` keeps the agent's files in another folder. Above the
+  copies lies a `build.gradle` with one comment line: the agent's file tool writes
+  to a path only when it is in a project, and to the session's own folder
+  otherwise.
 - **`command_passes`** passes when the command ends with exit code 0 in time.
   It runs in a new folder made of the fixture, the agent's version of `sources`,
   and `overlay` on top, so changed tests or planted files elsewhere have no
@@ -214,7 +217,8 @@ octipus eval my-suite --integration --workspace-dir ~/.octipus/workspace/users/<
 - **Turns.** A turn ends after `--turn-timeout` seconds (1800) as a failed
   attempt, and so does one in which the agent asks the user a question. One that
   waits for the permission to use a tool is stopped and reported as a setup error
-  with the tool's name.
+  with the tool's name. After every turn the agents it left running are stopped,
+  before the work is judged.
 - **Interrupted runs.** Every `--integration` run writes `partial-<time>.json` to
   `eval/results/` after each test and removes it at the end. There is no resume.
 
@@ -229,6 +233,11 @@ provider reported no tokens; that shows as "not reported", never as zero.
 - **A turn that fails** ("I encountered an error…", a provider outage) is not
   graded. It is repeated up to twice, with a new copy and session after 20
   seconds. If it still fails, the attempt is saved as `turnFailed` with the text.
+- **No answer from the backend** (connection error, time-out, HTTP 429, 502, 503 or
+  504) is treated the same way. After three such attempts in a row the run stops
+  with exit code 2; the partial results file stays.
+- **A tool call that cannot be read** is the model's failure, not an outage: the
+  attempt has failed (`brokenCall`), is not repeated, and counts.
 - **A limit** (quota or budget), a model the backend refuses and a reply from
   another model than `--model` are setup errors.
 - **A reply without `usage`** does not show which model answered. It is graded,
