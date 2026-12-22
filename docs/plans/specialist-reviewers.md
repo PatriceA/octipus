@@ -1,306 +1,314 @@
 # Specialist reviewers: a review panel inside Code Review
 
-Status: proposed, 2026-12-01. Nothing here is built. New feature work is
-queued for after the Rust port (see `ROADMAP.md`), so file paths below point
-to the Node.js code and move with the port.
+Status: proposed 2026-12-01, checked against `main` at `56f5425` on
+2026-12-22. Nothing here is built. The Rust backend merged in #634 and #645,
+so this plan now targets the Rust code. It is not in `ROADMAP.md`'s
+"After the Rust port" order yet; where it goes is an owner decision.
+
+The findings about `main` below come from reading the code. No pipeline was
+run to confirm them.
 
 ## Why
 
 The *Code Review* stage of the Full Development Cycle
-(`src/db/seed-presets.ts`, stage "Code Review") is one reviewer with one
+(`contract/seeds.json`, `presets[0].steps[4]`) is one reviewer with one
 checklist: correctness, security, performance, error handling, quality,
-tests, dependencies, build results. Two results say a single generalist
-review misses more than a few focused ones:
+tests, dependencies, build results. Two results suggest a few focused
+reviews find more than one general one:
 
 - Human inspection: reviewers who each looked for one kind of defect found
   about 35% more defects than teams sharing one general checklist (Porter,
   Votta and Basili, IEEE TSE 1995, doi 10.1109/32.391380).
 - LLM judges: a panel with distinct roles matched human judgment better than
-  one judge, and lost that edge when every member had the same role
-  (ChatEval, arXiv 2308.07201).
+  one judge, and did worse when every member had the same role (ChatEval,
+  arXiv 2308.07201).
 
-Source: the "team of reviewers" pattern in Google Cloud's
-[5 agent orchestration patterns backed by research](https://dev.to/googlecloud/5-agent-orchestration-patterns-backed-by-research-2l43)
-and the CS Dojo video "7 agent orchestration patterns backed by research".
-We have not reproduced either result. Step 0 measures it on our own stack
-before anything becomes a default.
+Both are quoted as reported in Google Cloud's
+[5 agent orchestration patterns backed by research](https://dev.to/googlecloud/5-agent-orchestration-patterns-backed-by-research-2l43),
+the write-up behind the CS Dojo video "7 agent orchestration patterns backed
+by research". We have not reproduced either. Step 1 measures it on our own
+prompts before anything becomes a default.
 
-A long checklist also has a cost of its own. A model working through eight
-headings gives each one a pass. A reviewer told "you look for security
-defects, others cover the rest" spends its whole turn on one thing.
+The project already works this way by hand: #645 was read by five reviewers,
+split by area of the diff, and its description lists the defects they found.
+That split was by area, not by kind of defect, and had no single-reviewer
+run to compare with, so it is a precedent and not evidence.
 
-## What Octipus already has
+## What main has today
 
-| Piece | Where |
+| Piece | Where (`rust/crates/`) |
 |---|---|
-| Read-only review stage, enforced | `readOnly: true` on Code Review, checked by `snapshotStage` |
-| Review on a different model | `review` topic → `verify` lane (`src/models/topics.ts`), `qa_same_model` notice |
-| Focused roles | `review` and `security` roles (`src/core/agent/roles/`) with their own prompts and lanes |
-| Acting on findings | *Address Review* stage, then QA, then `qa_fail` back to Implementation |
-| Parallel children with a shared wait | `spawn_child` with `parallelGroup`, `collect_children` |
-| Waiting for a free agent slot | `spawnWaitingForSlot` in `pipeline-manager.ts` |
+| Stage visit, shared by the serial walker and parallel lanes | `visit_step` / `visit_step_inner`, `octipus-agent/src/pipeline_walk.rs` |
+| One worker per stage | `PipelineEffects::run_stage` → `run_worker`, `octipus-api/src/pipeline_effects.rs` |
+| Read-only enforcement | write tools removed (`stage_tools`), git snapshot before and after; a violation pauses the run and keeps the report (`pipeline_walk/retained.rs`) |
+| Findings acted on | *Address Review* reads `{{previousOutput}}`, then QA, then `qa_fail` back to Implementation |
+| Focused roles | `review` and `security` in `contract/seeds.json` |
+| Waiting for an agent slot | `StageResult::AtCapacity`: the walker waits 500 ms and visits the stage again |
+| Fenced-JSON parsing and one correction turn | `verdict_fence_bodies`, `qa_verdict_correction_input`, `octipus-agent/src/qa_gate.rs` |
 
-What is missing: a pipeline stage can run only one worker. No stage can run
-several reviewers on the same tree and hand one merged list to the next
-stage.
+Four things on `main` get in the way:
+
+1. **Preset stages lose their role.** `template_specs` reads `step.role` and
+   falls back to `general`. No preset step has `role`; they declare `topic`.
+   Node mapped one to the other (`stageRoleOf` in
+   `src/core/agent/templates.ts` at `fe3a173`). As written, every preset
+   stage, Code Review included, runs as `general`, with that role's prompt,
+   tools and model instead of the reviewer's. Step 0 fixes this.
+2. **`security` is on the builder's lane.** `canonical_topic` maps `security`
+   to `build` and `review` to `verify`. A security reviewer that used its
+   role's topic would share the model that wrote the code.
+3. **The same-model notice is gone.** `docs/plans/gauntlet-loop.md` describes
+   a `qa_same_model` notice. The Rust code has none.
+4. **Custom recipes cannot declare review stages.** `step_config`
+   (`octipus-api/src/routes/pipelines.rs`) refuses unknown fields, and its
+   list has no `readOnly`, `runsCommands` or `verifyCommand`.
 
 ## Design
 
-### D1. The panel lives inside one stage, not in the graph
+### D1. The panel runs behind `run_stage`, not in the graph
 
-`pipeline-graph.ts` compiles three shapes on purpose: chain, plan loop and
-human step. A parallel fan-out with a join would bring partial-failure
-rules, resuming half a fan-out, and lanes inside lanes into the graph, for
-one use case. DESIGN.md says not to build a general engine for that.
+`octipus-agent/src/pipeline.rs` compiles three shapes on purpose: chain, plan
+loop and human step. A parallel branch with a join would bring partial
+failure and half-finished resumes into the graph for one use case.
 
-Instead, a step declares a panel. `runStepNode` runs one worker per reviewer
-through the same `spawnWorker` call it uses today, waits for all of them,
-and merges their reports into the stage output. Still one node, one visit,
-one checkpoint, one row in the pipeline view. The graph, edges, retries and
-lanes do not change.
+Instead `run_stage` branches: with a panel, it runs one worker per reviewer,
+waits for all of them and returns **one** `StageResult`. The graph, edges and
+retries do not change. `AGENTS.md` requires the serial and lane paths to stay
+equal; both reach the panel through `visit_step`, so there is one
+implementation, tested on both.
 
 ### D2. Template field
 
-```ts
-// src/db/schema/pipeline-templates.ts, on PipelineStepConfig
-reviewPanel?: {
-  reviewers: Array<{
-    key: string;            // 'correctness' | 'security' | 'simplicity' | custom
-    focus: string;          // one sentence: what this reviewer looks for
-    role?: string;          // defaults to the stage role ('review')
-    topic?: string;         // defaults to the role's topic; lets the operator bind a different model
-    toolIds?: string[];     // defaults to the stage's toolIds
-    required?: boolean;     // the stage fails if a required reviewer fails (default false)
-    runsCommands?: boolean; // only the reviewer that runs the checks; default false
-  }>;
-};
+On `StageSpec`, parsed in `template_specs`:
+
+```rust
+pub struct ReviewPanel {
+    /// Prompt template. Empty after expansion = run the stage as today.
+    pub enabled: String,
+    pub reviewers: Vec<Reviewer>,
+}
+pub struct Reviewer {
+    pub key: String,           // "correctness", "security", ...
+    pub focus: String,         // one sentence: what this reviewer looks for
+    pub role: Option<String>,  // default: the stage's role
+    pub topic: Option<String>, // model lane; default "verify", NOT the role's topic
+    pub lead: bool,            // exactly one per panel
+}
 ```
 
-With `reviewPanel` set, the stage's `promptTemplate` becomes the shared
-part: task, diff, previous output. The framework appends each reviewer's
-focus block (D3). Stage-level `readOnly` applies to every reviewer.
-`runsCommands` moves to the reviewer level, so the test suite runs once
-rather than three times.
+- `enabled` works like `verifyCommand: '{{param.verifyCommand}}'`: a recipe
+  parameter fills it, and empty means off.
+- `topic` defaults to `verify` because of point 2 above. `run_worker` and
+  `stage_model` resolve the model from the role's topic only, so both need
+  this override.
+- Validation (`stage_errors`): 2–5 reviewers, unique keys, exactly one
+  `lead`, stage is `readOnly`, and not a `qa_validation`, `producesArtifacts`
+  or `producesPlan` stage. QA stays the one auditor of record.
 
-Validation (`pipeline-validation.ts`): 2–5 reviewers, unique keys, at least
-one `required`, no `producesArtifacts`, no `producesPlan`, and not on a
-`qa_validation` stage. QA stays the one auditor of record.
+### D3. The lead reviewer
 
-### D3. What each reviewer is told
+One reviewer is the lead. It does three things the others do not:
 
-Every reviewer gets the same input as today's single reviewer, plus:
+- **Runs the checks** (tests, lint, types), so they run once and not once per
+  reviewer.
+- **Owns the handoff block.** The walker reads the stage's raw reply for
+  environment blocks, pending decisions, deferrals and dependencies
+  (`after_reply`). Only the lead gets `HANDOFF_EMIT_INSTRUCTION`; control
+  blocks from the others are stripped.
+- **Is required.** Without its report the stage has no result (D6).
 
-- `YOUR FOCUS: <focus>`.
-- `OTHER REVIEWERS COVER: <the other reviewers' focus lines>. Report a
-  defect outside your focus only if it is critical.` This keeps the panel
-  from writing three copies of the same general review, which is how
-  ChatEval's same-role panel lost its advantage.
-- The diff for the item at the top, rather than "the implementation
-  above". The base is the lane worktree's `baseSha` under parallel lanes,
-  or the workspace HEAD recorded when the item started on a serial run
-  (`workspaceHead`). Nothing computes this diff today: step 1 adds it, and
-  a run with no recorded base falls back to the uncommitted changes plus
-  the last commit, and says so.
-- An output contract: a fenced `json` block parsed with the existing
-  `verdictFenceBodies` helper.
+Default panel:
+
+| key | role | lane | focus | lead |
+|---|---|---|---|---|
+| `correctness` | `review` | verify | Logic errors, edge cases, error handling, performance, tests that miss the change | yes |
+| `security` | `security` | verify | Injection, access control, secrets, unsafe input, dependency risk | |
+| `simplicity` | `review` | verify | Needless complexity, duplication, naming, conventions, dead code | |
+
+### D4. What each reviewer is told
+
+The stage input as built today, plus:
+
+- `YOUR FOCUS: <focus>`
+- `OTHER REVIEWERS COVER: <their focus lines>. Report a defect outside your
+  focus only if it is critical.` Without this the panel drifts into several
+  copies of the same review.
+- The item's base commit and `git diff <base>`, with the diff inline when it
+  is small. Reviewers have `shell`; the `security` role has no `git` tool.
+- A fenced `json` report:
 
 ```json
 {
   "findings": [
-    { "severity": "critical|major|minor", "file": "src/x.ts", "line": 42,
-      "issue": "...", "evidence": "command output or code quote", "fix": "..." }
+    { "severity": "critical|major|minor", "file": "src/x.rs", "line": 42,
+      "issue": "...", "evidence": "...", "fix": "..." }
   ],
   "checked": ["..."],
   "notChecked": ["..."]
 }
 ```
 
-A reviewer whose block is missing or malformed gets one correction turn, as
-the QA verdict does (`qaVerdictCorrectionInput`). After that its report
-counts as a failure (D5).
+A missing or malformed block gets one correction turn, then counts as a
+failed review.
 
-Default panel for the Full Development Cycle:
+The base commit is known for a lane (`plan_items.lane.worktree.baseSha`). A
+serial run records none, so the walker must store the full HEAD in
+`WalkState` when an item starts. With no base, the prompt says so and the
+reviewer works from the previous output, as today.
 
-| key | role / lane | focus | runs checks | required |
-|---|---|---|---|---|
-| `correctness` | `review` / verify | Logic errors, edge cases, error handling, tests that miss the change | yes (tests, lint, types) | yes |
-| `security` | `security` / security | Injection, authz, secrets, unsafe input, dependency risk | no | no |
-| `simplicity` | `review` / verify | Needless complexity, duplication, naming, conventions, dead code | no | no |
+### D5. Merging is code, not another model turn
 
-Performance stays with `correctness` until step 0 shows it deserves its own
-reviewer.
+A synthesizer model would cost a turn and could drop a finding silently.
 
-### D4. Merging is code, not another model turn
-
-A synthesizer model would add a turn, cost, and a place where a finding can
-be dropped without anyone noticing. The merge is deterministic:
-
-1. Collect findings from every reviewer that completed.
-2. Treat two findings as one when they name the same file, lines within 3,
-   and the same severity or one level apart. Keep the higher severity, list
-   both reviewer keys, and keep both `issue` texts when they differ.
+1. Collect findings from every reviewer that finished.
+2. Join two findings only when they name the same file, lines within 3, and
+   come from different reviewers. Keep the higher severity, both keys and
+   **both texts**: two distinct defects can sit on neighbouring lines.
 3. Sort by severity, then file and line.
-4. Render one markdown report: findings table, then per reviewer `checked`
-   and `notChecked`, then any reviewer that did not run (D5), then the check
-   commands with exit codes.
+4. Render one markdown report: reviewers that did not run, the findings,
+   `checked` / `notChecked` per reviewer, then the lead's command results.
 
-That report is the stage output, so *Address Review* reads one list through
-`{{previousOutput}}` with no prompt change. The raw per-reviewer reports go
-on the node (`output` keeps the merged report; a new
-`pipeline_nodes.panel` jsonb column holds the parts) for the UI and for
-audits.
+The report plus the lead's handoff block is the stage's raw reply, so
+Address Review needs no prompt change. Counters are combined: commands, model
+calls and usage are summed, uncertain-action ids are joined.
 
-### D5. Failures stay visible
+Per-reviewer status, model, agent id, tokens and findings go to
+`pipelines.metadata.reviewPanels.<node>.<item>`, written with `jsonb_set` in
+SQL like `stageProviders`, so lanes do not overwrite each other. Node rows
+are reused by every item, so a column there would keep only the last one.
+No migration is needed.
 
-- A required reviewer that errors, times out, or fails the output contract
-  twice fails the stage, the same way a single reviewer failing does today.
-- An optional reviewer that fails does not fail the stage. The merged
-  report opens with `Security review did not run: <reason>`, and the
-  Summary & Handoff stage carries the line into *Known limitations*. A
-  missing review must never read as a clean one (DESIGN.md, "Report failure
-  and uncertainty accurately").
-- A reviewer that reports zero findings and an empty `checked` list is
-  treated as a failure to review, not as a pass.
+### D6. Failures stay visible
 
-### D6. Models
+- **Lead fails:** return its `StageResult`. The walker's handling of refusals,
+  quota, login, network and contract failures applies unchanged.
+- **Another reviewer fails:** the stage continues, and the report opens with
+  `Security review did not run: <reason>`. A network failure is the
+  exception: it is returned like the lead's, so the stage waits and retries.
+- **Nothing checked:** zero findings with an empty `checked` list is a failed
+  review, not a clean one.
+- **A file changed:** reviewers share a worktree, so per-worker snapshots
+  would blame all of them. The panel takes one snapshot around all reviewers
+  and returns `FailureKind::ReadOnly` with the merged report. The run pauses
+  and the coordinator can accept the report, as for any read-only stage. The
+  message cannot say which reviewer wrote the file.
 
-Each reviewer resolves its model through `resolveStageModel` with its own
-role and topic, so the operator can bind `security` and `verify` to
-different models. That gives some of the "council of models" diversity
-without a council. `noteReviewModel` runs per reviewer. The
-`qa_same_model` notice fires once if any reviewer resolves to the builder's
-model, and names that reviewer.
+### D7. Slots and budget
 
-### D7. Slots, budget, and lanes
+- `run_worker` returns `AtCapacity` when no slot is free. Passed up, that
+  would rerun the whole stage, so the panel retries only the refused reviewer
+  until the run is cancelled.
+- `agent.maxConcurrentAgents` defaults to 10. Three lanes in review would ask
+  for nine. The panel always spawns with `keep_free_slots: 1`, on serial runs
+  too, to leave a slot for chat.
+- A stage token cap is split evenly between reviewers. Tokens are summed into
+  the one `StageResult`, so node, item and pool totals stay right.
 
-- Reviewers spawn concurrently through `spawnWaitingForSlot`. Under
-  parallel lanes, a panel of 3 with `maxParallelItems: 3` asks for up to 9
-  slots. When slots run out, the extra reviewers wait. They are never
-  dropped.
-- Budget: `node.maxTokens`, when set, is the panel's total. Each reviewer
-  gets `cap / n` by default, and one that stops early does not lend its
-  share to the others. Spending is charged to the node as today
-  (`onTokens`), and the pipeline view shows it per reviewer.
-- Each reviewer runs in the item's worktree with the same context the
-  stage worker gets today. The read-only snapshot is taken once, before the
-  first reviewer starts and after the last one ends.
+### D8. Resume
 
-### D8. Resume and restart
+`save_partial` keeps one text per attempt, so concurrent reviewers would
+overwrite each other. A panel saves each finished report by reviewer key,
+next to `partial` in both places it is stored: the checkpoint state and
+`plan_items.lane.walk`. `WalkState` gains the field so it survives a reload.
+A resumed attempt runs only the reviewers with no saved report; a new attempt
+starts all of them. Text from an unfinished reviewer is not kept.
 
-The checkpoint state gains `panel: { [key]: { status, report?, error? } }`,
-saved as each reviewer finishes. A restart or resume re-runs only the
-reviewers that had not finished. A new stage attempt (next item, a
-`qa_fail` bounce) starts the whole panel again. Each reviewer gets its own
-`resumeKey` (`…:${attemptId}:${key}`), so CLI conversations do not collide.
+### D9. Same-model warning
 
-### D9. No "review until everyone approves" loop
+`metadata.stageProviders` records the model of each stage. When a reviewer
+resolves to the Implementation stage's model, the merged report and the
+pipeline view say so. This covers panels only; bringing back the general
+`qa_same_model` notice is separate work.
 
-The article's prompt loops with fresh reviewers until all approve, with no
-cap. Octipus already has a bounded loop: Address Review fixes, QA judges,
-and `qa_fail` sends the item back to Implementation (3 retries, then a
-person decides). The panel feeds that loop and does not add one of its own.
-A focused re-review (only the reviewers that raised critical or major
-findings, at most once) is listed under Later. Step 0's numbers decide
-whether it is worth it.
+### D10. No "review until everyone approves" loop
+
+Octipus already has a bounded loop: Address Review fixes, QA judges, and
+`qa_fail` returns to Implementation until retries run out and a person
+decides. The panel feeds that loop and adds none.
 
 ## Steps
 
-### Step 0. Measure first (eval, no product change)
+### Step 0. Give preset stages their role back
 
-Build a seeded-defect suite, `eval/review-panel.yaml`, with fixtures under
-`eval/fixtures/review-panel/`:
+A bug fix worth making whether or not the panel is built. `template_specs`
+derives the role from `topic` with Node's rules: a registered role is used, a
+lane name runs as `general`, and anything else is kept so it fails as an
+unknown role. Test: the shipped Full Development Cycle resolves Code Review
+to `review` and QA Validation to `qa`.
 
-- About 20 small diffs on a fixture repo. Each has 1–3 planted defects
-  tagged with a category (logic, edge case, security, maintainability) and
-  a few clean diffs to measure false alarms.
-- Run each diff through (a) today's single Code Review prompt and (b) the
-  three-reviewer panel, both on the same `verify` model, with security on
-  the same model too, so the only variable is the split.
-- Record defects found per category, false positives, tokens and wall
-  time.
+### Step 1. Measure, with no product change
 
-Ship the panel as the preset default only if recall improves enough to
-justify the token cost, which is expected to be about 2–2.5× the review
-stage, not 3×, because each prompt and tool set is narrower. Otherwise it
-ships opt-in and the numbers go in this plan. Also run (c), the panel with
-`security` on a different model, to see whether model diversity adds
-anything on top of role diversity.
+About 20 small diffs, each with 1–3 planted defects tagged by kind, plus a few
+clean ones. Compare (a) today's Code Review prompt with (b) the three focused
+prompts merged by D5, on the same model. Record defects found by kind, false
+alarms, tokens and time, over several repeats. Then run (c): `security` on a
+second model.
 
-### Step 1. Engine support
+`octipus eval` cannot run this: unit mode makes one completion per test, and
+`--integration` goes through chat routing. Use a throwaway script that gives
+both arms the same diff and file context without tools. That measures the
+prompt split, not tool use, so step 3 checks it on real runs.
 
-- `PipelineStepConfig.reviewPanel` plus validation (D2).
-- `runStepNode`: a panel branch that builds per-reviewer inputs (D3),
-  spawns them concurrently (D7), parses their output contracts with one
-  correction turn each, and merges (D4).
-- Migration: `pipeline_nodes.panel jsonb`.
-- Checkpoint `panel` state and partial resume (D8).
-- Failure rules (D5).
-- Events: `reviewer_started` and `reviewer_finished` (key, model, tokens,
-  finding count, error) on the existing `pipeline_event` stream.
+Decide from the numbers. The token cost is unknown; three times the review
+stage is the working ceiling. If the split does not find clearly more
+defects, stop here and record the result.
 
-Tests:
-- The merge: duplicates across reviewers, a severity disagreement, empty
-  reports, a malformed block then a corrected one.
-- A required reviewer fails, so the stage fails.
-- An optional reviewer fails, so the stage passes and the report and
-  summary name the gap.
-- A restart with one reviewer done re-runs only the other two.
-- Under lanes, a slot limit of 1 makes the reviewers run one after another
-  and they all finish.
-- A reviewer that writes a file fails the read-only check.
-- `qa_same_model` names the reviewer.
+### Step 2. Engine
 
-### Step 2. Preset and UI
+- `ReviewPanel` on `StageSpec`, parsing, validation, topic override (D2).
+- Panel branch in `run_stage`: inputs, concurrent workers, correction turn,
+  merge, failures, snapshot (D3–D7).
+- Base commit for serial items (D4), saved reports (D8), warning (D9).
+- `reviewer_started` / `reviewer_finished` events through `pipeline_event`.
 
-- Full Development Cycle: Code Review gets the default panel from D3, as
-  the default or opt-in depending on step 0. A recipe parameter
-  `reviewPanel: single | panel` lets a run choose.
-- Bug Fix keeps a single reviewer. Small fixes are where the article's
-  sources found parallel agents did not help (arXiv 2610.10263), and that
-  recipe has no Code Review stage today anyway.
-- Pipeline view: the Code Review node shows one sub-row per reviewer with
-  status, model, tokens and finding count, and the merged findings table
-  with reviewer badges.
-- Recipe editor: the panel is editable in both the visual and text views,
-  as one stored definition (DESIGN.md, "Share mechanisms").
+Tests, serial and in `tests/pipeline_lanes.rs`:
 
-### Step 3. Chat-side reviews
+- Merge: joined findings keep both texts; severity conflict; malformed block
+  corrected once, then failed.
+- Lead failure keeps its failure kind; another reviewer's failure is named in
+  the report; an empty review is a failure.
+- A restart with one report saved runs only the other two.
+- One free slot: reviewers run one after another and all finish.
+- A changed file pauses the run with the merged report retained.
+- `security` resolves to the `verify` lane.
+- A control block from a non-lead reviewer has no effect.
 
-For "review this PR / diff" in chat, the root can already spawn several
-`review` children with one `parallelGroup`. Add to
-`delegation-prompt.md`: for a non-trivial review, spawn 2–3 reviewers with
-distinct focus lines and the "others cover" clause, run a reviewer with
-commands only once, and merge into one list (the existing "synthesize one
-unified reply" rule). No new tool. Add one case to
-`eval/capability-orchestration.yaml` that checks the focus lines are
-distinct.
+Gates: the Rust commands in `AGENTS.md`.
 
-## Costs
+### Step 3. Preset, API and UI
 
-- Tokens: one review turn becomes n. Step 0 sets the real figure. The
-  narrower prompts, tool sets, and running the test suite once are why it
-  should be under n×.
-- Wall time: about the slowest reviewer rather than the sum, when slots are
-  free.
-- Slots: n per item under parallel lanes (D7).
+- **Preset:** add the panel and a `reviewPanel` parameter, empty by default,
+  to Full Development Cycle in `contract/seeds.json`. Unedited installs pick
+  it up at boot (`reconcile_preset`); edited copies keep their version. The
+  seed comparison against Node and the baselines that contain the preset will
+  differ, so record that as a deliberate deviation.
+- **Real runs:** compare a few runs with and without the panel before turning
+  it on by default.
+- **Bug Fix** is unchanged. It has no Code Review stage, and the article
+  reports no gain from parallel subagents on small fixes (arXiv 2610.10263).
+- **Pipeline view:** one row per reviewer (status, model, tokens, findings).
+- **Custom recipes:** accept `reviewPanel` and `readOnly` in `step_config`,
+  `contract/openapi.json` and the editor in `web/app/pipelines/page.tsx`.
+  Can ship later than the preset.
+
+### Step 4. Chat-side reviews
+
+For "review this PR" in chat, the root can already spawn parallel `review`
+children. Add to `octipus-agent/prompts/delegation-prompt.md`: for a
+non-trivial review, spawn 2–3 reviewers with distinct focus lines and the
+"others cover" clause, let one run the checks, and merge into one list. No
+new tool. Skip this if step 1 shows no gain.
 
 ## Later
 
-- Focused re-review after Address Review: only reviewers with critical or
-  major findings, at most one round (D9).
-- A `performance` reviewer, on by recipe parameter, for changes that touch
-  hot paths or queries.
-- Reviewer-level `scorers` (deterministic checks on a reviewer's report),
-  reusing the `spawn_child` scorers.
-- Per-file routing: give `security` only the files that handle input,
-  auth or secrets, to cut its tokens.
+- One focused re-review after Address Review, by the reviewers that raised
+  critical or major findings.
+- A separate `performance` reviewer for changes to hot paths or queries.
+- Sending `security` only the files that handle input, access or secrets.
 
 ## Open questions
 
-- Is the line window of 3 in D4 right, or should duplicates match on the
-  enclosing symbol (the repo registry's `find_symbol`)?
-- Should `security` be required when the diff touches auth, crypto or
-  input handling? That needs a cheap path classifier, possibly a decision
-  model call.
-- Does the `review` role prompt need a lighter variant for panel members,
-  so its general checklist does not undo the focus line?
+- Should `security` also be required when the diff touches access control,
+  cryptography or input handling?
+- Does the `review` role prompt need a shorter variant for panel members, so
+  its general checklist does not undo the focus line?
