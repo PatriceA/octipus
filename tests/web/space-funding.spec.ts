@@ -135,8 +135,10 @@ test('My work lists my open tasks grouped by space', async ({ authenticatedPage:
   await expect(launch.getByTestId('my-work-task').first()).toContainText('Ship release notes');
   await expect(launch.getByTestId('my-work-task').first()).toContainText('high');
   await expect(page.getByRole('region', { name: 'Personal' })).toContainText('Renew passport');
-  await page.locator('aside summary').filter({ hasText: /^Library$/ }).click();
-  await expect(page.getByRole('link', { name: 'Outputs', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('outputs');
+  await expect(launcher.getByRole('link', { name: 'To-dos · Assigned to me' })).toBeVisible();
   expectNoConsoleErrors(consoleErrors);
 });
 

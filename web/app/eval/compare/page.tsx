@@ -17,7 +17,6 @@ import { useState } from 'react';
 import { ScoreBar } from '@/components/eval/ScoreBar';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { api } from '@/lib/api';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { cn, formatDate } from '@/lib/utils';
 
 interface EvalRunSummary {
@@ -60,7 +59,6 @@ interface EvalListItem {
 }
 
 export default function ComparePage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const searchParams = useSearchParams();
   const initialIds = searchParams.get('ids')?.split(',').filter(Boolean) || [];
 
@@ -136,8 +134,7 @@ export default function ComparePage() {
 
         <div className="flex items-center gap-3">
           <div>
-            {desktop ? <h1 className="text-2xl font-semibold tracking-tight">Compare results</h1>
-              : <h1 className="text-base font-semibold lowercase"><span className="text-outline">octi:</span><span className="text-on-surface">~/eval/compare</span><span className="text-primary font-bold"> $</span><span aria-hidden className="term-caret" /></h1>}
+            <h1 className="text-2xl font-semibold tracking-tight">Compare results</h1>
             <p className="text-sm text-on-surface-variant">
               Select 2-5 eval runs to compare side by side
             </p>

@@ -209,14 +209,16 @@ test.describe('chat page', () => {
       agentId: 'history-agent', agentEvent: 'action',
       toolCalls: toolStarts.slice(-44).flatMap((event) => event.data.toolCalls),
     }, 'sess-1');
-    await expect(page.getByTitle('44 tool calls')).toBeVisible();
+    const activity = page.getByRole('region', { name: 'Chat activity' });
+    await activity.getByText('Agent activity', { exact: true }).click();
+    await expect(activity.getByText('44 tool calls')).toBeVisible();
 
     releaseHistory = true;
     await Promise.all(pendingFirstPages.map((route) => fulfillEventPage(route, 0)));
 
-    await expect(page.getByTitle('53 tool calls')).toBeVisible();
-    await expect(page.getByText('25 model turns')).toBeVisible();
-    await expect(page.getByText('Stopped at turn limit')).toBeVisible();
+    await expect(activity.getByText('53 tool calls')).toBeVisible();
+    await expect(activity.getByText('25 model turns')).toBeVisible();
+    await expect(activity.getByText('Stopped at turn limit')).toBeVisible();
     // Chat backfills one page per polling cycle; the first page already
     // contains all tool calls, so rendering them does not imply pagination finished.
     await page.clock.fastForward(10_000);

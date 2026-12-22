@@ -5,7 +5,6 @@ import { Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Chevron
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { describeCron, SchedulePicker } from '@/components/schedule-picker';
 import { PageHeader } from '@/components/ui/page-header';
 import { Portal } from '@/components/ui/portal';
@@ -1290,21 +1289,13 @@ export default function HooksPage() {
   const workspaceId = useWorkspaceId();
   const [showCreate, setShowCreate] = useState(false);
   const [editingHook, setEditingHook] = useState<Hook | null>(null);
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const params = useSearchParams();
   const router = useRouter();
-  const [classicTab, setClassicTab] = useState<'hooks' | 'tasks' | 'calendar' | 'executions'>('hooks');
-  const [classicExecutionHook, setClassicExecutionHook] = useState<string | null>(null);
   const tabParam = params.get('view');
-  const activeTab = desktop ? (tabParam === 'tasks' || tabParam === 'calendar' || tabParam === 'executions' ? tabParam : 'hooks') : classicTab;
-  const viewingExecutions = desktop ? params.get('hook') : classicExecutionHook;
+  const activeTab = tabParam === 'tasks' || tabParam === 'calendar' || tabParam === 'executions' ? tabParam : 'hooks';
+  const viewingExecutions = params.get('hook');
 
   function setActiveTab(tab: typeof activeTab, hook: string | null = null) {
-    if (!desktop) {
-      setClassicTab(tab);
-      setClassicExecutionHook(hook);
-      return;
-    }
     const next = new URLSearchParams(params.toString());
     if (tab === 'hooks') next.delete('view'); else next.set('view', tab);
     if (hook) next.set('hook', hook); else next.delete('hook');
@@ -1380,7 +1371,7 @@ export default function HooksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={desktop ? 'Schedules & hooks' : 'hooks'}
+        title="Schedules & hooks"
         description="Event-driven automation. Create hooks that trigger on messages, agent events, schedules, or incoming webhooks."
         actions={
           <button

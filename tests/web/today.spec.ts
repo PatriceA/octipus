@@ -13,7 +13,7 @@ import { dailyTemplate, dayFromToday, endOfDay, N, serve, sha, T, TODAY } from '
 const at = (h: number, m = 0) => { const d = new Date(); d.setHours(h, m, 0, 0); return d.toISOString(); };
 
 test.describe('Today', () => {
-  test('is in the sidebar near the top, and shows overdue, due today and My Day once each', async ({ authenticatedPage: page }) => {
+  test('opens from the launcher and shows overdue, due today and My Day once each', async ({ authenticatedPage: page }) => {
     await stubGateway(page);
     await serve(page, {
       tasks: [
@@ -25,8 +25,10 @@ test.describe('Today', () => {
       ],
     });
     await page.goto('/');
-    const nav = page.getByRole('link', { name: 'Today', exact: true }).first();
-    await nav.click();
+    await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('searchbox').fill('today');
+    await launcher.getByRole('link', { name: 'Today', exact: true }).click();
     await expect(page).toHaveURL(/\/today$/);
     await expect(page.getByTestId('today-group-overdue').getByRole('listitem')).toHaveText([/Renew insurance/]);
     await expect(page.getByTestId('today-group-due').getByRole('listitem')).toHaveText([/Pay the bill/]);

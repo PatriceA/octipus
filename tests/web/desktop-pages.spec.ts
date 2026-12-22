@@ -22,7 +22,6 @@ test.describe('desktop page structure', () => {
     }));
 
     await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Workspace layout').selectOption('desktop');
     await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
     const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
     await launcher.getByRole('searchbox').fill('Monthly report');
@@ -37,7 +36,7 @@ test.describe('desktop page structure', () => {
     active = false;
     await page.reload();
     await expect(dashboard).toHaveCount(0);
-    await expect(page.getByLabel('Workspace layout')).toHaveValue('desktop');
+    await expect(page.getByRole('navigation', { name: 'Workspace dock' })).toBeVisible();
   });
 
   test('opens the same case through a related contact and preserves the case URL', async ({ authenticatedPage: page }) => {
@@ -50,7 +49,6 @@ test.describe('desktop page structure', () => {
     await page.route('**/api/cases/matter-1', route => json(route, 200, matter));
 
     await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Workspace layout').selectOption('desktop');
     await page.goto('/contacts?contact=c1');
     await expect(page.getByRole('navigation', { name: 'Page location' })).toContainText('Business');
     await page.getByRole('link', { name: 'Contract review' }).click();
@@ -65,7 +63,6 @@ test.describe('desktop page structure', () => {
   test('does not open a local task from the Activity inbox of a remote space', async ({ authenticatedPage: page }) => {
     await page.addInitScript(() => {
       localStorage.setItem('octipus.activeWorkspace', 'remote-workspace');
-      localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 }));
     });
     const now = new Date().toISOString();
     await page.route('**/api/remote-spaces', route => json(route, 200, { remoteSpaces: [{

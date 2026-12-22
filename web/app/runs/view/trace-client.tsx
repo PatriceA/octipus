@@ -1,12 +1,11 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/components/ui/page-header';
 import { useWorkspaceId } from '@/lib/workspace-context';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -62,8 +61,6 @@ const BAR_COLOR: Record<string, string> = {
 };
 
 export default function TraceClient() {
-  const router = useRouter();
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const workspaceId = useWorkspaceId();
   const runId = useSearchParams().get('id') ?? '';
 
@@ -76,19 +73,11 @@ export default function TraceClient() {
     refetchInterval: 5000,
   });
 
-  const heading = desktop
-    ? <PageHeader title="Run trace" actions={<Link href="/agents" className="text-sm text-primary underline">Mission control</Link>} />
-    : <button
-        onClick={() => router.back()}
-        className="flex items-center gap-2 text-sm text-on-surface-variant hover:text-on-surface"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        Back
-      </button>;
+  const heading = <PageHeader title="Run trace" actions={<Link href="/agents" className="text-sm text-primary underline">Mission control</Link>} />;
 
   if (!trace || trace.spans.length === 0) {
     return <div className="space-y-4">
-      {(desktop || !isLoading) && heading}
+      {heading}
       {isLoading
         ? <div className="flex h-64 items-center justify-center" role="status" aria-label="Loading run trace">
             <Loader2 className="w-6 h-6 animate-spin text-on-surface-variant" />

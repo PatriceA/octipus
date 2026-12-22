@@ -27,14 +27,15 @@ test('notification checkboxes load saved values and retain changes after leaving
     await expect(checkbox).toBeEnabled();
   }
   await expect.poll(() => writes.length).toBe(4);
-  await page.getByRole('button', { name: 'All settings', exact: true }).click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await page.getByRole('button', { name: 'Profile', exact: true }).click();
-  await expect(page).toHaveURL(/tab=general/);
-  await page.getByRole('button', { name: 'All settings', exact: true }).click();
-  await expect(page).toHaveURL(/\/settings$/);
-  await page.getByRole('main').getByRole('button', { name: 'Notifications', exact: true }).click();
-  await expect(page).toHaveURL(/tab=notifications/);
+  const settings = page.locator('.settings-workspace');
+  await settings.getByRole('link', { name: 'Personal', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\?group=personal$/);
+  await settings.getByRole('link', { name: /^Profile/ }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=general$/);
+  await settings.getByRole('link', { name: 'Personal', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\?group=personal$/);
+  await settings.getByRole('link', { name: /^Notifications/ }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=notifications$/);
   for (let index = 0; index < keys.length; index++) {
     await expect(page.getByRole('checkbox', { name: new RegExp(labels[index]) })).toBeChecked({ checked: index !== 3 });
   }

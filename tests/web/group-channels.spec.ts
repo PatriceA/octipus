@@ -4,8 +4,8 @@ import { json, stubAllDefaults } from './fixtures/api-stubs';
 
 /**
  * Group channels in the web UI, every /api call stubbed:
- *   - Settings → Channels: the owner's enrolments, remove one (no workspace picker);
- *   - Admin → Group channels: every enrolment with owner, paused state, revoke,
+ *   - Settings → Connections → Channels: the owner's enrolments, remove one (no workspace picker);
+ *   - Administration → Connections → Group channels: every enrolment with owner, paused state, revoke,
  *     and a channel's spend budget.
  *
  * Screenshots go to $GROUP_CHANNEL_SHOTS when set.
@@ -44,7 +44,10 @@ test.describe('group channels', () => {
     });
 
     await page.goto('/settings');
-    await page.getByRole('button', { name: 'Channels' }).click();
+    const settings = page.locator('.settings-workspace');
+    await settings.getByRole('link', { name: /^Connections/ }).click();
+    await settings.getByRole('link', { name: /^Channels/ }).click();
+    await expect(page).toHaveURL(/\/settings\?tab=channels$/);
     await expect(page.getByRole('heading', { name: 'Group channels' })).toBeVisible();
     await expect(page.getByText('#release')).toBeVisible();
     await expect(page.getByText('C0OPS')).toBeVisible();
@@ -76,8 +79,7 @@ test.describe('group channels', () => {
       return json(route, 404, { error: 'unexpected' });
     });
 
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'Channels' }).click();
+    await page.goto('/settings?tab=channels');
     const form = page.getByRole('form', { name: 'Mode for #release' });
     await expect(form.getByLabel('Quiet hours start')).toHaveCount(0); // mention mode: nothing else to set
     await form.getByRole('combobox', { name: 'Mode' }).selectOption('listen');
@@ -97,8 +99,7 @@ test.describe('group channels', () => {
   test('empty state explains how to enrol', async ({ authenticatedPage: page }) => {
     await stubAllDefaults(page);
     await page.route('**/api/me/group-channels', (route) => json(route, 200, { groupChannels: [] }));
-    await page.goto('/settings');
-    await page.getByRole('button', { name: 'Channels' }).click();
+    await page.goto('/settings?tab=channels');
     await expect(page.getByText('no group channels enrolled')).toBeVisible();
     await expect(page.getByText('@Octipus join')).toBeVisible();
   });
@@ -120,8 +121,10 @@ test.describe('group channels', () => {
       return json(route, 404, { error: 'unexpected' });
     });
 
-    await page.goto('/admin/group-channels');
-    await expect(page.getByRole('link', { name: 'Group channels' })).toBeVisible();
+    await page.goto('/admin?group=connections');
+    await page.locator('.admin-workspace').getByRole('link', { name: /^Group channels/ }).click();
+    await expect(page).toHaveURL(/\/admin\/group-channels$/);
+    await expect(page.getByRole('heading', { name: 'Group channels', exact: true })).toBeVisible();
     await expect(page.getByText('enrolled by anna')).toBeVisible();
     await expect(page.getByText('paused (owner deactivated)')).toBeVisible();
     await expect(page.getByText('✅ 3 ❌ 1')).toBeVisible();

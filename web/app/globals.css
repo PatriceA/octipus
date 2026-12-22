@@ -394,12 +394,7 @@ select:not([multiple]):disabled {
   .workspace-conversation { flex: 1; }
   .workspace-inspector > details { display: none; }
 }
-.mobile-nav-toggle { display: none; }
 @media (max-width: 700px) {
-  .app-sidebar { display: none; }
-  .app-sidebar.mobile-open { display: flex; position: fixed; top: 48px; bottom: 0; left: 0; width: 240px; z-index: 50; box-shadow: 12px 0 40px #0008; }
-  .mobile-nav-toggle { display: flex; position: fixed; top: 12px; left: 10px; z-index: 60; color: var(--color-primary); }
-  header { padding-left: 42px !important; }
   .workspace-file-view { position: absolute; inset: 0; z-index: 30; background: var(--color-background); min-width: 0; }
 }
 @media (prefers-reduced-motion: reduce) {

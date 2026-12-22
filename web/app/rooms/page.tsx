@@ -11,7 +11,6 @@ import { useAuth } from '@/lib/auth-context';
 import { useGateway } from '@/lib/gateway-context';
 import { localRoomSource, remoteRoomSource, useSourceRooms } from '@/lib/remote-spaces';
 import { cn } from '@/lib/utils';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { useWorkspace } from '@/lib/workspace-context';
 
 /**
@@ -23,7 +22,6 @@ import { useWorkspace } from '@/lib/workspace-context';
  * and frame to the host.
  */
 export default function RoomsPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const { activeWorkspace, access, isLoading } = useWorkspace();
   const { user } = useAuth();
   const router = useRouter();
@@ -66,10 +64,10 @@ export default function RoomsPage() {
   };
 
   return (
-    <div className={cn("flex h-full min-h-0", desktop && "@container/rooms")}>
+    <div className="flex h-full min-h-0 @container/rooms">
       <nav aria-label="Rooms" className={cn("w-56 shrink-0 border-r border-outline-variant/40 flex-col min-h-0 font-sans bg-surface-container-lowest",
-        !desktop || !room || roomList === 'open' ? 'flex' : roomList === 'auto' ? 'hidden @[42rem]/rooms:flex' : 'hidden',
-        desktop && room && 'w-full border-r-0 @[42rem]/rooms:w-56 @[42rem]/rooms:border-r')}>
+        !room || roomList === 'open' ? 'flex' : roomList === 'auto' ? 'hidden @[42rem]/rooms:flex' : 'hidden',
+        room && 'w-full border-r-0 @[42rem]/rooms:w-56 @[42rem]/rooms:border-r')}>
 
         <div className="flex items-center justify-between px-3 h-11 border-b border-outline-variant/40">
           <h2 className="text-[12px] text-on-surface flex items-center gap-1.5 min-w-0">
@@ -81,7 +79,7 @@ export default function RoomsPage() {
             )}
           </h2>
           <div className="flex items-center gap-1">
-          {desktop && room && <button type="button" onClick={() => setRoomList('closed')} aria-label="Hide room list"
+          {room && <button type="button" onClick={() => setRoomList('closed')} aria-label="Hide room list"
             className="rounded-lg p-1 text-on-surface-variant hover:text-primary"><PanelLeft className="h-4 w-4" aria-hidden /></button>}
           {access.canWrite && !remote && (
             <button
@@ -103,7 +101,7 @@ export default function RoomsPage() {
             <li key={r.id}>
               <Link
                 href={`/rooms?room=${encodeURIComponent(r.id)}`}
-                onClick={desktop ? () => setRoomList('auto') : undefined}
+                onClick={() => setRoomList('auto')}
                 aria-current={room?.id === r.id ? 'page' : undefined}
                 data-testid="room-link"
                 className={cn(
@@ -132,8 +130,8 @@ export default function RoomsPage() {
         </ul>
       </nav>
 
-      <div className={cn("flex-col flex-1 min-w-0 min-h-0", desktop && room && roomList === 'open' ? 'hidden @[42rem]/rooms:flex' : 'flex')}>
-        {desktop && room && roomList !== 'open' && <button type="button" onClick={() => setRoomList('open')}
+      <div className={cn("flex-col flex-1 min-w-0 min-h-0", room && roomList === 'open' ? 'hidden @[42rem]/rooms:flex' : 'flex')}>
+        {room && roomList !== 'open' && <button type="button" onClick={() => setRoomList('open')}
           className={cn("flex w-fit items-center gap-2 px-3 py-1.5 text-sm text-primary hover:underline", roomList === 'auto' && '@[42rem]/rooms:hidden')}>
           <PanelLeft className="h-4 w-4" aria-hidden />Show room list
         </button>}

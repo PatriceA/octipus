@@ -37,6 +37,7 @@ export function EmailIndexSetting() {
     onSettled: () => setAsked(null),
   });
   const enabled = asked ?? status.data?.enabled ?? true;
+  const mailboxes = status.data?.mailboxes ?? [];
   return (
     <section aria-label="Local mail index" className="mb-6 max-w-2xl space-y-2 rounded-lg border border-outline-variant/50 bg-surface p-4 text-sm">
       <label className="flex cursor-pointer items-start gap-2">
@@ -52,9 +53,9 @@ export function EmailIndexSetting() {
       </label>
       {status.error && <p role="alert" className="text-error">{(status.error as Error).message}</p>}
       {toggle.error && <p role="alert" className="text-error">{(toggle.error as Error).message}</p>}
-      {enabled && status.data && status.data.mailboxes.length > 0 && (
+      {enabled && status.data && mailboxes.length > 0 && (
         <ul className="ml-6 space-y-0.5 text-xs text-on-surface-variant">
-          {status.data.mailboxes.map((m) => (
+          {mailboxes.map((m) => (
             <li key={m.provider}>
               {providerLabel(m.provider)}: {STATUS_TEXT[m.status]} · {m.messages} {m.messages === 1 ? 'message' : 'messages'}
               {m.lastSyncAt ? ` · synced ${new Date(m.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}
@@ -63,7 +64,7 @@ export function EmailIndexSetting() {
           ))}
         </ul>
       )}
-      {enabled && status.data && status.data.mailboxes.length === 0 && (
+      {enabled && status.data && mailboxes.length === 0 && (
         <p className="ml-6 text-xs text-on-surface-variant">Nothing indexed yet: a mailbox is read the next time you open it.</p>
       )}
     </section>

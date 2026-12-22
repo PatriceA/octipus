@@ -14,7 +14,7 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*dark)/);
       await expect(page.locator('body')).toHaveCSS('color', theme === 'dark' ? 'rgb(224, 233, 237)' : 'rgb(32, 50, 61)');
       if (path === '/login') await expect(page.getByPlaceholder('alice')).toBeVisible();
-      else await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+      else await expect(page.getByRole('heading', { name: path === '/settings' ? 'Settings' : 'Integrations', exact: true })).toBeVisible();
       const result = await new AxeBuilder({ page }).include(path === '/login' ? 'body' : 'main').withRules(['color-contrast']).analyze();
       expect(result.violations, JSON.stringify(result.violations.map(v => ({ help: v.help, nodes: v.nodes.map(n => n.target) })))).toEqual([]);
     }
