@@ -199,8 +199,8 @@ pub struct TurnPlan<'a> {
     /// A read-only hook turn (`security/read-only-turn.ts`): the factory
     /// marks the session for the turn's length.
     pub read_only: bool,
-    /// A native monitor resumed this conversation without an attending caller.
-    pub monitor_delivery: bool,
+    /// The saved generation of an unattended monitor continuation.
+    pub monitor_generation: Option<&'a str>,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -1044,7 +1044,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
-                monitor_delivery: monitor_generation.is_some(),
+                monitor_generation,
             })
             .await
             .map_err(fail)?;

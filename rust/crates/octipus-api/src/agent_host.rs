@@ -1488,7 +1488,7 @@ impl AgentHost {
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);
             let read_only = plan.read_only;
-            let monitor_delivery = plan.monitor_delivery;
+            let monitor_delivery = plan.monitor_generation.is_some();
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 Box::pin(root_setup(
