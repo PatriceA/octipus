@@ -253,6 +253,14 @@ pub fn humanize_provider_error(raw: &str) -> String {
     use std::sync::LazyLock;
     static MALFORMED: LazyLock<JsRegex> =
         LazyLock::new(|| JsRegex::new(r"Value looks like object|find closing '\}' symbol", ""));
+    // Before the others: these texts quote the model, whose words may read like
+    // any of them.
+    static BROKEN_ARGUMENTS: LazyLock<JsRegex> = LazyLock::new(|| {
+        JsRegex::new(
+            "Failed to parse tool call arguments as JSON|Malformed tool call JSON from ",
+            "",
+        )
+    });
     static MISSING: LazyLock<JsRegex> =
         LazyLock::new(|| JsRegex::new(r#"404 model ["']([^"']+)["'] not found"#, ""));
     static UNREACHABLE: LazyLock<JsRegex> = LazyLock::new(|| {
@@ -270,6 +278,9 @@ pub fn humanize_provider_error(raw: &str) -> String {
     }
     if MALFORMED.test(msg) {
         return "The model produced malformed tool-call output (Ollama could not parse the response). This usually means the active model is too small for the requested task — try a larger model or simplify the prompt.".into();
+    }
+    if BROKEN_ARGUMENTS.test(msg) {
+        return "The model produced malformed tool-call output (its arguments are not valid JSON). This usually means the active model is too small for the requested task — try a larger model or simplify the prompt.".into();
     }
     if let Some(model) = MISSING.group(msg, 1) {
         return format!(
