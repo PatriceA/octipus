@@ -298,6 +298,19 @@ async fn compact_cli(
         })
         .unwrap_or_default();
     let provider_env = crate::cli_host::provider_env(state, tool, &settings).await?;
+    // The vendor's failure text can echo the credentials it ran with.
+    let secrets: Vec<String> = owner
+        .iter()
+        .map(|o| o.token.clone())
+        .chain(provider_env.iter().map(|(_, v)| v.clone()))
+        .filter(|v| !v.is_empty())
+        .chain(
+            crate::routes::agents_views::vault_values(state, &user, workspace.as_deref())
+                .await
+                .unwrap_or_default(),
+        )
+        .collect();
+    let mask = |e: String| octipus_tools::cli_agent::complete::mask_secrets(e, &secrets);
     let agent = crate::agent_host::AgentSettings::read(state).await;
     let process: Vec<(String, String)> = std::env::vars().collect();
     let env = cli_env_for(
@@ -331,7 +344,7 @@ async fn compact_cli(
         "Codex CLI" => {
             let servers = match discover_codex_mcp_servers(&cwd, &env).await {
                 Ok(s) => s.into_iter().map(|s| s.name).collect::<Vec<_>>(),
-                Err(e) => return Err(e),
+                Err(e) => return Err(mask(e)),
             };
             vendor::compact_codex(&binary, &env, &cwd, id, &servers).await
         }
@@ -397,7 +410,7 @@ async fn compact_cli(
             tracing::warn!(?err, "CLI compaction usage not logged");
         }
     }
-    done?;
+    done.map_err(mask)?;
     Ok(match noop {
         Some(reason) => format!(
             "Muse Code had nothing to compact ({reason}). Continuing with the same CLI session."

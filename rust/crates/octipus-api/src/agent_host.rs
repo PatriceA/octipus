@@ -367,6 +367,24 @@ pub(crate) struct KeyedProvider {
     session: Option<String>,
     /// A CLI row's turn: its executor and whether it is the root.
     cli: Option<crate::cli_host::CliTurn>,
+    /// A read-only hook turn's mark, ended when the last clone is dropped.
+    read_only: Option<Arc<ReadOnlyMark>>,
+}
+
+/// `beginReadOnlyTurn` for the life of the value (`endReadOnlyTurn` on drop).
+struct ReadOnlyMark(String);
+
+impl ReadOnlyMark {
+    fn begin(session_id: &str) -> Arc<Self> {
+        octipus_tools::read_only_turn::begin(session_id);
+        Arc::new(Self(session_id.to_owned()))
+    }
+}
+
+impl Drop for ReadOnlyMark {
+    fn drop(&mut self) {
+        octipus_tools::read_only_turn::end(&self.0);
+    }
 }
 
 impl KeyedProvider {
@@ -376,7 +394,13 @@ impl KeyedProvider {
             row,
             session: None,
             cli: None,
+            read_only: None,
         }
+    }
+
+    fn with_read_only_mark(mut self, mark: Option<Arc<ReadOnlyMark>>) -> Self {
+        self.read_only = mark;
+        self
     }
 
     /// The turn's tools, for a CLI row: its vendor CLI reaches them through
@@ -390,6 +414,7 @@ impl KeyedProvider {
             agent_id: None,
             topic: "general".into(),
             role: "general".into(),
+            attended: None,
         });
         self
     }
@@ -403,6 +428,15 @@ impl KeyedProvider {
         if let Some(turn) = self.cli.as_mut() {
             turn.resume_key = resume_key;
             turn.worktree = worktree;
+        }
+        self
+    }
+
+    /// Whether anyone can answer the CLI run's approvals (after
+    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail turn.
+    pub(crate) fn with_cli_attended(mut self, attended: Option<bool>) -> Self {
+        if let Some(c) = self.cli.as_mut() {
+            c.attended = attended;
         }
         self
     }
@@ -703,8 +737,6 @@ fn finish_root_turn(
     db: PgPool,
 ) -> octipus_agent::service::TurnFinished {
     Arc::new(move |session_id, result| {
-        // The end of a read-only hook turn's mark (a no-op for any other).
-        octipus_tools::read_only_turn::end(session_id);
         let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
         if !cleared && let Some(state) = state.upgrade() {
             tokio::spawn(crate::meta_tools::learn_after_turn(
@@ -821,6 +853,14 @@ async fn root_setup(
         octipus_tools::flow_guard::observe(&db, &session_id, "email-channel", "inbound", None)
             .await;
     }
+    // A room of a space on another install holds the remote space tools; a
+    // CLI agent brings its own (agent-manager.ts).
+    if remote.is_some() && row.provider == "cli" {
+        return Err(format!(
+            "{} is a CLI agent, which brings its own tools: your agent in a space on another install runs on API models only",
+            row.model_id
+        ));
+    }
     if group && row.provider == "cli" {
         return Err("A public group turn needs an API or local model".into());
     }
@@ -897,13 +937,13 @@ async fn root_setup(
         })
     };
     // Marked inside the session's turn, so a turn queued ahead (the user's)
-    // runs before it, unmarked; `finish_root_turn` clears it.
-    if let Some(id) = &ro_session {
-        octipus_tools::read_only_turn::begin(id);
-    }
+    // runs before it, unmarked; the model (held for the turn) clears it when
+    // the turn ends, however it ends.
     let client = client
+        .with_read_only_mark(ro_session.as_deref().map(ReadOnlyMark::begin))
         .with_cli_turn(executor.clone(), true)
-        .with_cli_scope(None, lane, "general");
+        .with_cli_scope(None, lane, "general")
+        .with_cli_attended(email.then_some(false));
     Ok(TurnSetup {
         model: RootModel {
             client,

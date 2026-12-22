@@ -189,6 +189,9 @@ async fn drive(
         drop(stdin);
         let _ = tokio::time::timeout(linger, child.wait()).await;
     }
+    // Reaped before returning (timeout, error, or linger over): the caller
+    // disposes the vendor's home next, which must not race a live child.
+    let _ = child.kill().await;
     out
 }
 
