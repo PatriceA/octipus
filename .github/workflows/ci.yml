@@ -115,7 +115,7 @@ jobs:
         run: bash conformance/scripts/node-reference.sh
 
       - name: Test
-        run: cargo nextest run --workspace --no-fail-fast --partition hash:${{ matrix.shard }}/4
+        run: cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
 
   # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,

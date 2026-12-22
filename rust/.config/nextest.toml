@@ -1,8 +1,13 @@
 # Full Rust gate: `cargo nextest run --workspace --no-fail-fast` (see AGENTS.md, D10).
 # nextest runs every test in its own process, so in-binary `static SERIAL` locks
 # no longer serialize. Binaries that rely on one run one test at a time here.
+# The three slow browser binaries have a group each: they share nothing with
+# the others, and one common queue left the runner with a single busy core.
 [test-groups]
 serial-parity = { max-threads = 1 }
+serial-browser = { max-threads = 1 }
+serial-visual = { max-threads = 1 }
+serial-websearch = { max-threads = 1 }
 
 [profile.default]
 fail-fast = false
@@ -11,6 +16,23 @@ fail-fast = false
 default-filter = 'not (binary_id(octipus-tools::environment_runtime_parity) & test(=shell_batch_benchmark))'
 slow-timeout = { period = "60s", terminate-after = 10 }
 
+# `priority`: the serial queues start first, so they do not trail the run.
 [[profile.default.overrides]]
-filter = 'package(octipus-tools) & binary_id(/^octipus-tools::(browser_parity|cli_agent_run_parity|cli_agent_worker_parity|filesystem_parity|github_parity|github_space_parity|git_parity|google_workspace_parity|imagegen_parity|mail_parity|microsoft365_parity|vision_parity|visual_parity|voice_parity|websearch_parity)$/)'
+filter = 'package(octipus-tools) & binary_id(/^octipus-tools::(cli_agent_run_parity|cli_agent_worker_parity|filesystem_parity|github_parity|github_space_parity|git_parity|google_workspace_parity|imagegen_parity|mail_parity|microsoft365_parity|vision_parity|voice_parity)$/)'
 test-group = 'serial-parity'
+priority = 50
+
+[[profile.default.overrides]]
+filter = 'package(octipus-tools) & binary_id(octipus-tools::browser_parity)'
+test-group = 'serial-browser'
+priority = 50
+
+[[profile.default.overrides]]
+filter = 'package(octipus-tools) & binary_id(octipus-tools::visual_parity)'
+test-group = 'serial-visual'
+priority = 50
+
+[[profile.default.overrides]]
+filter = 'package(octipus-tools) & binary_id(octipus-tools::websearch_parity)'
+test-group = 'serial-websearch'
+priority = 50
