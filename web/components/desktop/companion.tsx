@@ -11,6 +11,7 @@ import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
 import { useWorkspace } from '@/lib/workspace-context';
+import { SessionLink } from './session-link';
 
 export const characters = ['pebble', 'inky', 'pip'] as const;
 type Character = typeof characters[number];
@@ -179,11 +180,11 @@ function Companion({ workspaceId }: { workspaceId: string }) {
         {updates && snapshot.isError && <p role="status" className="text-sm text-on-surface-variant">Session overview could not refresh.</p>}
         {blockers.length > 0 && <section aria-label="Sessions needing attention" className="space-y-1">
           <h3 className="text-sm font-semibold">Needs attention</h3>
-          {blockers.slice(0, 4).map(session => <Link key={session.id}
+          {blockers.slice(0, 4).map(session => <SessionLink key={session.id}
             className="block rounded-lg px-2 py-1 text-sm hover:bg-surface-container-high"
             href={`/chat?session=${encodeURIComponent(session.id)}`} onClick={() => setOpen(false)}>
             {session.title}<span className="block text-xs text-on-surface-variant">{session.activity}</span>
-          </Link>)}
+          </SessionLink>)}
         </section>}
         {working.length > 0 && <Link href="/agents" onClick={() => setOpen(false)} className="block text-sm text-primary">
           {working.length} {working.length === 1 ? 'session' : 'sessions'} working
@@ -205,7 +206,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
               className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-on-primary disabled:opacity-50">
               {busy ? 'Waiting for reply…' : 'Send to Companion'}
             </button>
-            <Link className="text-sm text-primary" href={`/chat?session=${encodeURIComponent(id)}`} onClick={() => setOpen(false)}>Open full chat</Link>
+            <SessionLink className="text-sm text-primary" href={`/chat?session=${encodeURIComponent(id)}`} onClick={() => setOpen(false)}>Open full chat</SessionLink>
           </div>
           {connection !== 'connected' && <p role="status" className="text-xs text-on-surface-variant">Reconnecting live updates…</p>}
         </form>}

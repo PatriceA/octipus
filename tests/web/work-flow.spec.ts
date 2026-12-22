@@ -5,17 +5,16 @@ import { stubGateway } from './fixtures/gateway';
 const sessions = { sessions: [{ id: 'sess-2', title: 'Second chat', channelType: 'web', status: 'active', messageCount: 1, updatedAt: '2026-10-15T10:00:00Z' }] };
 const desk = { observedAt: new Date().toISOString(), total: 1, warnings: [], sessions: [{ id: 'sess-2', title: 'Second chat', state: 'idle', activity: 'No active run is recorded.', outcome: null, next: null, updatedAt: '2026-10-15T10:00:00Z', plan: null, pipelineId: null, events: [] }] };
 
-test('dashboard resumes the selected conversation', async ({ authenticatedPage: page }) => {
+test('dashboard opens the selected conversation in its own pane', async ({ authenticatedPage: page }) => {
   await stubGateway(page);
-  await page.route('**/api/sessions?*', route => json(route, 200, sessions));
+  await page.route('**/api/sessions', route => json(route, 200, sessions));
   await page.route('**/api/sessions/desk', route => json(route, 200, desk));
   await page.route('**/api/sessions/sess-2/messages**', route => json(route, 200, { messages: [{ id: 'm2', role: 'user', content: 'Continue our launch plan', createdAt: '2026-10-15T10:00:00Z' }] }));
   await page.goto('/?view=project');
   await page.locator('.desk-session').getByRole('link', { name: 'Open session', exact: true }).click();
-  await expect(page).toHaveURL(/\/chat\?session=sess-2$/);
-  await expect(page.getByText('Continue our launch plan', { exact: true })).toBeVisible();
-  const nav = page.getByRole('navigation', { name: 'Workspace dock' });
-  await expect(nav.getByRole('link', { name: 'Sessions' })).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(/view=project$/);
+  const conversation = page.getByRole('region', { name: 'Second chat pane' });
+  await expect(conversation.getByText('Continue our launch plan', { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: '/tmp/octipus-work-flow-mobile.png' });

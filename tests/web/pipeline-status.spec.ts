@@ -11,7 +11,7 @@ test('companion stays working while a background worker runs after the reply', a
   const status = page.getByRole('region', { name: 'Chat activity' }).getByRole('status');
   await expect(status).toContainText('Working');
   gateway.event('agent.completed', { workerId: 'pipeline-worker', role: 'coding' }, 'sess-1');
-  await expect(status).toHaveText('Ready');
+  await expect(status).toHaveCount(0);
 });
 
 test('template preview exposes item loops without model overrides', async ({ authenticatedPage: page }) => {
