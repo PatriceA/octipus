@@ -26,8 +26,6 @@ test.describe('desktop automation workspace', () => {
       nodes: [{ id: 'check', nodeKey: 'build', name: 'Validate artifacts', role: 'reviewer', status: 'completed', ordinal: 1 }],
     }));
 
-    await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Workspace layout').selectOption('desktop');
     await page.goto('/companion');
     await page.getByRole('button', { name: /Verify the release/ }).click();
     await expect(page).toHaveURL(new RegExp(`goal=${goal.id}`));
@@ -63,8 +61,6 @@ test.describe('desktop automation workspace', () => {
     }));
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Workspace layout').selectOption('desktop');
     await page.goto('/agents');
     await page.getByRole('button', { name: 'Open trace beside for Release run' }).click();
     const trace = page.getByRole('region', { name: 'Run trace pane' });

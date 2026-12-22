@@ -54,7 +54,8 @@ export function updateActivity(previous: SessionActivity | undefined, event: Gat
     case 'agent.iteration':
     case 'agent.completed':
     case 'chat.delta': {
-      const id = typeof payload.agentId === 'string' ? payload.agentId : '';
+      const agentId = payload.agentId ?? payload.workerId;
+      const id = typeof agentId === 'string' ? agentId : '';
       const waits = previous?.waits;
       if (!waits || !Object.hasOwn(waits, id)) {
         return event.type === 'chat.delta' && previous?.status !== 'queued' && previous?.status !== 'working'
@@ -64,7 +65,6 @@ export function updateActivity(previous: SessionActivity | undefined, event: Gat
       delete next[id];
       return { ...previous, waits: next };
     }
-    case 'agent.spawned':
     case 'rootAgent.status':
       return previous?.status === 'working' || previous?.status === 'queued'
         ? previous : { status: 'working' };

@@ -693,7 +693,11 @@ test('rooms list unread badges; an editor creates a private room; space memory',
   const alice = await memberPage(browser, relay, ALICE, consoleErrors);
   await openRoom(alice);
   await expect(alice.getByTestId('room-link').filter({ hasText: 'Design' }).getByTestId('room-unread')).toHaveText('3');
-  await expect(alice.getByTestId('nav-unread-rooms')).toHaveText('3');
+  await alice.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = alice.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('Rooms');
+  await expect(launcher.getByRole('link', { name: 'Rooms', exact: true }).getByTestId('nav-unread-rooms')).toHaveText('3');
+  await launcher.getByRole('button', { name: 'Close launcher' }).click();
 
   // New room: private, with Ben.
   await alice.getByRole('button', { name: 'New room' }).click();
@@ -820,9 +824,6 @@ test('shared brainstorm drafts, public progress, working companion, and output i
 test('desktop Rooms switches between the list and selected room in a narrow window', async ({ browser, consoleErrors }) => {
   const page = await memberPage(browser, new Relay(), ALICE, consoleErrors);
   await page.setViewportSize({ width: 580, height: 900 });
-  await page.addInitScript(() => {
-    if (window === window.top) localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 }));
-  });
   await openRoom(page);
   const list = page.getByRole('navigation', { name: 'Rooms', exact: true });
   await expect(list).toBeHidden();

@@ -340,7 +340,7 @@ function PackageConfig({ pkg }: { pkg: PluginPackageView }) {
 }
 
 /**
- * What a package adds besides tools: its pages (sidebar entries while it is
+ * What a package adds besides tools: its pages (launcher entries while it is
  * enabled) and the host API scopes it asks for, each approved or not. A scope
  * a new version adds is not approved: enabling asks for it.
  */
@@ -667,7 +667,7 @@ function PackageRow({ pkg }: { pkg: PluginPackageView }) {
     onSuccess: () => {
       setError(null);
       void qc.invalidateQueries({ queryKey: PLUGIN_PACKAGES_KEY });
-      // Its pages come and go with it in the sidebar.
+      // Its pages come and go with it in the launcher.
       void qc.invalidateQueries({ queryKey: PLUGIN_PAGES_KEY });
     },
     onError: (err: Error) => { setError(problemsOf(err)); void qc.invalidateQueries({ queryKey: PLUGIN_PACKAGES_KEY }); },

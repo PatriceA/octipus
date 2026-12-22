@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import { overlayOpen, shortcutBelongsToPage } from '@/lib/shortcut-guard';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import './desktop-mail.css';
 
 import { type InfiniteData, keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -18,8 +17,7 @@ import { type ComposeDraft, type ComposeMode, composeFor, EmailCompose } from '.
 import { EmailReader } from './email-reader';
 import { btn, btnGhost, btnPrimary, type Conversation, conversations, type EmailMessage, type EmailTriage, field, type InboxItem, ListSkeleton, type MailboxCursors, mergeMailboxPages, priorityTone, shortDate, triageWhy, who } from './email-shared';
 import { canDo, changeMessages, type ClientFolder, imapMailboxOf, keyOf, labelPath, listPage, type Mailbox, mailboxBody, oauthMailbox, syncMailbox } from './mailboxes';
-import { EmailIndexSetting } from './email-index-setting';
-import { MailboxManager, mailAccountsKey } from './mailbox-manager';
+import { mailAccountsKey } from './mailbox-manager';
 import { rowsInScope, startTriage, TriageDialog, type TriageRun, type TriageSettings } from './triage-dialog';
 
 const FOLDER_INFO: Record<ClientFolder, { label: string; icon: typeof Inbox }> = {
@@ -55,7 +53,6 @@ export function EmailClient({ imapOnly = false }: { imapOnly?: boolean }) {
 }
 
 function Client({ imapOnly }: { imapOnly: boolean }) {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const pageRef = useRef<HTMLDivElement>(null);
   const workspace = useWorkspaceId();
   const access = useWorkspaceAccess();
@@ -66,7 +63,6 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
   const accounts = useQuery({ queryKey: ['email-accounts'], enabled: !imapOnly, queryFn: () => api.get<EmailAccountsResponse>('/email/accounts'), staleTime: 5 * 60_000 });
   const imap = useQuery({ queryKey: mailAccountsKey(workspace), enabled: mailOn || imapOnly, queryFn: () => api.get<MailAccountView[]>('/mail/accounts') });
   const [picked, setPicked] = useState('');
-  const [manage, setManage] = useState(false);
 
   // Every mailbox the page can show: Google / Microsoft first, then the IMAP / POP3 mailboxes of this workspace.
   const boxes = useMemo<Mailbox[]>(() => [
@@ -273,7 +269,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
   useEffect(() => {
     if (!primary) return;
     const onKey = (e: KeyboardEvent) => {
-      if ((desktop && (e.defaultPrevented || !shortcutBelongsToPage(e, pageRef.current) || overlayOpen())) || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || triageOpen) return;
+      if (e.defaultPrevented || !shortcutBelongsToPage(e, pageRef.current) || overlayOpen() || e.metaKey || e.ctrlKey || e.altKey || typing(e.target) || triageOpen) return;
       const current = visible.find((c) => c.key === openKey);
       if (e.key === '/') { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === 'c') { if (senders.length) { e.preventDefault(); newMessage(); } }
@@ -289,7 +285,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [desktop, primary, visible, openKey, step, act, compose, triageOpen, senders.length]);
+  }, [primary, visible, openKey, step, act, compose, triageOpen, senders.length]);
 
   // Snoozed is Octipus's own list (core/email/snooze.ts), not a mailbox folder.
   const [snoozedOpen, setSnoozedOpen] = useState(false);
@@ -330,7 +326,7 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
 
   const changeFolder = (next: ClientFolder) => { setFolder(next); setSnoozedOpen(false); setOpenKey(null); setChecked(new Set()); setFilter('all'); };
   const pick = (value: string) => {
-    setPicked(value); setOpenKey(null); setChecked(new Set()); setManage(false); setSnoozedOpen(false);
+    setPicked(value); setOpenKey(null); setChecked(new Set()); setSnoozedOpen(false);
     const nextBoxes = value === 'all' ? boxes : boxes.filter((b) => valueOf(b) === value);
     if (!nextBoxes.some((b) => b.folders.includes(folder))) setFolder('inbox');
   };
@@ -344,10 +340,10 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
   const showBadges = all;
 
   return (
-    <div ref={pageRef} className={`relative flex h-full min-h-0 flex-col bg-background font-sans ${desktop ? 'desktop-mail' : ''}`}>
+    <div ref={pageRef} className="desktop-mail relative flex h-full min-h-0 flex-col bg-background font-sans">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-outline-variant/50 bg-surface px-3 py-2">
-        <h1 className="mr-1 text-base font-semibold text-on-surface">{desktop || imapOnly ? 'Mail' : 'Email'}</h1>
+        <h1 className="mr-1 text-base font-semibold text-on-surface">Mail</h1>
         <select aria-label="Mailbox" value={selection} onChange={(e) => pick(e.target.value)} className={`${field} w-auto max-w-56`}>
           {!selection && <option value="">{settled ? 'No mailbox connected' : 'Loading mailboxes…'}</option>}
           {boxes.length > 1 && <option value="all">All inboxes</option>}
@@ -372,33 +368,28 @@ function Client({ imapOnly }: { imapOnly: boolean }) {
           </div>
         )}
         {primary && <button className={btnGhost} aria-label="Refresh" title={inView.some((b) => b.kind === 'imap' && b.canWrite) ? 'Fetch new mail now' : 'Refresh'} disabled={list.isFetching} onClick={refresh}><RefreshCw className={`h-4 w-4 ${list.isFetching ? 'animate-spin' : ''}`} /></button>}
-        {desktop ? <Link href={mailOn || imapOnly ? '/settings?tab=mailboxes' : '/settings?tab=integrations'}
+        <Link href={mailOn || imapOnly ? '/settings?tab=mailboxes' : '/settings?tab=integrations'}
           className={btnGhost} aria-label={mailOn || imapOnly ? 'Mailbox settings' : 'Connected account settings'}>
           <Settings2 className="h-4 w-4" aria-hidden />
-        </Link> : (mailOn || imapOnly || boxes.some((b) => b.kind === 'oauth')) && <button className={btnGhost} aria-label="Manage mailboxes" title="Mailbox settings" aria-pressed={manage} onClick={() => setManage(!manage)}><Settings2 className="h-4 w-4" /></button>}
+        </Link>
       </div>
 
-      {(error || notice || (syncErrors.length > 0 && !manage)) && (
+      {(error || notice || syncErrors.length > 0) && (
         <div className="flex flex-wrap items-center gap-2 border-b border-outline-variant/40 bg-surface px-3 py-1.5 text-sm">
           {error && <p role="alert" className="text-error">{error} <button onClick={() => setError('')} className="ml-1 underline">Dismiss</button></p>}
-          {!manage && syncErrors.map((text) => <p key={text} className="text-error">Last sync failed — {text}</p>)}
+          {syncErrors.map((text) => <p key={text} className="text-error">Last sync failed — {text}</p>)}
           {notice && <p role="status" className="text-on-surface">{notice.text} {notice.action && <button onClick={notice.action.run} className="ml-1 font-medium text-primary underline">{notice.action.label}</button>} <button onClick={() => setNotice(null)} className="ml-1 text-on-surface-variant underline">Dismiss</button></p>}
         </div>
       )}
 
-      {manage ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
-          {boxes.some((b) => b.kind === 'oauth') && <EmailIndexSetting />}
-          {(mailOn || imapOnly) && <MailboxManager />}
-        </div>
-      ) : !primary ? (
+      {!primary ? (
         settled ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-on-surface-variant">
             <Mail className="h-10 w-10 text-outline-variant" />
             <p className="text-on-surface">No mailbox connected.</p>
             <p className="text-sm">
               {!imapOnly && <>Connect Google or Microsoft 365 in <Link href="/settings?tab=integrations" className="text-primary underline">Settings → Integrations</Link>{mailOn ? ', or add' : ''}</>}
-              {(mailOn || imapOnly) && <>{imapOnly ? 'Add' : ''} an IMAP or POP3 mailbox in {desktop ? <Link href="/settings?tab=mailboxes" className="text-primary underline">Mailbox settings</Link> : <button className="text-primary underline" onClick={() => setManage(true)}>Manage mailboxes</button>}</>}.
+              {(mailOn || imapOnly) && <>{imapOnly ? 'Add' : ''} an IMAP or POP3 mailbox in <Link href="/settings?tab=mailboxes" className="text-primary underline">Mailbox settings</Link></>}.
             </p>
           </div>
         ) : (

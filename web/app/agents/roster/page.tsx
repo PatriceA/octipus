@@ -3,9 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -44,17 +42,11 @@ function lastCheckText(c: NonNullable<RosterRole['heartbeat']['lastCheck']>): st
 
 export default function RosterPage() {
   const workspaceId = useWorkspaceId();
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const router = useRouter();
   const search = useSearchParams();
-  const [classicSelection, setClassicSelection] = useState<string | null>(null);
-  const selected = desktop ? search.get('role') : classicSelection;
+  const selected = search.get('role');
 
   function selectRole(role: string) {
-    if (!desktop) {
-      setClassicSelection(role);
-      return;
-    }
     const params = new URLSearchParams(search);
     params.set('role', role);
     router.push(`/agents/roster?${params}`);

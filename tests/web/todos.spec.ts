@@ -115,6 +115,7 @@ test.describe('to-dos', () => {
 
     // In a list, a to-do lands in that list; a bare day is sent as a day.
     await page.getByTestId('todo-list-list:Personal').click();
+    await expect(page.getByRole('heading', { name: 'Personal', exact: true })).toBeVisible();
     await capture.fill('Renew passport friday');
     await capture.press('Enter');
     await expect.poll(() => server.calls.filter((c) => c.method === 'POST').at(-1)?.body).toMatchObject({ title: 'Renew passport', category: 'Personal' });
@@ -290,7 +291,7 @@ test.describe('to-dos', () => {
     await expect(row(page, 'Added by an agent')).toBeVisible();
   });
 
-  test('Q adds a to-do from any page, and so does the Ctrl+K menu', async ({ authenticatedPage: page }) => {
+  test('Q and workspace content search can add a to-do from any page', async ({ authenticatedPage: page }) => {
     const server = await serve(page, [T('s', 'Seed', { category: 'Admin' })]);
     await page.goto('/notifications');
     await page.locator('body').click();
@@ -305,8 +306,7 @@ test.describe('to-dos', () => {
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId('undo-toast')).toContainText('Added “renew passport” to your to-dos');
 
-    await page.keyboard.press('Control+k');
-    await page.keyboard.type('buy stamps');
+    await page.getByRole('textbox', { name: 'Search workspace content' }).fill('buy stamps');
     await page.getByTestId('search-add-todo').click();
     await expect(dialog.getByRole('textbox', { name: 'New to-do' })).toHaveValue('buy stamps');
     await dialog.getByRole('button', { name: 'Add', exact: true }).click();
@@ -446,7 +446,6 @@ test.describe('to-dos', () => {
 });
 
 test('desktop Assigned to me opens the exact to-do from a separate view', async ({ authenticatedPage: page }) => {
-  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
   await serve(page, [T('assigned-task', 'Ship the release notes'), T('other-task', 'File expenses')]);
   await page.route('**/api/me/work', route => json(route, 200, { groups: [
     { workspaceId: null, name: 'Personal', kind: 'personal', tasks: [{ id: 'assigned-task', title: 'Ship the release notes', status: 'open', priority: 0, dueAt: null, workspaceId: null }] },
@@ -465,7 +464,6 @@ test('desktop Assigned to me opens the exact to-do from a separate view', async 
 test('desktop Assigned to me opens another space’s task in the new workspace main window', async ({ authenticatedPage: page }) => {
   const spaceId = '0b9d3c55-5f2c-4c37-9a3e-6d1f00000001';
   const space = { id: spaceId, name: 'Launch', slug: 'launch', role: 'editor', archivedAt: null, memberCount: 2, createdBy: 'owner', createdAt: new Date().toISOString(), funding: 'own' };
-  await page.addInitScript(() => localStorage.setItem('octipus-workspace-layout', JSON.stringify({ state: { layout: 'desktop' }, version: 0 })));
   await page.route('**/api/spaces', route => json(route, 200, { spaces: [space] }));
   await page.route(`**/api/spaces/${spaceId}`, route => json(route, 200, space));
   await page.route('**/api/me/work', route => json(route, 200, { groups: [

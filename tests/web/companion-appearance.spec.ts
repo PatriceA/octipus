@@ -1,5 +1,5 @@
 import type { CompanionAppearance } from '../../src/shared/companion';
-import { json, selectChatSession } from './fixtures/api-stubs';
+import { json } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -8,7 +8,7 @@ const persona = {
   narration: 'minimal', signaturePhrases: [], userFacts: [],
 };
 
-test('preview, save and reload appearance; private chat uses the saved look', async ({ authenticatedPage: page }) => {
+test('preview, save and reload appearance; replies opened from the desktop companion use the saved look', async ({ authenticatedPage: page }) => {
   await stubGateway(page);
   let saved: CompanionAppearance = { form: 'pebble', color: 'sea-glass' };
   const writes: CompanionAppearance[] = [];
@@ -18,6 +18,13 @@ test('preview, save and reload appearance; private chat uses the saved look', as
     writes.push(saved);
     return json(route, 200, { appearance: saved });
   });
+  await page.route('**/api/companion/settings', route => json(route, 200, {
+    supervisorSessionId: 'sess-1', modelName: 'Supervisor', enabled: true,
+  }));
+  const reply = 'I saved the project notes.';
+  await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, {
+    messages: [{ id: 'companion-reply', role: 'assistant', content: reply, createdAt: new Date().toISOString() }],
+  }));
   await page.setViewportSize({ width: 1280, height: 1100 });
   await page.goto('/persona');
   const preview = page.getByTestId('appearance-preview').locator('.octi-companion');
@@ -38,10 +45,13 @@ test('preview, save and reload appearance; private chat uses the saved look', as
   await expect(preview).toHaveAttribute('data-form', 'ribbon');
   await expect(preview).toHaveAttribute('data-color', 'coral');
   await page.locator('[aria-labelledby="companion-appearance-title"]').screenshot({ path: '/tmp/octipus-companion-appearance.png' });
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
-  await expect(page.locator('.octi-companion').first()).toHaveAttribute('data-form', 'ribbon');
-  await expect(page.locator('.octi-companion').first()).toHaveAttribute('data-color', 'coral');
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const companion = page.getByRole('dialog', { name: 'Octipus companion' });
+  await companion.getByRole('link', { name: 'Open full chat' }).click();
+  await expect(page).toHaveURL(/\/chat\?session=sess-1$/);
+  const avatar = page.getByTestId('chat-timeline').locator('[data-role="assistant"]').filter({ hasText: reply }).locator('.octi-companion');
+  await expect(avatar).toHaveAttribute('data-form', 'ribbon');
+  await expect(avatar).toHaveAttribute('data-color', 'coral');
 });
 
 test('failed saves keep the draft, discard restores saved choices, reduced motion and mobile fit', async ({ authenticatedPage: page }) => {
