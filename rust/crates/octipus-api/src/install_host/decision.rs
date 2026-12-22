@@ -381,7 +381,7 @@ fn http(timeout: Duration) -> Result<reqwest::Client, String> {
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.without_url().to_string())
 }
 
 /// local-decision.ts `ollamaRunsLocally`: fails closed.
@@ -441,7 +441,7 @@ async fn ollama_decide(
             }))
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.without_url().to_string())?;
         let status = res.status();
         if !status.is_success() {
             let text: String = res
@@ -453,7 +453,7 @@ async fn ollama_decide(
                 .collect();
             return Err(format!("ollama decide HTTP {}: {text}", status.as_u16()));
         }
-        let body: Value = res.json().await.map_err(|e| e.to_string())?;
+        let body: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
         let top = body["logprobs"][0]["top_logprobs"]
             .as_array()
             .filter(|t| !t.is_empty())
@@ -747,12 +747,12 @@ impl InstallHost {
                 .json(&json!({ "model": row.model_id, "state": state, "questions": { id: q } }))
                 .send()
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| e.without_url().to_string())?;
             // Not the upstream body: it may echo private state or credentials.
             if !res.status().is_success() {
                 return Err(format!("SystemOne decide HTTP {}", res.status().as_u16()));
             }
-            let body: Value = res.json().await.map_err(|e| e.to_string())?;
+            let body: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
             let raw = body["answers"]
                 .get(id)
                 .ok_or_else(|| format!("SystemOne missing answer for '{id}'"))?;
@@ -821,7 +821,7 @@ impl InstallHost {
             .json(&body)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.without_url().to_string())?;
         let status = res.status();
         if !status.is_success() {
             let text = res.text().await.unwrap_or_default();
@@ -831,7 +831,7 @@ impl InstallHost {
                 text.chars().take(200).collect::<String>()
             ));
         }
-        let raw: Value = res.json().await.map_err(|e| e.to_string())?;
+        let raw: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
         let answers = raw["answers"]
             .as_object()
             .ok_or("TypeSafe returned no answers")?;

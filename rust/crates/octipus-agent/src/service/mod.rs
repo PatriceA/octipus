@@ -662,6 +662,17 @@ impl<F: RootAgentFactory> AgentService<F> {
     ) -> Result<MessageResult, TurnCancelled> {
         let reservation = opts.reservation.take();
         let spoken = opts.spoken || opts.channel.as_deref() == Some("mobile-voice");
+        // Control commands reach the session at once, never behind the running turn.
+        if reservation.is_none()
+            && is_session_control_message(message)
+            && let Some(mut done) = self.port_command(session_id, user_id, message, &opts).await
+        {
+            done.spoken = spoken;
+            if let Some(finished) = &self.finished {
+                finished(session_id, &done);
+            }
+            return Ok(done);
+        }
         let mut result = self
             .turns
             .run(
