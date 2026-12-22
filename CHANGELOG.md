@@ -24,6 +24,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **The PII filter no longer stalls on long unbroken text.** Its e-mail pattern
+  took time quadratic in the length of a run of letters or digits: 80 KB of hex
+  or base64 kept a CPU core busy for about ten seconds. The time is now linear,
+  and what is redacted has not changed.
+
 - **Dependency audit** uses patched Vite in the root tooling and patched
   semver in the web tooling.
 

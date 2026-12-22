@@ -1,6 +1,7 @@
 //! `filterPII` (src/core/agent/pii-filter.ts): the patterns run one after
 //! the other over the text the previous ones left, as in Node.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regress::Regex;
@@ -16,15 +17,44 @@ pub enum PiiType {
     IpAddress,
 }
 
+/// Every match of `/[\w.+-]+@[\w.-]+\.\w{2,}/g`, found from the `@` outward.
+/// The regex engine retries the local part from each character of a run, so
+/// 80 KB of hex or base64 without an `@` took it ten seconds.
+fn emails(text: &str) -> Vec<Range<usize>> {
+    let b = text.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut found = Vec::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices('@') {
+        // The previous match ends before its next `@`, so `from <= at`.
+        let local = b[from..at]
+            .iter()
+            .rev()
+            .take_while(|&&c| word(c) || b".+-".contains(&c))
+            .count();
+        let domain = b[at + 1..]
+            .iter()
+            .take_while(|&&c| word(c) || b".-".contains(&c))
+            .count();
+        let domain = &b[at + 1..at + 1 + domain];
+        // The last dot with a name before it and two word characters after it.
+        let dot = (1..domain.len().saturating_sub(2))
+            .rev()
+            .find(|&i| domain[i] == b'.' && word(domain[i + 1]) && word(domain[i + 2]));
+        if let (1.., Some(dot)) = (local, dot) {
+            let tld = domain[dot + 1..].iter().take_while(|&&c| word(c)).count();
+            from = at + 1 + dot + 1 + tld;
+            found.push(at - local..from);
+        }
+    }
+    found
+}
+
+/// The patterns after the e-mail one, in order.
 #[allow(clippy::expect_used)] // fixed patterns, checked by the tests
 static PATTERNS: LazyLock<Vec<(PiiType, Regex, &'static str)>> = LazyLock::new(|| {
     let re = |p: &str, f: &str| Regex::with_flags(p, f).expect("PII pattern");
     vec![
-        (
-            PiiType::Email,
-            re(r"[\w.+-]+@[\w.-]+\.\w{2,}", "g"),
-            "[EMAIL]",
-        ),
         (
             PiiType::Phone,
             re(
@@ -82,29 +112,48 @@ fn mask(value: &str) -> String {
     )
 }
 
+/// `text` with every match replaced, each one noted in `redactions`.
+fn redact(
+    text: &str,
+    matches: impl Iterator<Item = Range<usize>>,
+    kind: PiiType,
+    replacement: &'static str,
+    redactions: &mut Vec<Redaction>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut utf16 = 0;
+    for r in matches {
+        out.push_str(&text[last..r.start]);
+        out.push_str(replacement);
+        let start = utf16 + text[last..r.start].encode_utf16().count();
+        utf16 = start + text[r.clone()].encode_utf16().count();
+        redactions.push(Redaction {
+            kind,
+            original: mask(&text[r.clone()]),
+            replacement,
+            position: (start, utf16),
+        });
+        last = r.end;
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 /// `filterPII`: the filtered text and every redaction, in order.
 #[must_use]
 pub fn filter_pii_detailed(text: &str) -> (String, Vec<Redaction>) {
-    let mut filtered = text.to_owned();
     let mut redactions = Vec::new();
+    let mut filtered = redact(
+        text,
+        emails(text).into_iter(),
+        PiiType::Email,
+        "[EMAIL]",
+        &mut redactions,
+    );
     for (kind, re, replacement) in PATTERNS.iter() {
-        let mut out = String::with_capacity(filtered.len());
-        let mut last = 0;
-        for m in re.find_iter(&filtered) {
-            let r = m.range();
-            out.push_str(&filtered[last..r.start]);
-            out.push_str(replacement);
-            let start = filtered[..r.start].encode_utf16().count();
-            redactions.push(Redaction {
-                kind: *kind,
-                original: mask(&filtered[r.clone()]),
-                replacement,
-                position: (start, start + filtered[r.clone()].encode_utf16().count()),
-            });
-            last = r.end;
-        }
-        out.push_str(&filtered[last..]);
-        filtered = out;
+        let matches = re.find_iter(&filtered).map(|m| m.range());
+        filtered = redact(&filtered, matches, *kind, replacement, &mut redactions);
     }
     (filtered, redactions)
 }
@@ -137,5 +186,45 @@ mod tests {
             [PiiType::CreditCard]
         );
         assert_eq!(filter_pii("nothing here").1, []);
+    }
+
+    /// The scanner against Node's pattern, over every short string of the
+    /// characters that decide a match.
+    #[test]
+    fn emails_match_nodes_pattern() {
+        let re = Regex::with_flags(r"[\w.+-]+@[\w.-]+\.\w{2,}", "g").unwrap();
+        let alphabet = ['a', '.', '@', '-', '+', 'é'];
+        let mut checked = 0;
+        for len in 0..=7_u32 {
+            for mut n in 0..alphabet.len().pow(len) {
+                let mut text = String::new();
+                for _ in 0..len {
+                    text.push(alphabet[n % alphabet.len()]);
+                    n /= alphabet.len();
+                }
+                let node: Vec<_> = re.find_iter(&text).map(|m| m.range()).collect();
+                assert_eq!(emails(&text), node, "{text:?}");
+                checked += node.len();
+            }
+        }
+        assert!(checked > 100, "{checked}");
+        let two = "é a@b.cc@d.ee x@y.zz9_-";
+        let node: Vec<_> = re.find_iter(two).map(|m| m.range()).collect();
+        assert_eq!(emails(two), node);
+    }
+
+    /// A megabyte without a break, and many matches, stay linear.
+    #[test]
+    fn long_text_is_filtered_quickly() {
+        let started = std::time::Instant::now();
+        let hex = "0a".repeat(500_000);
+        assert_eq!(filter_pii(&hex).0, "[SECRET]");
+        let blob = "aZ-".repeat(300_000);
+        assert_eq!(filter_pii(&blob).0, blob);
+        let (_, many) = filter_pii_detailed(&"é a@b.io ".repeat(20_000));
+        assert_eq!(many.len(), 20_000);
+        assert_eq!(many[19_999].position, (179_993, 179_999));
+        // Seconds in a debug build; the old pattern needed hours.
+        assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
     }
 }
