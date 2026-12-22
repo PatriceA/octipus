@@ -644,6 +644,31 @@ async fn rust_refuses_what_it_does_not_serve() {
             "{answer}"
         );
     }
+    // The CLI bridge's async dispatch once panicked on this gate ("Cannot
+    // start a runtime from within a runtime"): it must not block.
+    let group: Arc<dyn ToolGroup> = Arc::new(Notes::new(db.clone()));
+    let answer = octipus_tools::middleware::dispatch(
+        &db,
+        &octipus_tools::permissions::Rules::defaults(),
+        &group,
+        "search_notes",
+        &json!({ "query": "alpha" }).as_object().cloned().unwrap(),
+        &octipus_tools::middleware::Caller {
+            user_id: U1.into(),
+            ..Default::default()
+        },
+        &ToolContext {
+            user_id: U1.into(),
+            ..ToolContext::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        answer["error"].as_str(),
+        Some(octipus_tools::knowledge::EMBEDDING_OFF),
+        "{answer}"
+    );
     // With a model the writes are served (C5 transfer 29c7ff8e); the index
     // fails here (no install state to embed with) and says so.
     sqlx::query(

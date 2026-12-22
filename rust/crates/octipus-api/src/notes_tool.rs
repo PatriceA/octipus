@@ -1469,9 +1469,10 @@ impl ToolGroup for Notes {
         if !matches!(handler.name, "search_notes" | "suggest_links") {
             return None;
         }
-        let on = tokio::runtime::Handle::try_current()
-            .ok()?
-            .block_on(embedding_on(&self.db))
+        // The async dispatch calls this on a runtime worker, where a bare
+        // `block_on` panics ("Cannot start a runtime from within a runtime").
+        let handle = tokio::runtime::Handle::try_current().ok()?;
+        let on = tokio::task::block_in_place(|| handle.block_on(embedding_on(&self.db)))
             .unwrap_or(false);
         (!on).then(|| octipus_tools::knowledge::EMBEDDING_OFF.to_owned())
     }
