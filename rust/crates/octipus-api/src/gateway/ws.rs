@@ -238,6 +238,27 @@ fn close(tx: &UnboundedSender<Outbound>, code: u16, reason: &str) {
     let _ = tx.send(Outbound::Close(code, reason.to_owned()));
 }
 
+fn forward_bridge_result(
+    bridge: &super::BrowserBridge,
+    tools: &octipus_tools::browser_ext::BrowserBridge,
+    socket_id: u64,
+    frame: &Value,
+) {
+    bridge.result(
+        socket_id,
+        &frame["id"],
+        frame.get("result"),
+        frame.get("error"),
+        || {
+            tools.handle_result(
+                frame["id"].as_str().unwrap_or_default(),
+                frame.get("result").cloned().unwrap_or(Value::Null),
+                frame["error"].as_str(),
+            );
+        },
+    );
+}
+
 async fn run_bridge(
     gw: Arc<Gateway>,
     bridge: Arc<super::BrowserBridge>,
@@ -320,21 +341,7 @@ async fn run_bridge(
                     registered = true;
                     let _ = tx.send(Outbound::Text(json!({ "type": "connected" }).to_string()));
                 }
-                Some("result") => {
-                    bridge.result(
-                        socket_id,
-                        &parsed["id"],
-                        parsed.get("result"),
-                        parsed.get("error"),
-                        || {
-                            tools.handle_result(
-                                parsed["id"].as_str().unwrap_or_default(),
-                                parsed.get("result").cloned().unwrap_or(Value::Null),
-                                parsed["error"].as_str(),
-                            )
-                        },
-                    );
-                }
+                Some("result") => forward_bridge_result(&bridge, &tools, socket_id, &parsed),
                 Some("tab_update") => bridge.tab_update(socket_id, parsed.get("tab")),
                 Some("ping") => {
                     let _ = tx.send(Outbound::Text(json!({ "type": "pong" }).to_string()));

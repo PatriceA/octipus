@@ -1310,7 +1310,7 @@ pub(crate) async fn monitor_event(
             crate::monitor_events::record(
                 db,
                 s.user_id(),
-                &kind,
+                kind,
                 Some(s.id()),
                 true,
                 &value,

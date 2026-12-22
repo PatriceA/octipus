@@ -28,7 +28,7 @@ fn browser_args(source: &Value) -> Result<Value, String> {
         .and_then(|url| {
             url::Url::parse(url)
                 .ok()
-                .filter(|u| u.has_host())
+                .filter(url::Url::has_host)
                 .map(|_| url)
         })
         .ok_or("Browser monitor requires an exact HTTP(S) URL")?;

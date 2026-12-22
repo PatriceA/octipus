@@ -795,8 +795,9 @@ async fn root_setup(
     channel: Option<String>,
     generation: Option<String>,
     read_only: bool,
-    monitor_delivery: bool,
+    monitor_generation: Option<&str>,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
+    let monitor_delivery = monitor_generation.is_some();
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
@@ -1488,7 +1489,7 @@ impl AgentHost {
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);
             let read_only = plan.read_only;
-            let monitor_delivery = plan.monitor_generation.is_some();
+            let monitor_generation = plan.monitor_generation.map(str::to_owned);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 Box::pin(root_setup(
@@ -1506,7 +1507,7 @@ impl AgentHost {
                     channel,
                     generation,
                     read_only,
-                    monitor_delivery,
+                    monitor_generation.as_deref(),
                 ))
                 .await
             })

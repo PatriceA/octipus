@@ -132,7 +132,7 @@ fn iso(now: DateTime<Utc>) -> String {
     now.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn observation(reason: &str, now: DateTime<Utc>, value: Value) -> Value {
+fn observation(reason: &str, now: DateTime<Utc>, value: &Value) -> Value {
     json!({"reason": reason, "observedAt": iso(now), "value": value})
 }
 
@@ -150,7 +150,7 @@ async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
             observation: Some(observation(
                 "timeout",
                 now,
-                json!({
+                &json!({
                     "lastError": monitor.last_error, "lastObservation": monitor.previous,
                 }),
             )),
@@ -169,7 +169,7 @@ async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
         {
             Ok(at) if at <= now => {
                 return Check {
-                    observation: Some(observation("matched", now, source["at"].clone())),
+                    observation: Some(observation("matched", now, &source["at"])),
                     checked_at: Some(iso(now)),
                     ..Check::default()
                 };
@@ -199,7 +199,7 @@ async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
     let checked_at = Some(iso(now));
     match outcome {
         Ok((value, matched)) => Check {
-            observation: matched.then(|| observation("matched", now, value.clone())),
+            observation: matched.then(|| observation("matched", now, &value)),
             previous: Some(json!({"value": value})),
             next_at,
             checked_at,

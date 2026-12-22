@@ -49,7 +49,7 @@ async fn target(db: &PgPool, row: &monitors::Monitor, status: &str) -> Result<Ta
     })
 }
 
-fn wake_message(row: &monitors::Monitor, current: Value) -> String {
+fn wake_message(row: &monitors::Monitor, current: &Value) -> String {
     let observation = json!({
         "monitor": row.name,
         "matched": row.observation,
@@ -128,7 +128,7 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
             if target(db, row, "delivering").await?.group_channel {
                 return Err("The conversation now belongs to a group channel".into());
             }
-            Ok(wake_message(row, current))
+            Ok(wake_message(row, &current))
         },
     ))
     .await?;
