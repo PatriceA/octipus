@@ -281,6 +281,15 @@ fn claude_launch(req: &OneShot<'_>) -> Result<(PathBuf, Vec<String>), String> {
     Ok((cwd, args.map(str::to_owned).to_vec()))
 }
 
+/// `text` with every secret (and its encodings) masked.
+#[must_use]
+pub fn mask_secrets(text: String, secrets: &[String]) -> String {
+    match crate::credential_redaction::redact_credential_data(&Value::String(text), secrets) {
+        Value::String(s) => s,
+        _ => String::new(),
+    }
+}
+
 /// `CLIProvider.complete` for one CLI: launch, stdin prompt, parsed answer.
 ///
 /// # Errors
@@ -363,6 +372,15 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
     drop(slot);
     drop(fresh);
     let stdout = stdout.map_err(|e| {
+        // The CLI's stderr can echo the account token it was launched with.
+        let secrets: Vec<String> = req
+            .owner
+            .map(|o| o.token.clone())
+            .into_iter()
+            .chain(req.provider_env.iter().map(|(_, v)| v.clone()))
+            .filter(|v| !v.is_empty())
+            .collect();
+        let e = mask_secrets(e, &secrets);
         if tool.is_quota_error(&e) {
             format!("Quota exhausted for {}: {e}", tool.name)
         } else {
@@ -458,6 +476,37 @@ mod tests {
             (a.content.as_str(), a.input_tokens, a.output_tokens),
             ("one", 7, 2)
         );
+    }
+
+    #[tokio::test]
+    async fn a_tool_less_call_on_a_vendor_without_that_mode_errors() {
+        let tool = super::super::worker::cli_tool_for("cli/codex").unwrap();
+        let none = Vec::new();
+        let err = complete(OneShot {
+            tool,
+            binary: Path::new("/nonexistent"),
+            prompt: "hi".into(),
+            allow_cli_tools: false,
+            inherit_api_keys: false,
+            owner: None,
+            provider_env: Vec::new(),
+            process_env: &none,
+            tmp_dir: Path::new("/tmp"),
+            workspace_root: Path::new("/tmp"),
+            timeout: Duration::from_secs(1),
+        })
+        .await
+        .unwrap_err();
+        assert!(err.contains("no mode without its own tools"), "{err}");
+    }
+
+    #[test]
+    fn secrets_are_masked_out_of_error_text() {
+        let m = mask_secrets(
+            "401 for token sk-secret-123 here".into(),
+            &["sk-secret-123".into()],
+        );
+        assert!(!m.contains("sk-secret-123"), "{m}");
     }
 
     #[test]

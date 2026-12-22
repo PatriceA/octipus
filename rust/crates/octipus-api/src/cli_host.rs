@@ -7,9 +7,9 @@
 //! - A call with tools (or a turn executor) runs [`CliAgentRun`]: the vendor
 //!   CLI does its own loop, reaching the turn's Octipus tools through the
 //!   run-scoped MCP bridge, and the agent loop gets back one final answer.
-//! - A tool-less call on Claude Code is a one-shot completion
-//!   ([`octipus_tools::cli_agent::complete`]); other vendors have no
-//!   tool-less mode and run as a tool-less agent run.
+//! - A tool-less call is a one-shot completion
+//!   ([`octipus_tools::cli_agent::complete`]); vendors with no tool-less mode
+//!   refuse it, as in Node.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
@@ -57,6 +57,9 @@ pub(crate) struct CliTurn {
     pub(crate) agent_id: Option<String>,
     pub(crate) topic: String,
     pub(crate) role: String,
+    /// `Caller::attended`: `Some(false)` for an e-mail turn; `None` is Node's
+    /// fallback (only the root can be asked).
+    pub(crate) attended: Option<bool>,
 }
 
 /// The install's vault, as [`resolve_model_key`] reads a personal row's token.
@@ -336,7 +339,9 @@ pub(crate) async fn complete(
         })?;
     let started = Instant::now();
     let tool_less = req.tools.is_empty() && turn.is_none_or(|t| t.executor.is_none());
-    if tool_less && tool.name == "Claude Code" {
+    // A tool-less call never becomes an agent run: a vendor with no tool-less
+    // mode errors like Node (`no mode without its own tools`).
+    if tool_less {
         use octipus_tools::cli_agent::complete as one_shot;
         let (system, rest) = split(req);
         let prompt = rest
@@ -455,6 +460,14 @@ async fn agent_run(
                 .map(|a| a.id())
         })
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    refuse_cli_spawn(
+        state,
+        row,
+        &session_id,
+        &agent_id,
+        profile.as_ref(),
+        sess.as_ref(),
+    )?;
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let worker_setup = WorkerSetup {
         agent_id: agent_id.clone(),
@@ -497,7 +510,7 @@ async fn agent_run(
         user_id: user.clone(),
         workspace_id: workspace.clone(),
         topic: topic.clone(),
-        attended: root,
+        attended: turn.and_then(|t| t.attended).unwrap_or(root),
         host_services: false,
         inline_ui_offered: false,
         pipeline: false,
@@ -522,6 +535,7 @@ async fn agent_run(
         role,
         profile,
         root,
+        attended: turn.and_then(|t| t.attended),
         history: Mutex::new(history),
         executor: turn.and_then(|t| t.executor.clone()),
         run: OnceLock::new(),
@@ -566,11 +580,22 @@ async fn agent_run(
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let Some(run) = run.upgrade() else { break };
-                for m in queue.drain() {
-                    run.steer(CliMessage {
+                // A buffered CLI (or a finished run) reads guidance later: leave
+                // it queued for the loop between calls.
+                if !run.accepts_mid_turn_steering() {
+                    continue;
+                }
+                let mut left = queue.drain().into_iter();
+                while let Some(m) = left.next() {
+                    let sent = run.steer(CliMessage {
                         role: "user".into(),
-                        content: m.content,
+                        content: m.content.clone(),
                     });
+                    if !sent {
+                        queue.steer(m);
+                        left.for_each(|m| queue.steer(m));
+                        break;
+                    }
                 }
             }
         })
@@ -586,6 +611,55 @@ async fn agent_run(
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     Ok(answer(text, usage, &row.model_id, started))
+}
+
+/// `agentManager.spawn`'s refusals of a CLI model: a vendor CLI brings its
+/// own host tools, so it runs only in a host-identity environment, never in a
+/// remote room, a read-only hook turn or a companion briefing.
+fn refuse_cli_spawn(
+    state: &AppState,
+    row: &ModelConfigRow,
+    session_id: &str,
+    agent_id: &str,
+    profile: Option<&Value>,
+    session: Option<&SessionRow>,
+) -> Result<(), ClassifiedError> {
+    let companion = state.agents.get().is_some_and(|a| {
+        a.service
+            .runner
+            .manager
+            .get_by_session(session_id)
+            .iter()
+            .any(|h| h.id() == agent_id && h.context().companion_briefing)
+    });
+    let remote = session.is_some_and(|s| s.context.get("remoteRoom").is_some_and(|r| !r.is_null()));
+    cli_refusal(
+        row,
+        profile,
+        remote,
+        companion || octipus_tools::read_only_turn::is_read_only(session_id),
+    )
+    .map_or(Ok(()), |m| Err(fatal(m)))
+}
+
+fn cli_refusal(
+    row: &ModelConfigRow,
+    profile: Option<&Value>,
+    remote_room: bool,
+    read_only: bool,
+) -> Option<String> {
+    let model = &row.model_id;
+    if let Some(p) = profile
+        && (matches!(p["backend"].as_str(), Some("sandbox" | "ssh")) || p["hostIdentity"] != true)
+    {
+        return Some("This environment requires an API or local model. CLI-backed models include native host tools and are supported only in a trusted This computer environment with host account access. Choose a compatible model or environment in Settings.".into());
+    }
+    if remote_room {
+        return Some(format!(
+            "{model} is a CLI agent, which brings its own tools: your agent in a space on another install runs on API models only"
+        ));
+    }
+    read_only.then(|| format!("{model} is a CLI agent, which can run its own tools without asking: a read-only hook turn runs on API models only. Bind this hook's topic to an API model."))
 }
 
 /// The session's running root agent of `user`: the run is its vendor
@@ -630,6 +704,7 @@ struct Host {
     /// The session's execution environment profile, if one is selected.
     profile: Option<Value>,
     root: bool,
+    attended: Option<bool>,
     history: Mutex<Vec<CliMessage>>,
     executor: Option<ToolExecutor>,
     run: OnceLock<Weak<CliAgentRun>>,
@@ -662,7 +737,23 @@ impl Host {
         }
     }
 
-    fn caller(&self) -> Caller {
+    /// `agent.flowGuard`, read live, and the run's channel (an unattended
+    /// turn is the e-mail one).
+    async fn flow_mode(&self) -> octipus_tools::flow_guard::Mode {
+        let state = self.state.upgrade();
+        let off = match state.as_ref().and_then(|s| s.native.as_ref()) {
+            Some(native) => native.settings().current().await.is_some_and(|s| {
+                s.service.get("agent.flowGuard").and_then(Value::as_str) == Some("off")
+            }),
+            None => false,
+        };
+        octipus_tools::flow_guard::Mode {
+            off,
+            email: self.attended == Some(false),
+        }
+    }
+
+    async fn caller(&self) -> Caller {
         Caller {
             agent_id: self.agent_id.clone(),
             user_id: self.user.clone(),
@@ -670,10 +761,19 @@ impl Host {
             workspace_id: self.workspace.clone(),
             role: self.role.clone(),
             root: self.root,
-            attended: Some(self.root),
+            attended: self.attended,
             trigger: "user".into(),
+            flow: Some(self.flow_mode().await),
             ..Caller::default()
         }
+    }
+
+    /// The run is going and not aborted (`context.status === 'running'`, no abort signal).
+    fn run_live(&self) -> bool {
+        self.run
+            .get()
+            .and_then(Weak::upgrade)
+            .is_some_and(|r| r.status() == "running" && !r.worker().snapshot().aborted)
     }
 
     /// `answerCliPermissionRequest`: Claude's stdio permission tool. Bridged
@@ -698,9 +798,50 @@ impl Host {
             };
             json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request_id, "response": response } })
         };
-        if name.starts_with("mcp__octipus__") {
+        if let Some(bridged) = name.strip_prefix("mcp__octipus__") {
+            // Transport only: the executor decides the call itself. The run must
+            // be live, the target one of its bridge tools, and no stored
+            // `cli-native:` DENY may stand.
+            let run = self.run.get().and_then(Weak::upgrade);
+            let target = if bridged == "call_discovered_tool" {
+                let strict = input.keys().all(|k| k == "name" || k == "arguments")
+                    && input.get("arguments").is_none_or(Value::is_object);
+                input
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| strict && !n.is_empty())
+            } else {
+                Some(bridged)
+            };
+            let mut allowed = self.executor.is_some()
+                && run.as_ref().is_some_and(|r| {
+                    r.status() == "running"
+                        && !r.worker().snapshot().aborted
+                        && target.is_some_and(|t| r.worker().tools().iter().any(|d| d.name == t))
+                });
+            if allowed {
+                let scope = Scope {
+                    user_id: self.user.clone(),
+                    session_id: self.session_id.clone(),
+                    workspace_id: self.workspace.clone(),
+                    email: false,
+                    account_authority: false,
+                };
+                let legacy = permissions::check(
+                    &self.db,
+                    &self.rules,
+                    &scope,
+                    &format!("cli-native:{name}"),
+                    &name,
+                    &input,
+                    None,
+                    true,
+                )
+                .await?;
+                allowed = legacy.level != permissions::Level::Deny;
+            }
             return Ok(reply(
-                self.executor.is_some(),
+                allowed,
                 "Octipus tool is not available to this active agent. Do not bypass this decision.",
                 &input,
             ));
@@ -744,13 +885,39 @@ impl Host {
             false,
         )
         .await?;
+        let caller = self.caller().await;
+        // Native tools never pass the executor, so the flow guard runs here: an
+        // egress call after secret or mixed private reads needs a human even on
+        // a stored ALLOW. `session` also settles the shared audience.
+        let mut check = check;
+        if let Some(mode) = caller.flow {
+            let session = octipus_tools::flow_guard::session(&self.db, &self.session_id).await;
+            if let Some(reason) = octipus_tools::flow_guard::decide(
+                mode,
+                &session,
+                &tool_id,
+                &name,
+                Some(&input),
+                check.level == permissions::Level::Deny,
+            ) && !octipus_tools::flow_guard::owner_only_delivery(
+                &self.user,
+                &tool_id,
+                &name,
+                Some(&input),
+            ) {
+                check = permissions::Check {
+                    level: permissions::Level::Ask,
+                    source: Some("flow-guard".into()),
+                    reason: Some(reason),
+                };
+            }
+        }
         // A stored ALLOW authorizes asking, but cannot invent the user's answers.
         let level = if question && check.level != permissions::Level::Deny {
             permissions::Level::Ask
         } else {
             check.level
         };
-        let caller = self.caller();
         let call = ApprovalCall {
             tool_id: tool_id.clone(),
             action: name.clone(),
@@ -777,7 +944,14 @@ impl Host {
                 .await
                 .map_err(|e| e.message().to_owned())?;
                 self.publish(TurnEventKind::ApprovalRequired, json!({ "requestId": id, "toolName": format!("CLI: {name}"), "args": input, "toolId": tool_id }));
+                let run = self.run.get().and_then(Weak::upgrade);
+                if let Some(r) = &run {
+                    r.approval_wait_changed(true, Some(id.clone()));
+                }
                 let ok = octipus_tools::approval::wait(&self.db, &id).await;
+                if let Some(r) = &run {
+                    r.approval_wait_changed(false, None);
+                }
                 asked = Some(id);
                 ok
             }
@@ -810,6 +984,25 @@ impl Host {
                     allowed = false;
                 }
             }
+        }
+        // A stopped run answers nothing the user approved after the stop.
+        if !self.run_live() {
+            allowed = false;
+        }
+        if allowed && caller.flow.is_some() {
+            octipus_tools::flow_guard::observe(
+                &self.db,
+                &self.session_id,
+                &tool_id,
+                &name,
+                Some(
+                    &raw["request"]["input"]
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default(),
+                ),
+            )
+            .await;
         }
         let why = routed
             .reason
@@ -924,18 +1117,21 @@ impl WorkerHost for Host {
             let q = match record {
                 // `saveCliSession`: only into the generation it was made in.
                 Some(rec) => {
-                    let Some(s) = session_row(&self.db, &id).await? else { return Ok(()) };
-                    if rec["generation"].as_str() != Some(session_generation(&s.context).as_str()) {
+                    let Some(generation) = rec["generation"].as_str() else {
                         return Ok(());
-                    }
+                    };
+                    // The generation is checked in the statement itself, so a
+                    // /clear between a read and this write cannot be overwritten.
                     sqlx::query(
                         "UPDATE sessions SET context = jsonb_set(coalesce(context, '{}'::jsonb), '{cliSessions}',
                            coalesce(context->'cliSessions', '{}'::jsonb) || jsonb_build_object($2::text, $3::text::jsonb))
-                         WHERE id = $1::uuid",
+                         WHERE id = $1::uuid
+                           AND coalesce(context->>'conversationGeneration', context->>'clearedAt', '') = $4",
                     )
                     .bind(&id)
                     .bind(&key)
                     .bind(rec.to_string())
+                    .bind(generation.to_owned())
                 }
                 None => sqlx::query(
                     "UPDATE sessions SET context = jsonb_set(context, '{cliSessions}', (context->'cliSessions') - $2::text)
@@ -1327,7 +1523,7 @@ impl RunHost for Host {
     /// `runPermissionProfile(context)`: the pipeline profile a stage worker runs under.
     fn permission_run(&self) -> BoxFuture<'_, Result<Option<PermissionRun>, String>> {
         Box::pin(async move {
-            let mut caller = self.caller();
+            let mut caller = self.caller().await;
             caller.metadata = crate::turn_tools::stage_metadata(&self.agent_id);
             let Some(run) =
                 octipus_tools::run_grants::run_permission_profile(&self.db, &caller).await
@@ -1383,6 +1579,16 @@ impl RunHost for Host {
         ok(Vec::new())
     }
     fn cancel_all(&self, _reason: &str) {}
+    /// `cancelWaits(agentId)`: the run's pending approvals expire, which
+    /// releases their waiters as unapproved.
+    fn cancel_waits(&self) {
+        let (db, agent) = (self.db.clone(), self.agent_id.clone());
+        tokio::spawn(async move {
+            if let Err(err) = octipus_tools::approval::cancel_waits(&db, &agent).await {
+                tracing::warn!(%err, %agent, "Could not cancel pending approvals");
+            }
+        });
+    }
     fn redeliver_last(&self) -> usize {
         0
     }
@@ -1467,5 +1673,34 @@ mod tests {
         assert_eq!(other.model, None);
         let bad = json!([{ "modelName": "m", "topic": "general", "effort": "nope" }]);
         assert!(apply_session_cli_settings(CliSettings::default(), &bad, scope).is_err());
+    }
+
+    #[test]
+    fn cli_spawn_refusals_follow_node() {
+        let row = crate::agent_host::raw_row("cli", "cli/claude-code");
+        let host = json!({ "backend": "host", "hostIdentity": true });
+        assert_eq!(cli_refusal(&row, None, false, false), None);
+        assert_eq!(cli_refusal(&row, Some(&host), false, false), None);
+        for p in [
+            json!({ "backend": "host", "hostIdentity": false }),
+            json!({ "backend": "ssh", "hostIdentity": true }),
+            json!({ "backend": "sandbox" }),
+        ] {
+            let m = cli_refusal(&row, Some(&p), false, false).unwrap();
+            assert!(
+                m.starts_with("This environment requires an API or local model."),
+                "{m}"
+            );
+        }
+        assert!(
+            cli_refusal(&row, None, true, false)
+                .unwrap()
+                .contains("another install")
+        );
+        assert!(
+            cli_refusal(&row, None, false, true)
+                .unwrap()
+                .contains("read-only hook turn")
+        );
     }
 }
