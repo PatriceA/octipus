@@ -398,7 +398,9 @@ async fn serve_on(
     let queue = queue_pool.map(|pool| start_task_queue(&state, pool));
     axum::serve(
         listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
+        axum::ServiceExt::<axum::extract::Request>::into_make_service_with_connect_info::<SocketAddr>(
+            octipus_api::trailing_slash_lenient(app),
+        ),
     )
     // Reap when the signal arrives: the graceful drain waits for in-flight
     // requests, and a foreground shell request runs until its group dies.

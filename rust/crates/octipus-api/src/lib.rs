@@ -1982,6 +1982,34 @@ fn install_narration(hub: &Arc<octipus_agent::hub::Hub>, db: &PgPool) {
     octipus_agent::narration::install_narration_bridge(hub, &source);
 }
 
+/// The front as served: `/x/` routes like `/x`, as Node's Hono app did with
+/// `strict: false` (the mobile app calls `/api/sessions/`, `/api/tasks/`, …).
+/// Routing happens inside [`Router`], so the rewrite has to wrap it.
+#[must_use]
+pub fn trailing_slash_lenient(app: Router) -> tower_http::normalize_path::NormalizePath<Router> {
+    use tower::Layer;
+    tower_http::normalize_path::NormalizePathLayer::trim_trailing_slash().layer(app)
+}
+
+#[cfg(test)]
+mod trailing_slash_tests {
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn trailing_slash_reaches_the_route() {
+        let app = super::trailing_slash_lenient(
+            axum::Router::new().route("/api/tasks", axum::routing::get(|| async { "ok" })),
+        );
+        for uri in ["/api/tasks", "/api/tasks/", "/api/tasks/?limit=5"] {
+            let req = axum::extract::Request::get(uri)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(res.status(), 200, "{uri}");
+        }
+    }
+}
+
 /// The whole front. Serve it with
 /// `into_make_service_with_connect_info::<SocketAddr>()`: the proxy needs the
 /// TCP peer for `X-Forwarded-For`.
