@@ -13,7 +13,9 @@ export interface Pane {
 interface PaneState {
   desks: Record<string, Pane[]>;
   layouts: Record<string, PaneLayout>;
+  pageBounds: Record<string, PaneBounds>;
   setLayout: (desk: string, layout: PaneLayout) => void;
+  setPageBounds: (desk: string, bounds: PaneBounds) => void;
   setPanes: (desk: string, panes: Pane[] | ((previous: Pane[]) => Pane[])) => void;
 }
 
@@ -22,7 +24,9 @@ export const usePaneStore = create<PaneState>()(
     set => ({
       desks: {},
       layouts: {},
+      pageBounds: {},
       setLayout: (desk, layout) => set(state => ({ layouts: { ...state.layouts, [desk]: layout } })),
+      setPageBounds: (desk, bounds) => set(state => ({ pageBounds: { ...state.pageBounds, [desk]: bounds } })),
       setPanes: (desk, panes) => set(state => ({ desks: {
         ...state.desks,
         [desk]: typeof panes === 'function' ? panes(state.desks[desk] ?? []) : panes,

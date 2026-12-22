@@ -32,6 +32,7 @@ import type { InlineUiViewAction } from '../../../src/shared/inline-ui/view';
 import type { SessionInfo } from '@/components/chat/session-list';
 import { SessionTools, type SessionTool } from '@/components/chat/session-tools';
 import { useChatWindowHeader, useChatWindowVisible } from '@/components/desktop/chat-window-header';
+import { PaneControl } from '@/components/desktop/pane-control';
 import { randomId } from '@/lib/random-id';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
@@ -2064,9 +2065,9 @@ export default function ChatPage() {
     <h1 className="min-w-0 flex-1 truncate text-base font-semibold" data-testid="current-session-title" title={activeSessionTitle}>
         {activeSessionTitle}
     </h1>
-    {destinationReady && <button type="button" aria-label="Session tools" aria-haspopup="dialog"
+    {destinationReady && <PaneControl aria-label="Session tools" aria-haspopup="dialog"
         aria-expanded={!!tool} className="rounded-md p-2 text-on-surface-variant hover:bg-surface-container-high"
-        onClick={event => openTools('activity', event.currentTarget)}><Ellipsis size={18} aria-hidden /></button>}
+        onClick={event => openTools('activity', event.currentTarget)}><Ellipsis size={18} aria-hidden /></PaneControl>}
   </>;
 
   return (

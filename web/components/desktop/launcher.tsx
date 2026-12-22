@@ -1,7 +1,7 @@
 import { ArrowLeft, ChevronRight, CircleHelp, Columns2, History, House, ListTodo, MessageSquare, NotebookPen, Pin, PinOff, Plus, Search, Settings, Shield, Sun, X } from 'lucide-react';
 import Link from 'next/link';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { openQuickAddTodo } from '@/components/todos/quick-add-dialog';
@@ -11,7 +11,7 @@ import { overlayOpen } from '@/lib/shortcut-guard';
 import { useWorkspace } from '@/lib/workspace-context';
 import { destinationForLocation, type Destination } from './destinations';
 import { useDestinationGroups } from './use-destinations';
-import { useDesktopPanes } from './panes';
+import { PaneLayoutPicker, useDesktopPanes } from './panes';
 import { OPEN_SESSIONS_LAUNCHER } from './launcher-navigation';
 import { LauncherSessionBrowser } from './launcher-session-browser';
 import { useLauncherSessions } from './launcher-sessions';
@@ -128,7 +128,7 @@ export function WorkspaceDock() {
     if (!initialGroup) search.current?.focus();
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.defaultPrevented || event.repeat || (!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return;
       if (dialog.current?.open || overlayOpen()) return;
@@ -198,6 +198,15 @@ export function WorkspaceDock() {
     return true;
   }
 
+  function openDestination(entry: Destination) {
+    if (focusOpenPane(entry)) return true;
+    if (desktop?.layout !== 'floating' || desktop.capacity <= 1) return false;
+    if (desktop.openCurrent(entry.href)) return true;
+    if (!desktop.canOpen(entry.href)) return false;
+    desktop.open(entry.href);
+    return true;
+  }
+
   function openLink(event: MouseEvent<HTMLAnchorElement>, entry: Destination) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (entry.id === 'sessions') {
@@ -207,7 +216,7 @@ export function WorkspaceDock() {
       return;
     }
     if (workspaceKey) rememberDestination(workspaceKey, { id: entry.id, href: entry.href });
-    if (focusOpenPane(entry)) event.preventDefault();
+    if (openDestination(entry)) event.preventDefault();
     close();
   }
 
@@ -253,6 +262,7 @@ export function WorkspaceDock() {
         </Link>;
       })}
       <BackgroundWork />
+      {desktop && <PaneLayoutPicker />}
     </nav>
 
     <dialog ref={dialog} aria-labelledby="workspace-launcher-title" className="workspace-launcher"
@@ -286,7 +296,7 @@ export function WorkspaceDock() {
             if (first.id === 'sessions') { selectGroup(SESSION_GROUP); return; }
             close();
             if (workspaceKey) rememberDestination(workspaceKey, { id: first.id, href: first.href });
-            if (!focusOpenPane(first)) navigate(first.href);
+            if (!openDestination(first)) navigate(first.href);
           }}>
           <Search size={17} className="shrink-0 text-primary" aria-hidden />
           <input ref={search} type="search" aria-label="Search destinations" placeholder="Find a page or setting"
