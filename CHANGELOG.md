@@ -9,6 +9,17 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Trajectory records list the turn's steps, tokens and models.** They were
+  empty before. Each step has the model or tool, tokens, duration and outcome,
+  no content.
+
+- **Full traces of agent runs, off by default.** When an admin turns on
+  `trajectories.fullTrace` and the owner of a personal workspace opts in
+  (`PATCH /api/me/workspaces/:id` with `{"fullTrace": true}`), each agent run
+  is stored as a masked JSONL file under `trajectories/traces/`, with a
+  retention time and a size limit per workspace. See
+  [Full traces](docs/OBSERVABILITY.md#full-traces).
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it

@@ -1427,6 +1427,79 @@
       }
     },
     {
+      "key": "trajectories.fullTrace",
+      "category": "logging",
+      "valueType": "boolean",
+      "defaultValue": false,
+      "description": "Allow full traces: the whole masked conversation of an agent run, for the training export. Only personal workspaces whose owner turned them on are traced.",
+      "isSecret": false,
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
+      "key": "trajectories.traceRetentionDays",
+      "category": "logging",
+      "valueType": "number",
+      "defaultValue": 30,
+      "description": "Delete full traces older than this many days",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 3650,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 3650,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
+      "key": "trajectories.traceMaxMbPerWorkspace",
+      "category": "logging",
+      "valueType": "number",
+      "defaultValue": 512,
+      "description": "Disk space the full traces of one workspace may use, in MB. At the limit tracing pauses and the workspace owner is notified.",
+      "isSecret": false,
+      "constraints": {
+        "min": 1,
+        "max": 1048576,
+        "integer": true
+      },
+      "check": {
+        "kind": "number",
+        "checks": [
+          {
+            "check": "safeint"
+          },
+          {
+            "check": "greater_than",
+            "value": 1,
+            "inclusive": true
+          },
+          {
+            "check": "less_than",
+            "value": 1048576,
+            "inclusive": true
+          }
+        ]
+      }
+    },
+    {
       "key": "voice.whisperModelPath",
       "category": "voice",
       "valueType": "string",

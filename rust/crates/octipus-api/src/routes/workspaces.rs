@@ -345,30 +345,55 @@ pub(crate) async fn create(
     Ok(Reply::status(StatusCode::CREATED, parse(&row)?))
 }
 
-/// `PATCH /api/me/workspaces/{id}`: the renamed row (`rename`).
-pub(crate) async fn rename(
+/// `PATCH /api/me/workspaces/{id}`: the changed row (`rename`). `fullTrace`
+/// opts the caller's own personal workspace in to full traces
+/// ([`crate::trace_store`]) or out again; setting it also resumes tracing
+/// paused at the space cap.
+pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body(&bytes)?;
-    let name = string(&b, "name", 1, 120, true)?.unwrap_or_default();
+    let full_trace = match b.get("fullTrace") {
+        None => None,
+        Some(Value::Bool(v)) => Some(*v),
+        Some(_) => return Err(invalid()),
+    };
+    let name = string(&b, "name", 1, 120, full_trace.is_none())?;
     let user = user_or_reply!(p);
-    let name = match checked_name(name) {
+    let name = match name.map(checked_name).transpose() {
         Ok(n) => n,
         Err(reply) => return Ok(reply),
     };
+    let db = state.db()?;
+    if full_trace == Some(true) {
+        match find_owned(db, user, &id).await? {
+            None => return Ok(not_found()),
+            Some(w) if w.kind != "personal" => {
+                return Ok(coded(
+                    StatusCode::BAD_REQUEST,
+                    "full traces can only be turned on for a personal workspace",
+                    "not_personal",
+                ));
+            }
+            Some(_) => {}
+        }
+    }
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH w AS (
-           UPDATE workspaces SET name = $3, updated_at = now()
+           UPDATE workspaces SET name = coalesce($3, name), updated_at = now(),
+             metadata = CASE WHEN $4::boolean IS NULL THEN metadata
+               ELSE (metadata - 'traceFull') || jsonb_build_object('fullTrace', $4::boolean) END
            WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))
     .bind(&id)
     .bind(user)
     .bind(name)
-    .fetch_optional(state.db()?)
+    .bind(full_trace)
+    .fetch_optional(db)
     .await?;
     match row {
         Some(r) => Ok(Reply::ok(parse(&r)?)),
@@ -586,7 +611,8 @@ pub(crate) async fn transfer(
     let mut tx = db.begin().await?;
     let updated: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH w AS (
-           UPDATE workspaces SET user_id = $3::uuid, slug = $4, is_default = false, files_dir = $1, updated_at = now()
+           UPDATE workspaces SET user_id = $3::uuid, slug = $4, is_default = false, files_dir = $1, updated_at = now(),
+             metadata = metadata - ARRAY['fullTrace', 'traceFull']
            WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))

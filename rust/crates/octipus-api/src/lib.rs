@@ -54,6 +54,7 @@ mod swarm_host;
 pub use octipus_models::ssrf;
 pub mod task_queue;
 pub mod task_wakeups;
+mod trace_store;
 #[doc(hidden)]
 pub mod turn_tools;
 pub use routes::evaluations::reports::runs::cli::main as eval_cli;
@@ -1297,7 +1298,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         ),
         (
             route("PATCH", "/api/me/workspaces/{id}", workspaces),
-            patch(routes::workspaces::rename),
+            patch(routes::workspaces::update),
         ),
         (
             route("DELETE", "/api/me/workspaces/{id}", workspaces),

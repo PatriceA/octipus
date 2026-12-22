@@ -226,6 +226,53 @@ one check ran and none failed. This aggregate describes recorded checks, not
 all required acceptance criteria, and does not certify task correctness. Recording is best-effort at the call site — a
 ledger write can never break the pipeline.
 
+## Trajectories
+
+Every root turn that ran an agent leaves one JSON line in
+`<workspace root>/trajectories/YYYY-MM-DD.jsonl` (gzipped the next day) and a
+`trajectory_runs` row, unless `TRAJECTORY_LOGGING=false`. `steps` lists the
+turn's model and tool calls, those of its child agents included, with model or
+tool name, tokens, duration and outcome, never arguments or content.
+`totalTokens` counts what the providers reported. `verification` has the counts
+of the checks recorded during the turn, and `trace` the path of its full trace,
+when there are any. A child agent that outlives the turn is not in its steps.
+
+### Full traces
+
+A full trace is the whole conversation of one agent run: every request to the
+model with its tools, every reply and the outcome. It is written only when both
+agree:
+
+- an admin turns on `trajectories.fullTrace` (off by default), and
+- the owner of the personal workspace turns it on there:
+  `PATCH /api/me/workspaces/:id` with `{"fullTrace": true}`. An admin cannot do
+  that for somebody else, and transferring a workspace turns it off.
+
+Rooms, shared spaces, sessions whose content is stored elsewhere and models run
+by a vendor CLI are never traced.
+
+Files are `<workspace root>/trajectories/traces/YYYY-MM-DD/<session>.<agent>.jsonl`,
+one per agent run (child agents have their own), readable only by the server's
+operating system user. Before anything is written, the user's and the system's
+vault values are masked, then personal data as in the compact record. If the
+vault cannot be read, no trace is written. Masking finds known values and
+patterns, not every secret: treat traces as private conversations.
+
+Traces are gzipped the next day, deleted after `trajectories.traceRetentionDays`
+and deleted with their session. When a workspace reaches
+`trajectories.traceMaxMbPerWorkspace`, tracing pauses, its owner gets one
+notification, and the daily sweep resumes it once a tenth of the space is free.
+A run that holds more than 32 MB is not written. Turning traces off stops new
+ones; existing files stay until they expire.
+
+Agents cannot reach the directory with their file tools unless an admin adds
+the workspace root as an additional path. The shell is different: with
+`security.shellSandbox` off, commands run as the server's operating system user
+and can read every user's files, traces included. Set it to `required` on an
+install with several users, and do not put the workspace root under a system
+path such as `/opt` that the sandbox shows. Backups of the workspace root
+contain the traces.
+
 ## Trajectory export
 
 Recorded trajectories (see `TRAJECTORY_LOGGING`, `trajectory_runs`, and the

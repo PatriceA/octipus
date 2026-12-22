@@ -835,6 +835,7 @@ pub(crate) async fn delete_cascade(
     tx.commit().await?;
     if deleted {
         sessions_removed(state, &[id.to_owned()]);
+        crate::trace_store::session_deleted(state, id).await;
     }
     Ok(deleted)
 }

@@ -145,6 +145,17 @@ SKILL_AUTO_EXTENSION=true              # Pattern-detect recurring topic/tool seq
 SPINNER_STYLE=classic                  # TUI spinner style: classic | kawaii
 ```
 
+## Full Traces
+
+[Full traces](OBSERVABILITY.md#full-traces) keep whole agent conversations for
+the training export. Settings, under **Settings → Configuration → Logging**:
+
+| Key | Default | Purpose |
+|---|---|---|
+| `trajectories.fullTrace` | `false` | Allow full traces. A workspace is traced only when its owner turned them on as well. |
+| `trajectories.traceRetentionDays` | 30 | Delete traces older than this many days (at least 1). |
+| `trajectories.traceMaxMbPerWorkspace` | 512 | Disk space for the traces of one workspace, in MB (at least 1). At the limit tracing pauses. |
+
 ## Topic → Model Routing (Authoritative)
 
 Specialist model resolution uses topic bindings through `ModelRegistry.getModelForTopic(role)`, with expert preferences and executor/backup bindings where configured. The general root can use the configured default model. See [Model routing](MODEL-ROUTING.md) for planner/executor selection.

@@ -5,19 +5,26 @@
 //! Like Node, recording never fails the turn: every write error is logged and
 //! swallowed. `TRAJECTORY_LOGGING=false` (or `0`/`no`/`off`), or a session
 //! whose text stays in its own rows (`contentStorageOff`), records nothing.
-// ponytail: the root turn feeds no steps, models or tokens (Node's
-// `handleMessage` does not either: only `setClassification` + `finalize`).
-// The step/token accumulators join when a caller records them.
+//!
+//! The record lists the turn's model and tool calls ([`TurnLog`]) without any
+//! message content; the content is in a full trace ([`trace`]), which needs
+//! an admin's and the workspace owner's consent.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use octipus_models::{ClassifiedError, Completion, Request};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::classifier::Classification;
+
+pub mod trace;
+
+use trace::{Capture, RunInfo, TraceHost, TraceRun, TraceScope, TraceTurn};
 
 /// `isTrajectoryLoggingDisabled`.
 #[must_use]
@@ -46,15 +53,199 @@ pub fn file_path_for(date: DateTime<Utc>, root: &Path) -> PathBuf {
 pub enum Outcome {
     Success,
     Failure,
+    /// Stopped. The compact record has always called this a failure.
+    Cancelled,
 }
 
 impl Outcome {
-    fn as_str(self) -> &'static str {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Success => "success",
             Self::Failure => "failure",
+            Self::Cancelled => "cancelled",
         }
     }
+
+    fn compact(self) -> &'static str {
+        match self {
+            Self::Success => "success",
+            Self::Failure | Self::Cancelled => "failure",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Steps {
+    list: Vec<Value>,
+    total_tokens: u64,
+    models: Vec<String>,
+}
+
+/// What one root turn did: its model and tool calls and those of its child
+/// agents, and whether the turn's runs are traced in full. Reached through
+/// the running agent's handle
+/// ([`crate::agent_manager::AgentHandle::turn_log`]), so a child joins its
+/// parent's.
+#[derive(Default)]
+pub struct TurnLog {
+    steps: Mutex<Steps>,
+    trace: Option<Arc<dyn TraceScope>>,
+}
+
+impl std::fmt::Debug for TurnLog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TurnLog")
+            .field("steps", &self.steps)
+            .field("traced", &self.trace.is_some())
+            .finish()
+    }
+}
+
+impl TurnLog {
+    #[must_use]
+    pub fn new(trace: Option<Arc<dyn TraceScope>>) -> Self {
+        Self {
+            trace,
+            ..Self::default()
+        }
+    }
+
+    /// The full trace of one of the turn's agents, when the turn is traced.
+    /// A vendor CLI runs its own loop, which nothing here sees.
+    #[must_use]
+    pub fn open_trace(&self, run: RunInfo) -> Option<TraceRun> {
+        let scope = self.trace.as_ref().filter(|_| run.provider != "cli")?;
+        Some(TraceRun::new(Arc::clone(scope), run))
+    }
+
+    fn push(&self, step: Value, tokens: u64, model: Option<&str>) {
+        let mut s = self.steps.lock().unwrap_or_else(PoisonError::into_inner);
+        s.list.push(step);
+        s.total_tokens += tokens;
+        if let Some(m) = model.filter(|m| !s.models.iter().any(|k| k == m)) {
+            s.models.push(m.to_owned());
+        }
+    }
+
+    /// A finished model call. Tokens are the provider's; one that reports
+    /// none leaves them out.
+    fn llm_call(&self, requested: &str, out: &Result<Completion, ClassifiedError>, took: Duration) {
+        let model = out
+            .as_ref()
+            .ok()
+            .map(|c| c.model.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or(requested);
+        let mut step = json!({
+            "timestamp": iso(Utc::now()), "kind": "llm_call", "model": model,
+        });
+        let mut tokens = 0;
+        if let Ok(c) = out {
+            let u = &c.usage;
+            tokens = u.total_tokens;
+            if u.available || u.total_tokens > 0 {
+                step["tokensIn"] = json!(u.input_tokens);
+                step["tokensOut"] = json!(u.output_tokens);
+            }
+        }
+        step["durationMs"] = json!(millis(took));
+        step["outcome"] = json!(if out.is_ok() { "ok" } else { "error" });
+        self.push(step, tokens, Some(model));
+    }
+
+    /// A finished tool call; `took` is `None` for a call that never ran.
+    fn tool_call(&self, name: &str, ok: bool, took: Option<Duration>) {
+        let mut step = json!({"timestamp": iso(Utc::now()), "kind": "tool_call", "tool": name});
+        if let Some(took) = took {
+            step["durationMs"] = json!(millis(took));
+        }
+        step["outcome"] = json!(if ok { "ok" } else { "error" });
+        self.push(step, 0, None);
+    }
+}
+
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// What one agent's loop reports to: the turn's log and, when the turn is
+/// traced, its own trace.
+// ponytail: a call cut off by a stop is in neither the steps nor (as a reply)
+// the trace, and a CLI agent's own tool calls are not seen at all.
+#[derive(Debug, Clone)]
+pub struct RunLog {
+    turn: Arc<TurnLog>,
+    trace: Option<Arc<Capture>>,
+}
+
+impl RunLog {
+    #[must_use]
+    pub fn new(turn: Arc<TurnLog>, trace: Option<&TraceRun>) -> Self {
+        Self {
+            turn,
+            trace: trace.map(TraceRun::capture),
+        }
+    }
+
+    pub(crate) fn request(&self, r: &Request) {
+        if let Some(t) = &self.trace {
+            t.request(r);
+        }
+    }
+
+    pub(crate) fn answer(
+        &self,
+        requested: &str,
+        out: &Result<Completion, ClassifiedError>,
+        took: Duration,
+    ) {
+        self.turn.llm_call(requested, out, took);
+        if let Some(t) = &self.trace {
+            t.answer(out, millis(took));
+        }
+    }
+
+    /// A model call the conversation does not hold (a compaction summary).
+    pub(crate) fn side_call(
+        &self,
+        requested: &str,
+        out: &Result<Completion, ClassifiedError>,
+        took: Duration,
+    ) {
+        self.turn.llm_call(requested, out, took);
+    }
+
+    pub(crate) fn tool_call(&self, name: &str, ok: bool, took: Option<Duration>) {
+        self.turn.tool_call(name, ok, took);
+    }
+}
+
+/// The checks recorded for `session` since `since` (`verification_evidence`),
+/// a child's own when `node` is given; `None` when there are none.
+///
+/// # Errors
+/// The database error.
+pub async fn verification(
+    db: &PgPool,
+    session: &str,
+    since: DateTime<Utc>,
+    node: Option<&str>,
+) -> Result<Option<Value>, sqlx::Error> {
+    let (checks, passed): (i64, i64) = sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE passed) FROM verification_evidence
+         WHERE session_id = $1::uuid AND created_at >= $2::timestamptz
+           AND ($3::text IS NULL OR node_id = $3)",
+    )
+    .bind(session)
+    .bind(iso(since))
+    .bind(node)
+    .fetch_one(db)
+    .await?;
+    Ok(
+        (checks > 0)
+            .then(|| json!({"checks": checks, "passed": passed, "failed": checks - passed})),
+    )
 }
 
 /// What one root turn is recorded with (`TrajectoryRecorderOptions`).
@@ -80,6 +271,9 @@ pub struct TrajectoryRecorder {
     started_at: DateTime<Utc>,
     classification: Value,
     disabled: bool,
+    log: Arc<TurnLog>,
+    /// The root agent's full trace, once it runs.
+    trace: Option<TraceRun>,
 }
 
 /// `toClassification`.
@@ -120,6 +314,45 @@ impl TrajectoryRecorder {
             opts,
             started_at: Utc::now(),
             classification: to_classification(None),
+            log: Arc::default(),
+            trace: None,
+        }
+    }
+
+    /// Ask `host` whether the turn is traced. Never for a recorder that
+    /// writes nothing or a turn without a workspace.
+    pub async fn admit(&mut self, host: &TraceHost) {
+        let Some(workspace_id) = self.opts.workspace_id.clone().filter(|_| !self.disabled) else {
+            return;
+        };
+        let scope = host(TraceTurn {
+            root_session_id: self.opts.root_session_id.clone(),
+            user_id: self.opts.user_id.clone(),
+            workspace_id,
+            channel: self.opts.channel.clone(),
+            workspace_root: self.opts.workspace_root.clone(),
+        })
+        .await;
+        if scope.is_some() {
+            self.log = Arc::new(TurnLog::new(scope));
+        }
+    }
+
+    /// The log the root agent `run` reports to, its trace opened when the
+    /// turn is traced; `None` when the recorder writes nothing.
+    pub fn start_root(&mut self, run: RunInfo) -> Option<(Arc<TurnLog>, RunLog)> {
+        if self.disabled {
+            return None;
+        }
+        self.trace = self.log.open_trace(run);
+        let log = Arc::clone(&self.log);
+        Some((Arc::clone(&log), RunLog::new(log, self.trace.as_ref())))
+    }
+
+    /// The turn left nothing to record.
+    pub fn discard(self) {
+        if let Some(trace) = self.trace {
+            trace.discard();
         }
     }
 
@@ -154,14 +387,22 @@ impl TrajectoryRecorder {
             "classification": self.classification,
             "steps": [],
             "finalResponse": resp,
-            "outcome": outcome.as_str(),
+            "outcome": outcome.compact(),
         });
+        let steps = std::mem::take(
+            &mut *self
+                .log
+                .steps
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        r["steps"] = steps.list.into();
         // JSON.stringify drops `undefined` members.
         if let Some(f) = failure_reason {
             r["failureReason"] = json!(f);
         }
-        r["totalTokens"] = json!(0);
-        r["modelsUsed"] = json!([]);
+        r["totalTokens"] = json!(steps.total_tokens);
+        r["modelsUsed"] = json!(steps.models);
         r["expertsUsed"] = json!([]);
         r["piiRedacted"] = json!(user_red || resp_red);
         if let Some(c) = &self.opts.channel {
@@ -170,10 +411,11 @@ impl TrajectoryRecorder {
         r
     }
 
-    /// `finalize`: append the JSONL line and insert the pointer row. Returns
-    /// the record, or `None` when the recorder is disabled.
+    /// `finalize`: store the full trace, append the JSONL line and insert the
+    /// pointer row. Returns the record, or `None` when the recorder is
+    /// disabled.
     pub async fn finalize(
-        self,
+        mut self,
         db: &PgPool,
         final_response: &str,
         outcome: Outcome,
@@ -183,24 +425,56 @@ impl TrajectoryRecorder {
             return None;
         }
         let ended_at = Utc::now();
-        let record = self.record(ended_at, final_response, outcome, failure_reason);
-        let (path, line) = match write_jsonl_line(&record, &self.opts.workspace_root, ended_at) {
-            Ok(w) => w,
-            Err(err) => {
+        let checks = verification(db, &self.opts.root_session_id, self.started_at, None)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "verification read for the trajectory failed");
+                None
+            });
+        let trace = match self.trace.take() {
+            Some(mut t) => {
+                t.settle(outcome, final_response);
+                t.store().await
+            }
+            None => None,
+        };
+        let mut record = self.record(ended_at, final_response, outcome, failure_reason);
+        if let Some(v) = checks {
+            record["verification"] = v;
+        }
+        if let Some(path) = trace {
+            record["trace"] = json!(path);
+        }
+        let tokens = record["totalTokens"].as_u64().unwrap_or(0);
+        let root = self.opts.workspace_root.clone();
+        // The append takes a lock and reads the file; not on a worker thread.
+        let written = tokio::task::spawn_blocking(move || {
+            let written = write_jsonl_line(&record, &root, ended_at);
+            (record, written)
+        })
+        .await;
+        let (record, path, line) = match written {
+            Ok((record, Ok((path, line)))) => (record, path, line),
+            Ok((record, Err(err))) => {
                 tracing::error!(%err, "Trajectory JSONL write failed");
                 return Some(record);
+            }
+            Err(err) => {
+                tracing::error!(%err, "Trajectory JSONL write failed");
+                return None;
             }
         };
         let inserted = sqlx::query(
             "INSERT INTO trajectory_runs (user_id, workspace_id, root_session_id, outcome, started_at, ended_at, total_tokens, jsonl_path, jsonl_line)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::trajectory_outcome, $5::timestamptz, $6::timestamptz, 0, $7, $8)",
+             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::trajectory_outcome, $5::timestamptz, $6::timestamptz, $7, $8, $9)",
         )
         .bind(&self.opts.user_id)
         .bind(self.opts.workspace_id.as_deref())
         .bind(&self.opts.root_session_id)
-        .bind(outcome.as_str())
+        .bind(outcome.compact())
         .bind(iso(self.started_at))
         .bind(iso(ended_at))
+        .bind(i32::try_from(tokens).unwrap_or(i32::MAX))
         .bind(path.to_string_lossy().as_ref())
         .bind(line)
         .execute(db)
@@ -388,6 +662,8 @@ mod tests {
             started_at: Utc::now(),
             classification: to_classification(None),
             disabled,
+            log: Arc::default(),
+            trace: None,
         };
         let missing = dir.path().join("disabled");
         assert!(

@@ -121,14 +121,19 @@ pub fn redact_credential_data(value: &Value, secrets: &[String]) -> Value {
         }
     }
     let variants = credential_variants(secrets);
-    let mask = |s: &str| {
-        let mut out = s.to_owned();
-        for needle in &variants {
+    visit(value, &|s| mask_credentials(s, &variants))
+}
+
+/// `text` with every one of `variants` ([`credential_variants`]) masked.
+#[must_use]
+pub fn mask_credentials(text: &str, variants: &[String]) -> String {
+    let mut out = text.to_owned();
+    for needle in variants {
+        if out.contains(needle.as_str()) {
             out = out.replace(needle.as_str(), MASK);
         }
-        out
-    };
-    visit(value, &mask)
+    }
+    out
 }
 
 #[cfg(test)]
