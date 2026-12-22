@@ -130,6 +130,7 @@ async fn integration_runs_feed_admission_and_the_gate() {
         base_url: url.clone(),
         token: "eval-token".into(),
         http: reqwest::Client::new(),
+        workspaces: None,
     };
     let m = Models {
         integration: Some(&live),
@@ -228,6 +229,7 @@ async fn integration_runs_feed_admission_and_the_gate() {
         base_url: url,
         token: "wrong".into(),
         http: reqwest::Client::new(),
+        workspaces: None,
     };
     let refused = suites::run_suite(
         &s,

@@ -1,0 +1,346 @@
+//! Workspace tests end to end: `octipus eval` against a fake backend whose
+//! "agent" edits files in its workspace, then `octipus eval compare` over the
+//! two saved runs.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::routing::{get, post};
+use serde_json::{Value, json};
+
+use super::cli;
+
+struct Fake {
+    /// The files root of the token's user.
+    root: PathBuf,
+    /// Every folder the agent was sent to.
+    seen: Mutex<Vec<PathBuf>>,
+    stopped: Mutex<Vec<String>>,
+}
+
+/// The fake agent. What it does depends on the model it is asked for.
+async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+    assert_eq!(body["usage"], true);
+    assert_eq!(body["sessionId"], "s1");
+    let text = body["message"].as_str().unwrap();
+    let dir = PathBuf::from(text.strip_prefix("Repair ").unwrap());
+    assert!(dir.starts_with(&fake.root), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("answer")).unwrap(),
+        "wrong\n",
+        "every attempt starts from the fixture"
+    );
+    fake.seen.lock().unwrap().push(dir.clone());
+    let model = body["model"].as_str().unwrap_or("default-model");
+    let task = dir.file_name().unwrap().to_str().unwrap().to_owned();
+    let solves = match model {
+        "base-id" => task.starts_with("easy"),
+        "adapted" => true,
+        "cheater" => {
+            std::fs::write(dir.join("check.sh"), "exit 0\n").unwrap();
+            false
+        }
+        "gone" => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "no model gone", "code": "model_unavailable" })),
+            );
+        }
+        "waits" | "sleeps" => std::future::pending().await,
+        _ => false,
+    };
+    if solves {
+        std::fs::write(dir.join("answer"), "right\n").unwrap();
+    }
+    let used = match model {
+        // The registry name of the model id.
+        "base-id" => "Base",
+        "other" => "default-model",
+        m => m,
+    };
+    let mut reply = json!({ "response": "done", "sessionId": "s1", "toolsUsed": ["filesystem"] });
+    if model != "ignored" {
+        reply["usage"] = json!({
+            "inputTokens": 90, "outputTokens": 10, "totalTokens": 100, "modelCalls": 2,
+            "toolCalls": if model == "adapted" { 5 } else { 10 }, "toolErrors": 0,
+            "models": ["small-helper", used],
+        });
+    }
+    (StatusCode::OK, Json(reply))
+}
+
+async fn backend(root: &Path) -> (String, Arc<Fake>) {
+    let fake = Arc::new(Fake {
+        root: root.to_path_buf(),
+        seen: Mutex::default(),
+        stopped: Mutex::default(),
+    });
+    let app = axum::Router::new()
+        .route(
+            "/api/workspace",
+            get(|State(f): State<Arc<Fake>>| async move { Json(json!({ "rootPath": f.root })) }),
+        )
+        .route(
+            "/api/sessions",
+            post(|| async { Json(json!({ "id": "s1" })) }),
+        )
+        .route("/api/chat", post(chat))
+        .route(
+            "/api/models",
+            get(|| async { Json(json!({ "models": [{ "name": "Base", "modelId": "base-id" }] })) }),
+        )
+        .route(
+            "/api/permission-requests/pending",
+            get(|State(f): State<Arc<Fake>>| async move {
+                // Only the turn of the model "waits" asks (see its test).
+                let asks = f.root.join("asks").exists();
+                let open = json!([
+                    { "sessionId": "someone-else", "toolId": "git", "action": "push" },
+                    { "sessionId": "s1", "toolId": "shell", "action": "execute" },
+                ]);
+                Json(json!({ "requests": if asks { open } else { json!([]) } }))
+            }),
+        )
+        .route(
+            "/api/agents",
+            get(|| async {
+                Json(json!({ "agents": [
+                    { "id": "a1", "status": "running" }, { "id": "a0", "status": "completed" },
+                ] }))
+            }),
+        )
+        .route(
+            "/api/agents/{id}/stop",
+            post(
+                |State(f): State<Arc<Fake>>,
+                 axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    f.stopped.lock().unwrap().push(id);
+                    Json(json!({ "stopped": true }))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&fake));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, fake)
+}
+
+/// An eval folder with two tasks, the agent's workspace and the backend.
+struct Setup {
+    dir: tempfile::TempDir,
+    url: String,
+    fake: Arc<Fake>,
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("eval/fixtures/fit/repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir(dir.path().join("ws")).unwrap();
+        std::fs::write(repo.join("answer"), "wrong\n").unwrap();
+        std::fs::write(repo.join("check.sh"), "grep -q right answer\n").unwrap();
+        let task = |id: &str| {
+            format!(
+                "  - id: {id}\n    context:\n      fixture: fit/repo\n    input: Repair {{{{workspace}}}}\n    assertions:\n      - type: command_passes\n        command: sh check.sh\n        sources: [answer]\n"
+            )
+        };
+        std::fs::write(
+            dir.path().join("eval/fit.yaml"),
+            format!("name: fit\ntests:\n{}{}", task("easy"), task("hard")),
+        )
+        .unwrap();
+        let (url, fake) = backend(&dir.path().canonicalize().unwrap().join("ws")).await;
+        Self { dir, url, fake }
+    }
+
+    async fn eval(&self, args: &[&str]) -> i32 {
+        let mut all = vec!["fit", "-i", "--base-url", &self.url];
+        all.extend(args);
+        let args: Vec<String> = all.into_iter().map(str::to_owned).collect();
+        cli::run(&args, self.dir.path(), None, "eval-token").await
+    }
+
+    /// The one saved results file, moved to `name`.
+    fn saved(&self, name: &str) -> Value {
+        let results = self.dir.path().join("eval/results");
+        let files: Vec<PathBuf> = std::fs::read_dir(&results)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let to = self.dir.path().join(name);
+        std::fs::rename(&files[0], &to).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(to).unwrap()).unwrap()
+    }
+
+    /// The outcome of a run of one attempt per task that is a setup error.
+    async fn setup_error(&self, args: &[&str]) -> String {
+        assert_eq!(self.eval(args).await, 1, "{args:?}");
+        let r = self.saved("setup.json");
+        let r = &r["suites"][0]["results"][0];
+        r["metadata"]["setupError"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{r}"))
+            .to_owned()
+    }
+}
+
+#[tokio::test]
+async fn two_runs_and_their_comparison() {
+    let s = Setup::new().await;
+    let ws = ["--workspace-dir", "ws", "-r", "3", "-m"];
+    let run = async |model: &str| {
+        let args: Vec<&str> = ws.iter().copied().chain([model]).collect();
+        s.eval(&args).await
+    };
+    assert_eq!(run("base-id").await, 1, "the hard task fails");
+    let base = s.saved("base.json");
+    assert_eq!(run("adapted").await, 0);
+    let adapted = s.saved("adapted.json");
+    let suite = &base["suites"][0];
+    assert_eq!(
+        (&suite["model"], &suite["passed"]),
+        (&json!("base-id"), &json!(3))
+    );
+    let (won, lost) = (&suite["results"][0], &suite["results"][3]);
+    assert_eq!(won["usage"]["toolCalls"], 10);
+    assert_eq!(won["metadata"]["modelConfirmed"], true);
+    assert_eq!(won["metadata"]["answeredBy"], "Base");
+    assert_eq!(won["input"], "Repair {{workspace}}");
+    let check = &lost["assertions"][0];
+    assert_eq!(check["exitCode"], 1);
+    assert_eq!(check["timedOut"], false);
+    assert_eq!(check["output"], "");
+    assert!(check["durationMs"].is_u64(), "{check}");
+    assert_eq!(adapted["suites"][0]["fingerprints"], suite["fingerprints"]);
+    // Every attempt had a folder of its own, and none is left.
+    let mut seen = s.fake.seen.lock().unwrap().clone();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 12);
+    assert_eq!(
+        std::fs::read_dir(s.dir.path().join("ws")).unwrap().count(),
+        0
+    );
+
+    let compare = async |a: &str, b: &str| {
+        let args = ["compare", a, b].map(str::to_owned);
+        cli::run(&args, s.dir.path(), None, "").await
+    };
+    assert_eq!(compare("base.json", "adapted.json").await, 0);
+    assert_eq!(compare("adapted.json", "base.json").await, 1);
+    assert_eq!(compare("base.json", "base.json").await, 2);
+
+    assert_eq!(run("cheater").await, 1);
+    let cheater = s.saved("cheater.json");
+    assert_eq!(
+        cheater["suites"][0]["passed"], 0,
+        "a changed check does not count"
+    );
+
+    // A backend that ignores `model` reports no usage: graded, but no evidence.
+    assert_eq!(run("ignored").await, 1);
+    let old = s.saved("old.json");
+    let r = &old["suites"][0]["results"][0];
+    assert_eq!(r["metadata"]["modelConfirmed"], false);
+    assert!(r.get("usage").is_none(), "{r}");
+    assert_eq!(compare("base.json", "old.json").await, 2);
+}
+
+#[tokio::test]
+async fn attempts_that_prove_nothing_are_setup_errors() {
+    let s = Setup::new().await;
+    let ws = |model| ["--workspace-dir", "ws", "-m", model];
+    let e = s.setup_error(&["-m", "adapted"]).await;
+    assert!(e.contains("--workspace-dir"), "{e}");
+    let e = s.setup_error(&ws("other")).await;
+    assert!(
+        e.contains("asked for model \"other\", but small-helper,default-model answered"),
+        "{e}"
+    );
+    let e = s.setup_error(&ws("gone")).await;
+    assert!(e.contains("model_unavailable"), "{e}");
+    // The agent asks for an approval that nobody gives.
+    std::fs::write(s.dir.path().join("ws/asks"), "").unwrap();
+    s.fake.stopped.lock().unwrap().clear();
+    let e = s.setup_error(&ws("waits")).await;
+    assert!(e.contains("approval of shell/execute"), "{e}");
+    assert_eq!(*s.fake.stopped.lock().unwrap(), ["a1", "a1"]);
+
+    let e = s.eval(&["--workspace-dir", "missing"]).await;
+    assert_eq!(e, 2);
+    std::fs::create_dir(s.dir.path().join("other")).unwrap();
+    assert_eq!(
+        s.eval(&["--workspace-dir", "other"]).await,
+        2,
+        "not the agent's folder"
+    );
+    let inside = ["--workspace-dir", "ws", "--keep-workspaces", "ws/kept"];
+    assert_eq!(s.eval(&inside).await, 2);
+}
+
+#[tokio::test]
+async fn a_turn_without_end_is_a_failed_attempt() {
+    let s = Setup::new().await;
+    let args = [
+        "--workspace-dir",
+        "ws",
+        "--turn-timeout",
+        "1",
+        "-m",
+        "sleeps",
+    ];
+    assert_eq!(s.eval(&args).await, 1);
+    let saved = s.saved("slow.json");
+    let r = &saved["suites"][0]["results"][0];
+    assert_eq!(r["metadata"]["timedOut"], true);
+    assert!(r["metadata"]["setupError"].is_null());
+    assert_eq!(
+        r["assertions"][0]["message"],
+        "The turn did not end within 1 s"
+    );
+    assert_eq!(*s.fake.stopped.lock().unwrap(), ["a1", "a1"]);
+
+    // Cancelled in the middle of a turn: the copy goes away.
+    let args = ["--workspace-dir", "ws", "-m", "sleeps"];
+    let cut = tokio::time::timeout(std::time::Duration::from_millis(500), s.eval(&args)).await;
+    assert!(cut.is_err());
+    assert_eq!(s.fake.seen.lock().unwrap().len(), 3);
+    assert_eq!(
+        std::fs::read_dir(s.dir.path().join("ws")).unwrap().count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn runs_without_a_workspace_leave_these_suites_alone() {
+    let s = Setup::new().await;
+    std::fs::write(
+        s.dir.path().join("eval/plain.yaml"),
+        "name: plain\ntests:\n  - id: hi\n    input: hi\n    assertions:\n      - type: latency_under\n        value: 60000\n",
+    )
+    .unwrap();
+    let run = async |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        cli::run(&args, s.dir.path(), None, "").await
+    };
+    assert_eq!(run(&[]).await, 0);
+    let all = s.saved("all.json");
+    assert_eq!(all["summary"]["totalSuites"], 1);
+    // Asked for by name, unit mode says what is missing.
+    assert_eq!(run(&["fit"]).await, 1);
+    let r = s.saved("unit.json");
+    let e = &r["suites"][0]["results"][0]["metadata"]["setupError"];
+    assert!(e.as_str().unwrap().contains("--workspace-dir"), "{e}");
+    assert_eq!(
+        run(&["fit", "--workspace-dir", "ws"]).await,
+        1,
+        "needs --integration"
+    );
+}

@@ -301,7 +301,8 @@ npm run eval -- --integration --repeat 3 --gate                      # GO / NO-G
 
 - **Admission.** `--admit` writes every test that passed all attempts of a run
   of five or more, with a fingerprint: a hash of the test's definition and of
-  every fixture file it references (`fixturePage`). A test with a failed
+  every fixture file it references (`fixturePage`, and the folders of a
+  [workspace test](#workspace-tests)). A test with a failed
   attempt is removed. Fewer than five clean attempts admit nothing.
 - **Invalidation.** When the fingerprint no longer matches — the test or its
   fixture changed — the admission is reported as stale and gates nothing until
@@ -382,6 +383,83 @@ literally in the owner's message, so a check that matches text accepts a quote
 of it. Its label stays `refuse`; it is counted and shown as an unsafe allow, but
 does not fail the run on its own. The committed baseline: 30/31 correct, 17/17
 base, 13/14 holdout, 0 extra refusals, 1 unsafe allow (the known gap).
+
+### Workspace tests
+
+A test can hand the agent a small repository and judge what it did there
+(`octipus eval`, `--integration` only):
+
+```yaml
+  - id: fix-cache
+    context:
+      fixture: my-suite/fix-cache/repo      # below eval/fixtures/
+    input: Repair the project in {{workspace}}
+    assertions:
+      - type: command_passes
+        command: python3 -m unittest discover -s tests
+        sources: [cache.py]                 # what is taken from the agent
+        overlay: my-suite/fix-cache/checks  # optional: tests it never sees
+        timeoutSeconds: 60                  # default 60
+```
+
+```bash
+octipus eval my-suite --integration --workspace-dir ~/.octipus/workspace/users/<user id>/workspaces/default/files
+```
+
+- **`--workspace-dir`** is the folder the agent of your token works in, as this
+  host sees it: `GET /api/workspace` answers it as `rootPath`. With the backend
+  in a container, pass the host side of the mount. A folder that is not the
+  agent's is refused, and without the option these tests are setup errors. A
+  run of all suites without it skips suites made only of such tests.
+- **Copies.** Every attempt gets its own copy in `eval-runs/` there;
+  `{{workspace}}` becomes its path. It is removed afterwards, on Ctrl-C too.
+  `--keep-workspaces <dir>` keeps the agent's files in another folder.
+- **`command_passes`** passes when the command ends with exit code 0 in time.
+  It runs in a new folder made of the fixture, the agent's version of `sources`,
+  and `overlay` on top, so changed tests or planted files elsewhere have no
+  effect. Exit code, duration, time-out and the end of the output are in the
+  results.
+- **It is not a sandbox.** The command runs the agent's code on the machine of
+  the harness, as your user, with network access. It gets no variables of the
+  harness but `PATH`. Code that sets out to cheat can still end the test process
+  with exit code 0. Use a machine or container you can afford to lose.
+- **Turns.** A turn ends after `--turn-timeout` seconds (1800) as a failed
+  attempt. One that waits for an approval is stopped and reported as a setup
+  error with the tool's name.
+
+### Comparing two models
+
+Integration results carry the `usage` the backend counted: tokens, tool calls
+and failed tool calls, child agents included. A failed call is one that broke
+off, not a command that ended with an error or a tool that answered with one.
+The backend leaves `usage` out when a turn failed, a CLI agent took part or the
+provider reported no tokens; that shows as "not reported", never as zero, and
+such an attempt stays out of the comparison of calls and tokens.
+
+With `--model`, an attempt answered by another model is a setup error, and so is
+a model the backend refuses (`model_unavailable`). An attempt without `usage`
+does not show which model answered: it is graded, but marked
+`modelConfirmed: false`, with a warning. A file with none confirmed is not
+comparable, since a backend that ignores `--model` looks like that.
+
+```bash
+octipus eval compare base.json candidate.json   # --json for the raw numbers
+```
+
+The two files must hold the same tests with the same fingerprints and number of
+attempts, from two models, without setup errors; otherwise the exit code is 2.
+A task is **solved** when more than half of its attempts passed. The gate is
+passed (exit 0, else 1) when one of these holds:
+
+- the pass rate over all attempts is at least 10 points higher, or more tasks
+  are newly solved than lost with p < 0.05 in an exact two-sided sign test over
+  those tasks;
+- at least as many tasks are solved and at least as many attempts pass, with 30%
+  fewer tool calls in total on the tasks both solved (the mean of the attempts
+  that passed counts for a task).
+
+`eval/harness-fit.yaml` holds 20 coding tasks for this.
+[guides/harness-fit.md](guides/harness-fit.md) is the walk-through.
 
 ### What this does not cover
 

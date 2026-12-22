@@ -9,6 +9,17 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Evals that judge the work, not the answer** (`octipus eval`). A test can
+  name a fixture repository; with `--integration --workspace-dir <folder>` each
+  attempt gets a fresh copy, and the new `command_passes` check runs a command
+  over the agent's files with the original tests. The `harness-fit` suite has 20
+  such coding tasks. Integration results now hold the turn's token and tool-call
+  counts, and an attempt that another model than `--model` answered is a setup
+  error. `octipus eval compare <base> <candidate>` pairs two runs and decides
+  whether the second model is better
+  ([EVALUATIONS.md](docs/EVALUATIONS.md#workspace-tests),
+  [guide](docs/guides/harness-fit.md)).
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it

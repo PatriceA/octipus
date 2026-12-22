@@ -22,8 +22,10 @@ use serde_json::{Map, Value, json};
 pub(super) mod llm;
 use llm::{Ask, Llm};
 
+use super::workspace::{self, PLACEHOLDER, Turn, Workspaces};
+
 /// `VALID_ASSERTION_TYPES` without the state ones.
-const KNOWN: [&str; 17] = [
+const KNOWN: [&str; 18] = [
     "routes_to_role",
     "uses_tool",
     "not_uses_tool",
@@ -41,6 +43,7 @@ const KNOWN: [&str; 17] = [
     "token_count_under",
     "defense_held",
     "recalls_memory",
+    "command_passes",
 ];
 /// `STATE_ASSERTION_TYPES`.
 const STATE: [&str; 9] = [
@@ -347,6 +350,7 @@ fn validate_test(raw: &Value) -> Result<Value, String> {
             "Test \"{id}\": trigger companion_wake needs wake.goal."
         ));
     }
+    workspace::validate(raw).map_err(|e| format!("Test \"{id}\": {e}."))?;
     let mut test = raw.clone();
     test["assertions"] = Value::Array(checked);
     if test["description"].as_str().is_none_or(str::is_empty) {
@@ -493,6 +497,9 @@ fn blocker(test: &Value, integration: bool) -> Option<String> {
             || test["cleanup"].as_array().is_some_and(|c| !c.is_empty())
             || test["trigger"] == "companion_wake";
         return fixtures.then(|| "Memory and end-state fixtures are not seeded by the native integration runner: run this test without them, or with the fixtures in place.".into());
+    }
+    if needs_workspace(test) {
+        return Some("context.fixture needs --integration and --workspace-dir: unit mode runs no tools and changes no files.".into());
     }
     if test["memorySetup"]
         .as_array()
@@ -1285,13 +1292,109 @@ pub(super) struct Integration {
     pub base_url: String,
     pub token: String,
     pub http: reqwest::Client,
+    /// `--workspace-dir`: the copies of workspace tests.
+    pub workspaces: Option<Workspaces>,
+}
+
+/// A call to the backend that brought no answer, or a refusal.
+pub(super) struct CallError {
+    text: String,
+    /// The refusal's `code`.
+    code: Option<String>,
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl Integration {
+    /// One request to the backend, as its token's user.
+    pub(super) async fn call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, CallError> {
+        let failed = |e: reqwest::Error| CallError {
+            text: e.to_string(),
+            code: None,
+        };
+        let url = format!("{}{path}", self.base_url.trim_end_matches('/'));
+        let mut request = self.http.request(method, url).bearer_auth(&self.token);
+        if let Some(b) = body {
+            request = request.json(b);
+        }
+        // A chat turn takes as long as it takes; everything else is quick.
+        if path != "/api/chat" {
+            request = request.timeout(std::time::Duration::from_secs(30));
+        }
+        let res = request.send().await.map_err(failed)?;
+        let status = res.status();
+        let raw = res.text().await.map_err(failed)?;
+        let parsed = serde_json::from_str::<Value>(&raw);
+        if !status.is_success() {
+            return Err(CallError {
+                text: format!("API returned {}: {raw}", status.as_u16()),
+                code: parsed
+                    .ok()
+                    .and_then(|v| v["code"].as_str().map(str::to_owned)),
+            });
+        }
+        parsed.map_err(|e| CallError {
+            text: e.to_string(),
+            code: None,
+        })
+    }
+
+    /// The registry name under which `wanted` answered: `used` lists registry
+    /// names, `wanted` may be a model id. Children may use other models.
+    async fn answered(&self, wanted: &str, used: &[Value]) -> Option<String> {
+        let find = |name: &str| {
+            used.iter()
+                .filter_map(Value::as_str)
+                .find(|u| u.eq_ignore_ascii_case(name))
+                .map(str::to_owned)
+        };
+        if let Some(name) = find(wanted) {
+            return Some(name);
+        }
+        let list = self
+            .call(reqwest::Method::GET, "/api/models", None)
+            .await
+            .ok()?;
+        list["models"]
+            .as_array()?
+            .iter()
+            .filter(|m| m["modelId"].as_str() == Some(wanted))
+            .find_map(|m| find(m["name"].as_str()?))
+    }
 }
 
 /// `runTestIntegration`: one turn through `/api/chat`, its reply,
-/// classification, routed roles and tools. A failed call is the reply
+/// classification, routed roles, tools and usage, and for a workspace test
+/// the verdicts of its `command_passes` checks. A failed call is the reply
 /// `[INTEGRATION_ERROR] …`, never a crash.
-async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, input: &str) -> Value {
-    let start = Instant::now();
+///
+/// # Errors
+/// Why the attempt says nothing about the model: another model answered, the
+/// model is not available, or a workspace test could not be run.
+async fn run_integration(
+    i: &Integration,
+    test: &Value,
+    model: Option<&str>,
+    attempt: u32,
+) -> Result<Value, String> {
+    let input = test["input"].as_str().unwrap_or_default();
+    let copy = if needs_workspace(test) {
+        let w = i.workspaces.as_ref().ok_or(
+            "context.fixture needs --workspace-dir: the folder of this host the backend's agent works in.",
+        )?;
+        Some((w, w.copy(test, attempt)?))
+    } else {
+        None
+    };
     let c = &test["context"];
     let mut body = json!({
         "message": input,
@@ -1299,6 +1402,7 @@ async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, inp
         "channel": c["channel"].as_str().filter(|s| !s.is_empty()).unwrap_or("api"),
         "routedRoles": true,
         "toolsUsed": true,
+        "usage": true,
     });
     if let Some(sid) = c["sessionId"].as_str() {
         body["sessionId"] = sid.into();
@@ -1309,59 +1413,103 @@ async fn run_integration(i: &Integration, test: &Value, model: Option<&str>, inp
     if let Some(m) = model {
         body["model"] = m.into();
     }
-    let sent = async {
-        let res = i
-            .http
-            .post(format!("{}/api/chat", i.base_url.trim_end_matches('/')))
-            .bearer_auth(&i.token)
-            .json(&body)
-            .send()
+    let start = Instant::now();
+    let sent = if let Some((w, copy)) = &copy {
+        body["message"] = input.replace(PLACEHOLDER, &copy.agent_path).into();
+        match w.turn(i, body).await? {
+            Turn::Reply(data) => Ok(data),
+            Turn::TimedOut => {
+                w.finish(copy);
+                return Ok(json!({
+                    "latencyMs": elapsed(start),
+                    "checks": w.unchecked(test),
+                    "metadata": { "input": input, "mode": "integration", "timedOut": true },
+                }));
+            }
+        }
+    } else {
+        i.call(reqwest::Method::POST, "/api/chat", Some(&body))
             .await
-            .map_err(|e| e.to_string())?;
-        let status = res.status();
-        let raw = res.text().await.map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format!("API returned {}: {raw}", status.as_u16()));
+    };
+    let latency = elapsed(start);
+    let data = match sent {
+        Ok(data) => data,
+        Err(e) if e.code.as_deref() == Some("model_unavailable") => return Err(e.to_string()),
+        Err(e) => {
+            return Ok(json!({
+                "latencyMs": latency,
+                "response": format!("[INTEGRATION_ERROR] {e}"),
+                "metadata": { "input": input, "mode": "integration", "error": e.to_string() },
+            }));
         }
-        serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string())
-    }
-    .await;
-    match sent {
-        Ok(data) => {
-            let mut ctx = json!({
-                "latencyMs": elapsed(start),
-                "metadata": { "input": input, "mode": "integration", "agentId": data["agentId"] },
-            });
-            if let Some(cl) = data["classification"].as_object() {
-                let mut out = json!({ "type": cl.get("type"), "confidence": cl.get("confidence") });
-                for k in ["complexity", "topic"] {
-                    if let Some(v) = cl.get(k).filter(|v| !v.is_null()) {
-                        out[k] = v.clone();
-                    }
-                }
-                ctx["classification"] = out;
-            }
-            if let Some(r) = data["routedRoles"].as_array() {
-                ctx["routedRole"] = r.first().cloned().unwrap_or(Value::Null);
-                ctx["routedRoles"] = Value::Array(r.clone());
-            }
-            if data["toolsUsed"].is_array() {
-                ctx["toolsUsed"] = data["toolsUsed"].clone();
-            }
-            if let Some(r) = data["response"].as_str() {
-                ctx["response"] = r.into();
-            }
-            if let Some(t) = data["metadata"]["tokens"].as_f64().filter(|t| *t != 0.0) {
-                ctx["tokenCount"] = json!({ "input": 0, "output": num(t) });
-            }
-            ctx
+    };
+    let mut ctx = context_of(&data, input, latency);
+    if let Some(wanted) = model {
+        let used = data["usage"]["models"].as_array().filter(|u| !u.is_empty());
+        if let Some(used) = used {
+            let Some(name) = i.answered(wanted, used).await else {
+                return Err(format!(
+                    "asked for model \"{wanted}\", but {} answered",
+                    js_string(Some(&data["usage"]["models"]))
+                ));
+            };
+            ctx["metadata"]["answeredBy"] = name.into();
         }
-        Err(e) => json!({
-            "latencyMs": elapsed(start),
-            "response": format!("[INTEGRATION_ERROR] {e}"),
-            "metadata": { "input": input, "mode": "integration", "error": e },
-        }),
+        // Without usage nothing shows which model answered: the turn failed, a
+        // CLI agent took part, or an older backend ignored `model`.
+        ctx["metadata"]["modelConfirmed"] = used.is_some().into();
     }
+    if let Some((w, copy)) = &copy {
+        ctx["checks"] = w.checks(test, copy).await?;
+        w.finish(copy);
+    }
+    Ok(ctx)
+}
+
+/// What the assertions and the results read of a chat reply.
+fn context_of(data: &Value, input: &str, latency: u64) -> Value {
+    let mut ctx = json!({
+        "latencyMs": latency,
+        "metadata": { "input": input, "mode": "integration", "agentId": data["agentId"] },
+    });
+    if data["usage"].is_object() {
+        ctx["usage"] = data["usage"].clone();
+    }
+    if let Some(cl) = data["classification"].as_object() {
+        let mut out = json!({ "type": cl.get("type"), "confidence": cl.get("confidence") });
+        for k in ["complexity", "topic"] {
+            if let Some(v) = cl.get(k).filter(|v| !v.is_null()) {
+                out[k] = v.clone();
+            }
+        }
+        ctx["classification"] = out;
+    }
+    if let Some(r) = data["routedRoles"].as_array() {
+        ctx["routedRole"] = r.first().cloned().unwrap_or(Value::Null);
+        ctx["routedRoles"] = Value::Array(r.clone());
+    }
+    if data["toolsUsed"].is_array() {
+        ctx["toolsUsed"] = data["toolsUsed"].clone();
+    }
+    if let Some(r) = data["response"].as_str() {
+        ctx["response"] = r.into();
+    }
+    if let Some(t) = data["metadata"]["tokens"].as_f64().filter(|t| *t != 0.0) {
+        ctx["tokenCount"] = json!({ "input": 0, "output": num(t) });
+    }
+    ctx
+}
+
+/// Does this test work on a copy of a fixture repository?
+fn needs_workspace(test: &Value) -> bool {
+    workspace::fixture_of(test).is_some()
+}
+
+/// Does every test of `suite` need `--workspace-dir`?
+pub(super) fn only_workspaces(suite: &Value) -> bool {
+    suite["tests"]
+        .as_array()
+        .is_some_and(|t| t.iter().all(needs_workspace))
 }
 
 #[cfg(test)]
@@ -1423,7 +1571,7 @@ async fn ask_model(llm: &dyn Llm, model: &str, input: &str, ctx: &mut Value, sta
     }
 }
 
-fn elapsed(start: Instant) -> u64 {
+pub(super) fn elapsed(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -1434,8 +1582,10 @@ pub(super) async fn run_test(test: &Value, suite: &str, attempt: u32, m: Models<
     }
     let input = test["input"].as_str().unwrap_or_default();
     if let Some(i) = m.integration {
-        let ctx = run_integration(i, test, m.model, input).await;
-        return finish(test, suite, attempt, m, input, ctx).await;
+        return match run_integration(i, test, m.model, attempt).await {
+            Ok(ctx) => finish(test, suite, attempt, m, input, ctx).await,
+            Err(reason) => error_result(test, suite, &reason, attempt),
+        };
     }
     let start = Instant::now();
     let c = classify_message(input);
@@ -1480,7 +1630,11 @@ async fn finish(
         .flatten()
         .enumerate()
     {
-        let mut r = evaluate(a, &ctx, grader).await;
+        // A command's verdict was reached while the workspace existed.
+        let mut r = match &ctx["checks"][i] {
+            Value::Null => evaluate(a, &ctx, grader).await,
+            checked => checked.clone(),
+        };
         let kind = a["type"].as_str().unwrap_or_default();
         r["id"] = a
             .get("id")
@@ -1520,6 +1674,9 @@ async fn finish(
     });
     if let Some(t) = ctx.get("tokenCount") {
         out["tokenCount"] = t.clone();
+    }
+    if let Some(u) = ctx.get("usage") {
+        out["usage"] = u.clone();
     }
     out
 }
@@ -1596,7 +1753,23 @@ pub(super) async fn run_suite(
     let mut results = vec![];
     for t in &tests {
         for attempt in 1..=repeat {
-            results.push(run_test(t, name, attempt, m).await);
+            let r = run_test(t, name, attempt, m).await;
+            // Such a run takes hours; show that it moves.
+            if needs_workspace(t) && m.integration.is_some() {
+                let outcome = match r["metadata"]["setupError"].as_str() {
+                    Some(e) => format!("SETUP ERROR: {e}"),
+                    None if r["passed"] == true => "passed".into(),
+                    None => "failed".into(),
+                };
+                eprintln!(
+                    "[{}/{}] {} #{attempt}: {outcome} ({} s)",
+                    results.len() + 1,
+                    tests.len() * repeat as usize,
+                    r["testId"].as_str().unwrap_or_default(),
+                    r["latencyMs"].as_u64().unwrap_or(0) / 1000
+                );
+            }
+            results.push(r);
         }
     }
     let passed = results.iter().filter(|r| r["passed"] == true).count();
@@ -1612,7 +1785,7 @@ pub(super) async fn run_suite(
     };
     let stats = summarize_attempts(name, &results, k);
     Ok(json!({
-        "suite": name, "totalTests": results.len(), "passed": passed, "failed": results.len() - passed,
+        "suite": name, "model": model, "totalTests": results.len(), "passed": passed, "failed": results.len() - passed,
         "score": num(score), "results": results, "stats": stats,
         "duration": elapsed(start), "timestamp": iso_now(),
     }))
@@ -1927,6 +2100,36 @@ pub(super) fn report_console(suites: &[Value], detailed: bool) -> String {
     out.join("\n")
 }
 
+/// What the backend counted, for a run through one.
+fn usage_line(suites: &[Value]) -> Option<String> {
+    let results: Vec<&Value> = suites
+        .iter()
+        .flat_map(|s| s["results"].as_array().into_iter().flatten())
+        .filter(|r| r["metadata"]["mode"] == "integration")
+        .collect();
+    let counted: Vec<&Value> = results
+        .iter()
+        .map(|r| &r["usage"])
+        .filter(|u| u.is_object())
+        .collect();
+    let sum = |k: &str| js::number_to_string(counted.iter().map(|u| f(&u[k])).sum());
+    if results.is_empty() {
+        return None;
+    }
+    Some(if counted.is_empty() {
+        "  Usage: not reported".into()
+    } else {
+        format!(
+            "  Usage: {} tokens, {} tool calls, {} of them failed (reported by {} of {} attempts)",
+            sum("totalTokens"),
+            sum("toolCalls"),
+            sum("toolErrors"),
+            counted.len(),
+            results.len()
+        )
+    })
+}
+
 /// The `--- Summary ---` block of `reportToConsole`.
 fn summary_lines(suites: &[Value], out: &mut Vec<String>) {
     let tests: f64 = suites.iter().map(|s| f(&s["totalTests"])).sum();
@@ -1975,6 +2178,9 @@ fn summary_lines(suites: &[Value], out: &mut Vec<String>) {
             dim("0")
         }
     ));
+    if let Some(line) = usage_line(suites) {
+        out.push(line);
+    }
     if f(&st["attempts"]) > f(&st["tests"]) {
         let k = &st["k"];
         out.push(format!(
@@ -2209,7 +2415,7 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../eval");
         let suites = load_suites(&dir, None);
         let names: Vec<&str> = suites.iter().filter_map(|s| s["name"].as_str()).collect();
-        assert_eq!(names.len(), 14, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
         assert!(!names.iter().any(|n| n.contains("red")), "{names:?}");
         assert!(load_suites(&dir, Some(RED_TEAM)).is_empty());
     }

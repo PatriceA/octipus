@@ -11,6 +11,8 @@
 
 #[path = "eval_runs/cli.rs"]
 pub mod cli;
+#[path = "eval_runs/compare.rs"]
+mod compare;
 #[path = "eval_runs/decisions.rs"]
 mod decisions;
 #[path = "eval_runs/gate.rs"]
@@ -23,6 +25,11 @@ mod tests_integration;
 #[cfg(test)]
 #[path = "eval_runs/tests_pg.rs"]
 mod tests_pg;
+#[cfg(test)]
+#[path = "eval_runs/tests_workspace.rs"]
+mod tests_workspace;
+#[path = "eval_runs/workspace.rs"]
+mod workspace;
 
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
