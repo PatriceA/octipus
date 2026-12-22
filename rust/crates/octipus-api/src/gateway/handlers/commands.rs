@@ -302,7 +302,7 @@ pub(crate) struct RestCommands(pub(crate) std::sync::Weak<crate::AppState>);
 /// The names `src/core/commands` serves that this registry owns (`stop` is `/abort`).
 const REST_NAMES: &[&str] = &[
     "status", "stop", "clear", "compact", "model", "models", "plan", "cost", "skills", "capture",
-    "todo", "docs", "eval",
+    "todo", "docs", "eval", "intake",
 ];
 
 impl octipus_agent::service::commands::CommandPort for RestCommands {
@@ -314,11 +314,20 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
     ) -> futures_util::future::BoxFuture<'a, Option<String>> {
         Box::pin(async move {
             let state = self.0.upgrade()?;
-            let name = input.split_whitespace().next()?[1..].to_lowercase();
+            let db = state.db().ok()?.clone();
+            // An active `/intake` takes the message (an answer, or `/cancel`) first.
+            if let Some(reply) = super::intake::step(&state, &db, session_id, user_id, input).await
+            {
+                return Some(reply);
+            }
+            let name = input
+                .strip_prefix('/')?
+                .split_whitespace()
+                .next()?
+                .to_lowercase();
             if !REST_NAMES.contains(&name.as_str()) {
                 return None;
             }
-            let db = state.db().ok()?.clone();
             // A shared channel only runs the session controls: the rest answer
             // with the member's own account data.
             if !octipus_agent::service::is_session_control_message(input)
@@ -337,6 +346,7 @@ impl octipus_agent::service::commands::CommandPort for RestCommands {
                 "capture" => return Some(capture_command(&db, user_id, args).await),
                 "todo" => return Some(todo_command(&state, user_id, args).await),
                 "docs" => return Some(docs_command(args)),
+                "intake" => return Some(super::intake::start(&db, session_id).await),
                 "eval" => {
                     let admin = is_admin(&db, user_id).await.unwrap_or(false);
                     return Some(

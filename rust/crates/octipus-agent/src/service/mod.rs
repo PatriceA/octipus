@@ -72,6 +72,19 @@ const GENERIC_TITLES: &[&str] = &[
     "teams conversation",
 ];
 
+/// The brief `/intake` left in `context.planningState`, when `message` is "go".
+fn plan_to_run<'a>(context: &'a Value, message: &str) -> Option<&'a str> {
+    static GO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(go|start|execute|run|do it|let'?s ?go)$")
+            .unwrap_or_else(|_| unreachable!())
+    });
+    let plan = context.get("planningState")?;
+    let brief = plan.get("brief")?.as_str().filter(|b| !b.is_empty())?;
+    let open = plan.get("active") != Some(&Value::Bool(true))
+        && plan.get("executed") != Some(&Value::Bool(true));
+    (open && GO.is_match(crate::text::js_trim(message))).then_some(brief)
+}
+
 /// `isSessionControlMessage`: commands that reach a session at once.
 #[must_use]
 pub fn is_session_control_message(message: &str) -> bool {
@@ -723,17 +736,18 @@ impl<F: RootAgentFactory> AgentService<F> {
         opts: &MessageOptions,
     ) -> Option<MessageResult> {
         let port = self.commands.as_ref()?;
-        if !message.starts_with('/')
-            || opts.channel.as_deref() == Some("email")
-            || opts.group_context.is_some()
-        {
+        if opts.channel.as_deref() == Some("email") || opts.group_context.is_some() {
             return None;
         }
-        let owned = matches!(
-            self.store.session(session_id).await,
-            Ok(Some(s)) if s.user_id == user_id && s.kind != "room"
-        );
-        if !owned {
+        let Ok(Some(session)) = self.store.session(session_id).await else {
+            return None;
+        };
+        if session.user_id != user_id || session.kind == "room" {
+            return None;
+        }
+        // A multi-step command (`context.activeCommand`) also takes plain
+        // messages: they are its next answer, not a model turn.
+        if !message.starts_with('/') && session.context.get("activeCommand").is_none() {
             return None;
         }
         let reply = port.run(session_id, user_id, message).await?;
@@ -778,6 +792,27 @@ impl<F: RootAgentFactory> AgentService<F> {
                     .turn_failed(TurnError::Failed(e), session_id, message, false)
                     .await;
             }
+        };
+        // "go" after an `/intake` brief runs the brief as this turn (the
+        // plan execution of Node's `handleMessage`).
+        let planned;
+        let message = if opts.channel.as_deref() != Some("email")
+            && let Some(brief) = plan_to_run(&session.context, message)
+        {
+            let clear = serde_json::Map::from_iter([("planningState".to_owned(), Value::Null)]);
+            if let Err(err) = self
+                .store
+                .patch_context_if_generation(&session.id, &session.generation(), clear)
+                .await
+            {
+                tracing::warn!(%err, "Plan state not cleared");
+            }
+            planned = format!(
+                "Execute this project plan. Follow the brief and use the appropriate tools and agents:\n\n{brief}"
+            );
+            planned.as_str()
+        } else {
+            message
         };
         let mut saved = false;
         let mut trajectory = self.trajectory(&session, user_id, message, opts).await;

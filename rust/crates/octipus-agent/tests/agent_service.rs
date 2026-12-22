@@ -1741,3 +1741,58 @@ async fn a_final_answer_takes_precedence_over_the_last_status_message() {
             .all(|agent| agent.status().is_terminal())
     );
 }
+
+/// Answers every message it is given, so the test sees which ones reach it.
+struct Echo(Arc<Mutex<Vec<String>>>);
+
+impl octipus_agent::service::commands::CommandPort for Echo {
+    fn run<'a>(
+        &'a self,
+        _session_id: &'a str,
+        _user_id: &'a str,
+        input: &'a str,
+    ) -> BoxFuture<'a, Option<String>> {
+        self.0.lock().unwrap().push(input.to_owned());
+        Box::pin(async move { Some(format!("step: {input}")) })
+    }
+}
+
+#[tokio::test]
+async fn an_active_command_takes_plain_messages_and_go_runs_the_brief() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from([
+            "Done.".to_owned(),
+            "Hi.".to_owned(),
+        ]))),
+        ..Scripted::default()
+    };
+    let Rig { service, store, .. } = Rig::new(ScriptedFactory(model.clone()), 4);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let service = service.with_commands(Arc::new(Echo(Arc::clone(&calls))));
+    let say = |m: &'static str| service.handle_message(SESSION, USER, m, MessageOptions::default());
+
+    // Armed: a plain message is the command's next answer, never a model turn.
+    store.with(SESSION, |s| s.context = json!({"activeCommand": "intake"}));
+    assert_eq!(say("a web app").await.unwrap().response, "step: a web app");
+    assert_eq!(say("/cancel").await.unwrap().response, "step: /cancel");
+    assert!(model.seen.lock().unwrap().is_empty());
+
+    // Disarmed, with a brief waiting: "go" runs the brief once.
+    store.with(SESSION, |s| {
+        s.context = json!({"planningState": {"brief": "Build the parser", "active": false, "executed": false}});
+    });
+    assert_eq!(say("go").await.unwrap().response, "Done.");
+    let ask = model.seen.lock().unwrap()[0]
+        .messages
+        .last()
+        .unwrap()
+        .content
+        .clone();
+    assert!(ask.contains("Execute this project plan.") && ask.contains("Build the parser"));
+    assert_eq!(say("go").await.unwrap().response, "Hi.");
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        2,
+        "plain messages reach the port only while armed"
+    );
+}
