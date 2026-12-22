@@ -1,9 +1,10 @@
 # Specialist reviewers: a review panel inside Code Review
 
 Status: proposed 2026-12-01, checked against the Rust backend on 2026-12-22.
-Step 0, a bug fix the plan depends on, merged in #649. Step 1 has been
-run once, on 2026-12-22: the panel found no more than one reviewer, on cases
-that turned out too easy to show a gain. By its rule the panel is not built. It is not in `ROADMAP.md`'s
+Step 0, a bug fix the plan depends on, merged in #649. Step 1 was run
+on 2026-12-22 with two models. With the stronger one the panel found no more
+than one reviewer. With the weaker one it found 9.5 points more, just under the
+10 the rule asks for. By that rule the panel is not built. It is not in `ROADMAP.md`'s
 "After the Rust port" order yet; where it goes is an owner decision.
 
 Apart from step 0, the findings about `main` below come from reading the code.
@@ -273,7 +274,33 @@ repeats, 288 calls, $0.37. No second model, so arm (c) was not run.
   arm. The word matching alone gives 99%, 99% and 100% found. Case 24 was meant
   to be clean but has a real flaw: it drops non-ASCII dashes and joins the words.
 
-Before reopening this, measure on harder cases: larger diffs, and defects that
+#### Second model, 2026-12-22
+
+Mistral 5 Nano (OpenRouter, Mistral) on the same cases, to leave room for a
+gain: 288 calls, $0.30, one reply unusable. The same session judged all 474
+findings to the same standard, without seeing the arm.
+
+| | single | panel | single x3 |
+|---|---|---|---|
+| Planted defects found | 90.5% | 100% | 94.3% |
+| - correctness | 100% | 100% | 100% |
+| - security | 97% | 100% | 100% |
+| - simplicity | 57% | 100% | 71% |
+| Critical or major false alarms per diff | 0.04 | 0.06 | 0.08 |
+| Cost against `single` | 1x | 2.3x | 3.0x |
+
+- **The rule still says stop, narrowly.** Parts 2 to 4 hold. Part 1 does not: the
+  gain is 9.5 points (95% interval 2 to 18), and 10 were needed. Counting a
+  defect only when the finding itself describes it, not just its fix, gives 12.4
+  points (3 to 22), which would pass. That count was added after the fact.
+- **Nearly all of the gain is simplicity**: 9 of the 10 misses are dead code,
+  repeated code or a misleading name. The tenth is a security defect in the one
+  review with no usable reply.
+- **One extra reviewer does the same.** `single` plus the simplicity reviewer also
+  finds 100%, for about 1.5x the cost. This was seen afterwards on the same
+  data, so it is an idea to test, not a result.
+
+If this is reopened, test that pair first, not the panel. Measure on harder cases: larger diffs, and defects that
 really got past review, taken from this repository's fix commits.
 
 ### Step 2. Engine
