@@ -430,6 +430,11 @@ impl Workspaces {
             .ok_or_else(|| "could not open a session: the answer has no id".to_owned())?
             .to_owned();
         body["sessionId"] = session.as_str().into();
+        // Removed when the turn is over, also by a run that is cut off.
+        let _strays = self.host.ancestors().nth(2).map(|root| Strays {
+            root,
+            session: &session,
+        });
         // The list of questions names no session: what was open before the
         // turn is not this agent's.
         let before = open_questions(i)
@@ -605,6 +610,56 @@ async fn open_questions(i: &Integration) -> Result<Vec<(String, String)>, CallEr
         })
         .collect();
     Ok(questions)
+}
+
+/// The folders of a session in `root`, the agent's workspace, removed on drop.
+/// Its file tool writes a file with a bare name there (`sessions/<date>-<topic>-
+/// <first 8 characters of the session>`), not to the copy. A later attempt would
+/// find a solution in it, and the agent's prompt lists `sessions/` while it
+/// exists.
+struct Strays<'a> {
+    root: &'a Path,
+    session: &'a str,
+}
+
+impl Drop for Strays<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = remove_strays(self.root, self.session) {
+            eprintln!(
+                "Could not remove what session {} wrote to {}: {e}. Later attempts can read it.",
+                self.session,
+                self.root.join("sessions").display()
+            );
+        }
+    }
+}
+
+fn remove_strays(root: &Path, session: &str) -> io::Result<()> {
+    let sessions = root.join("sessions");
+    let entries = match std::fs::symlink_metadata(&sessions) {
+        Ok(m) if m.is_dir() => std::fs::read_dir(&sessions)?,
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => return Ok(()),
+    };
+    let short: String = session.chars().take(8).collect();
+    let mut removed = false;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let own = name
+            .to_str()
+            .and_then(|n| n.rsplit_once('-'))
+            .is_some_and(|(_, id)| id == short);
+        if own && entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+            removed = true;
+        }
+    }
+    if removed {
+        // Stays when others have folders in it.
+        let _ = std::fs::remove_dir(&sessions);
+    }
+    Ok(())
 }
 
 /// Stop what still runs in the session of a turn that is over: its root agent,

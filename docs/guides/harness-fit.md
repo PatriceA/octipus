@@ -197,9 +197,9 @@ octipus eval harness-fit --integration --base-url "$URL" --workspace-dir "$DIR" 
   it at the end. It makes Octipus take the copies for projects; without it the
   agent's file tool writes to a folder of its session instead.
 - A file that an agent writes under a bare name (`cache.py` instead of the whole
-  path) still goes to such a folder, `sessions/` in `$DIR`. It is not judged, and it
-  stays: empty `sessions/` between the two runs, so that nobody finds a solution
-  there.
+  path) still goes to such a folder, `sessions/` in `$DIR`. It is not judged, and the
+  run removes it after each attempt, so that no later one finds a solution there.
+  Empty `sessions/` before the first run, and after a run that was cut off.
 
 Look at the first attempts before you wait for all 60. The comparison refuses
 files with setup errors. A turn that fails at the model server, or gets no answer

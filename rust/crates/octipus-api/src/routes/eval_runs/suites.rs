@@ -1433,10 +1433,11 @@ const TURN_FAILED: &str = "I encountered an error";
 /// text of `humanize_provider_error`, and, from a backend that does not know
 /// them there, those of `parse_tool_call_arguments` in octipus-models and of
 /// llama-server. Any other error may be an outage.
-const BROKEN_CALL: [&str; 3] = [
+const BROKEN_CALL: [&str; 4] = [
     "The model produced malformed tool-call output",
     "Malformed tool call JSON from ",
     "Failed to parse tool call arguments as JSON",
+    "The model produced output that does not match the expected ",
 ];
 
 /// `runTestIntegration`: one turn through `/api/chat`, its reply,

@@ -47,6 +47,14 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> Respons
         "every attempt starts from the fixture"
     );
     fake.seen.lock().unwrap().push(dir.clone());
+    // A file with a bare name, from this agent and from its child.
+    let sessions = fake.root.join("sessions");
+    for own in ["2026-12-22-build-s1", "2026-12-22-general-s1"] {
+        let own = sessions.join(own);
+        assert!(!own.exists(), "left by an earlier attempt");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("answer"), "right\n").unwrap();
+    }
     let model = body["model"].as_str().unwrap_or("default-model");
     let turn = fake.turns.fetch_add(1, Ordering::Relaxed);
     fake.running.store(true, Ordering::Relaxed);
@@ -416,6 +424,37 @@ async fn a_broken_tool_call_is_the_models_failure() {
         assert!(r["metadata"]["turnFailed"].is_null());
         assert_eq!(r["assertions"][0]["actual"], "BROKEN_CALL");
     }
+}
+
+/// What an agent wrote next to its copy is gone before the next attempt; what
+/// other sessions wrote stays.
+#[tokio::test]
+async fn the_session_folders_of_an_attempt_are_removed() {
+    let s = Setup::new().await;
+    let sessions = s.dir.path().join("ws/sessions");
+    // The fake agent checks that it finds none of its own.
+    let ws = |model| ["--workspace-dir", "ws", "-r", "2", "-m", model];
+    assert_eq!(s.eval(&ws("adapted")).await, 0);
+    assert!(!sessions.exists(), "the prompt would list it");
+    s.saved("adapted.json");
+
+    let others = ["2026-12-22-build-0s1", "2026-12-22-s1-3f7f186c"];
+    for other in others {
+        std::fs::create_dir_all(sessions.join(other)).unwrap();
+    }
+    let elsewhere = s.dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("kept"), "").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, sessions.join("link-s1")).unwrap();
+    // Also after a turn that failed.
+    assert_eq!(s.eval(&ws("outage")).await, 1);
+    let mut left: Vec<_> = std::fs::read_dir(&sessions)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, [others[0], others[1], "link-s1"]);
+    assert!(elsewhere.join("kept").exists());
 }
 
 #[tokio::test]
