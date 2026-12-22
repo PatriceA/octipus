@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, ListFilter, Loader2, Plus, RefreshCw } from 'lucide-react';
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarSidebar } from '@/components/calendar/calendar-sidebar';
 import { EventDialog } from '@/components/calendar/event-dialog';
 import { EventPopover } from '@/components/calendar/event-popover';
@@ -36,6 +36,8 @@ function Frame({ children }: { children: React.ReactNode }) {
   return <div><PageHeader title="calendar" />{children}</div>;
 }
 
+// The week grid needs 640px alongside the navigator and gutter.
+const COMPACT_WIDTH = 864;
 const PHONE = '(max-width: 767px)';
 const isView = (value: string | null): value is CalendarViewName => VIEWS.some((v) => v.id === value);
 
@@ -58,12 +60,15 @@ function PersonalCalendar() {
   const page = useRef<HTMLDivElement>(null);
   const [firstDay] = useState(firstWeekday);
   const [anchor, setAnchor] = useState(todayOf);
-  const [view, setViewState] = useState<CalendarViewName>(() => {
+  const [preferredView, setViewState] = useState<CalendarViewName>(() => {
     let saved: string | null = null;
     try { saved = localStorage.getItem('calendar.view'); } catch { /* a convenience only */ }
-    // A week does not fit a phone: start there on one day.
-    return window.matchMedia(PHONE).matches ? (saved === 'agenda' ? 'agenda' : 'day') : isView(saved) ? saved : 'week';
+    return isView(saved) ? saved : window.matchMedia(PHONE).matches ? 'day' : 'week';
   });
+  const [compact, setCompact] = useState(() => window.innerWidth <= COMPACT_WIDTH);
+  const view = compact && (preferredView === 'week' || preferredView === 'month') ? 'agenda' : preferredView;
+  const calendarsId = useId();
+  const calendarFilter = useRef<HTMLButtonElement>(null);
   const [selected, setSelected] = useState<{ event: CalendarEvent; anchor: DOMRect } | null>(null);
   const [editor, setEditor] = useState<{ event?: CalendarEvent; seed: NewEventSeed } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -79,9 +84,10 @@ function PersonalCalendar() {
   const [clockTick, setClockTick] = useState(() => new Date());
 
   const setView = useCallback((next: CalendarViewName) => {
-    setViewState(next); setSelected(null);
-    try { localStorage.setItem('calendar.view', next); } catch { /* a convenience only */ }
-  }, []);
+    const available = compact && (next === 'week' || next === 'month') ? 'agenda' : next;
+    setViewState(available); setSelected(null);
+    try { localStorage.setItem('calendar.view', available); } catch { /* a convenience only */ }
+  }, [compact]);
   const go = useCallback((day: string) => { setAnchor(day); setSelected(null); }, []);
   const openDay = useCallback((day: string) => { setAnchor(day); setView('day'); }, [setView]);
 
@@ -264,21 +270,26 @@ function PersonalCalendar() {
   }, [overlayOpen, view, anchor, days, canCreate, setView, go, create]);
 
   // ── Layout: the grid takes what is left of the window ───────────────────
-  const body = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(560);
   useLayoutEffect(() => {
-    const pane = page.current?.closest('[data-desktop-pane]');
+    const container = page.current;
+    if (!container) return;
+    const pane = container.closest('[data-desktop-pane]');
     const fit = () => {
-      if (!body.current) return;
+      if (!container.clientWidth || !grid.current) return;
+      const narrow = container.clientWidth <= COMPACT_WIDTH;
       const bottom = pane?.getBoundingClientRect().bottom ?? window.innerHeight;
-      setHeight(Math.max(420, bottom - body.current.getBoundingClientRect().top - 28));
+      setCompact(narrow);
+      setHeight(Math.max(narrow ? 300 : 420, bottom - grid.current.getBoundingClientRect().top - 24));
     };
     fit();
-    const observer = pane && new ResizeObserver(fit);
-    if (pane && observer) observer.observe(pane);
+    const observer = new ResizeObserver(fit);
+    observer.observe(container);
+    if (pane) observer.observe(pane);
     window.addEventListener('resize', fit);
     return () => {
-      observer?.disconnect();
+      observer.disconnect();
       window.removeEventListener('resize', fit);
     };
   }, [notice, events.data?.partial, events.data?.truncated, connected, calendarsOpen]);
@@ -288,32 +299,37 @@ function PersonalCalendar() {
   const failed = events.data?.failedCalendars ?? [];
 
   return (
-    <div ref={page} className="desktop-calendar font-sans">
+    <div ref={page} className="desktop-calendar font-sans" data-compact={compact || undefined}>
       <PageHeader
         title="calendar"
         className="mb-3"
-        actions={<button className={buttonPrimary} disabled={!canCreate} title={canCreate ? 'New event (c)' : 'Connect a calendar you can write to first'} onClick={() => create({ day: days.includes(today) ? today : anchor })}><Plus className="w-4 h-4" aria-hidden />New event</button>}
+        actions={<button type="button" className={`calendar-new-event ${buttonPrimary}`} disabled={!canCreate} title={canCreate ? 'New event (c)' : 'Connect a calendar you can write to first'} onClick={() => create({ day: days.includes(today) ? today : anchor })}><Plus className="size-4" aria-hidden />New event</button>}
       />
 
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <button className={buttonQuiet} onClick={() => go(todayOf())} title="Today (t)">Today</button>
-        <div className="flex">
-          <button aria-label="Previous" title="Previous (k or ←)" onClick={() => go(stepAnchor(view, anchor, -1))} className="p-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer"><ChevronLeft className="w-5 h-5" /></button>
-          <button aria-label="Next" title="Next (j or →)" onClick={() => go(stepAnchor(view, anchor, 1))} className="p-1.5 rounded-full text-on-surface hover:bg-surface-container-high cursor-pointer"><ChevronRight className="w-5 h-5" /></button>
+      {connected && <div className="calendar-toolbar">
+        <div className="calendar-period">
+          <div className="calendar-period-controls">
+            <button type="button" className="calendar-text-button" onClick={() => go(todayOf())} title="Today (t)">Today</button>
+            <button type="button" aria-label="Previous" title="Previous (k or ←)" onClick={() => go(stepAnchor(view, anchor, -1))} className="calendar-icon-button"><ChevronLeft size={17} aria-hidden /></button>
+            <button type="button" aria-label="Next" title="Next (j or →)" onClick={() => go(stepAnchor(view, anchor, 1))} className="calendar-icon-button"><ChevronRight size={17} aria-hidden /></button>
+          </div>
+          <h2 className="calendar-range" aria-live="polite">{rangeTitle(view, anchor, days)}</h2>
+          {events.isFetching && !loading && <Loader2 className="size-4 shrink-0 animate-spin text-on-surface-variant" aria-label="Updating" />}
         </div>
-        <h2 className="text-base sm:text-lg font-semibold text-on-surface" aria-live="polite">{rangeTitle(view, anchor, days)}</h2>
-        {events.isFetching && !loading && <Loader2 className="w-4 h-4 animate-spin text-on-surface-variant" aria-label="Updating" />}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div role="group" aria-label="View" className="inline-flex rounded-full border border-outline-variant/40 p-0.5">
-            {VIEWS.map((v) => (
-              <button key={v.id} aria-pressed={view === v.id} title={`${v.label} (${v.key})`} onClick={() => setView(v.id)}
-                className={`px-3 py-1 text-sm rounded-full cursor-pointer ${view === v.id ? 'bg-primary-container text-on-primary-container font-semibold' : 'text-on-surface-variant hover:text-on-surface'}`}>{v.label}</button>
+        <div className="calendar-view-controls">
+          <div role="group" aria-label="View" className="calendar-view-group">
+            {VIEWS.filter(v => !compact || v.id === 'day' || v.id === 'agenda').map(v => (
+              <button key={v.id} type="button" aria-pressed={view === v.id} title={`${v.label} (${v.key})`} onClick={() => { if (view !== v.id) setView(v.id); }}
+                className="calendar-text-button">{v.label}</button>
             ))}
           </div>
-          <button aria-label="Refresh calendar" title="Refresh" disabled={events.isFetching} onClick={() => { void client.invalidateQueries({ queryKey: ['calendar-list', workspace] }); void refresh(); }} className="p-1.5 rounded-full text-on-surface-variant hover:bg-surface-container-high cursor-pointer disabled:opacity-50"><RefreshCw className="w-4 h-4" /></button>
-          <button aria-expanded={calendarsOpen} onClick={() => setCalendarsOpen(!calendarsOpen)} className={`calendar-filter ${buttonQuiet}`}><ListFilter className="w-4 h-4" aria-hidden />Calendars</button>
+          <button type="button" aria-label="Refresh calendar" title="Refresh" disabled={events.isFetching} onClick={() => { void client.invalidateQueries({ queryKey: ['calendar-list', workspace] }); void refresh(); }} className="calendar-icon-button"><RefreshCw size={16} aria-hidden /></button>
+          {compact && <button ref={calendarFilter} type="button" aria-controls={calendarsId} aria-expanded={calendarsOpen}
+            onClick={() => setCalendarsOpen(open => !open)} className="calendar-text-button calendar-filter">
+            <ListFilter size={16} aria-hidden />Calendars
+          </button>}
         </div>
-      </div>
+      </div>}
 
       {notice && (
         <p role={notice.error ? 'alert' : 'status'} className={`mb-3 rounded-xs border px-3 py-2 text-sm ${notice.error ? 'border-error/30 bg-error/10 text-error' : 'border-primary/20 bg-primary/10 text-primary'}`}>
@@ -331,19 +347,25 @@ function PersonalCalendar() {
       {/* To-dos due in the range shown sit above the grid; ticking one off completes it. */}
       <DueTodos days={view === 'month' ? days.filter((d) => d.slice(0, 7) === anchor.slice(0, 7)) : days} />
 
-      <div ref={body} className="calendar-body flex gap-4" style={{ '--calendar-height': `${height}px` } as CSSProperties}>
-        <div data-open={calendarsOpen} className="calendar-filters">
+      <div className="calendar-body" style={{ '--calendar-height': `${height}px` } as CSSProperties}>
+        {connected && <div id={calendarsId} hidden={compact && !calendarsOpen} className="calendar-filters">
           <CalendarSidebar anchor={anchor} shown={view === 'month' ? [] : days} today={today} firstDay={firstDay} calendars={shownCalendars} loading={calendars.isPending} saving={savingPrefs}
-            onPickDay={go} onToggleCalendar={toggleCalendar} onHideDeclined={(hide) => void savePreferences({ hideDeclined: hide })} />
-        </div>
-        <div className="calendar-grid min-w-0">
+            onPickDay={day => {
+              go(day);
+              if (compact) {
+                setCalendarsOpen(false);
+                calendarFilter.current?.focus();
+              }
+            }} onToggleCalendar={toggleCalendar} onHideDeclined={(hide) => void savePreferences({ hideDeclined: hide })} />
+        </div>}
+        <div ref={grid} className="calendar-grid">
           {!connected ? (
-            <div className="h-full rounded-md border border-dashed border-outline-variant flex flex-col items-center justify-center text-center px-6 text-on-surface-variant">
+            <div className="flex min-h-44 flex-col items-center justify-center rounded-lg border border-outline-variant bg-surface-container-low px-6 text-center text-on-surface-variant">
               <p className="text-on-surface font-medium">No calendar connected</p>
               <p className="text-sm mt-1">Connect Google or Microsoft 365 in <Link className="text-primary underline" href="/settings?tab=integrations">Settings → Integrations</Link>.</p>
             </div>
           ) : view === 'month' ? <MonthView days={days} month={anchor} onMove={(event, start, end) => void move(event, start, end)} {...common} />
-            : view === 'agenda' ? <AgendaView days={days} {...common} />
+            : view === 'agenda' ? <AgendaView days={days} {...common} onCreate={canCreate ? create : undefined} />
             : <TimeGrid key={view} days={days} nowMin={nowMin} onMove={(event, start, end, kind) => void move(event, start, end, kind === 'resize' ? 'Resize' : 'Move')} {...common} />}
         </div>
       </div>

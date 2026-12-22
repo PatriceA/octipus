@@ -13,8 +13,8 @@ import { SupervisionSettings } from '@/components/companion/supervision-settings
 import type { CompanionGoalView as CompanionGoal, CompanionLinkView as CompanionSessionLink, CompanionActionView as CompanionAction, CompanionInstructionView, CompanionReportView } from '../../../src/shared/companion-supervision';
 
 type ModelChoice = { name: string; modelId: string; isEnabled: boolean; supportsTools: boolean; provider: string };
-const field = 'w-full rounded-xs border border-outline-variant bg-surface-container px-3 py-2 text-sm';
-const button = 'rounded-xs border border-outline-variant px-3 py-2 text-sm hover:bg-surface-container-high disabled:opacity-50';
+const field = 'w-full rounded-xl border border-outline-variant/70 bg-surface-container px-3 py-2 text-sm';
+const button = 'rounded-xl border border-outline-variant/70 px-3 py-2 text-sm hover:bg-surface-container-high disabled:opacity-50';
 
 function CompanionWorkspacePage() {
   const { activeWorkspace } = useWorkspace();
@@ -84,7 +84,7 @@ function CompanionWorkspacePage() {
     <button className={button} disabled={busy || !request.trim()}>Create goal</button>
   </form>;
 
-  return <div className="max-w-6xl space-y-6">
+  return <div className="mx-auto max-w-6xl space-y-5 wrap-anywhere">
     <PageHeader title="Goals & reports" description="Give your companion an outcome and follow its work across project sessions."
       actions={<Link className={button} href="/settings?tab=appearance">Companion preferences</Link>} />
     {personal && <DesktopPageNav label="Companion views" links={[
@@ -106,8 +106,8 @@ function CompanionWorkspacePage() {
       {onReports && generalReports.isError && <p role="alert">Reports could not be loaded.</p>}
       {onReports && generalReports.isSuccess && !generalReports.data.reports?.length && <p>No reports yet.</p>}
       {onReports && !!generalReports.data?.reports?.length && <div className="space-y-2"><h2>Reports</h2>{generalReports.data.reports.map(report => <ReportRow key={report.id} report={report} />)}</div>}
-      {onGoals && <div className="grid gap-6 md:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">
-        <div className="space-y-2" aria-label="Goals">
+      {onGoals && <div className="grid gap-5 @3xl:grid-cols-[minmax(12rem,15rem)_minmax(0,1fr)]">
+        <div className="max-h-48 space-y-2 overflow-auto @3xl:max-h-none" aria-label="Goals">
           {goals.isLoading && <p>Loading goals…</p>}
           {goals.data?.goals?.length === 0 && <p>No goals yet.</p>}
           {goals.data?.goals?.map(item => <button key={item.id} className={`${button} block w-full text-left ${item.id === selected ? 'bg-surface-container-high' : ''}`} aria-pressed={selected === item.id} onClick={() => selectGoal(item.id)}>
@@ -115,7 +115,7 @@ function CompanionWorkspacePage() {
           </button>)}
         </div>
         {selected && detail.isLoading && <p role="status">Loading goal…</p>}
-        {goal && <section className="space-y-5" aria-label="Goal details">
+        {goal && <section className="min-w-0 space-y-5 rounded-2xl bg-surface-container p-4" aria-label="Goal details">
           <div><h2 className="text-lg">{goal.title}</h2>
             <p className="mb-2 text-sm font-medium text-primary">{goal.state.replaceAll('_', ' ')}</p>
             <p className="whitespace-pre-wrap text-sm">{goal.outcome}</p>

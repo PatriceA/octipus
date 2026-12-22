@@ -94,43 +94,43 @@ export default function ArtifactDetailPage() {
   const openHref = a.shareUrl ?? a.outerUrl;
 
   return (
-    <div className="prototype-detail grid grid-cols-[minmax(0,1fr)_320px] gap-6 p-6">
+    <div className="prototype-detail grid grid-cols-[minmax(0,1fr)_320px] gap-5 wrap-anywhere">
       <main>
         <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="text-lg font-semibold"><span className="text-outline text-sm">~/artifacts/ </span>{a.title}</h1>
+            <h1 className="workspace-page-title text-xl font-semibold">{a.title}</h1>
             <div className="text-xs text-on-surface-variant">
               {a.type} · {a.visibility} · /{a.slug}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <a
               href={openHref}
               target="_blank"
               rel="noreferrer"
-              className="rounded border border-[#262626] px-3 py-1 text-sm hover:bg-surface-container-high"
+              className="rounded-lg border border-outline-variant px-3 py-1 text-sm hover:bg-surface-container-high"
             >
               Open
             </a>
             <button
               onClick={() => refresh.mutate()}
-              className="rounded-xs bg-primary px-3 py-1 text-sm text-on-primary hover:bg-primary-dim"
+              className="rounded-lg bg-primary px-3 py-1 text-sm text-on-primary hover:bg-primary-dim"
             >
               {refresh.isPending ? 'Refreshing…' : 'Refresh now'}
             </button>
             {confirmDelete ? (
-              <span className="flex items-center gap-2 text-sm">
+              <span className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="text-error">Delete?</span>
                 <button
                   onClick={() => del.mutate()}
                   disabled={del.isPending}
-                  className="rounded-xs border border-error/50 bg-error-container/60 px-2 py-1 text-error hover:bg-error-container"
+                  className="rounded-lg border border-error/50 bg-error-container/60 px-2 py-1 text-error hover:bg-error-container"
                 >
                   Yes
                 </button>
                 <button
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded border border-[#262626] px-2 py-1 hover:bg-surface-container-high"
+                  className="rounded-lg border border-outline-variant px-2 py-1 hover:bg-surface-container-high"
                 >
                   No
                 </button>
@@ -150,7 +150,7 @@ export default function ArtifactDetailPage() {
           title={a.title}
           sandbox="allow-scripts"
           src={embedSrc}
-          className="h-[80vh] w-full rounded-md border border-[#262626]"
+          className="h-[80vh] w-full rounded-md border border-outline-variant"
         />
       </main>
 
@@ -161,7 +161,7 @@ export default function ArtifactDetailPage() {
           ) : (
             <ul className="space-y-2">
               {sources.data?.sources.map((s) => (
-                <li key={s.id} className="rounded border border-[#262626] p-2 text-xs">
+                <li key={s.id} className="rounded-lg border border-outline-variant p-2 text-xs">
                   <div className="font-medium">
                     {s.name} <span className="text-on-surface-variant">({s.kind})</span>
                   </div>
@@ -287,9 +287,9 @@ function AgentRefreshSection({ id, workspaceId }: { id: string; workspaceId: str
         onChange={(e) => setDraft(e.target.value)}
         rows={4}
         placeholder="What should the agent look up and put on the page?"
-        className="w-full rounded border border-[#262626] bg-surface-container p-2 text-xs"
+        className="w-full rounded-lg border border-outline-variant bg-surface-container p-2 text-xs"
       />
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         <button
           onClick={() => save.mutate({ instruction })}
           disabled={draft === null || !instruction.trim() || save.isPending}
@@ -301,7 +301,7 @@ function AgentRefreshSection({ id, workspaceId }: { id: string; workspaceId: str
           value={r?.intervalMinutes ?? ''}
           disabled={!r || save.isPending}
           onChange={(e) => save.mutate({ intervalMinutes: e.target.value ? Number(e.target.value) : null })}
-          className="rounded border border-[#262626] bg-surface-container px-2 py-1 text-xs"
+          className="rounded-lg border border-outline-variant bg-surface-container px-2 py-1 text-xs"
           aria-label="Refresh schedule"
         >
           <option value="">Manual only</option>
@@ -313,7 +313,7 @@ function AgentRefreshSection({ id, workspaceId }: { id: string; workspaceId: str
       <button
         onClick={() => run.mutate()}
         disabled={!r || r.running || run.isPending || draft !== null}
-        className="mt-2 rounded-xs bg-primary px-3 py-1 text-xs text-on-primary hover:bg-primary-dim disabled:opacity-50"
+        className="mt-2 rounded-lg bg-primary px-3 py-1 text-xs text-on-primary hover:bg-primary-dim disabled:opacity-50"
       >
         {r?.running ? 'Refreshing…' : 'Refresh with agent'}
       </button>

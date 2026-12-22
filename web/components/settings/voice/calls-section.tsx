@@ -99,7 +99,7 @@ export function CallsSection({ settings, saver }: { settings: SettingItem[]; sav
 
   return (
     <Section title="Calls" description="Make and receive phone calls through a telephony provider." testId="voice-calls">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @2xl:grid-cols-2">
         <SelectSetting
           settingKey="voice.telephonyProvider"
           label="Phone provider"

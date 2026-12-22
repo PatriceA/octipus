@@ -79,6 +79,8 @@ function Today() {
   const now = useMinute();
   const day = localToday(now);
   const selectedId = params.get('task');
+  const [dailyNote, setDailyNote] = useState(false);
+  const canSwitch = pageOn('/notes') && (pageOn('/tasks') || pageOn('/calendar'));
   const open = useCallback((id: string | null) => router.replace(id ? `/today?task=${encodeURIComponent(id)}` : '/today'), [router]);
 
   return (
@@ -97,7 +99,11 @@ function Today() {
               </button>
             )}
           </div>
-          <div className="today-grid">
+          {canSwitch && <div className="today-switch" role="group" aria-label="Today view">
+            <button type="button" className="todo-tool" aria-pressed={!dailyNote} onClick={() => setDailyNote(false)}>Agenda</button>
+            <button type="button" className="todo-tool" aria-pressed={dailyNote} onClick={() => setDailyNote(true)}>Daily note</button>
+          </div>}
+          <div className="today-grid" data-view={canSwitch ? (dailyNote ? 'note' : 'agenda') : undefined}>
             <div className="today-col">
               {pageOn('/tasks') && <TodayTodos todos={todos} now={now} day={day} canWrite={canWrite} isSpace={isSpace} selectedId={selectedId} onOpen={open} />}
               {pageOn('/calendar') && <TodayEvents day={day} now={now} personal={!isSpace} />}

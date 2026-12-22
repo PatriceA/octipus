@@ -25,7 +25,7 @@ export function ProviderCards({ statuses, onStatusChange, groups = PROVIDER_KEY_
             {group.title}
           </h2>
           <p className="text-sm text-on-surface-variant mb-4">{group.description}</p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
             {group.keys.filter(key => showUnused || statuses[key.vaultName]).map((key) => (
               <ProviderCard
                 key={key.vaultName}
@@ -125,7 +125,7 @@ function ProviderCard({
 
   return (
     <div className="p-4 bg-surface-container rounded-xs">
-      <div className="flex items-center justify-between mb-3">
+      <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
             <span className="text-sm font-bold text-primary">
@@ -148,7 +148,7 @@ function ProviderCard({
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={isSaved ? 'Saved (enter new to replace)' : placeholder || 'Enter API key...'}
-          className="flex-1 bg-surface-container-high border border-outline-variant rounded-md py-3 px-4 text-on-surface text-sm placeholder-on-surface-variant focus:ring-1 focus:ring-primary"
+          className="min-w-0 flex-1 bg-surface-container-high border border-outline-variant rounded-md py-3 px-4 text-on-surface text-sm placeholder-on-surface-variant focus:ring-1 focus:ring-primary"
           onKeyDown={(e) => e.key === 'Enter' && handleSave()}
         />
         <button
@@ -160,7 +160,7 @@ function ProviderCard({
         </button>
       </div>
 
-      <div className="flex items-center justify-between mt-2 min-h-[24px]">
+      <div className="flex flex-wrap gap-2 items-center justify-between mt-2 min-h-[24px]">
         {feedback ? (
           <div className={`flex items-center gap-1 text-xs ${
             feedback.type === 'success' ? 'text-tertiary' : 'text-error'

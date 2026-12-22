@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, BellOff, Bot, Hash, Lock, MessageSquareLock, PanelRight, WifiOff, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentProps, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import MessageTimeline, { type ChatMessageData } from '@/components/chat/message-timeline';
 import { type InlineUiHost, InlineUiProvider, refreshInlineUiBlock } from '@/components/chat/inline-ui/context';
 import type { InlineUiViewAction, JsonObject } from '../../../src/shared/inline-ui/view';
@@ -32,6 +32,8 @@ const PAGE = 50;
 /** A gateway `error` this soon after a room frame is that frame's answer. */
 const FRAME_ERROR_WINDOW_MS = 5_000;
 const TYPING_SHOWN_MS = 5_000;
+/** Above this width the conversation and the inspector can both remain usable. */
+const SIDE_INSPECTOR_WIDTH = 832;
 /**
  * A room tracks no agents or teams. One instance each, so the timeline's
  * memoised build sees the same props from render to render.
@@ -116,9 +118,37 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
   const [here, setHere] = useState<Array<{ userId: string; username: string | null }>>([]);
   const [streaming, setStreaming] = useState<{ iteration: number; text: string } | null>(null);
   const [notices, setNotices] = useState<Array<{ id: string; text: string; at: string }>>([]);
-  const [panel, setPanel] = useState<Panel | null>(() =>
-    typeof window !== 'undefined' && window.matchMedia?.('(min-width: 1024px)').matches ? 'work' : null);
+  const [panelChoice, setPanel] = useState<Panel | null>();
+  const [hasSideSpace, setHasSideSpace] = useState(false);
   const [asking, setAsking] = useState(false);
+  const roomView = useRef<HTMLDivElement>(null);
+  const panelTrigger = useRef<HTMLButtonElement>(null);
+  const panelView = useRef<HTMLElement>(null);
+  const focusedOverlay = useRef(false);
+  const panel = panelChoice === undefined ? (hasSideSpace ? 'work' : null) : panelChoice;
+  const panelOpen = !!panel;
+  const overlay = panelOpen && !hasSideSpace;
+
+  useLayoutEffect(() => {
+    const node = roomView.current;
+    if (!node) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width > 0) setHasSideSpace(width >= SIDE_INSPECTOR_WIDTH);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (overlay) {
+      panelView.current?.focus({ preventScroll: true });
+      focusedOverlay.current = true;
+    } else if (!panelOpen && focusedOverlay.current) {
+      panelTrigger.current?.focus({ preventScroll: true });
+      focusedOverlay.current = false;
+    }
+  }, [overlay, panelOpen]);
 
   const lastIdRef = useRef<string | undefined>(undefined);
   const lastFrameAtRef = useRef(0);
@@ -482,20 +512,20 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
     : (localMembers.data ?? []).map((m) => m.username);
 
   const revealMessage = (messageId: string) => {
-    if (window.matchMedia('(max-width: 767px)').matches) setPanel(null);
+    if (overlay) setPanel(null);
     requestAnimationFrame(() => {
-      const element = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+      const element = roomView.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
       element?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'center' });
       element?.focus({ preventScroll: true });
     });
   };
 
   return (
-    <div className="relative flex flex-1 min-w-0 min-h-0" data-testid="room-view" data-room-id={roomId}>
-      <section className="flex flex-col flex-1 min-w-0 min-h-0" aria-label={`Room ${room.title}`}>
-        <header className="flex items-center gap-2 px-4 h-11 shrink-0 border-b border-outline-variant/40 font-sans">
-          {room.visibility === 'private' ? <Lock className="w-4 h-4 text-on-surface-variant" /> : <Hash className="w-4 h-4 text-on-surface-variant" />}
-          <h1 className="text-[14px] text-on-surface truncate" data-testid="room-title">{room.title}</h1>
+    <div ref={roomView} className="relative flex flex-1 min-w-0 min-h-0" data-testid="room-view" data-room-id={roomId}>
+      <section inert={overlay} className="flex flex-col flex-1 min-w-0 min-h-0" aria-label={`Room ${room.title}`}>
+        <header className="room-header flex items-center gap-2 px-3 min-h-11 shrink-0 border-b border-outline-variant/40 font-sans">
+          {room.visibility === 'private' ? <Lock className="w-4 h-4 shrink-0 text-on-surface-variant" /> : <Hash className="w-4 h-4 shrink-0 text-on-surface-variant" />}
+          <h1 className="room-heading text-on-surface truncate" data-testid="room-title">{room.title}</h1>
           <div className="flex items-center -space-x-1 ml-2" aria-label="In this room now" data-testid="room-presence">
             {here.filter((m) => m.userId !== myId).slice(0, 5).map((m) => (
               <span key={m.userId} title={m.username ?? undefined} className="h-5 w-5 rounded-full bg-surface-container-highest border border-background ring-1 ring-tertiary/60 flex items-center justify-center text-[8px] font-semibold">
@@ -503,10 +533,10 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
               </span>
             ))}
           </div>
-          <div className="ml-auto flex items-center gap-1">
+          <div className="room-actions ml-auto flex shrink-0 items-center gap-1">
             {status !== 'connected' && (
               <span className="flex items-center gap-1 text-[11px] text-warning mr-2" role="status" data-testid="room-offline">
-                <WifiOff className="w-3.5 h-3.5" /> live updates paused — reconnecting
+                <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden /><span>Live updates paused</span>
               </span>
             )}
             {remote && access.role !== 'viewer' && (
@@ -514,11 +544,12 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
                 type="button"
                 onClick={() => void askMyAgent()}
                 disabled={asking}
+                aria-label="Ask my agent"
                 data-testid="ask-my-agent"
                 title="Ask your own agent, on this install and your models, with this room's recent messages as context; it posts only after you approve"
                 className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] rounded-xs border border-outline-variant/60 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high disabled:opacity-50 cursor-pointer"
               >
-                <Bot className="w-3.5 h-3.5" /> Ask my agent
+                <Bot className="w-3.5 h-3.5" aria-hidden /><span className="room-action-label">Ask my agent</span>
               </button>
             )}
             {!remote && access.role !== 'viewer' && (
@@ -526,10 +557,11 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
                 type="button"
                 onClick={() => void askPrivately()}
                 disabled={asking || access.archived}
+                aria-label="Ask privately"
                 title="Ask Octipus in your own private chat, with this room's recent messages as context; the answer stays private"
                 className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] rounded-xs border border-outline-variant/60 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high disabled:opacity-50 cursor-pointer"
               >
-                <MessageSquareLock className="w-3.5 h-3.5" /> Ask privately
+                <MessageSquareLock className="w-3.5 h-3.5" aria-hidden /><span className="room-action-label">Ask privately</span>
               </button>
             )}
             <button
@@ -543,8 +575,9 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
               {room.muted ? <BellOff className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
             </button>
             <button
+              ref={panelTrigger}
               type="button"
-              onClick={() => setPanel((p) => (p ? null : 'work'))}
+              onClick={() => setPanel(panel ? null : 'work')}
               aria-pressed={!!panel}
               aria-label="Room panel"
               className="p-1.5 rounded-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container cursor-pointer"
@@ -619,7 +652,10 @@ export function RoomView({ source, spaceId, room, myId, access, canManage, onRem
       </section>
 
       {panel && (
-        <aside className="absolute inset-0 z-30 w-full md:relative md:inset-auto md:w-80 shrink-0 border-l border-outline-variant/40 flex flex-col min-h-0 font-sans bg-surface-container-lowest" aria-label="Room panel">
+        <aside ref={panelView} tabIndex={-1} aria-label="Room panel" onKeyDown={event => {
+          if (overlay && event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); setPanel(null); }
+        }} className={cn('z-30 shrink-0 border-l border-outline-variant/40 flex flex-col min-h-0 font-sans bg-surface-container-lowest',
+          overlay ? 'absolute inset-0 w-full' : 'relative w-[19rem]')}>
           <div className="flex items-center border-b border-outline-variant/40" role="tablist">
             {(remote ? (['work', 'members'] as const) : (['work', 'members', 'memory', 'settings'] as const)).map((p) => (
               <button

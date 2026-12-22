@@ -1,5 +1,6 @@
 'use client';
 
+import '@/components/chat/session-presentation.css';
 import { EnvironmentSelector } from '@/components/chat/environment-selector';
 import { reconcileChatMessages } from '../../../src/shared/chat-reconciliation';
 import { CHAT_INBOX_RESOURCE, CHAT_MESSAGE_MAX_CHARS, EXTERNAL_CHANNEL_TYPES } from '../../../src/shared/chat-gateway';
@@ -2117,6 +2118,7 @@ export default function ChatPage() {
             isLoading={isLoading}
             companionName={companionPersona?.name || 'Octipus'}
             companionAppearance={companionPersona?.appearance}
+            ownCompanion
             connected={connectionStatus === 'connected'}
             waitingForInput={!!activeSessionId && [...permissions, ...approvals].some((request) => request.sessionId === activeSessionId)}
             listening={voiceActive && realtime.state === 'listening'}
@@ -2142,7 +2144,7 @@ export default function ChatPage() {
         </div>}
 
         {/* Prompt input */}
-        <div className="order-3 shrink-0 border-t border-outline-variant/60 bg-surface-container p-3">
+        <div className="session-composer order-3 shrink-0">
           {attachedFiles.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map(file => <span key={file.path} title={file.path}
               className="flex items-center gap-1 rounded-full border border-outline-variant/30 bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant">

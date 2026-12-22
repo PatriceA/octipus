@@ -11,6 +11,20 @@ test.describe('skills pages', () => {
     await expect(page.locator('body')).toContainText(/refactor|explain|skills/i, { timeout: 10_000 });
   });
 
+  test('a narrow skill row leaves room for the name and its actions', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/skills');
+    const heading = page.getByRole('heading', { name: 'refactor', exact: true });
+    await expect(heading).toBeVisible();
+    const category = page.getByText('Category: coding', { exact: true }).first();
+    await expect(category).toBeVisible();
+    const title = (await heading.boundingBox())!;
+    const badge = (await category.boundingBox())!;
+    expect(badge.y >= title.y + title.height || badge.x >= title.x + title.width).toBe(true);
+    await heading.click();
+    await expect(page.getByRole('button', { name: /refactor code/i })).toHaveAttribute('aria-expanded', 'true');
+  });
+
   test('skill proposals page renders pending proposals', async ({ authenticatedPage: page }) => {
     await page.goto('/skills/proposals');
     await expect(page.locator('body')).toContainText(/auto-test|auto-docs|proposals/i, { timeout: 10_000 });

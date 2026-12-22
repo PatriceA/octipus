@@ -122,10 +122,7 @@ export default function MissionControlPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Mission control"
-        description="Every agent working for you today, whoever started it: you in chat, another agent, the heartbeat, a schedule, a webhook, a pipeline or Companion."
-      />
+      <PageHeader title="Mission control" />
 
       <DesktopPageNav label="Mission control views" links={[
         { label: 'Current runs', href: '/agents', active: true },
@@ -139,13 +136,13 @@ export default function MissionControlPage() {
       {!data && !unavailable && <p className="text-sm text-on-surface-variant">Loading…</p>}
 
       {data && <>
-        <section aria-label="Today at a glance" className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">
-          <Tile label="Working now" value={String(data.counts.live)} detail={live.length ? summarizeSources(live) : 'Nothing running'} live={data.counts.live > 0} />
-          <Tile label="Needs you" value={data.pendingApprovals === null ? '—' : String(data.pendingApprovals)}
+        <section aria-label="Today at a glance" className="flex flex-wrap gap-x-8 gap-y-3 border-y border-outline-variant py-4">
+          <RunSummary label="Working now" value={String(data.counts.live)} detail={live.length ? summarizeSources(live) : 'Nothing running'} live={data.counts.live > 0} />
+          <RunSummary label="Needs you" value={data.pendingApprovals === null ? '—' : String(data.pendingApprovals)}
             detail={data.pendingApprovals === null ? 'Approvals could not be read' : data.pendingApprovals ? 'Approvals waiting in chat' : 'No approvals waiting'}
             tone={data.pendingApprovals ? 'accent' : undefined} />
-          <Tile label="Runs today" value={String(data.counts.today)} detail={data.counts.failedToday ? `${data.counts.failedToday} failed` : 'None failed'} />
-          <Tile label="Recorded spend today" value={`$${data.spendTodayUsd.toFixed(2)}`} detail="Requests without a price are not included" />
+          <RunSummary label="Runs today" value={String(data.counts.today)} detail={data.counts.failedToday ? `${data.counts.failedToday} failed` : 'None failed'} />
+          <RunSummary label="Recorded spend today" value={`$${data.spendTodayUsd.toFixed(2)}`} detail="Requests without a price are not included" />
         </section>
 
         <div className="flex flex-wrap items-start gap-6">
@@ -214,8 +211,8 @@ export default function MissionControlPage() {
               {shown.map(run => {
                 const details = `/agents/view?id=${encodeURIComponent(run.id)}`;
                 const trace = `/runs/view?id=${encodeURIComponent(run.sessionId)}`;
-                return <li key={run.id} className="flex flex-col gap-2 p-3 xl:flex-row xl:items-center xl:justify-between">
-                  <div className="min-w-0 break-words">
+                return <li key={run.id} className="flex flex-col gap-2 p-3 @3xl:flex-row @3xl:items-center @3xl:justify-between">
+                  <div className="min-w-0 wrap-anywhere">
                     <div className="flex flex-wrap items-center gap-2">
                       <Link href={details} className="font-semibold hover:text-primary">{run.title ?? 'Untitled session'}</Link>
                       <StatusBadge variant={STATUS_VARIANT[run.status] ?? 'neutral'} dot pulse={run.status === 'running'}>{run.status}</StatusBadge>
@@ -259,10 +256,12 @@ function summarizeSources(runs: MissionRun[]): string {
   return [...counts].map(([label, n]) => `${n} ${label}`).join(' · ');
 }
 
-function Tile({ label, value, detail, live, tone }: { label: string; value: string; detail: string; live?: boolean; tone?: 'accent' }) {
-  return <div className={cn('space-y-1 rounded-lg border p-4', tone === 'accent' ? 'border-accent/50 bg-accent-container' : 'border-outline-variant/60 bg-surface-container')}>
-    <p className={cn('text-[11px] font-semibold uppercase tracking-wider', tone === 'accent' ? 'text-accent' : 'text-on-surface-variant')}>{label}</p>
-    <p className="flex items-center gap-2 text-2xl font-bold">{live && <span aria-hidden className="h-2.5 w-2.5 rounded-full bg-tertiary" />}{value}</p>
+function RunSummary({ label, value, detail, live, tone }: { label: string; value: string; detail: string; live?: boolean; tone?: 'accent' }) {
+  return <div className="min-w-0 flex-auto">
+    <p className={cn('flex flex-wrap items-center gap-2 text-sm', tone === 'accent' ? 'text-primary' : 'text-on-surface')}>
+      {live && <span aria-hidden className="h-2 w-2 rounded-full bg-tertiary" />}
+      <strong className="text-base font-semibold tabular-nums">{value}</strong>{label}
+    </p>
     <p className="text-xs text-on-surface-variant">{detail}</p>
   </div>;
 }

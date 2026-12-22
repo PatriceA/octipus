@@ -1,13 +1,13 @@
 'use client';
 
 import {
+  ArrowUp,
   AudioLines,
   FileText,
   Image,
   Mic,
   Music,
   Paperclip,
-  Send,
   Square,
   X,
 } from 'lucide-react';
@@ -555,7 +555,7 @@ export default function PromptInput({
     <div
       ref={containerRef}
       className={cn(
-        'relative rounded-xl ring-1 bg-surface-container-highest p-3 transition-colors',
+        'session-prompt-input relative rounded-xl ring-1 bg-surface-container-highest p-3 transition-colors',
         browsingHistory
           ? 'ring-primary'
           : 'ring-outline-variant/10',
@@ -819,7 +819,7 @@ export default function PromptInput({
           )}
           title="Send message"
         >
-          <Send className="h-4 w-4" />
+          <ArrowUp className="h-4 w-4" aria-hidden />
         </button>
       </div>
 

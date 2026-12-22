@@ -44,19 +44,34 @@ test.describe('desktop companion controls', () => {
       enabled: true, modelName: 'supervisor', supervisorSessionId: 'session-supervisor',
     }));
     await page.route('**/api/sessions/session-supervisor/messages?*', route => json(route, 200, { messages: [] }));
+    await page.route('**/api/sessions/desk?view=live', route => json(route, 200, {
+      observedAt: new Date().toISOString(), warnings: [],
+      sessions: [{ id: 'session-waiting', title: 'Release notes', running: true, queued: 0, needsInput: true, pipeline: null }],
+    }));
     const desks: string[] = [];
     page.on('request', request => {
       const url = new URL(request.url());
       if (url.pathname === '/api/sessions/desk' && url.search === '') desks.push(request.url());
     });
     await page.goto('/settings?tab=appearance');
-    await page.getByLabel('Animate companion').uncheck();
-    await page.getByLabel('Show session updates in companion').uncheck();
     const bubble = page.getByRole('button', { name: 'Open Octipus companion' });
-    await expect(bubble.locator('img')).toHaveAttribute('src', /\/still\.png$/);
+    await expect(bubble).toHaveAttribute('aria-description', '1 session needs attention');
     await bubble.click();
     const dialog = page.getByRole('dialog', { name: 'Octipus companion' });
+    await expect(dialog.getByRole('link', { name: 'Release notes' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close companion' }).click();
+    await page.getByLabel('Animate companion').uncheck();
+    await page.getByLabel('Show session updates in companion').uncheck();
+    await expect(bubble).not.toHaveAttribute('aria-description', /attention/);
+    await expect(bubble.locator('img')).toHaveAttribute('src', /\/still\.png$/);
+    await bubble.click();
     await expect(dialog.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
+    await expect(dialog.getByRole('region', { name: 'Sessions needing attention' })).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByLabel('Show session updates in companion')).not.toBeChecked();
+    await bubble.click();
+    await expect(dialog.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
+    await expect(dialog.getByRole('region', { name: 'Sessions needing attention' })).toHaveCount(0);
     expect(desks).toHaveLength(0);
   });
 });

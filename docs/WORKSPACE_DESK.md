@@ -1,9 +1,33 @@
 # Project Desk and settings
 
-The start screen focuses on session state, not installation statistics. It has
-direct entry points to a new session, the saved Companion conversation, current
-sessions, and ideas saved as to-dos. Shared and remote workspaces open their rooms
-and next steps instead of showing personal sessions or Companion data.
+Open the Octipus mark in the dock or press Ctrl+K (Cmd+K on Mac) to
+search for a page, session or setting. The desktop offers a new or unfinished
+session, a recent conversation and Today when available. Choose **Project desk**
+for session state and the inspector. Shared and remote workspaces respect the
+current space and its permissions.
+
+Use the window placement controls to preview a position before committing.
+On smaller screens the window switcher keeps other views available.
+Notes uses the width of its own window to switch between the list and editor.
+Settings and Administration let you search directly or browse one group at a time.
+
+## Smaller windows
+
+- Mail switches between the message list and reader. Use Back to the list to
+  return to your inbox. The composer stays inside its window.
+- Calendar uses Agenda when a desktop window is too narrow for Week or Month.
+  Widening the window restores that view. Phones start in Day.
+- Contacts and Cases use a list and a detail view. In a narrow window, close
+  the detail view to get back to the filtered list.
+- On Models, search by name, provider or model ID. Filtering leaves assignments
+  and the fallback model unchanged.
+- Rooms opens the Work panel beside the conversation when space allows. In a
+  narrow room, open **Room panel** and press Escape to return to the conversation.
+- Run history lets you hide a pending agent request. Hiding keeps the request
+  running. Reopen **New Agent** to check its status.
+- Filter Topic assignments by topic or assigned model. Clearing the filter
+  restores any edits you have yet to save.
+- In Memory, **Source and history** reveals the original wording and past changes.
 
 ## What the state means
 

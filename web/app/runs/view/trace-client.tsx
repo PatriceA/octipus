@@ -120,14 +120,14 @@ export default function TraceClient() {
           const left = ((span.startMs - t0) / total) * 100;
           const width = Math.max((((span.endMs ?? span.startMs + 1) - span.startMs) / total) * 100, 0.5);
           return (
-            <div key={span.id} className="grid grid-cols-[minmax(8rem,14rem)_1fr_auto] gap-3 items-center text-xs">
-              <span className="truncate" title={span.name}>
+            <div key={span.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg bg-surface-container px-2 py-2 text-xs @2xl:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
+              <span className="min-w-0 wrap-anywhere" title={span.name}>
                 {span.name}
                 {span.open && <span className="ml-1 text-primary">•</span>}
               </span>
-              <span className="relative h-3 rounded bg-surface-variant/40">
+              <span className="relative order-last col-span-full h-2 overflow-hidden rounded-full bg-surface-variant/40 @2xl:order-none @2xl:col-span-1">
                 <span
-                  className={cn('absolute h-3 rounded', BAR_COLOR[span.status] ?? 'bg-primary')}
+                  className={cn('absolute h-2 rounded-full', BAR_COLOR[span.status] ?? 'bg-primary')}
                   style={{ left: `${left}%`, width: `${width}%` }}
                   title={`${duration(span.durationMs)} · ${money(span.costUsd)}`}
                 />
@@ -159,7 +159,7 @@ export default function TraceClient() {
             )
               .sort((a, b) => b[1].ms - a[1].ms)
               .map(([name, stat]) => (
-                <div key={name} className="grid grid-cols-[1fr_auto_auto] gap-3">
+                <div key={name} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-3">
                   <span className="truncate">{name}</span>
                   <span className="text-on-surface-variant">{stat.calls}×</span>
                   <span className={cn('w-20 text-right', stat.failed > 0 && 'text-error')}>

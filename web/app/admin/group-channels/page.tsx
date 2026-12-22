@@ -46,7 +46,7 @@ export default function AdminGroupChannelsPage() {
   const groups = data?.groupChannels ?? [];
 
   return (
-    <div className="space-y-4">
+    <div className="admin-section space-y-4">
       <div>
         <h2 className="section-label">Group channels</h2>
         <p className="mt-1 text-xs text-on-surface-variant">
@@ -61,8 +61,7 @@ export default function AdminGroupChannelsPage() {
         <div className="p-8 text-center text-on-surface-variant">Loading…</div>
       ) : groups.length === 0 ? (
         <div className="p-8 text-center text-on-surface-variant border border-outline-variant/40 rounded-xs border-dashed">
-          <p aria-hidden className="text-[16px] text-outline mb-1">[ ]</p>
-          <p className="text-[12px]">no group channels enrolled</p>
+          No group channels enrolled
         </div>
       ) : (
         <ul className="term-frame rounded-xs divide-y divide-outline-variant/10">
@@ -95,7 +94,7 @@ export default function AdminGroupChannelsPage() {
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
-              <div className="pl-[4.25rem]">
+              <div className="admin-channel-controls">
                 <GroupChannelModeForm key={g.updatedAt} group={g} endpoint={`/admin/group-channels/${g.id}`} onSaved={refresh} />
               </div>
               <ChannelBudget group={g} onChange={refresh} />

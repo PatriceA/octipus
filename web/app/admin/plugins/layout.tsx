@@ -16,7 +16,7 @@ export default function AdminPluginsLayout({ children }: { children: ReactNode }
   const pathname = usePathname();
   return (
     <div className="space-y-4">
-      <nav aria-label="Plugins" className="flex gap-1 border-b border-outline-variant/50" data-testid="plugin-tabs">
+      <nav aria-label="Plugins" className="flex flex-wrap gap-1 rounded-xl bg-surface-container-low p-1" data-testid="plugin-tabs">
         {TABS.map((tab) => {
           const current = tab.href === '/admin/plugins' ? pathname === tab.href : pathname.startsWith(tab.href);
           return (
@@ -25,8 +25,8 @@ export default function AdminPluginsLayout({ children }: { children: ReactNode }
               href={tab.href}
               aria-current={current ? 'page' : undefined}
               className={cn(
-                '-mb-px border-b-2 px-3 py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
-                current ? 'border-primary font-medium text-on-surface' : 'border-transparent text-on-surface-variant hover:text-on-surface',
+                'rounded-lg px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary',
+                current ? 'bg-primary-container font-medium text-on-primary-container' : 'text-on-surface-variant hover:text-on-surface',
               )}
             >
               {tab.title}

@@ -183,7 +183,7 @@ function AddServerModal({ open, onClose, onAdded }: AddServerModalProps) {
                   className={cn(
                     'flex-1 px-3 py-2 text-sm rounded-lg border transition-colors cursor-pointer',
                     transport === t.value
-                      ? 'bg-primary text-on-surface border-primary-800'
+                      ? 'bg-primary text-on-primary border-primary-800'
                       : 'bg-surface-container-low text-on-surface-variant border-outline-variant/10 hover:border-outline-variant/30'
                   )}
                 >
@@ -340,7 +340,7 @@ function AddServerModal({ open, onClose, onAdded }: AddServerModalProps) {
             <button
               onClick={handleSubmit}
               disabled={isSubmitting || !name.trim()}
-              className="flex items-center gap-2 px-4 py-2 bg-primary text-on-surface cursor-pointer rounded-lg hover:bg-primary-dim disabled:opacity-50 text-sm"
+              className="flex items-center gap-2 px-4 py-2 bg-primary text-on-primary cursor-pointer rounded-lg hover:bg-primary-dim disabled:opacity-50 text-sm"
             >
               {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
               Add & Connect
@@ -535,7 +535,7 @@ export default function MCPPage() {
         actions={(
           <button
             onClick={() => setShowAdd(true)}
-            className="px-4 py-2 bg-primary text-on-surface cursor-pointer rounded-lg hover:bg-primary-dim flex items-center gap-2"
+            className="px-4 py-2 bg-primary text-on-primary cursor-pointer rounded-lg hover:bg-primary-dim flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
             Add Server
@@ -561,14 +561,13 @@ export default function MCPPage() {
           Plugin server status could not be loaded. <Link href="/admin/plugins" className="text-primary underline">Open plugin packages</Link>
         </p>}
         {isLoading ? (
-          <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
+          <div className="bg-surface-container rounded-2xl ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
             <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
             Loading...
           </div>
         ) : servers.length === 0 && !pluginServers.length ? (
-          <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center">
-            <p aria-hidden className="text-2xl text-outline-variant mb-2">[ ]</p>
-            <p className="text-on-surface-variant">no mcp servers configured</p>
+          <div className="bg-surface-container rounded-2xl ring-1 ring-outline-variant/10 p-8 text-center">
+            <p className="text-on-surface-variant">No MCP servers configured</p>
             <p className="text-sm text-on-surface-variant mt-1">
               Click &quot;Add Server&quot; to connect an MCP-compatible service like n8n, Brave Search, or any custom MCP server.
             </p>
@@ -578,12 +577,12 @@ export default function MCPPage() {
             <div
               key={server.id}
               className={cn(
-                'bg-surface-container rounded-xs ring-1',
+                'bg-surface-container rounded-2xl ring-1',
                 server.status === 'error' ? 'ring-error/40 glow-err' : 'ring-outline-variant/10',
               )}
             >
               <div className="p-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap gap-3 items-center justify-between">
                   <div className="flex items-center gap-3 min-w-0">
                     <button
                       onClick={() => toggleExpand(server.id)}
@@ -636,7 +635,7 @@ export default function MCPPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0 ml-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {actionLoading === server.id ? (
                       <Loader2 className="w-4 h-4 animate-spin text-on-surface-variant" />
                     ) : (

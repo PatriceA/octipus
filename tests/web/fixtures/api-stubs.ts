@@ -327,8 +327,8 @@ export async function stubSkills(page: Page): Promise<void> {
   await page.route('**/api/skills', (route) =>
     json(route, 200, {
       skills: [
-        { id: 's1', name: 'refactor', description: 'Refactor code', category: 'coding', isSystem: true },
-        { id: 's2', name: 'explain', description: 'Explain code', category: 'coding', isSystem: true },
+        { id: 's1', name: 'refactor', description: 'Refactor code', category: 'coding', isSystem: true, principles: [], bestPractices: [], antiPatterns: [], frameworks: [] },
+        { id: 's2', name: 'explain', description: 'Explain code', category: 'coding', isSystem: true, principles: [], bestPractices: [], antiPatterns: [], frameworks: [] },
       ],
     }),
   );

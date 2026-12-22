@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { ArrowRight, ClipboardList } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useNavigate } from 'react-router-dom';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
@@ -8,6 +9,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace-context';
 import type { MyWorkResponse } from '../../../src/shared/types';
+import './my-work.css';
 
 const PRIORITY = ['', 'low', 'medium', 'high'];
 
@@ -40,41 +42,43 @@ export default function MyWorkPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-4xl font-sans">
+    <div className="assigned-work mx-auto max-w-4xl space-y-4">
       <DesktopPageNav label="To-do views" links={[
         { label: 'Lists and board', href: '/tasks' },
         { label: 'Assigned to me', href: '/my-work', active: true },
       ]} />
-      <PageHeader title="Assigned to me"
-        description="Open to-dos grouped by workspace."
-        badge={<span className="shrink-0 rounded-full bg-surface-container-high px-2.5 py-1 text-xs text-on-surface-variant">All spaces</span>} />
+      <PageHeader title="Assigned to me" badge={<span className="rounded-full bg-surface-container-high px-2 py-1 text-xs text-on-surface-variant">All spaces</span>} />
       {workQ.error && (
         <div role="alert" className="px-3 py-2 border border-error/40 bg-error/10 rounded-xs text-[12px] text-error">! {(workQ.error as Error).message}</div>
       )}
-      {workQ.isLoading && <p className="text-on-surface-variant text-[12px]">loading…</p>}
-      {!workQ.isLoading && total === 0 && (
-        <p className="text-on-surface-variant text-[12px]" data-testid="my-work-empty">nothing assigned to you right now.</p>
+      {workQ.isLoading && <p role="status" className="text-sm text-on-surface-variant">Loading your to-dos…</p>}
+      {!workQ.isLoading && !workQ.error && total === 0 && (
+        <p className="flex items-center gap-2 rounded-xl border border-outline-variant p-4 text-sm text-on-surface-variant" data-testid="my-work-empty"><ClipboardList size={18} aria-hidden /> Nothing assigned to you right now.</p>
       )}
       {groups.map((g) => (
         <section key={g.workspaceId ?? 'personal'} aria-label={g.name} className="space-y-2" data-testid="my-work-group">
-          <h2 className="section-label">{g.kind === 'shared' ? `${g.name}` : `${g.name} (personal)`} · {g.tasks.length}</h2>
-          <div className="divide-y divide-outline-variant/20 rounded-lg border border-outline-variant/40 bg-surface">
+          <h2 className="flex flex-wrap items-baseline gap-2 px-1 text-sm font-medium text-on-surface [overflow-wrap:anywhere]">
+            {g.name}<span className="text-xs font-normal text-on-surface-variant">{g.kind !== 'shared' && g.name !== 'Personal' && 'Personal · '}{g.tasks.length} {g.tasks.length === 1 ? 'to-do' : 'to-dos'}</span>
+          </h2>
+          <ul className="divide-y divide-outline-variant/50 rounded-xl border border-outline-variant bg-surface-container-low">
             {g.tasks.map((t) => (
-              <button
-                key={t.id}
+              <li key={t.id}><button
                 type="button"
                 onClick={() => open(g.workspaceId, t.id)}
                 aria-label={`Open ${t.title} in ${g.name}`}
-                className="w-full flex items-center gap-3 px-3 py-2 text-left text-[13px] hover:bg-surface-container-high cursor-pointer"
+                className="assigned-work-row grid w-full items-center gap-2 px-3 py-3 text-left text-sm hover:bg-surface-container-high focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
                 data-testid="my-work-task"
               >
-                <span className="text-on-surface flex-1 min-w-0 truncate">{t.title}</span>
-                {t.priority > 0 && <span className="text-[11px] text-tertiary">{PRIORITY[t.priority]}</span>}
-                <span className="text-[11px] text-on-surface-variant">{t.status.replace('_', ' ')}</span>
-                {t.dueAt && <span className="text-[11px] text-on-surface-variant">due {new Date(t.dueAt).toLocaleDateString()}</span>}
-              </button>
+                <span className="min-w-0 text-on-surface [overflow-wrap:anywhere]">{t.title}</span>
+                <span className="assigned-work-meta flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-on-surface-variant">
+                  {t.priority > 0 && <span className="text-tertiary">{PRIORITY[t.priority]}</span>}
+                  <span>{t.status.replaceAll('_', ' ')}</span>
+                  {t.dueAt && <span>Due {new Date(t.dueAt).toLocaleDateString()}</span>}
+                </span>
+                <ArrowRight size={15} aria-hidden className="assigned-work-arrow text-primary" />
+              </button></li>
             ))}
-          </div>
+          </ul>
         </section>
       ))}
     </div>

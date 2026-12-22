@@ -3,9 +3,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { FilesBrowser, LeaveButton } from '@/components/spaces/remote-space';
+import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { type RemoteSpace, remoteFilesSource, remotePath, remoteSpacesKey } from '@/lib/remote-spaces';
 import { useWorkspace } from '@/lib/workspace-context';
+import '../space-pages.css';
 
 /**
  * The selected space on another install (docs/plans/federation-spec.md
@@ -46,12 +48,9 @@ function RemoteSpaceView({ remote }: { remote: RemoteSpace }) {
   };
 
   return (
-    <div className="max-w-4xl space-y-6 font-mono" data-testid="remote-space">
+    <div className="space-studio mx-auto max-w-4xl space-y-5" data-testid="remote-space">
       <div className="space-y-1">
-        <h1 className="text-[15px] text-on-surface flex items-center gap-2">
-          {current.spaceName}
-          <span className="text-[11px] text-outline-variant" title={`Hosted by another install: ${current.hostFingerprint}`}>{current.hostBadge}</span>
-        </h1>
+        <PageHeader title={current.spaceName} badge={<span className="rounded-full bg-surface-container-high px-2 py-1 text-xs text-on-surface-variant" title={`Hosted by another install: ${current.hostFingerprint}`}>{current.hostBadge}</span>} />
         <p className="text-[12px] text-on-surface-variant">
           hosted at <span className="text-on-surface">{new URL(current.hostUrl.replace(/^ws/, 'http')).host}</span> · fingerprint{' '}
           <span className="text-on-surface break-all">{current.hostFingerprint}</span>

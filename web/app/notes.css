@@ -3,7 +3,7 @@
    One pane at a time below 768px. Colours are the shared tokens only, so light
    and dark both follow the theme. */
 
-.notes-page { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--color-background); font-family: var(--font-sans); color: var(--color-on-surface); }
+.notes-page { container: notes-window / inline-size; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--color-background); font-family: var(--font-sans); color: var(--color-on-surface); }
 .notes-page.is-row { flex-direction: row; }
 .notes-alert { flex-shrink: 0; padding: 10px 16px; font-size: 13px; color: var(--color-on-error-container); background: var(--color-error-container); border-bottom: 1px solid color-mix(in srgb, var(--color-error) 30%, transparent); }
 
@@ -208,7 +208,7 @@
 .notes-move-folder[aria-selected='true'] { background: var(--color-primary-container); color: var(--color-on-primary-container); font-weight: 600; }
 
 /* Phone: one pane, the sheet fills the width. ------------------------------------ */
-@media (max-width: 767px) {
+@container notes-window (max-width: 767px) {
   .notes-nav-head { padding: 14px 12px 8px 16px; }
   .notes-capture-wrap { padding: 0 12px 8px; }
   .notes-search, .notes-sort { margin-left: 12px; margin-right: 12px; }
@@ -218,9 +218,11 @@
   .notes-scroll { padding: 0; }
   .notes-sheet { margin: 0; min-height: 100%; padding: 12px 16px 24px; border-radius: 0; box-shadow: none; }
   .notes-title, .notes-body.is-title-first .cm-line:first-child, .notes-body.is-title-first .cm-line.cm-np-h1:first-child { font-size: 26px; }
-  .notes-popover { position: fixed; left: 12px; right: 12px; top: 96px; width: auto; }
+  .notes-editor { position: relative; }
+  .notes-details-anchor { position: static; }
+  .notes-popover { left: 12px; right: 12px; top: 48px; width: auto; max-height: calc(100% - 56px); overflow: auto; }
   .notes-notice { width: calc(100% - 24px); }
 }
-@media (min-width: 768px) and (max-width: 1100px) {
+@container notes-window (min-width: 768px) and (max-width: 1100px) {
   .notes-sheet { padding: 36px 40px 28px; }
 }

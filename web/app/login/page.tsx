@@ -1,5 +1,6 @@
 'use client';
 
+import { EntryPanel } from '@/components/ui/entry-panel';
 import { useQuery } from '@tanstack/react-query';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -172,194 +173,178 @@ export default function LoginPage() {
 
   const inputClass =
     'w-full px-3 py-2 bg-surface-container-low border border-outline-variant/60 rounded-lg text-[13px] text-on-surface placeholder-on-surface-variant focus:outline-none focus:border-primary transition-colors';
-  const labelClass = 'block text-[10px] uppercase tracking-wider text-on-surface-variant mb-1';
+  const labelClass = 'block text-sm capitalize text-on-surface-variant mb-1';
 
   return (
-    <div className="relative min-h-screen bg-background flex items-center justify-center p-4 font-sans overflow-hidden">
-      {/* Keep authentication on the same readable surfaces as the workspace. */}
-      <div className="relative w-full max-w-md animate-enter">
-        <div className="mb-7 text-center">
-          <img src="/companion-mark.svg" alt="" width={72} height={72} className="mx-auto mb-3" />
-          <h1 className="text-2xl font-semibold">Octipus</h1>
-          <p className="mt-2 text-sm text-primary">Make it yours. Work together.</p>
-          <p className="mt-4 text-sm text-on-surface-variant">
-            {totpRequired ? 'two-factor verification' : showLogin ? 'sign in' : 'register'}
+    <EntryPanel title="Octipus">
+      {totpRequired ? (
+        <div className="space-y-3">
+          <p className="text-[12px] text-on-surface-variant">
+            Enter the 6-digit code from your authenticator app.
           </p>
+          <form onSubmit={handleTotpVerify} className="space-y-3">
+            <input
+              type="text"
+              aria-label="Verification code" autoComplete="one-time-code" inputMode="numeric"
+              value={totpCode}
+              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="000000"
+              className="w-full px-3 py-3 text-center text-2xl tracking-[0.5em] bg-surface-container-low border border-outline-variant/60 rounded-lg text-on-surface placeholder-on-surface-variant focus:outline-none focus:border-primary"
+              autoFocus
+              required
+            />
+            {error && (
+              <div className="px-2 py-1.5 border border-error/60 bg-error-container/40 rounded-lg text-[12px] text-error">
+                ! {error}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={isLoading || totpCode.length !== 6}
+              className="w-full py-2 bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[13px]"
+            >
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setTotpRequired(false); setTotpCode(''); setError(''); }}
+              className="w-full text-[12px] text-on-surface-variant hover:text-on-surface"
+            >
+              ← back to login
+            </button>
+          </form>
         </div>
-
-        {totpRequired ? (
-          <div className="term-frame rounded-2xl p-5 space-y-3">
-            <p className="text-[12px] text-on-surface-variant">
-              enter the 6-digit code from your authenticator app.
-            </p>
-            <form onSubmit={handleTotpVerify} className="space-y-3">
-              <input
-                type="text"
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                placeholder="000000"
-                className="w-full px-3 py-3 text-center text-2xl tracking-[0.5em] bg-surface-container-low border border-outline-variant/60 rounded-lg text-on-surface placeholder-on-surface-variant focus:outline-none focus:border-primary"
-                autoFocus
-                required
-              />
-              {error && (
-                <div className="px-2 py-1.5 border border-error/60 bg-error-container/40 rounded-lg text-[12px] text-error">
-                  ! {error}
-                </div>
+      ) : (
+        <div className="overflow-hidden">
+          <div className="flex gap-1 rounded-xl bg-surface-container-low p-1">
+            <button
+              type="button"
+              aria-pressed={showLogin}
+              onClick={() => setIsLogin(true)}
+              className={cn(
+                'flex-1 rounded-lg py-2 text-center text-sm capitalize transition-colors',
+                showLogin
+                  ? 'bg-primary-container/40 text-primary'
+                  : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
               )}
-              <button
-                type="submit"
-                disabled={isLoading || totpCode.length !== 6}
-                className="w-full py-2 bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[13px]"
-              >
-                {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Verify'}
-              </button>
+            >
+              sign in
+            </button>
+            {/* Registration closed (`security.registration`): no register tab. */}
+            {!registerHidden && (
               <button
                 type="button"
-                onClick={() => { setTotpRequired(false); setTotpCode(''); setError(''); }}
-                className="w-full text-[12px] text-on-surface-variant hover:text-on-surface"
-              >
-                ← back to login
-              </button>
-            </form>
-          </div>
-        ) : (
-          <div className="term-frame rounded-2xl overflow-hidden">
-            {/* Sign in / register tabs as bordered top-row buttons —
-                terminal-app modal style. */}
-            <div className="flex border-b border-outline-variant/60">
-              <button
-                type="button"
-                onClick={() => setIsLogin(true)}
+                aria-pressed={!showLogin}
+                data-testid="register-tab"
+                onClick={() => setIsLogin(false)}
                 className={cn(
-                  'flex-1 py-2 text-center text-[12px] uppercase tracking-wider transition-colors',
-                  !registerHidden && 'border-r border-outline-variant/60',
-                  showLogin
+                  'flex-1 rounded-lg py-2 text-center text-sm capitalize transition-colors',
+                  !showLogin
                     ? 'bg-primary-container/40 text-primary'
                     : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
                 )}
               >
-                sign in
+                register
               </button>
-              {/* Registration closed (`security.registration`): no register tab. */}
-              {!registerHidden && (
-                <button
-                  type="button"
-                  data-testid="register-tab"
-                  onClick={() => setIsLogin(false)}
-                  className={cn(
-                    'flex-1 py-2 text-center text-[12px] uppercase tracking-wider transition-colors',
-                    !showLogin
-                      ? 'bg-primary-container/40 text-primary'
-                      : 'text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high'
-                  )}
-                >
-                  register
-                </button>
-              )}
-            </div>
-
-            {!showLogin && inviteMissing ? (
-              <div className="p-4 space-y-2" data-testid="invite-required">
-                <p className="text-[13px] text-on-surface">invite required</p>
-                <p className="text-[12px] text-on-surface-variant">
-                  This install registers new accounts from an invite link only. Ask a member of a shared space for one,
-                  open it, and register from there.
-                </p>
-              </div>
-            ) : (
-            <form onSubmit={handleSubmit} className="p-4 space-y-3">
-              <div>
-                <label className={labelClass}>username</label>
-                <input
-                  type="text"
-                  value={formData.username}
-                  onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                  placeholder="alice"
-                  className={inputClass}
-                  required
-                />
-              </div>
-
-              {!showLogin && (
-                <div>
-                  <label className={labelClass}>email</label>
-                  <input
-                    type="email"
-                    value={formData.email}
-                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    placeholder="alice@example.com"
-                    className={inputClass}
-                    required={!showLogin}
-                  />
-                </div>
-              )}
-
-              <div>
-                <label className={labelClass}>password</label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={formData.password}
-                    onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    placeholder="••••••••"
-                    className={cn(inputClass, 'pr-9')}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {!showLogin && (
-                <div>
-                  <label className={labelClass}>confirm password</label>
-                  <input
-                    type="password"
-                    value={formData.confirmPassword}
-                    onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
-                    placeholder="••••••••"
-                    className={inputClass}
-                    required={!showLogin}
-                  />
-                </div>
-              )}
-
-              {error && (
-                <div className="px-2 py-1.5 border border-error/60 bg-error-container/40 rounded-lg text-[12px] text-error">
-                  ! {error}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full py-2 bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[13px]"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    {showLogin ? 'signing in…' : 'creating account…'}
-                  </>
-                ) : (
-                  <>{showLogin ? 'sign in' : 'create account'}</>
-                )}
-              </button>
-            </form>
             )}
           </div>
-        )}
 
-        <p className="text-center text-[11px] text-on-surface-variant mt-5">
-          octipus · self-hosted · multi-provider
-        </p>
-      </div>
-    </div>
+          {!showLogin && inviteMissing ? (
+            <div className="p-4 space-y-2" data-testid="invite-required">
+              <p className="text-[13px] text-on-surface">invite required</p>
+              <p className="text-[12px] text-on-surface-variant">
+                This install registers new accounts from an invite link only. Ask a member of a shared space for one,
+                open it, and register from there.
+              </p>
+            </div>
+          ) : (
+          <form onSubmit={handleSubmit} className="pt-5 space-y-4">
+            <div>
+              <label htmlFor="login-username" className={labelClass}>username</label>
+              <input
+                type="text"
+                id="login-username" value={formData.username}
+                onChange={(e) => setFormData({ ...formData, username: e.target.value })}
+                placeholder="alice"
+                className={inputClass}
+                required
+              />
+            </div>
+
+            {!showLogin && (
+              <div>
+                <label htmlFor="login-email" className={labelClass}>email</label>
+                <input
+                  type="email"
+                  id="login-email" value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  placeholder="alice@example.com"
+                  className={inputClass}
+                  required={!showLogin}
+                />
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="login-password" className={labelClass}>password</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  id="login-password" value={formData.password}
+                  onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                  placeholder="••••••••"
+                  className={cn(inputClass, 'pr-9')}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {!showLogin && (
+              <div>
+                <label htmlFor="login-confirmPassword" className={labelClass}>confirm password</label>
+                <input
+                  type="password"
+                  id="login-confirmPassword" value={formData.confirmPassword}
+                  onChange={(e) => setFormData({ ...formData, confirmPassword: e.target.value })}
+                  placeholder="••••••••"
+                  className={inputClass}
+                  required={!showLogin}
+                />
+              </div>
+            )}
+
+            {error && (
+              <div className="px-2 py-1.5 border border-error/60 bg-error-container/40 rounded-lg text-[12px] text-error">
+                ! {error}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-2 bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 text-[13px]"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  {showLogin ? 'signing in…' : 'creating account…'}
+                </>
+              ) : (
+                <>{showLogin ? 'sign in' : 'create account'}</>
+              )}
+            </button>
+          </form>
+          )}
+        </div>
+      )}
+    </EntryPanel>
   );
 }

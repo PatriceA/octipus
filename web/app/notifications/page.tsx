@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Bell, Check, CheckCheck, Loader2, PauseCircle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { AwayDigestCard } from '@/components/dashboard/away-digest';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
@@ -12,6 +12,7 @@ import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
 import type { Notification } from '@/lib/types/notifications';
 import { fmtUsd, periodWord, scopeTitle, type SpendPeriod, type SpendScopeKind } from '@/lib/spend-budgets';
 import { cn } from '@/lib/utils';
+import './notifications.css';
 
 type Filter = 'unread' | 'all' | 'agents' | 'pipelines' | 'approvals' | 'budgets';
 
@@ -118,53 +119,53 @@ function Activity() {
   const [filter, setFilter] = useState<Filter>('unread');
   // Pages after the first, loaded on demand; reset whenever the filter changes.
   const [older, setOlder] = useState<Notification[]>([]);
-  const [hasMore, setHasMore] = useState(false);
+  const [pageHasMore, setPageHasMore] = useState<boolean | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
+  const pageSequence = useRef(0);
 
   // The first page is a react-query entry under the same root key the header
   // bell uses, so a mutation here invalidates the bell and a mutation in the
   // bell invalidates this page. The poll is the live update — nothing pushes
   // notifications to the browser today.
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const { data, error: loadError, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['notifications', 'inbox', filter],
     queryFn: () => api.get<ListResponse>(queryFor(filter, 0)),
     refetchInterval: POLL_MS,
   });
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- a filter change starts a new page sequence
-    setOlder([]);
-    setHasMore(false);
-  }, [filter]);
-
-  useEffect(() => {
-    if (!data) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- derive "more pages?" from the freshly fetched first page
-    if (data.error) setError(data.error);
-    else if (older.length === 0) setHasMore((data.notifications?.length ?? 0) === PAGE_SIZE);
-  }, [data, older.length]);
-
   const firstPage = data?.notifications ?? [];
+  const hasMore = pageHasMore ?? firstPage.length === PAGE_SIZE;
   const unreadCount = data?.unreadCount ?? 0;
   const seen = new Set<string>();
   const items = [...firstPage, ...older].filter((n) => (seen.has(n.id) ? false : (seen.add(n.id), true)));
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['notifications'] });
+  const changeFilter = (next: Filter) => {
+    if (next === filter) return;
+    pageSequence.current += 1;
+    setFilter(next);
+    setOlder([]);
+    setPageHasMore(null);
+    setLoadingMore(false);
+    setError('');
+  };
 
   const loadOlder = async () => {
+    const sequence = pageSequence.current;
     setLoadingMore(true);
     try {
       const res = await api.get<ListResponse>(queryFor(filter, items.length));
+      if (sequence !== pageSequence.current) return;
       if (res.error) throw new Error(res.error);
       const page = res.notifications ?? [];
       setOlder((xs) => [...xs, ...page]);
-      setHasMore(page.length === PAGE_SIZE);
+      setPageHasMore(page.length === PAGE_SIZE);
       setError('');
     } catch (err) {
-      setError((err as Error).message);
+      if (sequence === pageSequence.current) setError((err as Error).message);
     } finally {
-      setLoadingMore(false);
+      if (sequence === pageSequence.current) setLoadingMore(false);
     }
   };
 
@@ -213,10 +214,9 @@ function Activity() {
   const visible = filter === 'unread' ? items.filter((n) => !n.read) : items;
 
   return (
-    <div className="space-y-6">
+    <div className="activity-inbox mx-auto max-w-4xl space-y-4">
       <PageHeader
         title="Activity"
-        description="Approvals, failures and completed work"
         actions={
           <div className="flex items-center gap-2">
             <button
@@ -238,48 +238,51 @@ function Activity() {
         }
       />
 
-      {error && (
-        <div className="bg-error/10 border border-error/20 rounded-xs px-4 py-3 text-error text-sm">
-          {error}
-          <button onClick={() => setError('')} className="ml-2 underline">dismiss</button>
+      {(error || loadError || data?.error) && (
+        <div role="alert" className="rounded-lg border border-error/20 bg-error/10 px-4 py-3 text-sm text-error">
+          {error || loadError?.message || data?.error}
+          {error && <button onClick={() => setError('')} className="ml-2 underline">Dismiss</button>}
         </div>
       )}
 
-      <div><button type="button" className="desk-link" aria-expanded={showSummary} onClick={() => setShowSummary(value => !value)}>{showSummary ? 'Hide visit summary' : 'Show visit summary'}</button>{showSummary && <div className="mt-3"><AwayDigestCard /></div>}</div>
-      <div className="flex flex-wrap items-center gap-2 text-sm text-on-surface-variant">
-        <span>Show</span>
+      <div className="activity-toolbar flex flex-wrap items-start gap-2">
+        <div role="group" aria-label="Activity filters" className="flex flex-1 flex-wrap items-center gap-1.5">
         {FILTERS.map((f) => (
           <button
             key={f.key}
-            onClick={() => setFilter(f.key)}
+            onClick={() => changeFilter(f.key)}
             aria-pressed={filter === f.key}
-            className={`px-2.5 py-1 rounded-full text-xs ${filter === f.key ? 'bg-primary/10 text-primary' : 'hover:bg-surface-container-high'}`}
+            className={`min-h-8 rounded-full px-3 text-xs capitalize ${filter === f.key ? 'bg-primary-container font-medium text-on-primary-container' : 'text-on-surface-variant hover:bg-surface-container-high'}`}
           >
             {f.label}
             {f.key === 'unread' && unreadCount > 0 && <span className="ml-1 text-[10px] opacity-70">{unreadCount}</span>}
           </button>
         ))}
+        </div>
+        <button type="button" className="min-h-8 rounded-lg px-2 text-xs text-primary hover:bg-surface-container-high" aria-expanded={showSummary} onClick={() => setShowSummary(value => !value)}>{showSummary ? 'Hide visit summary' : 'Show visit summary'}</button>
       </div>
+      {showSummary && <AwayDigestCard />}
 
       {isLoading ? (
         <div className="flex items-center justify-center py-20">
           <RefreshCw className="w-6 h-6 animate-spin text-on-surface-variant" />
         </div>
       ) : visible.length === 0 ? (
-        <div className="py-10 text-center font-mono animate-enter">
+        <div className="py-10 text-center animate-enter">
           <p aria-hidden className="text-2xl text-on-surface-variant/40"><Bell className="w-6 h-6 inline" /></p>
           <p className="mt-2 text-sm text-on-surface-variant/70">
             {filter === 'unread' ? 'nothing unread — you are caught up' : 'no notifications here'}
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-outline-variant/10 rounded-xs border border-outline-variant/10 bg-surface">
+        <ul className="divide-y divide-outline-variant/50 rounded-xl border border-outline-variant bg-surface-container-low">
           {visible.map((n) => {
             // A remote selection still shows this installation's personal inbox.
             // Its task, run and session IDs do not address the remote workspace.
             const localDestination = activeWorkspace && activeWorkspace.kind !== 'remote'
               && (n.type !== 'companion' || activeWorkspace.kind === 'personal');
             const link = localDestination ? linkFor(n) : null;
+            const typeLabel = TYPE_LABELS[n.type] ?? n.type.replaceAll('_', ' ');
             return (
               <li
                 key={n.id}
@@ -295,12 +298,12 @@ function Activity() {
                   <span aria-hidden className={cn('mt-1.5 shrink-0 dot', !n.read ? 'dot-ok dot-live text-tertiary' : 'dot-idle')} />
                 )}
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-baseline gap-2 flex-wrap">
+                  <div className="activity-row-title flex items-baseline gap-x-2 gap-y-1 flex-wrap">
                     <p className={cn('text-sm', n.read ? 'text-on-surface-variant' : 'text-on-surface font-medium')}>{n.title}</p>
-                    <span className={cn('text-[10px] font-mono', toneFor(n.type))}>{TYPE_LABELS[n.type] ?? n.type}</span>
-                    <span className="text-[10px] text-outline ml-auto" suppressHydrationWarning>{when(n.createdAt)}</span>
+                    {typeLabel.toLowerCase() !== n.title.trim().toLowerCase() && <span className={cn('text-xs', toneFor(n.type))}>{typeLabel}</span>}
+                    <time className="activity-time text-xs text-on-surface-variant ml-auto" dateTime={n.createdAt} suppressHydrationWarning>{when(n.createdAt)}</time>
                   </div>
-                  {n.body && <p className="text-xs text-on-surface-variant mt-1 whitespace-pre-wrap line-clamp-3">{n.body}</p>}
+                  {n.body && <p className="text-sm text-on-surface-variant mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{n.body}</p>}
                   {budgetLine(n) && <p className="text-[11px] text-on-surface-variant mt-0.5 tabular-nums">{budgetLine(n)}</p>}
                   <div className="flex items-center gap-3 mt-1.5">
                     {link && pageOn(link.href) && (

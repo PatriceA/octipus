@@ -7,22 +7,28 @@ test('launcher limits pins and remembers them across reloads', async ({ authenti
   const dialog = page.getByRole('dialog', { name: 'Octipus launcher' });
   const pinned = dialog.getByRole('region', { name: 'Pinned destinations' });
   const search = dialog.getByRole('searchbox');
+  await dialog.getByRole('button', { name: 'Manage shortcuts' }).click();
   await expect(pinned.getByRole('link')).toHaveCount(3);
 
   for (const title of ['Notes', 'Appearance', 'Activity']) {
     await search.fill(title);
+    await dialog.getByRole('button', { name: `More actions for ${title}`, exact: true }).click();
     await dialog.getByRole('button', { name: `Pin ${title}`, exact: true }).click();
   }
   await search.fill('Profile');
   const profile = dialog.getByRole('button', { name: 'Pin Profile', exact: true });
+  await dialog.getByRole('button', { name: 'More actions for Profile', exact: true }).click();
   await expect(profile).toBeDisabled();
   await search.clear();
   await expect(pinned.getByRole('link')).toHaveCount(6);
+  await pinned.getByRole('button', { name: 'More actions for Today', exact: true }).click();
   await pinned.getByRole('button', { name: 'Unpin Today', exact: true }).click();
   await search.fill('Profile');
+  await dialog.getByRole('button', { name: 'More actions for Profile', exact: true }).click();
   await profile.click();
   await page.reload();
   await open.click();
+  await dialog.getByRole('button', { name: 'Manage shortcuts' }).click();
   await expect(pinned.getByRole('link')).toHaveCount(6);
   await expect(pinned.getByRole('link', { name: 'Profile' })).toBeVisible();
   await expect(pinned.getByRole('link', { name: 'Today' })).toHaveCount(0);
@@ -74,11 +80,13 @@ test('unavailable pins can be removed without exposing the disabled page', async
   const pins = dialog.getByRole('region', { name: 'Pinned destinations' });
   await open.click();
   await dialog.getByRole('searchbox').fill('Private report');
+  await dialog.getByRole('button', { name: 'More actions for Private report', exact: true }).click();
   await dialog.getByRole('button', { name: 'Pin Private report', exact: true }).click();
 
   installed = false;
   await page.reload();
   await open.click();
+  await dialog.getByRole('button', { name: 'Manage shortcuts' }).click();
   await expect(pins.getByText('Private report')).toHaveCount(0);
   await pins.getByRole('button', { name: 'Remove unavailable shortcut 1' }).click();
   await expect(pins.getByText('Unavailable shortcut')).toHaveCount(0);

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Plus, RefreshCw } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { AddModelModal } from '@/components/models/add-model-modal';
@@ -120,6 +120,24 @@ export default function ModelsPage() {
     }
   };
 
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const matches = models.filter(model =>
+    [model.name, model.provider, model.modelId].some(value => value?.toLowerCase().includes(term))
+  );
+  const filter = models.length > 0 && (
+    <div className="space-y-3">
+      <label className="flex items-center gap-2 rounded-xl border border-outline-variant bg-surface-container px-3 py-2 text-sm focus-within:ring-2 focus-within:ring-primary">
+        <Search className="size-4 shrink-0 text-on-surface-variant" aria-hidden />
+        <input type="search" aria-label="Filter models" placeholder="Find a model or provider"
+          value={query} onChange={event => setQuery(event.target.value)}
+          className="min-w-0 flex-1 bg-transparent outline-none" />
+        <span className="text-xs text-on-surface-variant" role="status">{matches.length} of {models.length}</span>
+      </label>
+      {matches.length === 0 && <p className="text-sm text-on-surface-variant">No matching models. <button className="text-primary underline" onClick={() => setQuery('')}>Clear filter</button></p>}
+    </div>
+  );
+
   if (loading || authLoading) {
     return (
       <div className="flex items-center justify-center py-20">
@@ -141,11 +159,12 @@ export default function ModelsPage() {
           <Link href="/settings?tab=my-models" className="text-primary underline">Settings → My models</Link>.
         </p>
         {activeWorkspace?.kind === 'personal' && <SupervisionSettings key={activeWorkspace.id} workspaceId={activeWorkspace.id} models={models} compact />}
-        <div className="stagger grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {filter}
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-3">
           {models.length === 0 ? (
             <p className="col-span-full text-center py-8 text-on-surface-variant">No models available to you yet.</p>
           ) : (
-            models.map((model) => (
+            matches.map((model) => (
               <ModelCard
                 key={model.id}
                 model={model}
@@ -177,7 +196,7 @@ export default function ModelsPage() {
             </button>
             <button
               onClick={() => setIsModalOpen(true)}
-              className="px-4 py-2 bg-linear-to-r from-primary to-primary-container text-on-primary cursor-pointer rounded-full hover:opacity-90 flex items-center gap-2 font-medium"
+              className="px-4 py-2 bg-primary text-on-primary cursor-pointer rounded-full hover:opacity-90 flex items-center gap-2 font-medium"
             >
               <Plus className="w-4 h-4" />
               Add Model
@@ -226,15 +245,15 @@ export default function ModelsPage() {
         </div>
       </details>
 
-      <div className="stagger grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {filter}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-3">
         {models.length === 0 ? (
           <div className="col-span-full text-center py-8 text-on-surface-variant">
-            <p aria-hidden className="text-2xl text-outline-variant font-mono mb-3">[ ]</p>
-            <p>no models configured</p>
+            <p>No models configured</p>
             <p className="text-sm mt-1">Click &quot;Add Model&quot; to register an LLM provider, then assign it to topics on the Topics page for automatic routing.</p>
           </div>
         ) : (
-          models.map((model) => (
+          matches.map((model) => (
             <ModelCard
               key={model.id}
               model={model}

@@ -46,7 +46,7 @@ export default function AdminOrgsPage() {
   });
 
   const handleCreate = () => {
-    if (!createSlug.trim() || !createName.trim()) return;
+    if (!createSlug.trim() || !createName.trim() || createMutation.isPending) return;
     createMutation.mutate({ slug: createSlug.trim(), name: createName.trim() });
   };
 
@@ -61,8 +61,8 @@ export default function AdminOrgsPage() {
   const orgs = data?.orgs ?? [];
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="admin-section space-y-4">
+      <div className="admin-heading">
         <h2 className="section-label">Organizations</h2>
         <button
           type="button"
@@ -75,13 +75,14 @@ export default function AdminOrgsPage() {
       </div>
 
       {showCreate && (
-        <div className="term-frame rounded-xs border-primary/40 p-4 space-y-3 animate-enter">
-          <div className="section-label">new organization</div>
-          <div className="grid grid-cols-2 gap-3">
+        <form className="admin-editor term-frame space-y-3" onSubmit={event => { event.preventDefault(); handleCreate(); }}>
+          <h3 className="section-label">New organization</h3>
+          <div className="admin-fields">
             <div>
-              <label className="text-[10px] uppercase tracking-widest font-bold text-on-surface-variant">Slug</label>
+              <label className="admin-label" htmlFor="admin-org-slug">Slug</label>
               <input
                 type="text"
+                id="admin-org-slug"
                 value={createSlug}
                 onChange={(e) => setCreateSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
                 placeholder="acme"
@@ -89,9 +90,10 @@ export default function AdminOrgsPage() {
               />
             </div>
             <div>
-              <label className="text-[10px] uppercase tracking-widest font-bold text-on-surface-variant">Name</label>
+              <label className="admin-label" htmlFor="admin-org-name">Name</label>
               <input
                 type="text"
+                id="admin-org-name"
                 value={createName}
                 onChange={(e) => setCreateName(e.target.value)}
                 placeholder="Acme Inc."
@@ -102,28 +104,28 @@ export default function AdminOrgsPage() {
           {error && <p className="text-xs text-error">! {error}</p>}
           <div className="flex justify-end gap-2">
             <button
+              type="button"
               onClick={() => { setShowCreate(false); setError(null); }}
               className="px-3 py-1.5 text-sm text-on-surface-variant hover:text-on-surface cursor-pointer"
             >
               Cancel
             </button>
             <button
-              onClick={handleCreate}
+              type="submit"
               disabled={createMutation.isPending || !createSlug || !createName}
               className="px-3 py-1.5 text-sm bg-primary text-on-primary font-bold rounded-xs hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
             >
               {createMutation.isPending ? 'Creating…' : 'Create'}
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {isLoading ? (
         <div className="p-8 text-center text-on-surface-variant">Loading…</div>
       ) : orgs.length === 0 ? (
         <div className="p-8 text-center text-on-surface-variant border border-outline-variant/40 rounded-xs border-dashed">
-          <p aria-hidden className="text-[16px] text-outline mb-1">[ ]</p>
-          <p className="text-[12px]">no organizations yet</p>
+          No organizations yet
         </div>
       ) : (
         <div className="space-y-2 stagger">
@@ -198,24 +200,26 @@ function OrgRow({ org, expanded, onToggle }: { org: AdminOrg; expanded: boolean;
   return (
     <div className="term-frame rounded-xs overflow-hidden">
       <button
+        type="button"
+        aria-expanded={expanded}
         onClick={onToggle}
         className="w-full flex items-center gap-3 px-4 py-3 hover:bg-surface-container cursor-pointer transition-colors text-left"
       >
         <Building2 className="w-4 h-4 text-on-surface-variant" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-medium text-on-surface truncate">{org.name}</p>
-          <p className="text-xs text-on-surface-variant">/{org.slug}</p>
+          <p className="break-all text-xs text-on-surface-variant">/{org.slug}</p>
         </div>
         <ChevronRight className={`w-4 h-4 text-on-surface-variant transition-transform ${expanded ? 'rotate-90' : ''}`} />
       </button>
       {expanded && (
         <div className="border-t border-outline-variant/10 p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="admin-heading">
             <div className="section-label flex items-center gap-2">
               <Users className="w-3 h-3" />
               members
             </div>
-            <div className="flex items-center gap-3">
+            <div className="admin-actions">
               <button
                 type="button"
                 onClick={() => { setShowAdd((v) => !v); setAddError(null); }}
@@ -236,10 +240,11 @@ function OrgRow({ org, expanded, onToggle }: { org: AdminOrg; expanded: boolean;
 
           {showAdd && (
             <div className="bg-background border border-outline-variant/20 rounded-lg p-3 space-y-2">
-              <div className="grid grid-cols-[1fr_auto_auto] gap-2 items-end">
+              <div className="admin-fields admin-member-fields">
                 <div>
-                  <label className="text-[10px] uppercase tracking-widest font-bold text-on-surface-variant">User</label>
+                  <label className="admin-label" htmlFor={`admin-org-user-${org.id}`}>User</label>
                   <select
+                    id={`admin-org-user-${org.id}`}
                     value={addUserId}
                     onChange={(e) => setAddUserId(e.target.value)}
                     className="mt-1 w-full px-2 py-1.5 bg-surface-container border border-outline-variant/20 rounded text-sm text-on-surface"
@@ -251,8 +256,9 @@ function OrgRow({ org, expanded, onToggle }: { org: AdminOrg; expanded: boolean;
                   </select>
                 </div>
                 <div>
-                  <label className="text-[10px] uppercase tracking-widest font-bold text-on-surface-variant">Role</label>
+                  <label className="admin-label" htmlFor={`admin-org-role-${org.id}`}>Role</label>
                   <select
+                    id={`admin-org-role-${org.id}`}
                     value={addRole}
                     onChange={(e) => setAddRole(e.target.value as 'member' | 'org_admin')}
                     className="mt-1 px-2 py-1.5 bg-surface-container border border-outline-variant/20 rounded text-sm text-on-surface"

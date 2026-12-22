@@ -84,6 +84,38 @@ test.describe('notifications inbox', () => {
     await expect(page.getByText(/caught up/)).toBeVisible();
   });
 
+  test('a narrow Activity list keeps the selected filter when an older page finishes', async ({ authenticatedPage: page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route('**/api/notifications?**', async route => {
+      const { searchParams } = new URL(route.request().url());
+      if (searchParams.get('type') === 'approval') {
+        return json(route, 200, { notifications: [rows[2]], unreadCount: 50 });
+      }
+      if (searchParams.get('offset') === '50') {
+        await held;
+        return json(route, 200, { notifications: [{ ...rows[0], id: 'old', title: 'Older result for Unread' }], unreadCount: 50 });
+      }
+      return json(route, 200, { notifications: Array.from({ length: 50 }, (_, index) => ({
+        ...rows[0], id: `page-${index}`, title: `Notification-${index}-${'trackingreference'.repeat(7)}`,
+      })), unreadCount: 50 });
+    });
+    await page.goto('/notifications');
+    const inbox = page.getByRole('main', { name: 'Page content' });
+    await expect(inbox.getByTestId('notification-row')).toHaveCount(50);
+    await expect.poll(() => inbox.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const older = page.waitForRequest(request => new URL(request.url()).searchParams.get('offset') === '50');
+    await page.getByRole('button', { name: /load older/ }).click();
+    await older;
+    await page.getByRole('button', { name: 'approvals', exact: true }).click();
+    await expect(inbox.getByText('Approval Required')).toBeVisible();
+    const oldResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('offset') === '50');
+    release();
+    await oldResponse;
+    await expect(inbox.getByTestId('notification-row')).toHaveCount(1);
+  });
+
   test('desktop Activity links to the pipeline run and marks the row read', async ({ authenticatedPage: page }) => {
     await page.goto('/notifications');
     await expect(page.getByRole('heading', { name: 'Activity' })).toBeVisible();

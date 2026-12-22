@@ -59,7 +59,7 @@ export default function ArtifactsPage() {
     <div className="p-6">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-on-surface">Prototypes &amp; apps</h1>
+          <h1 className="workspace-page-title text-2xl font-semibold tracking-tight text-on-surface">Prototypes &amp; apps</h1>
           {mode && (
             <p className="mt-1 text-xs text-on-surface-variant">
               {mode.mode === 'subdomain'

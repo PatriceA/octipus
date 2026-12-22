@@ -28,7 +28,7 @@ test('chat skill modes persist on reopen and default controls omit session-only 
   await (await openChatTool(page, 'Skills')).getByRole('button', { name: /Skills/ }).filter({ hasNotText: /^Skills$/ }).click();
   await expect(page.getByLabel('Writing', { exact: true })).toHaveValue('automatic');
   await page.goto('/skills');
-  await page.getByRole('button', { name: /Skills/ }).click();
+  await page.getByRole('main').getByRole('button', { name: /Skills/ }).click();
   const choice = page.getByLabel('Writing', { exact: true });
   await expect(choice.locator('option')).toHaveCount(2);
   await choice.selectOption('always');

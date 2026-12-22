@@ -432,7 +432,7 @@ function CreateSkillDialog({ onClose }: { onClose: () => void }) {
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xs hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xl hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
             >
               {submitting ? 'Creating...' : 'Create Skill'}
             </button>
@@ -738,7 +738,7 @@ function EditSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => void
             <button
               type="submit"
               disabled={submitting}
-              className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xs hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 text-sm bg-primary text-on-primary rounded-xl hover:bg-primary-dim disabled:opacity-50 cursor-pointer"
             >
               {submitting ? 'Saving...' : 'Save Changes'}
             </button>
@@ -810,7 +810,7 @@ function DeleteSkillDialog({ skill, onClose }: { skill: Skill; onClose: () => vo
             <button
               onClick={handleDelete}
               disabled={deleting}
-              className="px-4 py-2 text-sm border border-error/50 bg-error-container/60 text-error rounded-xs hover:bg-error-container disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 text-sm border border-error/50 bg-error-container/60 text-error rounded-xl hover:bg-error-container disabled:opacity-50 cursor-pointer"
             >
               {deleting ? 'Removing...' : removeOnly ? 'Remove' : 'Delete'}
             </button>
@@ -838,10 +838,10 @@ function SkillCard({
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10">
-      <div className="w-full p-4 flex items-center justify-between gap-3">
+    <div className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10">
+      <div className="w-full p-4 flex flex-wrap items-center justify-between gap-3">
         <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
-          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer">
+          className="flex items-center gap-3 min-w-0 flex-[1_1_16rem] wrap-anywhere text-left cursor-pointer">
           <div className="text-on-surface-variant">
             {expanded ? <ChevronDown className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
           </div>
@@ -865,7 +865,7 @@ function SkillCard({
           </div>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 wrap-anywhere">
           <span className={cn('px-2 py-0.5 text-xs rounded-full font-medium', getCategoryColor(skill.category))}>
             Category: {skill.category}
           </span>
@@ -1084,7 +1084,7 @@ export default function SkillsPage() {
     <div className="space-y-6">
       <PageHeader
         title="skills"
-        description="Domain knowledge injected into agent prompts. Skills provide expertise in areas like software architecture, security practices, and API design."
+        description="Choose the expertise agents use for each topic."
         badge={
           <StatusBadge variant="neutral">
             {skills.length} skills · {categories.length} categories
@@ -1093,26 +1093,26 @@ export default function SkillsPage() {
         actions={
           <>
           {isAdmin && <button type="button" onClick={() => void reloadMounted()} disabled={reloadingMounted}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xs border border-outline-variant/30 disabled:opacity-50"
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl border border-outline-variant/30 disabled:opacity-50"
             title="Read mounted skills from their source folders again">
             <RefreshCw className={cn('w-4 h-4', reloadingMounted && 'animate-spin')} />
             {reloadingMounted ? 'Reloading mounted skills…' : 'Reload mounted skills'}
           </button>}
           <button type="button" onClick={() => setExchange('import')}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xs border border-outline-variant/30 cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl border border-outline-variant/30 cursor-pointer"
             title="Import a skill bundle (JSON) or a SKILL.md, previewed before anything is written">
             <Upload className="w-4 h-4" />
             Import
           </button>
           <button type="button" onClick={() => setExchange('export')}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xs border border-outline-variant/30 cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 text-sm rounded-xl border border-outline-variant/30 cursor-pointer"
             title="Export skills as one JSON bundle">
             <Download className="w-4 h-4" />
             Export
           </button>
           <button
             onClick={() => setShowCreate(true)}
-            className="flex items-center gap-1.5 px-4 py-2 text-sm bg-primary text-on-primary rounded-xs hover:bg-primary-dim cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 text-sm bg-primary text-on-primary rounded-xl hover:bg-primary-dim cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Create Skill
@@ -1131,13 +1131,14 @@ export default function SkillsPage() {
       {(reloadError || skillsError) && <p role="alert" className="text-sm text-error">{reloadError || 'Could not refresh the skill list. Previously loaded skills are kept.'}</p>}
 
       {/* Search + Category filter */}
-      <div className="flex gap-3">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-2">
+        <div className="relative min-w-0 flex-[1_1_18rem]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-on-surface-variant" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search skills"
             placeholder="Search skills, principles, frameworks..."
             className="w-full pl-10 pr-4 py-2 bg-surface-container border border-outline-variant/10 rounded-lg text-sm focus:ring-2 focus:ring-primary text-on-surface"
           />
@@ -1148,7 +1149,7 @@ export default function SkillsPage() {
           value={topicFilter}
           onChange={(e) => setTopicFilter(e.target.value)}
           title="Filter by assigned topic"
-          className="px-3 py-1.5 bg-surface-container border border-outline-variant/10 rounded-lg text-xs text-on-surface focus:ring-2 focus:ring-primary cursor-pointer"
+          className="max-w-full px-3 py-1.5 bg-surface-container border border-outline-variant/10 rounded-lg text-xs text-on-surface focus:ring-2 focus:ring-primary cursor-pointer"
         >
           <option value="">All topics</option>
           {topicOptions.map((opt) => (
@@ -1186,12 +1187,12 @@ export default function SkillsPage() {
 
       {/* Skills list */}
       {isLoading ? (
-        <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
+        <div className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-8 text-center text-on-surface-variant">
           <Loader2 className="w-5 h-5 animate-spin inline mr-2" />
           loading...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="bg-surface-container rounded-xs ring-1 ring-outline-variant/10 p-8 text-center animate-enter">
+        <div className="bg-surface-container rounded-xl ring-1 ring-outline-variant/10 p-8 text-center animate-enter">
           <p aria-hidden className="text-2xl text-outline-variant mb-2">[ ]</p>
           <p className="text-on-surface-variant">no skills found</p>
           <p className="text-sm text-on-surface-variant mt-1">Click &quot;Create Skill&quot; to add domain knowledge that agents can use during conversations.</p>

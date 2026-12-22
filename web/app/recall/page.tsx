@@ -82,7 +82,7 @@ function readStored(): string {
 
 function Tile({ value, label, hint }: { value: string; label: string; hint?: string }) {
   return (
-    <div className="bg-surface-container border border-outline-variant/60 rounded-xs p-4" title={hint}>
+    <div className="bg-surface-container border border-outline-variant/60 rounded-xl p-4" title={hint}>
       <p className="text-2xl font-bold text-on-surface">{value}</p>
       <p className="text-xs text-on-surface-variant">{label}</p>
     </div>
@@ -156,7 +156,7 @@ function HookRow({ hook }: { hook: ContextHookView }) {
   const productDocs = hook.config.includeProductDocs === true;
 
   return (
-    <li className={`border border-outline-variant/60 rounded-xs p-3 ${hook.enabled ? '' : 'opacity-60'}`}>
+    <li className={`border border-outline-variant/60 rounded-xl p-3 ${hook.enabled ? '' : 'opacity-60'}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -232,7 +232,7 @@ function HookRow({ hook }: { hook: ContextHookView }) {
           </label>
         ))}
         {Object.keys(draft).length > 0 && (
-          <button type="button" onClick={applyConfig} className="px-3 py-1 text-xs bg-primary text-on-primary rounded-xs">Save</button>
+          <button type="button" onClick={applyConfig} className="px-3 py-1 text-xs bg-primary text-on-primary rounded-xl">Save</button>
         )}
       </div>
       {(save.error || remove.error) && (
@@ -282,7 +282,7 @@ function AddHook() {
         type="button"
         disabled={add.isPending || (kind === 'note' && !slug.trim())}
         onClick={() => add.mutate()}
-        className="flex items-center gap-1 px-3 py-1.5 text-xs bg-primary text-on-primary rounded-xs disabled:opacity-50"
+        className="flex items-center gap-1 px-3 py-1.5 text-xs bg-primary text-on-primary rounded-xl disabled:opacity-50"
       >
         <Plus className="w-3.5 h-3.5" /> Add hook
       </button>
@@ -341,7 +341,7 @@ function SweepTable({ sweep, recall }: { sweep: RecallSweepResult; recall: Conte
                 type="button"
                 disabled={apply.isPending || !recall}
                 onClick={() => apply.mutate(rec)}
-                className="flex items-center gap-1 px-3 py-1.5 text-xs bg-primary text-on-primary rounded-xs disabled:opacity-50"
+                className="flex items-center gap-1 px-3 py-1.5 text-xs bg-primary text-on-primary rounded-xl disabled:opacity-50"
               >
                 {apply.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />} Use {rec} for Knowledge recall
               </button>
@@ -388,7 +388,7 @@ function EvalPanel({ recall }: { recall: ContextHookView | undefined }) {
         rows={6}
         aria-label="Eval questions"
         placeholder={'What do we charge for a website? => Pricing\nWho is our accountant? => Contacts; accountant\nWhat is the capital of France? => -'}
-        className="w-full bg-surface-container border border-outline-variant/40 rounded-xs p-2 font-mono text-xs text-on-surface"
+        className="w-full bg-surface-container border border-outline-variant/40 rounded-xl p-2 font-mono text-xs text-on-surface"
       />
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-0.5 text-xs text-on-surface-variant">
@@ -399,7 +399,7 @@ function EvalPanel({ recall }: { recall: ContextHookView | undefined }) {
           type="button"
           disabled={run.isPending || cases.length === 0}
           onClick={() => run.mutate()}
-          className="flex items-center gap-1 px-3 py-1.5 text-xs bg-primary text-on-primary rounded-xs disabled:opacity-50"
+          className="flex items-center gap-1 px-3 py-1.5 text-xs bg-primary text-on-primary rounded-xl disabled:opacity-50"
         >
           {run.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />} Run {cases.length || ''}
         </button>
@@ -408,7 +408,7 @@ function EvalPanel({ recall }: { recall: ContextHookView | undefined }) {
           disabled={sweep.isPending || cases.length === 0}
           onClick={() => sweep.mutate()}
           title="The same questions at minSimilarity 0.20 to 0.80, with the value that scores best"
-          className="flex items-center gap-1 px-3 py-1.5 text-xs border border-outline-variant/60 text-on-surface rounded-xs disabled:opacity-50"
+          className="flex items-center gap-1 px-3 py-1.5 text-xs border border-outline-variant/60 text-on-surface rounded-xl disabled:opacity-50"
         >
           {sweep.isPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SlidersHorizontal className="w-3.5 h-3.5" />} Sweep thresholds
         </button>
@@ -418,7 +418,7 @@ function EvalPanel({ recall }: { recall: ContextHookView | undefined }) {
       {sweep.data && <SweepTable sweep={sweep.data} recall={recall} />}
       {run.data && (
         <div className="space-y-2">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-3">
             <Tile value={pct(run.data.found)} label={`found the source (${frac(run.data.found)})`} />
             <Tile value={run.data.mrr.toFixed(2)} label="mean reciprocal rank" hint="1.00: the source was always the first passage" />
             <Tile value={pct(run.data.abstained)} label={`showed nothing when it should (${frac(run.data.abstained)})`} />
@@ -426,7 +426,7 @@ function EvalPanel({ recall }: { recall: ContextHookView | undefined }) {
           <p className="text-xs text-on-surface-variant">At minSimilarity {run.data.config.minSimilarity}, up to {run.data.config.limit} passages.</p>
           <ul className="space-y-1 text-xs">
             {run.data.cases.map((c, i) => (
-              <li key={i} className={`border rounded-xs p-2 ${c.pass ? 'border-tertiary/40' : 'border-error/40'}`}>
+              <li key={i} className={`border rounded-xl p-2 ${c.pass ? 'border-tertiary/40' : 'border-error/40'}`}>
                 <div className="flex gap-2">
                   <span className={c.pass ? 'text-tertiary' : 'text-error'}>{c.pass ? 'pass' : 'miss'}</span>
                   <span className="text-on-surface">{c.question}</span>
@@ -475,25 +475,25 @@ export default function RecallPage() {
   const recallHook = hooks.data?.hooks.find((h) => h.builtin === 'knowledge-recall');
 
   return (
-    <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-8">
+    <div className="max-w-5xl mx-auto space-y-6">
       <PageHeader
         title="Recall rules"
         description="Review and test the knowledge and notes agents receive before they start."
       />
 
       {hooks.data && !hooks.data.enabled && (
-        <div className="text-sm text-warning border border-warning/40 rounded-xs px-3 py-2">
+        <div className="text-sm text-warning border border-warning/40 rounded-xl px-3 py-2">
           Context hooks are switched off on this install (setting <code>contextHooks.enabled</code>). Nothing below runs until an admin turns them on.
         </div>
       )}
       {s && s.memory.missing.length > 0 && (
-        <div className="text-sm text-warning border border-warning/40 rounded-xs px-3 py-2">
+        <div className="text-sm text-warning border border-warning/40 rounded-xl px-3 py-2">
           Long-term memory is not being filled ({s.memory.facts} facts stored): {s.memory.missing.map((m) => MEMORY_MISSING[m]).join('; ')}.
           Agents get a memory block every turn, but it stays empty until this is fixed.
         </div>
       )}
       {s?.calibration.map((w) => (
-        <div key={w.id} role="status" className="text-sm text-warning border border-warning/40 rounded-xs px-3 py-2">
+        <div key={w.id} role="status" className="text-sm text-warning border border-warning/40 rounded-xl px-3 py-2">
           {w.message}
         </div>
       ))}
@@ -522,7 +522,7 @@ export default function RecallPage() {
         {stats.error && <p className="text-sm text-error">{(stats.error as Error).message}</p>}
         {s && (
           <>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 @4xl:grid-cols-5 gap-3">
               <Tile value={String(s.turns)} label="agent starts" />
               <Tile value={pct(s.cited)} label={`answers naming a recalled passage (${frac(s.cited)})`}
                 hint="Of the answered turns where recall showed passages: the answer named one by a title that adds something to the question, or by its id" />
@@ -616,7 +616,7 @@ export default function RecallPage() {
                 <summary className="text-xs cursor-pointer text-on-surface-variant">Last {s.recent.length} agent starts</summary>
                 <ul className="mt-2 space-y-1 text-xs">
                   {s.recent.map((r) => (
-                    <li key={r.id} className="border border-outline-variant/40 rounded-xs p-2">
+                    <li key={r.id} className="border border-outline-variant/40 rounded-xl p-2">
                       <div className="flex flex-wrap gap-2 font-mono opacity-80">
                         <span>{new Date(r.createdAt).toLocaleString()}</span>
                         <span>{r.role ?? r.event}</span>
