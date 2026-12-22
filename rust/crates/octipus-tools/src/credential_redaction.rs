@@ -94,28 +94,31 @@ pub fn database_credential_values(dsn: &str) -> Vec<String> {
 }
 
 /// `values` and the parts of them that are secrets by themselves, for a text
-/// that may show only a part: the strings of a JSON credential, the lines of
-/// a multi-line one and the password inside a URL. Under a name that says
-/// secret a string counts from [`MIN_NAMED_PART`] bytes, else from
-/// [`MIN_PART`].
+/// that may show only a part: the strings and numbers of a JSON credential,
+/// the lines and `name=value` pairs of a text one, and the password (or the
+/// token in place of a user name) inside a URL. Under a name that says secret
+/// a part counts from [`MIN_NAMED_PART`] bytes, else from [`MIN_PART`].
 #[must_use]
 pub fn with_secret_parts(values: impl IntoIterator<Item = String>) -> Vec<String> {
+    // `token_type` holds "Bearer".
+    fn says_secret(name: &str) -> bool {
+        let name = name.to_lowercase();
+        !name.ends_with("type")
+            && ["pass", "pwd", "secret", "token", "key", "credential"]
+                .iter()
+                .any(|n| name.contains(n))
+    }
     /// The strings of `v` and whether their name, or that of an object
     /// around them, says secret.
     fn strings(v: Value, named: bool, out: &mut Vec<(String, bool)>) {
         match v {
             Value::String(s) => out.push((s, named)),
+            Value::Number(n) if named => out.push((n.to_string(), true)),
             Value::Array(a) => a.into_iter().for_each(|v| strings(v, named, out)),
             Value::Object(o) => {
                 for (k, v) in o {
-                    let k = k.to_lowercase();
-                    // `token_type` holds "Bearer".
-                    let named = !k.ends_with("type")
-                        && (named
-                            || ["pass", "pwd", "secret", "token", "key", "credential"]
-                                .iter()
-                                .any(|n| k.contains(n)));
-                    strings(v, named, out);
+                    let typed = k.to_lowercase().ends_with("type");
+                    strings(v, !typed && (named || says_secret(&k)), out);
                 }
             }
             _ => {}
@@ -127,12 +130,29 @@ pub fn with_secret_parts(values: impl IntoIterator<Item = String>) -> Vec<String
         parts.push((value.clone(), false));
         if let Ok(v @ (Value::Object(_) | Value::Array(_))) = serde_json::from_str(value) {
             strings(v, false, &mut parts);
+        } else {
+            // `host=db password=x`, `.env` lines.
+            for pair in value.split(|c: char| c.is_whitespace() || c == ';') {
+                if let Some((name, v)) = pair.split_once('=')
+                    && says_secret(name)
+                    && !name.contains("://")
+                {
+                    parts.push((v.trim_matches(['"', '\'']).to_owned(), true));
+                }
+            }
         }
     }
     for (part, named) in parts {
         // The first value is `part` itself.
         let passwords = database_credential_values(&part).into_iter().skip(1);
         all.extend(passwords.filter(|p| p.len() >= MIN_NAMED_PART));
+        // `https://<token>@host`.
+        if let Ok(url) = url::Url::parse(&part)
+            && url.password().is_none()
+            && url.username().len() >= MIN_PART
+        {
+            all.push(url.username().to_owned());
+        }
         if part.contains('\n') {
             let lines = part.lines().map(str::trim);
             all.extend(lines.filter(|l| l.len() >= MIN_PART).map(str::to_owned));
@@ -242,6 +262,15 @@ mod tests {
         assert_eq!(mask(&inside, "dsnPassw0rd9"), "#");
         assert_eq!(mask("https://u:p%40ssw@h/", "p@ssw p%40ssw u"), "# # u");
         assert_eq!(mask("https://u:pw@h/", "pw"), "pw");
+        let as_user = "https://ghp_0123456789@github.com/o/r";
+        assert_eq!(mask(as_user, "t ghp_0123456789"), "t #");
+
+        let pin = r#"{"password": 73519846, "port": 5432}"#;
+        assert_eq!(mask(pin, "73519846 on 5432"), "# on 5432");
+        let conninfo = "host=db1.internal password=hunter22";
+        assert_eq!(mask(conninfo, "db1 hunter22"), "db1 #");
+        let env = "URL=https://h/\nAPI_TOKEN=\"ab12cd\"\n";
+        assert_eq!(mask(env, "ab12cd https"), "# https");
     }
 
     #[test]

@@ -73,10 +73,11 @@ Files are `<workspace root>/trajectories/traces/YYYY-MM-DD/<session>.<agent>.jso
 one per agent run (child agents have their own), readable only by the server's
 operating system user. Before anything is written, the user's and the system's
 vault values are masked, then personal data as in the compact record. If the
-vault cannot be read, no trace is written. Of a credential kept as JSON or as a
-URL its parts are masked too: a password, secret, token or key from 4
-characters, any other string or line from 12. Masking finds known values and
-patterns, not every secret: one removed from the vault before the turn began
+vault cannot be read, no trace is written. Of a credential kept as JSON, as
+`name=value` pairs or as a URL its parts are masked too: a password, secret,
+token or key from 4 characters, any other string or line from 12. Masking finds
+known values and patterns, not every secret: the password in a credential
+stored as `user:password` is masked only together with the user, and one removed from the vault before the turn began
 stays readable in the history the turn loaded. Treat traces as private
 conversations. These vault reads are not audited, as they would bury the real
 accesses.
