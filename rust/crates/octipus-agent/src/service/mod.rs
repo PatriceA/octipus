@@ -186,6 +186,9 @@ pub struct TurnPlan<'a> {
     /// A read-only hook turn (`security/read-only-turn.ts`): the factory
     /// marks the session for the turn's length.
     pub read_only: bool,
+    /// The `model_config.name` the caller asked for, over the session's
+    /// `/model` and the lane's binding. The factory runs it or fails.
+    pub model: Option<&'a str>,
 }
 
 /// Builds the root agent of a turn: model selection, prompt composition and
@@ -372,6 +375,8 @@ pub struct MessageOptions {
     pub group_context: Option<String>,
     /// The turn may only read (a `readOnly` hook): see [`TurnPlan::read_only`].
     pub read_only: bool,
+    /// The model this turn's root agent must run on: see [`TurnPlan::model`].
+    pub model: Option<String>,
 }
 
 /// `SteerAttempt`.
@@ -940,6 +945,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 channel: opts.channel.as_deref(),
                 group_context: opts.group_context.as_deref(),
                 read_only: opts.read_only,
+                model: opts.model.as_deref(),
             })
             .await
             .map_err(fail)?;
@@ -1533,6 +1539,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             attached_files: Vec::new(),
             group_context: None,
             read_only: false,
+            model: None,
         };
         // Boxed: the turn's future (the whole agent loop) is large.
         match Box::pin(self.handle_message(sid, &conn.user_id, &send.content, opts)).await {

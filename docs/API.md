@@ -274,8 +274,33 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/chat` | Send a chat message. Without a `channel` that can show an approval prompt, the turn is unattended: actions at ASK are refused, not asked. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line; `toolsUsed: true` adds the tool names the turn called (the eval runner) |
+| POST | `/api/chat` | Send a chat message. Without a `channel` that can show an approval prompt, the turn is unattended: actions at ASK are refused, not asked. Interactive answers are replaced unless the body declares `renders: ["inline_ui"]` — a view by its text, an HTML block by a plain line. `model`, `toolsUsed`, `routedRoles` and `usage` are described below |
 | POST | `/api/chat/approve` | Respond to an approval request |
+
+`model` (a registry name or a model id) runs this turn's root agent on that
+model, before the session's `/model` choice and the topic binding; child agents
+keep the model of their role. Unknown, disabled or not yours to use:
+`400 { error, code: "model_unavailable" }`, and no session is created. The turn
+never moves to another model: if the conversation's protection level or the
+channel rules the named model out, the reply is that error.
+
+Three booleans add facts about the finished turn, its child agents included
+(`octipus eval` reads them). Without them a turn runs no extra query.
+
+| Request | Adds to the response |
+|---|---|
+| `toolsUsed` | `toolsUsed`: the tool names called, in first-use order |
+| `routedRoles` | `routedRoles`: the roles of the child agents |
+| `usage` | `usage`: `{ inputTokens, outputTokens, totalTokens, modelCalls, toolCalls, toolErrors, models }`, `models` by registry name |
+
+A field that could not be measured is left out, so read a missing one as "not
+reported", not as zero: the turn failed or was cleared, a provider reported no
+token counts (`usage`), or a CLI agent took part, whose own tool calls Octipus
+does not record (`usage`, `toolsUsed`). A child agent still running when the
+answer comes counts with what it has done by then; pipelines, compaction and
+failed model calls are not counted. `toolErrors` counts calls that
+failed, not answers that report a problem (a missing parameter, a command's
+exit code).
 
 ## Documents
 

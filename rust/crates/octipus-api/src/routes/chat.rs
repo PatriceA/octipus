@@ -14,20 +14,33 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use octipus_agent::service::MessageOptions;
 use octipus_agent::service::commands::COMMANDS;
+use octipus_agent::service::{CLEARED_RESPONSE, MessageOptions, MessageResult};
+use octipus_models::registry::ModelRegistry;
+use octipus_tools::cli_agent::worker::cli_tool_for;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::agents::host;
 use super::sessions::{body_object, find_scoped, has_chat_scope, is_shared_workspace};
 use crate::AppState;
+use crate::gateway::handlers::commands::{ModelChoice, choose_model};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
 fn scope_missing() -> Reply {
     Reply::status(
         StatusCode::FORBIDDEN,
         json!({ "error": "API token missing required scope \"api:chat\"" }),
+    )
+}
+
+fn model_unavailable(asked: &str) -> Reply {
+    Reply::status(
+        StatusCode::BAD_REQUEST,
+        json!({
+            "error": format!("Model `{asked}` is not available"),
+            "code": "model_unavailable",
+        }),
     )
 }
 
@@ -59,6 +72,17 @@ struct ChatBody {
     spoken: bool,
     /// `fileRefs`, validated.
     file_refs: Vec<Value>,
+    /// The model this turn's root agent runs on, instead of the session's.
+    model: Option<String>,
+    want: Diagnostics,
+}
+
+/// What the caller asked to be told about its turn.
+#[derive(Clone, Copy)]
+struct Diagnostics {
+    tools_used: bool,
+    routed_roles: bool,
+    usage: bool,
 }
 
 fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
@@ -82,9 +106,7 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         Some(v) if v == "file" => Some("file"),
         Some(_) => return Err(invalid()),
     };
-    for k in ["routedRoles", "toolsUsed", "devMode"] {
-        boolean(k)?;
-    }
+    boolean("devMode")?;
     string("projectPath")?;
     match b.get("renders") {
         None => {}
@@ -119,6 +141,12 @@ fn parse_body(b: &Map<String, Value>) -> Result<ChatBody, Failure> {
         output_mode,
         spoken: boolean("spoken")?,
         file_refs,
+        model: string("model")?,
+        want: Diagnostics {
+            tools_used: boolean("toolsUsed")?,
+            routed_roles: boolean("routedRoles")?,
+            usage: boolean("usage")?,
+        },
     })
 }
 
@@ -152,6 +180,7 @@ pub(crate) async fn chat(
     .await
 }
 
+#[allow(clippy::too_many_lines)] // the route in its order
 async fn chat_turn(
     state: &Arc<AppState>,
     p: &Principal,
@@ -171,6 +200,15 @@ async fn chat_turn(
             json!({ "error": "Not found", "code": "module_off", "module": "voice" }),
         ));
     }
+    // Resolved before a session exists, and passed on by row name: a model
+    // the caller cannot use leaves nothing behind.
+    let model = match &body.model {
+        None => None,
+        Some(asked) => match requested_model(db, &user.id, asked).await? {
+            Some(name) => Some(name),
+            None => return Ok(model_unavailable(asked)),
+        },
+    };
     // ponytail: devMode / projectPath are dropped (the non-admin rule); an
     // admin's dev session comes with the dev-mode tool group.
     let session_id = match body.session_id.as_ref().filter(|id| !id.is_empty()) {
@@ -228,6 +266,7 @@ async fn chat_turn(
                 attached_files: body.file_refs.clone(),
                 group_context: None,
                 read_only: false,
+                model,
             },
         )
         .await;
@@ -240,8 +279,15 @@ async fn chat_turn(
             if out.get("sessionId").is_none() {
                 out["sessionId"] = json!(session_id);
             }
+            let facts = turn_diagnostics(db, &r, body.want)
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::warn!(%err, session_id, "Turn diagnostics lookup failed; the reply omits them");
+                    Map::new()
+                });
             // `spoken` is the bus marker, not part of the REST reply.
             if let Some(m) = out.as_object_mut() {
+                m.extend(facts);
                 m.remove("spoken");
                 m.remove("outcome");
                 m.remove("notStarted");
@@ -258,6 +304,154 @@ async fn chat_turn(
             ))
         }
     }
+}
+
+/// The row name of the model a request asks for, by the rules of `/model`;
+/// `None` when the caller cannot use it.
+async fn requested_model(
+    db: &PgPool,
+    user: &str,
+    asked: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    let registry = ModelRegistry::new(db.clone());
+    Ok(match choose_model(&registry, user, asked).await? {
+        ModelChoice::Row(row) => Some(row.name),
+        ModelChoice::Disabled(_) | ModelChoice::Unknown => None,
+    })
+}
+
+/// The asked-for `toolsUsed`, `routedRoles` and `usage` of a finished turn.
+/// A turn that asks for none runs no query.
+///
+/// The turn is its root agent and every swarm descendant of it. Node bounded
+/// it by the session's rows since a moment read before the message was
+/// handled, which also took in whatever else ran in the session by then (the
+/// turn it was queued behind, a REST agent); by agent, other work never
+/// counts.
+///
+/// Limits:
+/// - A child still running detached when the root answers counts with what it
+///   has done so far.
+/// - A pipeline the turn started is not a child: its agents are not counted.
+/// - Model calls are the agents' completed loop calls (their `cost_log`
+///   rows); failed calls, the final summary at the iteration limit and
+///   compaction are not among them.
+/// - `toolErrors` are the calls that failed for the agent loop. A call its
+///   tool answered is none, also when the answer reports a problem (a missing
+///   parameter, a refused `spawn_child`, a command's exit code).
+/// - A vendor CLI runs its own tools, which leave no rows: with one in the
+///   turn, `toolsUsed` and `usage` are left out rather than answered with
+///   zeros. So is `usage` when a provider reported no token counts.
+///
+/// A turn that ended without saying which agent ran (cleared, or an error)
+/// answers none of the fields.
+///
+/// # Errors
+/// A lookup failed: the caller answers without the fields, because a
+/// diagnostic never costs the user the reply.
+async fn turn_diagnostics(
+    db: &PgPool,
+    r: &MessageResult,
+    want: Diagnostics,
+) -> Result<Map<String, Value>, sqlx::Error> {
+    let mut out = Map::new();
+    if !(want.tools_used || want.routed_roles || want.usage) {
+        return Ok(out);
+    }
+    let Some(session) = r.session_id.as_deref() else {
+        return Ok(out);
+    };
+    // Without an agent: a command, or a guard's or a limit's refusal, which
+    // used nothing. Only a cleared turn may have run one unnamed.
+    if r.agent_id.is_none() && r.response == CLEARED_RESPONSE {
+        return Ok(out);
+    }
+    let nodes: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "WITH RECURSIVE turn AS (
+             SELECT $1::text AS id WHERE $1 IS NOT NULL
+             UNION SELECT n.id FROM swarm_nodes n JOIN turn t ON n.parent_node_id = t.id)
+         SELECT t.id, n.role, n.model FROM turn t LEFT JOIN swarm_nodes n ON n.id = t.id
+          ORDER BY n.created_at",
+    )
+    .bind(&r.agent_id)
+    .fetch_all(db)
+    .await?;
+    if want.routed_roles {
+        let children = nodes.iter().filter(|n| Some(&n.0) != r.agent_id.as_ref());
+        out.insert(
+            "routedRoles".into(),
+            json!(unique(children.filter_map(|n| n.1.as_deref()))),
+        );
+    }
+    if !(want.tools_used || want.usage) {
+        return Ok(out);
+    }
+    let ids: Vec<&str> = nodes.iter().map(|n| n.0.as_str()).collect();
+    let calls: Vec<(String, i64, i64, i64, bool, bool)> = sqlx::query_as(
+        "SELECT model_name, count(*), sum(input_tokens)::int8, sum(output_tokens)::int8,
+                bool_or(metadata->>'provider' IS NOT DISTINCT FROM 'cli'),
+                bool_or(metadata->>'usageAvailable' IS NOT DISTINCT FROM 'false')
+           FROM cost_log WHERE session_id = $1::uuid AND agent_id = ANY($2)
+          GROUP BY model_name ORDER BY min(created_at)",
+    )
+    .bind(session)
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    // By model too: a CLI call that failed has no `cost_log` row.
+    let cli = calls.iter().any(|c| c.4)
+        || nodes
+            .iter()
+            .filter_map(|n| n.2.as_deref())
+            .any(|model| cli_tool_for(model).is_some());
+    if cli {
+        return Ok(out);
+    }
+    let tools: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT coalesce(tool_name, ''), count(*),
+                count(*) FILTER (WHERE metadata->>'isError' = 'true')
+           FROM messages WHERE session_id = $1::uuid AND agent_id = ANY($2) AND role = 'tool'
+          GROUP BY 1 ORDER BY min(created_at)",
+    )
+    .bind(session)
+    .bind(&ids)
+    .fetch_all(db)
+    .await?;
+    if want.tools_used {
+        let names: Vec<&str> = tools
+            .iter()
+            .map(|t| t.0.as_str())
+            .filter(|n| !n.is_empty())
+            .collect();
+        out.insert("toolsUsed".into(), json!(names));
+    }
+    if want.usage && !calls.iter().any(|c| c.5) {
+        let (input, output) = calls.iter().fold((0, 0), |(i, o), c| (i + c.2, o + c.3));
+        out.insert(
+            "usage".into(),
+            json!({
+                "inputTokens": input,
+                "outputTokens": output,
+                "totalTokens": input + output,
+                "modelCalls": calls.iter().map(|c| c.1).sum::<i64>(),
+                "toolCalls": tools.iter().map(|t| t.1).sum::<i64>(),
+                "toolErrors": tools.iter().map(|t| t.2).sum::<i64>(),
+                "models": calls.iter().map(|c| &c.0).collect::<Vec<_>>(),
+            }),
+        );
+    }
+    Ok(out)
+}
+
+/// `[...new Set(values)]`: first occurrences, in order.
+fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for v in values {
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    out
 }
 
 async fn module_on(state: &AppState, module: &str) -> bool {
@@ -385,14 +579,21 @@ mod tests {
 
     #[test]
     fn body_validation_rejects_null_and_wrong_optional_types() {
-        for field in ["sessionId", "channel", "projectPath"] {
+        for field in ["sessionId", "channel", "projectPath", "model"] {
             for value in [Value::Null, json!(false), json!(1), json!([]), json!({})] {
                 let mut body = json!({"message": "/help"});
                 body[field] = value;
                 assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");
             }
         }
-        for field in ["oneShot", "spoken", "routedRoles", "toolsUsed", "devMode"] {
+        for field in [
+            "oneShot",
+            "spoken",
+            "routedRoles",
+            "toolsUsed",
+            "usage",
+            "devMode",
+        ] {
             for value in [Value::Null, json!(0), json!("false"), json!([])] {
                 let mut body = json!({"message": "/help"});
                 body[field] = value;
@@ -501,7 +702,14 @@ mod tests {
                 "{body}"
             );
         }
-        for field in ["oneShot", "spoken", "routedRoles", "toolsUsed", "devMode"] {
+        for field in [
+            "oneShot",
+            "spoken",
+            "routedRoles",
+            "toolsUsed",
+            "usage",
+            "devMode",
+        ] {
             let mut body = json!({"message":"hi"});
             body[field] = json!("true");
             assert!(parse_body(body.as_object().unwrap()).is_err(), "{body}");

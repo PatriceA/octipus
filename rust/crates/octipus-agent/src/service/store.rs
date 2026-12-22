@@ -128,13 +128,14 @@ pub trait ChatStore: Send + Sync {
         call: &'a ModelCall,
     ) -> BoxFuture<'a, Result<(), StoreError>>;
     /// `messageRepository.create` of a tool result: role `tool`, the call
-    /// id and tool name, no message-count increment.
+    /// id and tool name, no message-count increment. A failed call's error
+    /// text is marked `metadata.isError` (the text alone does not say so).
     fn log_tool_message<'a>(
         &'a self,
         _ctx: &'a UsageContext,
         _tool_call_id: String,
         _tool_name: String,
-        _content: String,
+        _result: Result<String, String>,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async { Ok(()) })
     }
@@ -144,12 +145,12 @@ pub trait ChatStore: Send + Sync {
 /// `tool` row of `ctx`'s session and agent.
 #[must_use]
 pub fn tool_sink(store: std::sync::Arc<dyn ChatStore>, ctx: UsageContext) -> crate::ToolSink {
-    std::sync::Arc::new(move |id, name, content| {
+    std::sync::Arc::new(move |id, name, result| {
         let (store, ctx) = (std::sync::Arc::clone(&store), ctx.clone());
         Box::pin(async move {
             // A database outage must not fail the turn (Node's would); the
             // agent is told, without the payload that caused it (#18).
-            match store.log_tool_message(&ctx, id, name, content).await {
+            match store.log_tool_message(&ctx, id, name, result).await {
                 Ok(()) => None,
                 Err(err) => {
                     tracing::error!(%err, "Tool message persistence failed");
@@ -360,18 +361,23 @@ impl ChatStore for PgChatStore {
         ctx: &'a UsageContext,
         tool_call_id: String,
         tool_name: String,
-        content: String,
+        result: Result<String, String>,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
+            let (content, metadata) = match result {
+                Ok(text) => (text, "{}"),
+                Err(e) => (e, r#"{"isError":true}"#),
+            };
             sqlx::query(
                 "INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, agent_id, metadata)
-                 VALUES ($1::uuid, 'tool', $2, $3, $4, $5, '{}'::jsonb)",
+                 VALUES ($1::uuid, 'tool', $2, $3, $4, $5, $6::jsonb)",
             )
             .bind(&ctx.session_id)
             .bind(crate::text::storable(&content).as_ref())
             .bind(tool_call_id)
             .bind(tool_name)
             .bind(&ctx.agent_id)
+            .bind(metadata)
             .execute(&self.0)
             .await
             .map(drop)

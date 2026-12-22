@@ -9,6 +9,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
+  turn's root agent on the named model, or answers 400 `model_unavailable`
+  before a session is created. `toolsUsed` and `routedRoles` are answered again,
+  and `usage: true` adds token, model call and tool call counts, child agents
+  included. `octipus eval --integration --model X` therefore tests X; before, it
+  ran the default model whatever X was.
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it
@@ -23,6 +30,10 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **`/model` takes effect.** In the Rust backend the command confirmed the switch
+  but every turn still ran on the configured model. The session's choice now
+  applies until `/model clear`, on the socket and over REST.
 
 - **Dependency audit** uses patched Vite in the root tooling and patched
   semver in the web tooling.

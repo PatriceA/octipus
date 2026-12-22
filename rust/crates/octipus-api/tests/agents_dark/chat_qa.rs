@@ -1134,3 +1134,202 @@ async fn attachment_numeric_levels_match_validation_with_protection_on_and_off()
     pool.close().await;
     drop(pg);
 }
+
+/// `app` with the gateway, whose handler owns the `/model` overrides.
+fn chat_app(pool: &PgPool) -> Router {
+    app(pool, &["gateway", "agents", "chat"])
+}
+
+async fn turn(app: &Router, body: Value) -> Value {
+    let (status, reply) = send(app, "POST", "/api/chat", "alice", body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    reply
+}
+
+/// The models the provider was asked for since call `from`.
+fn models_from(fake: &FakeProvider, from: usize) -> Vec<Value> {
+    fake.calls()[from..]
+        .iter()
+        .map(|c| c["model"].clone())
+        .collect()
+}
+
+/// `model` picks the root's model for one turn; the session keeps its own.
+/// One the caller cannot use is refused before anything is stored.
+#[tokio::test]
+async fn a_turn_runs_on_the_model_its_request_names() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    for (name, default) in [("first-model", true), ("Second-Model", false)] {
+        model_row(&pool, &fake, name, "cloud", default).await;
+    }
+    for name in ["off-model", "bob-model"] {
+        model_row(&pool, &fake, name, "cloud", false).await;
+    }
+    sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'off-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE model_config SET owner_user_id = $1::uuid WHERE name = 'bob-model'")
+        .bind(BOB)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+
+    let before = counts(&pool).await;
+    for name in ["missing", "off-model", "bob-model", ""] {
+        let (status, reply) = keyed(&app, "alice", json!({"message": "hi", "model": name})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {reply}");
+        assert_eq!(
+            reply,
+            json!({"error": format!("Model `{name}` is not available"), "code": "model_unavailable"})
+        );
+    }
+    assert_eq!(counts(&pool).await, before);
+    assert!(fake.calls().is_empty());
+
+    // The refusals left the key free; a replay runs nothing, and the same key
+    // for another model is another request.
+    let asked = json!({"message": "hello there", "model": "second-model"});
+    let first = keyed(&app, "alice", asked.clone()).await;
+    assert_eq!(first.0, StatusCode::OK, "{first:?}");
+    let ran = models_from(&fake, 0);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "Second-Model"),
+        "{ran:?}"
+    );
+    assert_eq!(keyed(&app, "alice", asked).await, first);
+    let other = keyed(
+        &app,
+        "alice",
+        json!({"message": "hello there", "model": "first-model"}),
+    )
+    .await;
+    assert_eq!(other.0, StatusCode::UNPROCESSABLE_ENTITY, "{other:?}");
+    assert_eq!(fake.calls().len(), ran.len());
+
+    // The next turn of that session is back on the configured model.
+    let from = fake.calls().len();
+    turn(
+        &app,
+        json!({"message": "and now", "sessionId": first.1["sessionId"]}),
+    )
+    .await;
+    let ran = models_from(&fake, from);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "first-model"),
+        "{ran:?}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `/model` switches the session's root model, a request's own `model` goes
+/// before it, and `clear` (or losing the model) reverts to the configured one.
+#[tokio::test]
+async fn the_model_command_switches_the_turns_model_until_cleared() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    for (name, default) in [
+        ("first-model", true),
+        ("second-model", false),
+        ("third-model", false),
+    ] {
+        model_row(&pool, &fake, name, "cloud", default).await;
+    }
+    let app = chat_app(&pool);
+    let say = |message: &str| json!({"message": message, "sessionId": CHAT});
+    let ran = async |body: Value| {
+        let from = fake.calls().len();
+        turn(&app, body).await;
+        let mut models = models_from(&fake, from);
+        models.dedup();
+        models
+    };
+
+    let reply = turn(&app, say("/model second-model")).await;
+    assert_eq!(
+        reply["response"],
+        "Root agent model switched to `second-model` for this session. Use `/model clear` to revert."
+    );
+    assert_eq!(ran(say("hello there")).await, ["second-model"]);
+    let mut named = say("this one elsewhere");
+    named["model"] = json!("third-model");
+    assert_eq!(ran(named).await, ["third-model"]);
+    assert_eq!(ran(say("and again")).await, ["second-model"]);
+    // The override is this session's alone.
+    assert_eq!(
+        ran(json!({"message": "hello there"})).await,
+        ["first-model"]
+    );
+
+    turn(&app, say("/model clear")).await;
+    assert_eq!(ran(say("back to normal")).await, ["first-model"]);
+
+    turn(&app, say("/model second-model")).await;
+    sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'second-model'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ran(say("it is gone now")).await, ["first-model"]);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A protected session keeps a remote model out. The session's `/model`
+/// choice moves to the local model as the configured one does; a model the
+/// request names fails the turn instead of answering in another's name.
+#[tokio::test]
+async fn a_named_model_is_never_swapped_for_the_local_one() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    model_row(&pool, &fake, "local-model", "local", false).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    sqlx::query("UPDATE sessions SET protection_level = 4 WHERE id = $1::uuid")
+        .bind(CHAT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = chat_app(&pool);
+
+    let reply = turn(
+        &app,
+        json!({"message": "hello there", "sessionId": CHAT, "model": "remote-model",
+               "toolsUsed": true, "routedRoles": true, "usage": true}),
+    )
+    .await;
+    assert!(fake.calls().is_empty(), "{reply}");
+    assert!(
+        reply["response"]
+            .as_str()
+            .unwrap()
+            .contains("Model `remote-model` cannot run this conversation"),
+        "{reply}"
+    );
+    // Nothing ran: no counts, rather than zeros.
+    for field in ["toolsUsed", "routedRoles", "usage"] {
+        assert!(reply.get(field).is_none(), "{reply}");
+    }
+
+    turn(
+        &app,
+        json!({"message": "/model remote-model", "sessionId": CHAT}),
+    )
+    .await;
+    turn(&app, json!({"message": "hello there", "sessionId": CHAT})).await;
+    let ran = models_from(&fake, 0);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "local-model"),
+        "{ran:?}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

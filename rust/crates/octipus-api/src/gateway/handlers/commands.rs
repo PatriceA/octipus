@@ -18,6 +18,7 @@ use octipus_agent::agent_manager::AgentStatus;
 use octipus_agent::hub::NewEvent;
 use octipus_agent::work_plan::{WorkPlanState, add_plan_feedback, format_work_plan};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
+use octipus_models::resolve::{Requester, resolve_by_name};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -923,36 +924,24 @@ impl Dispatcher {
                 .collect::<Vec<_>>()
                 .join("\n"));
         }
-        let err = |e: sqlx::Error| e.to_string();
-        let disabled = |m: &ModelConfigRow| {
-            format!(
-                "`{}` is disabled. Enable it in the Models page before switching.",
-                m.model_id
-            )
-        };
-        let mut resolved = resolve_by_name(registry, user, arg).await?;
-        if resolved.is_none() {
-            let visible = registry.get_models_for_user(user).await.map_err(err)?;
-            let found = visible.into_iter().find(|m| m.name.to_lowercase() == lower);
-            if let Some(m) = found.as_ref().filter(|m| !m.is_enabled) {
-                return Ok(disabled(m));
+        let resolved = match choose_model(registry, user, arg)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            ModelChoice::Row(row) => row,
+            ModelChoice::Disabled(id) => {
+                return Ok(format!(
+                    "`{id}` is disabled. Enable it in the Models page before switching."
+                ));
             }
-            resolved = found;
-        }
-        let Some(resolved) = resolved else {
-            let row = registry
-                .get_model_visible_to(arg, user)
-                .await
-                .map_err(err)?;
-            if let Some(m) = row.filter(|m| !m.is_enabled) {
-                return Ok(disabled(&m));
+            ModelChoice::Unknown => {
+                return Ok(format!(
+                    "No model named `{arg}`. Use `/model list` to see available models."
+                ));
             }
-            return Ok(format!(
-                "No model named `{arg}`. Use `/model list` to see available models."
-            ));
         };
-        // ponytail: kept in this process, as Node keeps it in memory; the
-        // Rust root-agent factory (c9da4a2d) reads it when it is ported.
+        // ponytail: kept in this process, as Node keeps it in memory: a
+        // restart reverts every session to its configured model.
         lock(&self.model_overrides).insert(key, resolved.name.clone());
         Ok(format!(
             "Root agent model switched to `{}` for this session. Use `/model clear` to revert.",
@@ -960,7 +949,8 @@ impl Dispatcher {
         ))
     }
 
-    /// The caller's override of a session's root model (`getSessionModel`).
+    /// The caller's override of a session's root model (`getSessionModel`):
+    /// a row name, which the turn resolves again with the caller's visibility.
     #[must_use]
     pub fn session_model(&self, session: &str, user: &str) -> Option<String> {
         lock(&self.model_overrides)
@@ -982,39 +972,44 @@ async fn enabled_models(
         .collect())
 }
 
-/// `resolveModel({ userId, name })` without a sponsor or space.
-async fn resolve_by_name(
+/// What a model name a user typed stands for.
+pub(crate) enum ModelChoice {
+    Row(Box<ModelConfigRow>),
+    /// The user may see it, but it is off; its model id.
+    Disabled(String),
+    /// No such row, or not one the user may use (the two are not told apart).
+    Unknown,
+}
+
+/// The model `arg` names for `user`, by the rules of `/model`: a row name or
+/// a provider model id the user may use, else a name in any letter case.
+///
+/// # Errors
+/// Database failure.
+pub(crate) async fn choose_model(
     registry: &ModelRegistry,
     user: &str,
-    name: &str,
-) -> Result<Option<ModelConfigRow>, String> {
-    let err = |e: sqlx::Error| e.to_string();
-    let row = match registry
-        .get_model_visible_to(name, user)
-        .await
-        .map_err(err)?
-    {
-        Some(r) => Some(r),
-        None => registry
-            .get_model_by_model_id_visible_to(name, user)
-            .await
-            .map_err(err)?,
-    };
-    let Some(row) = row.filter(|r| r.is_enabled) else {
-        return Ok(None);
-    };
-    match row.owner_user_id.as_deref() {
-        Some(owner) if owner != user => Ok(None),
-        Some(_) => Ok(Some(row)),
-        None if registry
-            .may_use_install_models(Some(user))
-            .await
-            .map_err(err)? =>
-        {
-            Ok(Some(row))
-        }
-        None => Ok(None),
+    arg: &str,
+) -> Result<ModelChoice, sqlx::Error> {
+    let who = Requester::default();
+    if let Some(row) = resolve_by_name(registry, &|_| false, who, user, arg).await? {
+        return Ok(ModelChoice::Row(Box::new(row)));
     }
+    let lower = arg.to_lowercase();
+    let listed = registry
+        .get_models_for_user(user)
+        .await?
+        .into_iter()
+        .find(|m| m.name.to_lowercase() == lower);
+    let row = match listed {
+        Some(row) => Some(row),
+        None => registry.get_model_visible_to(arg, user).await?,
+    };
+    Ok(match row {
+        Some(row) if row.is_enabled => ModelChoice::Row(Box::new(row)),
+        Some(row) => ModelChoice::Disabled(row.model_id),
+        None => ModelChoice::Unknown,
+    })
 }
 
 /// `resolveSession` of a uuid: the caller's existing chat, or a new one in

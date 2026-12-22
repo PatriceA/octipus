@@ -4,9 +4,10 @@
 //!
 //! - Root turns (`POST /api/chat`) run through [`AgentService`] over a
 //!   [`ComposingFactory`] whose model is chosen per turn from the model
-//!   registry (`selectForRootAgent`: the message's lane, else the install
-//!   default) with the prompt tier, capabilities and enabled modules of the
-//!   install at that moment.
+//!   registry (`selectForRootAgent`: the model the request names, else the
+//!   session's `/model`, else the message's lane, else the install default)
+//!   with the prompt tier, capabilities and enabled modules of the install at
+//!   that moment.
 //! - Workers spawned by `POST /api/agents` run here too (`agentManager.spawn`,
 //!   then `AgentWorker.run`): the routed model, the body's system prompt and the
 //!   worker's global tools.
@@ -34,7 +35,7 @@ use octipus_agent::service::{
 };
 use octipus_agent::{Agent, AgentError, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_models::registry::{ModelConfigRow, ModelRegistry};
-use octipus_models::resolve::{Requester, resolve_by_topic};
+use octipus_models::resolve::{Requester, resolve_by_name, resolve_by_topic};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, Provider, RecoveryAction, Request,
 };
@@ -773,11 +774,61 @@ fn finish_root_turn(
     })
 }
 
-/// `selectForRootAgent`'s lane path: the message's lane for the requester,
-/// else the install default.
-// ponytail: no session override (`/model`, Node's memory), no warm-model
-// keep, no reasoner/no-tools swap (`validateRootModel`); add them with the
-// gateway cutover (c9764a53) that owns `/model`.
+/// The root's row (`selectForRootAgent`): the model the request names
+/// (`asked`), else the session's `/model`, else the message's lane for the
+/// requester, else the install default. The first two are resolved again
+/// here with the requester's visibility: a named model that is gone by now
+/// fails the turn, a `/model` choice that is gone stops applying (Node).
+// ponytail: no warm-model keep and no reasoner/no-tools swap
+// (`validateRootModel`): an unsuited `/model` choice runs as chosen.
+async fn root_row(
+    state: &AppState,
+    db: &PgPool,
+    user: &str,
+    session_id: &str,
+    lane: &str,
+    asked: Option<&str>,
+) -> Result<ModelConfigRow, String> {
+    let registry = ModelRegistry::new(db.clone());
+    let who = Requester {
+        user_id: Some(user),
+        in_space: false,
+        space_role: None,
+        sponsor: None,
+    };
+    let named = |name: String| {
+        let registry = &registry;
+        async move {
+            resolve_by_name(registry, &|_| false, who, user, &name)
+                .await
+                .map_err(|e| e.to_string())
+        }
+    };
+    if let Some(name) = asked {
+        return named(name.to_owned())
+            .await?
+            .ok_or_else(|| format!("Model `{name}` is not available"));
+    }
+    if let Some(name) = state
+        .gateway_handler()
+        .and_then(|d| d.session_model(session_id, user))
+    {
+        if let Some(row) = named(name.clone()).await? {
+            return Ok(row);
+        }
+        tracing::warn!(
+            session_id,
+            name,
+            "Session model override is no longer available; using the configured routing"
+        );
+    }
+    resolve_by_topic(&registry, &|_| false, who, lane, false, true)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| NO_DEFAULT_MODEL.to_owned())
+}
+
+/// The factory's setup of one root turn.
 #[allow(clippy::too_many_lines)]
 #[allow(clippy::too_many_arguments)] // the turn's plan, as the factory reads it
 async fn root_setup(
@@ -795,6 +846,7 @@ async fn root_setup(
     channel: Option<String>,
     generation: Option<String>,
     read_only: bool,
+    asked: Option<String>,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
@@ -830,22 +882,21 @@ async fn root_setup(
     if let Some(turn) = hooks.turn {
         root_turns().insert(session_id.clone(), turn);
     }
-    let registry = ModelRegistry::new(db.clone());
-    let who = Requester {
-        user_id: Some(&user),
-        in_space: false,
-        space_role: None,
-        sponsor: None,
-    };
-    let row = resolve_by_topic(&registry, &|_| false, who, lane, false, true)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or(NO_DEFAULT_MODEL)?;
+    let chosen = root_row(&state, &db, &user, &session_id, lane, asked.as_deref()).await?;
+    let chosen_name = chosen.name.clone();
     // Protected session content stays on local models (root-runner.ts:371).
     let row = {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
-        local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?
+        local_row_instead(&state, &sp, chosen, &session_id, true, Some(&user)).await?
     };
+    // The one place a root's model is swapped (its calls are retried on the
+    // same row, never on a backup): not for a model the request names, whose
+    // answer would be taken for that model's.
+    if asked.is_some() && row.name != chosen_name {
+        return Err(format!(
+            "Model `{chosen_name}` cannot run this conversation: its protected content stays on local models"
+        ));
+    }
     if email {
         if row.provider == "cli" {
             return Err("A turn that came in by email needs an API or local model".into());
@@ -1484,11 +1535,12 @@ impl AgentHost {
             let channel = plan.channel.map(str::to_owned);
             let generation = crate::context_turns::typed_generation(plan);
             let read_only = plan.read_only;
+            let asked = plan.model.map(str::to_owned);
             Box::pin(async move {
                 let state = state.ok_or("front shut down")?;
                 Box::pin(root_setup(
                     state, db, user, session_id, workspace, lane, files, message, remote?, email,
-                    group, channel, generation, read_only,
+                    group, channel, generation, read_only, asked,
                 ))
                 .await
             })
