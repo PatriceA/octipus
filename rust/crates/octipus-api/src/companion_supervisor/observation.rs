@@ -36,6 +36,15 @@ fn active() -> std::sync::MutexGuard<'static, HashSet<String>> {
     ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// An owner's active slot, freed even when its run panics.
+struct Slot(String);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        active().remove(&self.0);
+    }
+}
+
 /// One committed state observation handed to the supervisor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Change {
@@ -168,12 +177,13 @@ pub(crate) async fn tick(state: &Arc<AppState>) -> Result<(), Error> {
             continue;
         };
         active().insert(id.clone());
+        let slot = Slot(id);
         let (state, db) = (Arc::clone(state), db.clone());
         tokio::spawn(async move {
+            let _slot = slot;
             if let Err(err) = run(&state, &db, &claimed).await {
                 tracing::error!(%err, wake = %claimed.wake_id, "Companion observation receipt failed");
             }
-            active().remove(&id);
         });
     }
     Ok(())

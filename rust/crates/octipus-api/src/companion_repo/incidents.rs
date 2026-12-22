@@ -177,18 +177,18 @@ fn parse(t: &str) -> R<Value> {
         .map_err(|e| Error::Refused("internal", e.to_string()))
 }
 
-/// The goal's newest incidents (`incidents(id)`).
-pub(crate) async fn list(db: &PgPool, s: &Scope, goal: &str) -> R<Vec<Value>> {
+/// One of the goal's incidents by id, however old (`list` stops at 30).
+pub(crate) async fn get(db: &PgPool, s: &Scope, goal: &str, id: &str) -> R<Option<Value>> {
     let mut tx = begin(db, s, None).await?;
     lock_goal(&mut tx, s, goal).await?;
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT to_jsonb(i)::text FROM companion_incidents i WHERE i.goal_id = $1::uuid
-         ORDER BY i.created_at DESC LIMIT 30",
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT to_jsonb(i)::text FROM companion_incidents i WHERE i.goal_id = $1::uuid AND i.id = $2::uuid",
     )
     .bind(goal)
-    .fetch_all(&mut *tx)
+    .bind(id)
+    .fetch_optional(&mut *tx)
     .await?;
-    rows.iter().map(|t| parse(t)).collect()
+    row.as_deref().map(parse).transpose()
 }
 
 /// `detectIncident`: persist the one incident a session's current persisted

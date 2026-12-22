@@ -308,8 +308,8 @@ impl Companion {
         };
         let scope = Self::scope(ctx)?;
         let db = self.pool()?;
-        let found = match incidents::list(db, &scope, &id).await {
-            Ok(rows) => rows.into_iter().find(|r| r["id"] == incident_id),
+        let found = match incidents::get(db, &scope, &id, &incident_id).await {
+            Ok(row) => row,
             Err(e) => return out(Err(e)),
         };
         let owned = |i: &Value| {

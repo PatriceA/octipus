@@ -738,7 +738,11 @@ fn finish_root_turn(
 ) -> octipus_agent::service::TurnFinished {
     Arc::new(move |session_id, result| {
         let cleared = result.response == octipus_agent::service::CLEARED_RESPONSE;
-        if !cleared && let Some(state) = state.upgrade() {
+        // Observation and briefing turns are not the owner speaking.
+        if !cleared
+            && !result.internal
+            && let Some(state) = state.upgrade()
+        {
             tokio::spawn(crate::meta_tools::learn_after_turn(
                 Arc::clone(&state),
                 db.clone(),
@@ -844,8 +848,8 @@ async fn supervisor_settings(
     user: &str,
     workspace: Option<&str>,
 ) -> Result<SupervisorSettings, String> {
-    let found: Option<(bool, String, i32, i64)> = sqlx::query_as(
-        "SELECT enabled, autonomy, revision, coalesce((options->>'turnTokenBudget')::bigint, 1000000)
+    let found: Option<(bool, String, i32, Option<String>)> = sqlx::query_as(
+        "SELECT enabled, autonomy, revision, options->>'turnTokenBudget'
            FROM companion_settings WHERE user_id = $1::uuid AND workspace_id = $2::uuid",
     )
     .bind(user)
@@ -854,12 +858,15 @@ async fn supervisor_settings(
     .await
     .map_err(|e| e.to_string())?;
     let (enabled, autonomy, revision, budget) =
-        found.unwrap_or_else(|| (false, "observe".into(), 0, 1_000_000));
+        found.unwrap_or_else(|| (false, "observe".into(), 0, None));
     Ok(SupervisorSettings {
         enabled,
         autonomy,
         revision: i64::from(revision),
-        turn_budget: u64::try_from(budget).unwrap_or(1_000_000),
+        // A malformed stored budget falls back to the default.
+        turn_budget: budget
+            .and_then(|b| b.trim().parse().ok())
+            .unwrap_or(1_000_000),
     })
 }
 
@@ -944,17 +951,32 @@ async fn root_setup(
             "A configured API/local text model is required for a read-only session briefing".into(),
         );
     }
+    // The supervisor, its briefings and maintenance run on the fixed bound
+    // model, never a topic lane (`fixedBinding`).
+    let fixed = supervisor.is_some() || briefing || companion.maintenance;
     let row = match &companion.bound_model {
-        // A fixed binding: the Companion's own model, never a topic lane.
-        Some(name) if supervisor.is_some() || briefing || !name.is_empty() => {
+        Some(name) if fixed || !name.is_empty() => {
             let row = resolve_by_name(&registry, &|_| false, who, &user, name)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Model '{name}' is not available to you"))?;
-            if (supervisor.is_some() || briefing) && row.provider == "cli" {
-                return Err("The Companion supervisor requires an API or local text model; CLI models are available for project sessions.".into());
+            if fixed && row.provider == "cli" {
+                return Err(if companion.maintenance {
+                    "Maintenance requires a scoped API or local worker".into()
+                } else {
+                    "The Companion supervisor requires an API or local text model; CLI models are available for project sessions.".into()
+                });
+            }
+            // `isCompanionControllerModel`.
+            if fixed && !crate::gateway::handlers::compaction::serves_tools(&row) {
+                return Err(
+                    "The fixed supervisor model must be an eligible API/local text model".into(),
+                );
             }
             row
+        }
+        _ if fixed => {
+            return Err("A configured API/local text model is required for Companion turns".into());
         }
         _ => resolve_by_topic(&registry, &|_| false, who, lane, false, true)
             .await
@@ -964,7 +986,16 @@ async fn root_setup(
     // Protected session content stays on local models (root-runner.ts:371).
     let row = {
         let sp = Speech::new(&state).map_err(|e| e.to_string())?;
-        local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?
+        let bound = row.id.clone();
+        let row = local_row_instead(&state, &sp, row, &session_id, true, Some(&user)).await?;
+        if fixed && row.id != bound {
+            return Err(if companion.maintenance {
+                "Maintenance requires a scoped API or local worker; the bound model cannot handle this protection level".into()
+            } else {
+                "The bound Companion model cannot handle this protection level. Bind an eligible local model before continuing.".into()
+            });
+        }
+        row
     };
     if email {
         if row.provider == "cli" {

@@ -73,7 +73,10 @@ pub(crate) async fn tick(state: &Arc<AppState>) -> Result<(), Error> {
             .get("notifyChats")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        sweep(state, db, &scope, supervisor.as_deref(), chats).await?;
+        // One owner's failure must not stop the others' sweep.
+        if let Err(err) = sweep(state, db, &scope, supervisor.as_deref(), chats).await {
+            tracing::error!(%err, user = %scope.user_id, "Companion feedback sweep failed for an owner");
+        }
     }
     Ok(())
 }
@@ -98,7 +101,8 @@ async fn sweep(
     .into_iter()
     .collect();
     let goals: Vec<String> = sqlx::query_scalar(
-        "SELECT id::text FROM companion_goals WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND state = 'completed'",
+        "SELECT id::text FROM companion_goals WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND state = 'completed'
+            AND updated_at > now() - interval '7 days'",
     )
     .bind(user)
     .bind(ws)
@@ -107,7 +111,8 @@ async fn sweep(
     let incidents: Vec<(String, String, String, i32, i64, String)> = sqlx::query_as(
         "SELECT i.id::text, i.goal_id::text, i.state, i.revision, jsonb_array_length(i.strategies), i.summary
            FROM companion_incidents i JOIN companion_goals g ON g.id = i.goal_id
-          WHERE g.user_id = $1::uuid AND g.workspace_id = $2::uuid AND i.state IN ('resolved','escalated')",
+          WHERE g.user_id = $1::uuid AND g.workspace_id = $2::uuid AND i.state IN ('resolved','escalated')
+            AND (i.state = 'escalated' OR i.updated_at > now() - interval '7 days')",
     )
     .bind(user)
     .bind(ws)

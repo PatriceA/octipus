@@ -522,3 +522,50 @@ async fn session_discovery_is_for_owner_turns_and_carries_the_session_labels() {
     pool.close().await;
     drop(pg);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_briefing_turn_only_reads_and_may_read_the_report() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pool, root.path()).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    // `read_only: true` on the briefing's message marks the session so.
+    octipus_tools::read_only_turn::begin(CHAT);
+    let write = run(
+        &state,
+        CHAT,
+        "monitor",
+        "filesystem__write_file",
+        json!({ "path": "x.txt", "content": "x" }),
+    )
+    .await;
+    assert!(write.expect_err("refused").contains("read-only turn"));
+    let report = run(
+        &state,
+        CHAT,
+        "monitor",
+        "companion__report",
+        json!({ "matter": "m", "impact": "high", "evidence": "e", "message": "m" }),
+    )
+    .await;
+    assert!(report.expect_err("refused").contains("read-only turn"));
+    let read = run(
+        &state,
+        CHAT,
+        "monitor",
+        "companion__read_report",
+        json!({ "id": OTHER, "sessionId": OTHER }),
+    )
+    .await;
+    let text = format!("{read:?}");
+    assert!(!text.contains("read-only turn"), "{text}");
+    octipus_tools::read_only_turn::end(CHAT);
+    pool.close().await;
+    drop(pg);
+}

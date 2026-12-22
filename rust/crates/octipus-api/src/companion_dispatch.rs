@@ -368,6 +368,8 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
         &text,
         MessageOptions {
             channel: Some("monitor".into()),
+            // A briefing only reads (`companionBriefing` is a read-only turn).
+            read_only: briefing,
             internal,
             ..MessageOptions::default()
         },
@@ -423,8 +425,8 @@ async fn briefing_turn(
     token: &str,
 ) -> Result<octipus_agent::service::InternalTurn, String> {
     let db_err = |e: sqlx::Error| e.to_string();
-    let settings: Option<(bool, String, Option<i64>)> = sqlx::query_as(
-        "SELECT enabled, model_name, (options->>'turnTokenBudget')::int8 FROM companion_settings
+    let settings: Option<(bool, String, Option<String>)> = sqlx::query_as(
+        "SELECT enabled, model_name, options->>'turnTokenBudget' FROM companion_settings
           WHERE user_id = $1::uuid AND workspace_id = $2::uuid",
     )
     .bind(user)
@@ -458,7 +460,7 @@ async fn briefing_turn(
             model: name,
             // `turnTokenBudget`'s default (companionSettingsSchema) when unset.
             budget: budget
-                .and_then(|b| u64::try_from(b).ok())
+                .and_then(|b| b.trim().parse().ok())
                 .unwrap_or(1_000_000),
         }),
         before_start: Some(Arc::new(move || {

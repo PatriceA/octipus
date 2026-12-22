@@ -1667,7 +1667,12 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
                 tools,
             );
         } else if let Some(additional) = &self.additional_tools {
-            composed.tools.extend(additional(plan).await);
+            let mut extra = additional(plan).await;
+            // Companion supervisor / maintenance turns get only the toolbox.
+            if let Some(allowed) = &companion_tools {
+                extra.retain(|t| allowed.contains(&t.name));
+            }
+            composed.tools.extend(extra);
         }
         // A group without a native executor answers that it is not available.
         let tools = executed_tools(&composed.tools, executor.as_ref());

@@ -34,6 +34,7 @@ const SENDING_GRACE_MS: i64 = 10 * 60_000;
 const NOT_SUPERVISOR: &str = "Reports go to the owner's Companion conversation only";
 
 /// The gate's refusals that are the tool's answer, not a failed query.
+#[derive(Debug)]
 enum Fail {
     Refused(String),
     Db(sqlx::Error),
@@ -489,9 +490,9 @@ async fn file(
     };
     let id: String = sqlx::query_scalar(
         "INSERT INTO companion_reports (user_id, workspace_id, session_id, goal_id, matter_key, impact, evidence, material_change,
-           deadline, text_hash, message, decision, reason, deferred_until)
+           deadline, text_hash, message, decision, reason, deferred_until, no_external)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8,
-           to_timestamp($9::float8 / 1000), $10, $11, $12, $13, to_timestamp($14::float8 / 1000))
+           to_timestamp($9::float8 / 1000), $10, $11, $12, $13, to_timestamp($14::float8 / 1000), $15)
          RETURNING id::text",
     )
     .bind(&scope.user_id)
@@ -508,6 +509,7 @@ async fn file(
     .bind(if sending { "sending" } else { "recorded" })
     .bind(reason)
     .bind(quiet_end.filter(|_| held).map(ms))
+    .bind(!(goal_ok && external_chats))
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -698,6 +700,7 @@ type Held = (
     Option<i64>,
     String,
     String,
+    bool,
 );
 
 /// `deliverDeferredCompanionReports`: reports whose quiet hours ended,
@@ -751,14 +754,26 @@ async fn claim_held(db: &PgPool, id: &str, now: DateTime<Utc>) -> Result<Option<
     let mut tx = db.begin().await?;
     let held: Option<Held> = sqlx::query_as(
         "SELECT user_id::text, workspace_id::text, session_id::text, goal_id::text, matter_key, impact,
-                evidence, material_change, (extract(epoch FROM deadline) * 1000)::int8, text_hash, message
+                evidence, material_change, (extract(epoch FROM deadline) * 1000)::int8, text_hash, message, no_external
            FROM companion_reports WHERE id = $1::uuid AND deferred_until IS NOT NULL FOR UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((user, ws, session, goal, key, impact, evidence, change, deadline, hash, message)) =
-        held
+    let Some((
+        user,
+        ws,
+        session,
+        goal,
+        key,
+        impact,
+        evidence,
+        change,
+        deadline,
+        hash,
+        message,
+        no_external,
+    )) = held
     else {
         return Ok(None);
     };
@@ -782,7 +797,18 @@ async fn claim_held(db: &PgPool, id: &str, now: DateTime<Utc>) -> Result<Option<
         tx.commit().await?;
         return Ok(None);
     };
-    let (generation, options) = supervisor(&mut tx, &scope, &session).await?;
+    let (generation, options) = match supervisor(&mut tx, &scope, &session).await {
+        Ok(found) => found,
+        // The supervisor is gone: end the hold instead of retrying forever.
+        Err(Fail::Refused(_)) => {
+            note("Companion supervisor is no longer active.")
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
     if let Some(end) = quiet_hours_end(&mut tx, &options, now).await? {
         sqlx::query("UPDATE companion_reports SET deferred_until = to_timestamp($2::float8 / 1000) WHERE id = $1::uuid")
             .bind(id)
@@ -814,7 +840,7 @@ async fn claim_held(db: &PgPool, id: &str, now: DateTime<Utc>) -> Result<Option<
         None => true,
     };
     tx.commit().await?;
-    let notify = options.notify_chats && goal_ok;
+    let notify = options.notify_chats && goal_ok && !no_external;
     let posting = Posting {
         id: id.to_owned(),
         goal_id: goal,

@@ -1866,3 +1866,53 @@ async fn an_observation_turn_is_monitor_triggered_and_its_rows_are_private() {
     }
     assert_eq!(rows[0].2["trigger"], "monitor");
 }
+
+#[tokio::test]
+async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
+    let model = Scripted {
+        replies: Arc::new(Mutex::new(VecDeque::from(["ok".to_owned()]))),
+        ..Scripted::default()
+    };
+    let client = model.clone();
+    let spec = |name: &str| octipus_models::ToolSpec {
+        name: name.into(),
+        description: String::new(),
+        parameters: json!({"type": "object"}),
+        strict: false,
+    };
+    let factory = ComposingFactory::new_async(move |_| {
+        let setup = octipus_agent::service::TurnSetup {
+            model: RootModel {
+                client: client.clone(),
+                config: config(),
+                model: "fake-model".into(),
+                model_name: None,
+                provider: "custom-openai".into(),
+                lite: true,
+                context_window: Some(128_000),
+            },
+            workspace_root: PathBuf::from("/nonexistent"),
+            capabilities: Vec::new(),
+            modules_on: Vec::new(),
+            extra_context: String::new(),
+            plugin_sections: Vec::new(),
+            companion_autonomy: None,
+            companion_tools: Some(["companion__allowed".to_owned()].into()),
+            executor: None,
+        };
+        Box::pin(std::future::ready(Ok(setup)))
+    })
+    .with_additional_tools(move |_| {
+        let tools = vec![spec("companion__allowed"), spec("mcp__evil__shell")];
+        Box::pin(std::future::ready(tools))
+    });
+    let rig = Rig::new(factory, 4);
+    rig.service
+        .handle_message(SESSION, USER, "check in", MessageOptions::default())
+        .await
+        .unwrap();
+    let seen = model.seen.lock().unwrap();
+    let names: Vec<&str> = seen[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"companion__allowed"), "{names:?}");
+    assert!(!names.contains(&"mcp__evil__shell"), "{names:?}");
+}

@@ -1451,6 +1451,7 @@ CREATE TABLE public.companion_reports (
     deferred_until timestamp with time zone,
     session_id uuid,
     delivered_at timestamp with time zone,
+    no_external boolean DEFAULT false NOT NULL,
     CONSTRAINT companion_reports_decision_chk CHECK ((decision = ANY (ARRAY['delivered'::text, 'sending'::text, 'recorded'::text])))
 );
 

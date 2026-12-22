@@ -310,6 +310,8 @@ pub struct MessageResult {
     pub spoken: bool,
     /// The turn's run id: its media (`takeTurnMedia`) are filed under it.
     pub run_id: Option<String>,
+    /// An observation or briefing turn: never learned from.
+    pub internal: bool,
 }
 
 impl MessageResult {
@@ -329,6 +331,7 @@ impl MessageResult {
             not_started: false,
             spoken: false,
             run_id: None,
+            internal: false,
         }
     }
 
@@ -767,6 +770,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             )
             .await?;
         result.spoken = spoken;
+        result.internal = opts.internal.hidden();
         if let Some(finished) = &self.finished {
             finished(session_id, &result);
         }
@@ -1135,6 +1139,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             )),
             last_status,
             topic: built.composed.as_ref().map(|c| c.lane.to_owned()),
+            companion_briefing: opts.internal.briefing.is_some(),
         };
         let handle = self
             .runner
@@ -1381,6 +1386,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             not_started: false,
             spoken: false,
             run_id: extras.run_id.clone(),
+            internal: false,
         })
     }
 

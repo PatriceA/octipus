@@ -202,6 +202,97 @@ async fn briefing_is_queued_once_and_refused_for_created_sessions() {
     .unwrap();
     assert_eq!(ask(adopted, key(), false).await.unwrap()["id"], first["id"]);
     assert_ne!(ask(adopted, key(), true).await.unwrap()["id"], first["id"]);
+    // The scope and authority are re-checked inside the request's transaction.
+    let settings: String =
+        sqlx::query_scalar("SELECT id::text FROM companion_settings WHERE user_id = $1::uuid")
+            .bind(U)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    let stale = briefing::Authority {
+        settings_id: settings,
+        revision: 99,
+    };
+    let refused = briefing::request(&db, U, W, goal, adopted, &key(), true, Some(&stale))
+        .await
+        .unwrap();
+    assert!(refused.unwrap_err().contains("authority changed"));
+    sqlx::query("UPDATE workspaces SET archived_at = now() WHERE id = $1::uuid")
+        .bind(W)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(
+        ask(adopted, key(), true)
+            .await
+            .unwrap_err()
+            .contains("personal workspace")
+    );
     db.close().await;
+    drop(pg);
+}
+
+#[tokio::test]
+async fn a_held_report_keeps_its_no_external_decision_and_ends_with_its_supervisor() {
+    let (pg, _url, db) = common::start_pg().await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO users (id, username) VALUES ('{U}', 'reporter');
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind)
+           VALUES ('{W}', '{U}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO sessions (id, user_id, channel_type, channel_id, workspace_id, context)
+           VALUES ('{S}', '{U}', 'webchat', 'sup', '{W}', '{{\"companionSupervisor\": true}}');
+         INSERT INTO companion_settings (user_id, workspace_id, enabled, supervisor_session_id, options)
+           VALUES ('{U}', '{W}', true, '{S}', '{{\"notifyChats\": true, \"quietHoursStart\": 12, \"quietHoursEnd\": 14, \"timezone\": \"UTC\"}}');"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let noon = "2026-12-22T12:30:00Z".parse::<DateTime<Utc>>().unwrap();
+    let after = "2026-12-22T14:05:00Z".parse::<DateTime<Utc>>().unwrap();
+    let scope = Scope {
+        user_id: U.into(),
+        workspace_id: W.into(),
+    };
+    let held = |matter: &'static str, external: bool| {
+        let (db, scope) = (db.clone(), scope.clone());
+        async move {
+            let r = file_report_with(
+                &db,
+                &scope,
+                S,
+                &report(matter, "normal", matter),
+                noon,
+                external,
+            )
+            .await
+            .unwrap();
+            r["reportId"].as_str().unwrap().to_owned()
+        }
+    };
+    let (internal, external) = (held("a", false).await, held("b", true).await);
+    let (_, _, _, _, _, notify) = claim_held(&db, &internal, after).await.unwrap().unwrap();
+    assert!(
+        !notify,
+        "a report filed without external chats stays internal"
+    );
+    let (_, _, _, _, _, notify) = claim_held(&db, &external, after).await.unwrap().unwrap();
+    assert!(notify);
+
+    // The supervisor is gone: the hold ends instead of retrying forever.
+    let gone = held("c", true).await;
+    sqlx::query("UPDATE sessions SET context = '{}' WHERE id = $1::uuid")
+        .bind(S)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(claim_held(&db, &gone, after).await.unwrap().is_none());
+    let open: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM companion_reports WHERE id = $1::uuid AND deferred_until IS NOT NULL",
+    )
+    .bind(&gone)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(open, 0);
     drop(pg);
 }

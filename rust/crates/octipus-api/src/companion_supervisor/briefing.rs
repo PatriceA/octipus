@@ -125,6 +125,33 @@ pub(crate) async fn request(
     authority: Option<&Authority>,
 ) -> Outcome {
     let mut tx = db.begin().await?;
+    // `assertScope` and `assertAuthority` (companion_repo/incidents.rs `begin`).
+    let scope: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM workspaces w JOIN users u ON u.id = w.user_id
+         WHERE w.id = $1::uuid AND w.user_id = $2::uuid AND w.kind = 'personal'
+           AND w.archived_at IS NULL AND u.is_active = true AND u.kind = 'local' FOR SHARE",
+    )
+    .bind(workspace)
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if scope.is_none() {
+        return refuse("Companion supervision requires your active personal workspace");
+    }
+    if let Some(a) = authority {
+        let row: Option<(bool, String, i32)> = sqlx::query_as(
+            "SELECT enabled, autonomy, revision FROM companion_settings
+             WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid FOR SHARE",
+        )
+        .bind(&a.settings_id)
+        .bind(user)
+        .bind(workspace)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if !matches!(row, Some((true, m, r)) if m != "observe" && i64::from(r) == a.revision) {
+            return refuse("Companion authority changed; inspect current settings before dispatch");
+        }
+    }
     let found: Option<(String, i32, String)> = sqlx::query_as(
         "SELECT state, protection_level, flow_label::text FROM companion_goals
           WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid FOR UPDATE",
