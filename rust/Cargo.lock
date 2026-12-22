@@ -2820,6 +2820,7 @@ dependencies = [
  "chrono",
  "clap",
  "flate2",
+ "octipus-agent",
  "octipus-core",
  "octipus-db",
  "octipus-memory",

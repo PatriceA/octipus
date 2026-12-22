@@ -4,9 +4,17 @@
 //! A trace holds each model request as the messages added since the previous
 //! one, or as the whole list after a `reset` (compaction, truncated output,
 //! changed system prompt). Replaying the requests rebuilds what the model
-//! saw; the recorded responses are used only to know which replies the model
-//! gave in this run and for the last one, which no request repeats. So a
-//! response the agent discarded never enters an example.
+//! saw; the recorded responses say which of its replies the model gave in
+//! this run.
+//!
+//! ## Only a reply the agent kept is a target
+//!
+//! The loop drops a reply when guidance arrives meanwhile, and the output
+//! guard replaces some last ones. So a reply counts only when the trace
+//! shows it was kept: the next request holds it, or the run's final response
+//! is that reply. Where a compaction summarised the reply away the trace
+//! cannot tell, and it is left out: a lost good example costs less than a
+//! wrong target.
 //!
 //! ## `arguments` is an object, not a JSON string
 //!
@@ -23,12 +31,13 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use octipus_agent::strip_swarm_scaffolding;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::{
-    ExportArgs, Format, Lines, Summary, Verification, is_copy, parse_time, scrub, scrub_json,
-    write_line,
+    ExportArgs, Format, Lines, Summary, Verification, is_copy, parse_time, scrub, scrub_arguments,
+    scrub_json, write_line,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -97,7 +106,7 @@ impl Message {
                 json!({
                     "id": c.id,
                     "type": "function",
-                    "function": {"name": c.name, "arguments": scrub_json(&c.arguments)},
+                    "function": {"name": c.name, "arguments": scrub_arguments(&c.arguments)},
                 })
             });
             m.insert("tool_calls".into(), calls.collect());
@@ -131,7 +140,15 @@ struct Header {
 struct ModelInfo {
     name: String,
     model_id: String,
-    adapter: Option<Value>,
+    adapter: Option<Adapter>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Adapter {
+    #[serde(default)]
+    id: Value,
+    #[serde(default)]
+    weight: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +156,8 @@ struct ModelInfo {
 struct Footer {
     ended_at: String,
     outcome: String,
+    #[serde(default)]
+    final_response: String,
     verification: Option<Verification>,
 }
 
@@ -178,8 +197,9 @@ enum Line {
 struct Stretch {
     messages: Vec<Message>,
     tools_hash: String,
-    /// Index of the first reply the model gave in this stretch; what stands
-    /// before it is the history the stretch started with.
+    /// Index of the first reply the model gave in this stretch and that no
+    /// earlier stretch holds as its own; assistant messages before it are
+    /// history, some of them written under other tools.
     first_reply: usize,
 }
 
@@ -198,8 +218,12 @@ struct Replay {
     /// the index after the last.
     replies: Option<(usize, usize)>,
     stretches: Vec<Stretch>,
+    /// Changes after the run's first reply; one before it only changes the
+    /// prompt.
     rewritten: bool,
     tools_changed: bool,
+    /// Why replies were left out, one entry each.
+    left_out: Vec<&'static str>,
 }
 
 /// A line that breaks the trace contract.
@@ -272,8 +296,17 @@ impl Replay {
         // A complete list that only continues the old one changed nothing.
         let extends = !reset || messages.starts_with(&self.list);
         if !extends {
+            self.rewritten |= self.replied();
+            // An equal message of the history proves nothing, so there has
+            // to be one more than before.
+            if let Some(reply) = &self.response {
+                let count = |list: &[Message]| list.iter().filter(|m| m.same(reply)).count();
+                if count(&messages) <= count(&self.list) {
+                    self.response = None;
+                    self.left_out.push(COMPACTED_AWAY);
+                }
+            }
             self.close(&previous);
-            self.rewritten = true;
             self.list = messages;
             return Ok(());
         }
@@ -281,14 +314,13 @@ impl Replay {
             messages.drain(..self.list.len());
         }
         // The agent took up the last response only if the list goes on with it.
-        if messages.first().is_none_or(|m| m.role != Role::Assistant) {
-            self.response = None;
-        }
+        let taken = |reply: &Message| messages.first().is_some_and(|m| m.same(reply));
+        self.response = self.response.take().filter(taken);
         if tools_hash != previous {
             // One example carries one tool set, so the stretch ends here. The
             // next one repeats these messages as its history, which is what
             // the model was shown together with the new tools.
-            self.tools_changed = true;
+            self.tools_changed |= self.replied();
             self.close(&previous);
         } else if self.response.take().is_some() {
             let at = self.list.len();
@@ -299,12 +331,48 @@ impl Replay {
         Ok(())
     }
 
+    /// The run has a reply, or one that may have been kept.
+    fn replied(&self) -> bool {
+        self.response.is_some() || self.replies.is_some() || !self.stretches.is_empty()
+    }
+
+    /// Why the run has no stretch.
+    fn no_reply(&self) -> &'static str {
+        self.left_out.last().copied().unwrap_or(NO_REPLY)
+    }
+
+    /// End the run. Its last reply is a target when it became the final
+    /// response, give or take what the agent does to a kept one: it removes
+    /// echoed `collect_children` markup and appends the sources. The output
+    /// guard's refusal, a stop or an error message is another text. A reply
+    /// with tool calls is never the last word: the agent ran them and did not
+    /// get to the next request, or ignored them because its tools were off.
+    fn finish(&mut self, final_response: &str) {
+        let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(mut reply) = self.response.take() {
+            reply.content = strip_swarm_scaffolding(&reply.content);
+            let (said, answer) = (words(&reply.content), words(final_response));
+            if reply.tool_calls.is_empty()
+                && !said.is_empty()
+                && !answer.is_empty()
+                && (answer.contains(&said) || said.contains(&answer))
+            {
+                self.response = Some(reply);
+            } else {
+                self.left_out.push(NOT_THE_ANSWER);
+            }
+        }
+        if let Some(hash) = self.tools_hash.take() {
+            self.close(&hash);
+        }
+    }
+
     /// End the stretch at its last reply. Nothing after a failed or stopped
     /// last step is kept, and a stretch without a reply yields nothing.
     fn close(&mut self, tools_hash: &str) {
         let mut messages = self.list.clone();
         let replies = self.replies.take();
-        let first_reply = match (self.response.take(), replies) {
+        let mut first_reply = match (self.response.take(), replies) {
             (Some(response), replies) => {
                 messages.push(response);
                 replies.map_or(messages.len() - 1, |(first, _)| first)
@@ -316,13 +384,14 @@ impl Replay {
             (None, None) => return,
         };
         // After a failed step the next stretch can hold all of the previous one.
-        let repeated = self.stretches.last().is_some_and(|last| {
+        // Its replies are then this one's.
+        let repeated = self.stretches.pop_if(|last| {
             last.tools_hash == tools_hash
                 && last.messages.len() <= messages.len()
                 && last.messages.iter().zip(&messages).all(|(a, b)| a.same(b))
         });
-        if repeated {
-            self.stretches.pop();
+        if let Some(last) = repeated {
+            first_reply = last.first_reply;
         }
         self.stretches.push(Stretch {
             messages,
@@ -420,8 +489,13 @@ pub(super) fn export(
             continue;
         }
         summary.files += 1;
+        let run = read(args, path);
+        if let Err(Rejected::Unreadable(err)) = &run {
+            summary.unreadable(path, err);
+            continue;
+        }
         summary.scanned += 1;
-        let mut run = match read(args, path) {
+        let mut run = match run {
             Ok(run) => run,
             Err(rejected) => {
                 match rejected {
@@ -429,10 +503,7 @@ pub(super) fn export(
                     Rejected::Incomplete => summary.incomplete += 1,
                     Rejected::Malformed(line) => summary.malformed(path, line),
                     Rejected::UnknownVersion => summary.skip("unknown traceVersion"),
-                    Rejected::Unreadable(err) => {
-                        summary.unreadable(path, &err);
-                        summary.skip("unreadable");
-                    }
+                    Rejected::Unreadable(_) => {}
                 }
                 continue;
             }
@@ -442,9 +513,7 @@ pub(super) fn export(
             summary.filtered += 1;
             continue;
         }
-        if let Some(hash) = run.replay.tools_hash.take() {
-            run.replay.close(&hash);
-        }
+        run.replay.finish(&run.footer.final_response);
         let examples = match args.format {
             Format::Rollout => rollout(&run, verification).map(|e| vec![e]),
             _ => tools(&run, verification),
@@ -455,6 +524,9 @@ pub(super) fn export(
                 for example in &examples {
                     write_line(out, example)?;
                 }
+                for reason in &run.replay.left_out {
+                    *summary.left_out.entry(reason).or_default() += 1;
+                }
                 summary.exported += 1;
                 summary.examples += examples.len();
             }
@@ -464,6 +536,9 @@ pub(super) fn export(
 }
 
 const NO_REPLY: &str = "no assistant reply";
+const COMPACTED_AWAY: &str = "reply not in the rewritten context: discarded or summarised";
+pub(super) const NOT_THE_ANSWER: &str =
+    "last reply is not the final response: replaced by the output guard, discarded or cut short";
 
 fn meta(run: &Run, verification: Verification) -> Value {
     let h = &run.header;
@@ -501,16 +576,20 @@ fn tool_schemas(run: &Run, stretch: &Stretch) -> Value {
     tools.into_iter().flatten().map(schema).collect()
 }
 
-/// `tools`: one example per stretch.
+/// `tools`: one example per stretch. `meta.firstReply` tells the targets from
+/// the history: a later stretch, and a later turn of the session, repeats
+/// replies that are another example's targets.
 fn tools(run: &Run, verification: Verification) -> Result<Vec<Value>, &'static str> {
     if run.replay.stretches.is_empty() {
-        return Err(NO_REPLY);
+        return Err(run.replay.no_reply());
     }
     let example = |stretch: &Stretch| {
+        let mut meta = meta(run, verification);
+        meta["firstReply"] = stretch.first_reply.into();
         json!({
             "messages": messages(&stretch.messages),
             "tools": tool_schemas(run, stretch),
-            "meta": meta(run, verification),
+            "meta": meta,
         })
     };
     Ok(run.replay.stretches.iter().map(example).collect())
@@ -518,7 +597,8 @@ fn tools(run: &Run, verification: Verification) -> Result<Vec<Value>, &'static s
 
 /// `rollout`: the run as prompt and completion. A run whose context was
 /// rewritten or whose tools changed is skipped: no single prompt and
-/// completion is what the model saw.
+/// completion is what the model saw. So is one whose last reply was left out:
+/// the checks judged another ending.
 fn rollout(run: &Run, verification: Verification) -> Result<Value, &'static str> {
     let replay = &run.replay;
     if replay.rewritten {
@@ -526,6 +606,9 @@ fn rollout(run: &Run, verification: Verification) -> Result<Value, &'static str>
     }
     if replay.tools_changed {
         return Err("tool set changed during the run");
+    }
+    if let Some(reason) = replay.left_out.last() {
+        return Err(reason);
     }
     let stretch = replay.stretches.first().ok_or(NO_REPLY)?;
     let (prompt, completion) = stretch.messages.split_at(stretch.first_reply);

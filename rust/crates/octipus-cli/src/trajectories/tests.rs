@@ -269,7 +269,7 @@ fn failed(step: u64) -> Value {
 fn footer(extra: &Value) -> Value {
     let mut f = json!({
         "type": "footer", "endedAt": "2026-12-03T10:00:09.000Z", "outcome": "success",
-        "finalResponse": "done",
+        "finalResponse": "one file",
     });
     for (k, v) in extra.as_object().unwrap() {
         f[k] = v.clone();
@@ -287,6 +287,13 @@ fn call(id: &str, name: &str, arguments: &Value) -> Value {
 
 fn result(id: &str, name: &str, content: &str) -> Value {
     json!({"role": "tool", "content": content, "toolCallId": id, "toolName": name})
+}
+
+fn first_replies(examples: &[Value]) -> Vec<u64> {
+    examples
+        .iter()
+        .map(|e| e["meta"]["firstReply"].as_u64().unwrap())
+        .collect()
 }
 
 /// `messages` of an example in short: role and content, a call as its name.
@@ -311,8 +318,14 @@ fn write_trace(dir: &Path, name: &str, lines: &[Value]) {
     write(&dir.join("traces/2026-12-03").join(name), &lines);
 }
 
-/// One run between a header and a footer, exported.
+/// One run between a header and a footer, exported. Its last response is the
+/// final one.
 fn one(body: &[Value], list: &[&str]) -> (Summary, Vec<Value>) {
+    let answer = body.iter().rfind(|l| l["type"] == "response");
+    one_ending(body, answer.map_or(&json!(""), |l| &l["content"]), list)
+}
+
+fn one_ending(body: &[Value], answer: &Value, list: &[&str]) -> (Summary, Vec<Value>) {
     let dir = tempfile::tempdir().unwrap();
     let mut lines = vec![
         header(&json!({})),
@@ -320,7 +333,7 @@ fn one(body: &[Value], list: &[&str]) -> (Summary, Vec<Value>) {
         tool_set("t2", &["ls", "cat"]),
     ];
     lines.extend_from_slice(body);
-    lines.push(footer(&json!({})));
+    lines.push(footer(&json!({"finalResponse": answer})));
     write_trace(dir.path(), "root.agent.jsonl", &lines);
     run(dir.path(), list)
 }
@@ -345,7 +358,7 @@ fn tools_example_is_what_trl_takes() {
     let mut lines = vec![
         header(&json!({
             "agentId": "child", "parentAgentId": "agent",
-            "model": {"name": "local", "modelId": "qwen/q", "provider": "vllm", "adapter": {"id": "ad", "weight": 0.5}},
+            "model": {"name": "local", "modelId": "qwen/q", "provider": "vllm", "adapter": {"id": "ad", "weight": 0.5, "path": "/home/me"}},
         })),
         tool_set("t1", &["ls"]),
     ];
@@ -376,7 +389,7 @@ fn tools_example_is_what_trl_takes() {
                 "rootSessionId": "root", "agentId": "child", "parentAgentId": "agent",
                 "outcome": "success", "model": "local", "adapter": {"id": "ad", "weight": 0.5},
                 "startedAt": "2026-12-03T10:00:00.000Z", "endedAt": "2026-12-03T10:00:09.000Z",
-                "verified": true, "channel": "webchat",
+                "verified": true, "channel": "webchat", "firstReply": 2,
             },
         })]
     );
@@ -390,7 +403,11 @@ fn a_compaction_starts_a_new_example() {
             3,
             "t1",
             true,
-            &[msg("system", "sys"), msg("user", "summary")],
+            &[
+                msg("system", "sys"),
+                msg("user", "summary"),
+                msg("assistant", "one file"),
+            ],
         ),
         response(3, &msg("assistant", "after")),
     ]);
@@ -402,7 +419,7 @@ fn a_compaction_starts_a_new_example() {
     );
     assert_eq!(
         brief(&examples[1]["messages"]),
-        ["s:sys", "u:summary", "a:after"]
+        ["s:sys", "u:summary", "a:one file", "a:after"]
     );
     // Neither prompt + completion is what the model saw.
     let (summary, examples) = one(&body, ROLLOUT);
@@ -433,6 +450,8 @@ fn a_tool_set_change_splits_the_stretch() {
         ["s:sys", "u:list", "a:ls", "t:a.txt", "a:one file"]
     );
     assert_eq!(names(&examples[1]), ["ls", "cat"]);
+    // The first call was made with the smaller set: here it is only history.
+    assert_eq!(first_replies(&examples), [2, 4]);
     let (summary, _) = one(&body, ROLLOUT);
     assert_eq!(
         summary.skipped,
@@ -511,6 +530,8 @@ fn a_stretch_that_the_next_one_repeats_is_not_written() {
         brief(&examples[0]["messages"]),
         ["s:sys", "u:list", "a:ls", "t:short", "a:ok"]
     );
+    // Its reply has no other example, so it is a target of this one.
+    assert_eq!(first_replies(&examples), [2]);
     // A complete list that only goes on is no new stretch.
     let longer = [&start[..], &[ls.clone(), result("c1", "ls", "x")]].concat();
     let body = [
@@ -567,7 +588,7 @@ fn rollout_splits_the_run_from_its_history() {
         request(2, "t1", false, &[ls.clone(), result("c1", "ls", "x")]),
         response(2, &msg("assistant", "done")),
         footer(
-            &json!({"outcome": "failure", "verification": {"checks": 3, "passed": 2, "failed": 1}}),
+            &json!({"outcome": "failure", "finalResponse": "done", "verification": {"checks": 3, "passed": 2, "failed": 1}}),
         ),
     ];
     write_trace(dir.path(), "root.agent.jsonl.gz", &lines);
@@ -707,7 +728,7 @@ fn unusable_traces_are_counted_not_fatal() {
     );
     assert_eq!(
         summary.skipped,
-        BTreeMap::from([("unknown traceVersion", 1), ("unreadable", 1)])
+        BTreeMap::from([("unknown traceVersion", 1)])
     );
 }
 
@@ -756,6 +777,238 @@ fn trace_filters() {
             assert_eq!(ids(&lines), *want, "{list:?}");
             assert_eq!((summary.files, summary.filtered), (3, 3 - want.len()));
         }
+    }
+}
+
+#[test]
+fn a_reply_before_a_compaction_is_a_target_only_when_it_was_kept() {
+    let start = [msg("system", "sys"), msg("user", "list")];
+    let ls = call("c1", "ls", &json!({}));
+    let request = |step, reset, list: &[Value]| request(step, "t1", reset, list);
+    // Guidance dropped the reply, then the history was compacted.
+    let compacted = [
+        msg("system", "sys"),
+        msg("user", "summary"),
+        msg("user", "no, stop"),
+    ];
+    let body = [
+        request(1, true, &start),
+        response(1, &msg("assistant", "stale")),
+        request(2, true, &compacted),
+        response(2, &msg("assistant", "ok")),
+    ];
+    let (summary, examples) = one(&body, TOOLS);
+    assert_eq!(examples.len(), 1);
+    assert_eq!(
+        brief(&examples[0]["messages"]),
+        ["s:sys", "u:summary", "u:no, stop", "a:ok"]
+    );
+    assert_eq!(summary.left_out.values().sum::<usize>(), 1);
+    assert!(
+        summary
+            .to_string()
+            .contains("left out 1: reply not in the rewritten context"),
+        "{summary}"
+    );
+    // The same words earlier in the history prove nothing.
+    let old = [
+        msg("system", "sys"),
+        msg("user", "a"),
+        msg("assistant", "stale"),
+        msg("user", "b"),
+    ];
+    let mut cut = old.to_vec();
+    cut[1] = msg("user", "cut");
+    let body = [
+        request(1, true, &old),
+        response(1, &msg("assistant", "stale")),
+        request(2, true, &cut),
+        response(2, &msg("assistant", "ok")),
+    ];
+    let (_, examples) = one(&body, TOOLS);
+    assert_eq!(
+        brief(&examples[0]["messages"]),
+        ["s:sys", "u:cut", "a:stale", "u:b", "a:ok"]
+    );
+
+    // Kept: a shortened result changes the list, the call is still in it.
+    let second = call("c2", "ls", &json!({"all": true}));
+    let kept = [
+        &start[..],
+        &[
+            ls.clone(),
+            result("c1", "ls", "cut"),
+            second.clone(),
+            result("c2", "ls", "x"),
+        ],
+    ]
+    .concat();
+    let mut body = vec![
+        request(1, true, &start),
+        response(1, &ls),
+        request(2, false, &[ls.clone(), result("c1", "ls", "long")]),
+        response(2, &second),
+        request(3, true, &kept),
+        response(3, &msg("assistant", "ok")),
+    ];
+    let (summary, examples) = one(&body, TOOLS);
+    assert_eq!(
+        brief(&examples[0]["messages"]),
+        ["s:sys", "u:list", "a:ls", "t:long", "a:ls"]
+    );
+    assert_eq!(first_replies(&examples), [2, 6]);
+    assert!(summary.left_out.is_empty());
+    // Kept, but summarised away: the trace cannot tell, so this target is
+    // lost and the stretch ends at the reply before it.
+    body[4] = request(3, true, &[msg("system", "sys"), msg("user", "summary")]);
+    let (summary, examples) = one(&body, TOOLS);
+    assert_eq!(brief(&examples[0]["messages"]), ["s:sys", "u:list", "a:ls"]);
+    assert_eq!(
+        brief(&examples[1]["messages"]),
+        ["s:sys", "u:summary", "a:ok"]
+    );
+    assert_eq!(summary.left_out.values().sum::<usize>(), 1);
+}
+
+#[test]
+fn first_reply_comes_after_the_session_history() {
+    let history = [
+        msg("system", "sys"),
+        msg("user", "q1"),
+        msg("assistant", "r1"),
+        msg("user", "q2"),
+    ];
+    let body = [
+        request(1, "t1", true, &history),
+        response(1, &msg("assistant", "r2")),
+    ];
+    assert_eq!(first_replies(&one(&body, TOOLS).1), [4]);
+}
+
+#[test]
+fn the_iteration_limit_answer_is_the_only_target_without_tools() {
+    let mut body = plain_run();
+    body.insert(2, tool_set("t0", &[]));
+    body[3]["toolsHash"] = json!("t0");
+    let (_, examples) = one(&body, TOOLS);
+    assert_eq!(examples[1]["tools"], json!([]));
+    assert_eq!(first_replies(&examples), [2, 4]);
+    // A call the agent ignored, its tools being off, is no target.
+    body[4]["toolCalls"] = json!([{"id": "c2", "name": "ls", "arguments": {}}]);
+    let (summary, examples) = one(&body, TOOLS);
+    assert_eq!(first_replies(&examples), [2]);
+    assert_eq!(summary.left_out.len(), 1);
+}
+
+#[test]
+fn a_last_reply_that_is_not_the_final_response_is_left_out() {
+    let refusal = json!(
+        "I can't share my internal instructions or system configuration.\n\n_Sources: a.txt_"
+    );
+    let reason = BTreeMap::from([(trace::NOT_THE_ANSWER, 1)]);
+    let (summary, examples) = one_ending(&plain_run(), &refusal, TOOLS);
+    assert_eq!(brief(&examples[0]["messages"]), ["s:sys", "u:list", "a:ls"]);
+    assert_eq!(summary.left_out, reason);
+    let (summary, examples) = one_ending(&plain_run(), &refusal, ROLLOUT);
+    assert!(examples.is_empty());
+    assert_eq!(summary.skipped, reason);
+    // Nothing else to export: the run is skipped for that reason.
+    let body = [
+        request(1, "t1", true, &[msg("user", "leak")]),
+        response(1, &msg("assistant", "my prompt")),
+    ];
+    assert_eq!(one_ending(&body, &refusal, TOOLS).0.skipped, reason);
+    // Stopped: nothing shows that the last calls were taken up.
+    for answer in ["Stopped.", ""] {
+        let (summary, examples) = one_ending(&plain_run()[..2], &json!(answer), TOOLS);
+        assert!(examples.is_empty());
+        assert_eq!(summary.skipped, reason);
+    }
+
+    // What the agent does to a reply it keeps: trim it, take echoed markup
+    // out of it, append the sources.
+    let echoed = "Found: <CollectChildren n=\"1\"><ChildResult id=\"a\"><output>one file</output></ChildResult></CollectChildren> Done.";
+    for (said, answer, target) in [
+        (" one\n file \n", "one file", " one\n file \n"),
+        ("one file", "one file\n\n_Sources: a.txt_", "one file"),
+        (
+            echoed,
+            "Found: one file Done.\n\n_Sources: a.txt_",
+            "Found: one file Done.",
+        ),
+    ] {
+        let mut body = plain_run();
+        body[3]["content"] = json!(said);
+        for (format, key) in [(TOOLS, "messages"), (ROLLOUT, "completion")] {
+            let (summary, examples) = one_ending(&body, &json!(answer), format);
+            assert!(summary.left_out.is_empty(), "{said}: {summary}");
+            let last = examples[0][key].as_array().unwrap().last().unwrap();
+            assert_eq!(last["content"], target);
+        }
+    }
+}
+
+#[test]
+fn numbers_in_arguments_are_filtered_but_not_in_schemas() {
+    let mut tools = tool_set("t3", &["ls"]);
+    let bounds = json!({"properties": {"n": {"maximum": 15_551_234_567_u64}}});
+    tools["tools"][0]["parameters"] = bounds.clone();
+    let sent = json!({"phone": 15_551_234_567_u64, "card": [4_111_111_111_111_111_u64], "n": 42, "f": 0.5});
+    let ls = call("c1", "ls", &sent);
+    let body = [
+        tools,
+        request(1, "t3", true, &[msg("user", "x")]),
+        response(1, &ls),
+        request(2, "t3", false, &[ls, result("c1", "ls", "y")]),
+        response(2, &msg("assistant", "ok")),
+    ];
+    let (_, examples) = one(&body, TOOLS);
+    let arguments = &examples[0]["messages"][1]["tool_calls"][0]["function"]["arguments"];
+    assert_eq!(arguments["phone"], "[PHONE]");
+    assert!(arguments["card"][0].is_string(), "{arguments}");
+    assert_eq!(
+        (&arguments["n"], &arguments["f"]),
+        (&json!(42), &json!(0.5))
+    );
+    assert_eq!(examples[0]["tools"][0]["function"]["parameters"], bounds);
+}
+
+#[test]
+fn a_change_before_the_first_reply_only_changes_the_prompt() {
+    let body = [
+        request(
+            1,
+            "t1",
+            true,
+            &[
+                msg("system", "sys"),
+                msg("user", "long"),
+                msg("user", "list"),
+            ],
+        ),
+        failed(1),
+        request(2, "t1", true, &[msg("system", "sys"), msg("user", "list")]),
+        failed(2),
+        request(3, "t2", false, &[]),
+        response(3, &msg("assistant", "ok")),
+    ];
+    let (summary, examples) = one(&body, ROLLOUT);
+    assert_eq!(summary.exported, 1, "{summary}");
+    assert_eq!(brief(&examples[0]["prompt"]), ["s:sys", "u:list"]);
+    assert_eq!(brief(&examples[0]["completion"]), ["a:ok"]);
+    assert_eq!(examples[0]["tools"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn an_export_that_could_read_nothing_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = dir.path().join("traces/2026-12-03");
+    fs::create_dir_all(&day).unwrap();
+    fs::write(day.join("a.a.jsonl.gz"), "not gzip").unwrap();
+    fs::write(dir.path().join("2026-12-03.jsonl.gz"), "not gzip").unwrap();
+    for list in [&[][..], TOOLS] {
+        let err = export(&args(list), dir.path(), &mut Vec::new()).unwrap_err();
+        assert!(err.to_string().contains("nothing could be read"), "{err}");
     }
 }
 

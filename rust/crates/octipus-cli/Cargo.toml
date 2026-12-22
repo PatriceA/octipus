@@ -13,6 +13,8 @@ base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 flate2 = "1"
+# `strip_swarm_scaffolding`: how the agent loop edits a last reply.
+octipus-agent = { path = "../octipus-agent" }
 octipus-core.workspace = true
 # The PII filter the trajectory recorder runs, run again at export.
 octipus-memory = { path = "../octipus-memory" }

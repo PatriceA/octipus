@@ -4,8 +4,10 @@
 //! `chat` reads the compact daily records under `<workspace>/trajectories/`,
 //! as `scripts/trajectories/export.ts` did; `tools` and `rollout` read the
 //! full traces under `trajectories/traces/<day>/` ([`trace`]). An operator
-//! command on the host: it runs the PII filter again over everything it
-//! writes, and its summary on stderr accounts for every run it read.
+//! command on the host: it runs the PII filter again over the messages, tool
+//! arguments and tool descriptions it writes (not over ids, tool and model
+//! names or the rest of `meta`), and its summary on stderr accounts for every
+//! run it read.
 
 mod trace;
 
@@ -256,6 +258,8 @@ struct Summary {
     malformed: usize,
     incomplete: usize,
     skipped: BTreeMap<&'static str, usize>,
+    /// Replies of exported runs that were not used, by reason.
+    left_out: BTreeMap<&'static str, usize>,
 }
 
 impl Summary {
@@ -293,6 +297,9 @@ impl std::fmt::Display for Summary {
         for (reason, n) in &self.skipped {
             writeln!(f, "[trajectories] skipped {n}: {reason}")?;
         }
+        for (reason, n) in &self.left_out {
+            writeln!(f, "[trajectories] left out {n}: {reason}")?;
+        }
         Ok(())
     }
 }
@@ -301,8 +308,19 @@ impl std::fmt::Display for Summary {
 /// filters to `out`.
 ///
 /// # Errors
-/// A missing or unlistable directory, or a failed write.
+/// A missing or unlistable directory, files of which none could be read, or
+/// a failed write.
 fn export(args: &ExportArgs, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Summary> {
+    let summary = export_files(args, dir, out)?;
+    anyhow::ensure!(
+        summary.unreadable == 0 || summary.scanned > 0,
+        "nothing could be read in {}",
+        dir.display()
+    );
+    Ok(summary)
+}
+
+fn export_files(args: &ExportArgs, dir: &Path, out: &mut dyn Write) -> anyhow::Result<Summary> {
     let mut summary = Summary::default();
     if args.format == Format::Chat {
         let files =
@@ -429,9 +447,29 @@ fn scrub(text: &str) -> String {
 /// The PII filter over every string of a JSON value, keys included. Run on
 /// the strings, not on the serialised text, so the result stays valid JSON.
 fn scrub_json(value: &Value) -> Value {
+    scrub_value(value, false)
+}
+
+/// [`scrub_json`], and over whole numbers too, as the recorder does: a phone
+/// or card number may be sent as one. Not for tool schemas, whose numbers are
+/// bounds.
+fn scrub_arguments(value: &Value) -> Value {
+    scrub_value(value, true)
+}
+
+fn scrub_value(value: &Value, numbers: bool) -> Value {
     match value {
         Value::String(s) => Value::String(scrub(s)),
-        Value::Array(items) => Value::Array(items.iter().map(scrub_json).collect()),
+        Value::Number(n) if numbers && !n.is_f64() => {
+            let plain = n.to_string();
+            let scrubbed = scrub(&plain);
+            if scrubbed == plain {
+                value.clone()
+            } else {
+                Value::String(scrubbed)
+            }
+        }
+        Value::Array(items) => items.iter().map(|v| scrub_value(v, numbers)).collect(),
         Value::Object(map) => {
             let mut out = serde_json::Map::new();
             for (key, value) in map {
@@ -440,7 +478,7 @@ fn scrub_json(value: &Value) -> Value {
                 while out.contains_key(&key) {
                     key.push('_');
                 }
-                out.insert(key, scrub_json(value));
+                out.insert(key, scrub_value(value, numbers));
             }
             Value::Object(out)
         }
