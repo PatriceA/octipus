@@ -24,13 +24,7 @@ Every agent row records what started it (`agents.source`, with details in
 | Shared room | A room turn in a shared space |
 | Manual test | *Test* on a hook |
 
-**How it is recorded.** Entry points that know more than the spawn does set an
-ambient origin around the work they start (`withAgentOrigin` in
-`src/core/agent-origin.ts`): the hook runner (`HookManager.triggerHook`) with the
-hook's id and name, the Companion dispatcher with the goal, and the pipeline
-walk with the pipeline id. `AgentManager.spawn` resolves the origin of each new
-agent from that, its parent and the turn's channel (`resolveAgentOrigin`), and
-writes it with the row.
+**How it is recorded.** The backend records an origin when it starts an agent. Hooks, Companion goals, and pipeline runs can supply identifying context. Child runs can inherit their parent’s origin.
 
 Rows written before migration `0170_agent_origin` have no origin. Mission
 control shows them as **Not recorded** rather than guessing.
@@ -145,3 +139,5 @@ and each specialist role, including a role only seen on older to-dos or hooks
 A banner says when the server's heartbeat is switched off or `tasks/write` is
 not allowed, since either stops every role heartbeat. Role prompts and lane
 bindings are edited on *Topics*.
+
+**Last updated 2026-12-21.** Checked against the Rust source without running the backend.

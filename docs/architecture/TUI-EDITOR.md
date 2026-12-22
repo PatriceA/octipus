@@ -1,5 +1,7 @@
 # Terminal UI architecture
 
+The terminal clients communicate with the Rust backend through its [WebSocket gateway](gateway.md). The [WebSocket contract](../../contract/ws-messages.schema.json) defines the wire messages.
+
 Octipus's chat shell (`src/tui-pi/`) and editor (`src/tui-editor/`) use `@mariozechner/pi-tui` for differential terminal rendering, the chat composer and overlays. They reach it only through `src/tui-kit/`, which re-exports by name what the code uses and also holds `terminal-text.ts`, the boundary that reduces outside text to what a terminal draws predictably; `src/tui-kit/seam.test.ts` fails when another file imports pi-tui. The file editor uses Octipus's own `Buffer` and `TextEditor` components.
 
 ## Shared conversation presentation
@@ -128,3 +130,5 @@ This writes HTML/text representations of captured terminal cells for inspection.
 - Divider positions are kept for the session, not across launches.
 - Spacing marks (Devanagari and similar) can be measured narrower than terminals draw them (the width audit in `src/tui-kit/terminal-text.width.test.ts`).
 - Local commands such as chat login/resume are not fully shared with the editor.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

@@ -45,7 +45,7 @@ server, once.
 ## Engines are models
 
 Every place that hears or speaks resolves its engine from the lane
-(`src/voice/resolve.ts`):
+(`rust/crates/octipus-api/src/routes/voice/engines.rs`):
 
 - **primary, then backup** — a primary that cannot run (not installed, no key,
   the server is down) or fails falls to the backup, logged with the reason;
@@ -113,7 +113,7 @@ A server at a private address counts as local: protected content may use it.
 
 What differs between models rides on the row (`metadata.speech`, editable
 under the engine's *Advanced* settings). What is known of its model id
-(`src/voice/speech-hints.ts`) applies without being stored, so these work by
+(`rust/crates/octipus-api/src/routes/voice/speech.rs`) applies without being stored, so these work by
 naming them:
 
 | Model | Lane | What the row starts with |
@@ -194,9 +194,9 @@ the mobile app's *Octipus server* mode both use it.
 The client opens `/voice?mode=conversation&session=<chat session>&token=<ws
 ticket>` and is a transport: it streams the microphone as 16 kHz mono PCM —
 all the time, with echo cancellation — and plays the audio it is sent. The
-server (`src/voice/session.ts`):
+server (`rust/crates/octipus-api/src/routes/voice/conversation.rs`):
 
-1. **Ends the turn** (`src/voice/endpointer.ts`): speech starts after 60 ms of
+1. **Ends the turn** (`rust/crates/octipus-api/src/routes/voice/conversation.rs`): speech starts after 60 ms of
    sound above the room's own level, and ends after a pause of
    `voice.endpointSilenceMs` (700 ms). A click or a cough is not a turn.
 2. **Transcribes it**: a streaming engine hears continuously and its text is
@@ -209,7 +209,7 @@ server (`src/voice/session.ts`):
    through the sentence chunker; each sentence is synthesised as soon as it is
    complete, the next one while the current one plays. Markup, code, links
    and the sources footer are never read out
-   (`src/shared/speech-text.ts`, shared with the web).
+   (`rust/crates/octipus-api/src/routes/voice/speech_text.rs`, shared with the web).
 5. **Stops when talked over** (`voice.bargeIn`): sustained speech above the
    reply's own echo cancels what is queued and becomes the next turn. Speech
    that starts while a reply is still being synthesised (not yet heard) drops
@@ -291,9 +291,8 @@ anyone else gets the lanes' bindings.
 
 Unchanged, and on top of the pipeline. With the web's voice mode on
 (`voice.set`), a work request is not dispatched at once: Octipus proposes an
-approach out loud — or asks one clarifying question — and waits for "yes"
-(`src/core/agent/voice-plan-gate.ts`). Long turns are narrated
-(`src/voice/narrator.ts`): an agent the root agent starts is announced, and
+approach out loud — or asks one clarifying question — and waits for "yes". Long turns are narrated
+(`rust/crates/octipus-agent/src/narration.rs`): an agent the root agent starts is announced, and
 its finish too, unless the answer is already being spoken. The root agent's
 own start is not announced. Interactive planning turns run on the model mapped
 to the **`voice` topic**.
@@ -352,14 +351,14 @@ removed — nothing on the server listened for one.
 
 | Area | File |
 |------|------|
-| Lane resolution: primary/backup, protection, accounting, voices, PCM streams | `src/voice/resolve.ts` |
-| Engines as model rows; your own speech server; the language engines are sent | `src/voice/speech-rows.ts`, `src/voice/compatible.ts`, `src/voice/speech-hints.ts`, `src/voice/speech-language.ts` |
-| Engine adapters (subprocess and socket plumbing) | `src/voice/stt.ts`, `src/voice/tts.ts`, `src/voice/resident-worker.ts`, `*_worker.py` |
-| Voice profiles | `src/voice/profiles.ts` |
-| The conversation: endpointing, the session, the socket | `src/voice/endpointer.ts`, `src/voice/session.ts`, `src/api/voice-ws.ts` |
-| Text shaping, sentence chunking, the spoken-reply directive | `src/shared/speech-text.ts` |
-| Installing local engines; the Voice page's data | `src/voice/install-jobs.ts`, `src/voice/provision.ts`, `src/voice/whisper.ts`, `src/voice/overview.ts` |
-| Routes | `src/api/routes/voice.ts` |
+| Lane resolution: primary/backup, protection, accounting, voices, PCM streams | `rust/crates/octipus-api/src/routes/voice/engines.rs` |
+| Speech engine settings and language hints | `rust/crates/octipus-api/src/routes/voice/speech.rs` |
+| Engine adapters (subprocess and socket plumbing) | `rust/crates/octipus-api/src/routes/voice/local.rs` and `rust/crates/octipus-api/src/routes/voice/workers/` |
+| Voice profiles | `rust/crates/octipus-api/src/routes/voice/profiles.rs` |
+| The conversation: endpointing, the session, the socket | `rust/crates/octipus-api/src/routes/voice/conversation.rs`, `rust/crates/octipus-api/src/routes/voice/conversation.rs`, `rust/crates/octipus-api/src/routes/voice/conversation.rs` |
+| Text shaping, sentence chunking, the spoken-reply directive | `rust/crates/octipus-api/src/routes/voice/speech_text.rs` |
+| Local engine installation | `rust/crates/octipus-api/src/routes/voice/install.rs` |
+| Routes | `rust/crates/octipus-api/src/routes/voice/mod.rs` |
 | Web | `web/components/settings/voice-tab.tsx`, `web/hooks/useVoiceRealtime.ts`, `web/components/chat/prompt-input.tsx` |
 
 ---
@@ -378,11 +377,11 @@ Two ways a call runs:
 - **Live media stream** (any of the three carriers, `voice.streaming` on,
   `voice.publicUrl` reachable over wss): the carrier streams the call's audio
   both ways and Octipus runs the same pipeline as the web conversation
-  (`src/voice/telephony/media-call.ts`): its endpointer ends the caller's turn,
+  (`rust/crates/octipus-api/src/routes/voice/media_call.rs`): its endpointer ends the caller's turn,
   the Transcription lane hears it, the reply is spoken sentence by sentence
   while the model writes it (μ-law, 20 ms frames, paced in real time), and
   talking over a reply stops it. The carriers differ only in how the stream
-  is started and in their frame format (`src/voice/telephony/media-wire.ts`):
+  is started and in their frame format:
   Twilio `<Connect><Stream>`; Telnyx `streaming_start` with bidirectional RTP
   in PCMU (after the greeting has been spoken); Plivo `<Stream
   bidirectional="true" keepCallAlive="true" contentType="audio/x-mulaw;rate=8000">`.
@@ -394,7 +393,7 @@ Two ways a call runs:
   `/api/voice/webhook/audio/:id`) when one is bound and `voice.publicUrl` is
   set, else read by the carrier's own voice in `voice.language`.
 
-Both use one reply implementation (`src/voice/telephony/reply.ts`). The prompt
+Both use one reply implementation (`rust/crates/octipus-api/src/routes/voice/reply.rs`). The prompt
 is the call's own (`make_call`'s `instructions`), else `voice.expertPrompt`,
 else a phone prompt built on the spoken-reply directive. The model ends a call
 with `[END_CALL]` after a farewell. Calls in progress and those ended in the
@@ -617,9 +616,9 @@ request. A question still open when you hang up is refused. The request also
 shows in the web and mobile apps as usual, and answering it there works too.
 If you talk over a reply, the turn still finishes; its answer is in the chat.
 
-Code: `src/voice/telephony/assistant.ts` (who gets it, the conversation with
-the root agent), the gate in `call-flow.ts`, the wiring in
-`src/api/voice-media-ws.ts`.
+Code: `rust/crates/octipus-api/src/routes/voice/assistant.rs` (who gets it, the conversation with
+the root agent), the media connection in
+`rust/crates/octipus-api/src/routes/voice/media.rs`.
 
 ### API Endpoints
 
@@ -726,3 +725,5 @@ These patterns should be applied regardless of which provider is used:
 - **Webhook signature verification** — always verify inbound webhooks using the provider's signing method and timing-safe comparison.
 - **XML/response escaping** — escape all dynamic content in TwiML or XML responses to prevent injection.
 - **Gather speech with fallback** — always re-prompt on silence instead of dropping the call.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

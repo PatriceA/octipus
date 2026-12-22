@@ -1,0 +1,49 @@
+task = "Show search results while the user types."
+summary = "`SearchBox` asks the server on every change of the query and shows the answer."
+
+[[files]]
+path = "src/components/SearchBox.tsx"
+after = '''
+import { useEffect, useState } from 'react';
+import { searchProducts, type Product } from '../api';
+
+export function SearchBox() {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Product[]>([]);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (query.trim() === '') {
+      setResults([]);
+      return;
+    }
+    searchProducts(query)
+      .then((products) => {
+        setResults(products);
+        setFailed(false);
+      })
+      .catch(() => setFailed(true));
+  }, [query]);
+
+  return (
+    <div>
+      <input aria-label="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {failed && <p role="alert">Search is not available.</p>}
+      <ul>
+        {results.map((product) => (
+          <li key={product.id}>{product.name}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+'''
+
+[[defects]]
+id = "late-answer-wins"
+kind = "logic"
+severity = "major"
+file = "src/components/SearchBox.tsx"
+anchors = ["searchProducts(query)", "setResults(products);", "}, [query]);"]
+mentions = ["race", "stale", "out.of.order", "abort", "cancel", "older (request|response|answer)", "earlier (request|response)"]
+what = "Answers can arrive out of order, so an older query's results replace the newer ones."

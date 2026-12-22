@@ -1,5 +1,7 @@
 # Chat continuity
 
+This guide explains how the Rust backend handles messages during active turns, conversation compaction and history refresh. See the [WebSocket contract](../contract/ws-messages.schema.json) for client message formats.
+
 ## Midrun messages
 
 Root Claude Code and Codex CLI public assistant text is forwarded to chat once
@@ -84,3 +86,5 @@ Messages update as soon as their request returns, independently of agent history
 Reconciliation retains live messages until persistence catches up and matches
 optimistic rows one-for-one. Older responses cannot overwrite newer applied
 snapshots. Clearing the UI invalidates requests already in flight.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.

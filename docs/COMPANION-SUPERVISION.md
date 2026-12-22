@@ -97,21 +97,20 @@ Activation uses a durable intent and a detached launcher. The default policy wai
 
 The managed-activation switch controls this handoff. Approved arbitrary maintenance scripts still have the server account's OS capabilities and can affect services themselves; this switch is not an OS privilege boundary. An uncertain launcher outcome is reconciled with fresh service-state evidence, without claiming that a restart happened merely because the service is healthy.
 
-## Rollout and validation
+## Defaults and validation
 
-Supervision is disabled by default, autonomy defaults to observation, and maintenance/managed activation are separately disabled. Existing chats and pipelines are not enrolled or replayed on upgrade. Shared-workspace supervision is outside this first release.
+Supervision is disabled by default. Autonomy defaults to observation.
+Maintenance and managed activation have separate switches. Existing chats
+and pipelines are not enrolled or replayed on upgrade.
 
-The acceptance suite exercises a deterministic agent-service boundary with a real embedded database and required Linux process sandbox: goal intake, dispatch, persisted failure, database close/reopen, automatic incident diagnosis, maintenance repair, fresh affected-runtime verification, exactly one original-session continuation and evidence-backed goal completion. Separate fixtures cover external launcher outcomes and durable resume intents. Browser scenarios cover intake, retry keys, settings, goal-wide approval/revocation and verification display.
-
-Run the focused checks with:
+The Rust Companion API regression checks settings requests against PostgreSQL.
+Run it from `rust/` with Docker available:
 
 ```sh
-npx vitest run src/core/companion src/db/repositories/companion-supervision-repository.test.ts src/core/agent/worker-spawner-metadata.test.ts scripts/companion-activate.test.ts
-npx playwright test tests/web/companion-supervision.spec.ts
-npm run typecheck
-npm run lint
-npm run catalog:check
-npm run build
+cargo nextest run -p octipus-api --test r1_companion_native
 ```
 
-Required-sandbox acceptance cases explicitly skip where bubblewrap/firejail is unavailable; they never fall back to an unconfined execution and claim sandbox verification. Cross-connection PostgreSQL lock ordering has been code reviewed; embedded tests exercise persistent claims and transaction outcomes rather than independent PostgreSQL connections. Production service restart and a physical USB device are not exercised by the isolated fixtures.
+The [browser suite](../tests/web/companion-supervision.spec.ts) covers
+Companion workflows. See [Testing](TESTING.md#clients) for its setup.
+
+**Last updated 2026-12-21.** Checked the Rust and browser test entry points. The suites were not run.

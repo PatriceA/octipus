@@ -1,29 +1,32 @@
 # Configuration
 
-Create a `.env` file or use `npm run setup` to generate one interactively. Runtime settings migrate to the database on first boot; later changes belong in Settings or the API. Bootstrap fields remain environment-backed. See [Configuration precedence](CONFIGURATION-PRECEDENCE.md).
+This guide covers bootstrap variables and runtime settings for the Rust
+backend. Use `octipus setup --non-interactive` to initialize a local install.
+Runtime settings migrate to the database on first boot. See
+[Configuration precedence](CONFIGURATION-PRECEDENCE.md).
 
 ## Ports
 
-| Service | Port | Env Var |
-|---------|------|---------|
-| Backend API | 3005 | `API_PORT` (or `PORT`) |
-| Web UI | 3007 | `WEB_PORT` (Vite development server and production server) |
+| Service | Default port | Setting |
+| --- | --- | --- |
+| Native API and built web UI | 3005 | `API_PORT` (or legacy `PORT`) |
+| Vite development server | 3007 | `WEB_PORT` |
+| Docker web UI and API | 3017 | `OCTIPUS_WEB_PORT` |
+| Docker API alias | 3015 | `OCTIPUS_API_PORT` |
 
-`.env.example` ships `PORT=3005`, so that is the port you get from a normal
-install; with neither `API_PORT` nor `PORT` set, the code falls back to 3000
-(`src/config/bootstrap-loader.ts`). The Vite development server defaults to 3007 and accepts `WEB_PORT` — under Docker
-Compose the host-side ports are `OCTIPUS_API_PORT` (default 3015) and
-`OCTIPUS_WEB_PORT` (default 3017), mapped onto 3005/3007 in the container.
+Both Docker ports map to container port 3005. Without a configured native
+port, the [bootstrap loader](../rust/crates/octipus-core/src/config.rs) falls
+back to 3000.
 
 ## Environment Variables
 
 ```env
 # ─── Storage (choose embedded or external) ────────────────────
-STORAGE_MODE=external                 # embedded uses PGlite; no PostgreSQL service needed
+STORAGE_MODE=external                 # embedded starts the bundled PostgreSQL instance
 # DATA_DIR=~/.octipus/data             # embedded database directory
 DATABASE_URL=postgres://user:password@localhost:5432/octipus
 
-# Security keys (minimum 32 characters each, use `npm run setup` to generate)
+# Security keys (minimum 32 characters each, use `octipus setup --non-interactive` to generate)
 MASTER_KEY=your-master-key-at-least-32-characters
 JWT_SECRET=your-jwt-secret-at-least-32-characters
 SESSION_SECRET=your-session-secret-at-least-32-chars
@@ -49,8 +52,7 @@ OLLAMA_URL=                            # Ollama URL (optional — set in Setting
 # Provider API keys (OpenAI, Anthropic, Gemini) are stored in the encrypted vault.
 
 # ─── First-boot model bootstrap (consumed once, then ignored) ─
-# Written by `npm run setup` / `octi init`. On first boot,
-# `bootstrapDefaultModel` reads these, seeds a single default
+# On first boot, the model bootstrap reads these and seeds a single default
 # model_config row, stores the API key in the vault, and stops
 # touching .env. Editing these after first boot has no effect —
 # use the Models page instead. See CONFIGURATION-PRECEDENCE.md.
@@ -127,7 +129,7 @@ MCP_SERVERS_CONFIG=./mcp-servers.json     # Path to MCP client server config (se
 #                                      # never share one id: each would clear the other's live leases.
 # OCTIPUS_SINGLE_PROCESS=0             # 1 = exactly one server process uses this database: clear every lease at
 #                                      # startup. Never set it when several processes share the database.
-#                                      # (Embedded PGlite always behaves this way.)
+#                                      # (Embedded storage is local to one backend.)
 
 # ─── Migrations ──────────────────────────────────────────────
 SKIP_MIGRATIONS=false                  # Use true only if migrations are applied separately before deployment
@@ -156,7 +158,7 @@ Resolution order inside the swarm spawner (`SwarmSpawner.resolveChildModelAndExp
 3. Throw — if neither resolves, with a message pointing at the Models page. No silent fallback.
 
 - Agent and Subagent children resolve their own topic bindings, not the parent's model. The root alone can fall back to the configured default.
-- The embedding path (`litellm-client.ts:embed()`) and vision path (`visual/analyzer.ts`) resolve the `embedding` / `vision` topic bindings the same way, or throw.
+- The embedding and vision paths resolve the `embedding` / `vision` topic bindings the same way, or throw.
 
 Bind models to topics via the web UI (**Settings → Models → Edit → Topics**) or the API (`PATCH /api/models/:name`).
 
@@ -164,17 +166,17 @@ Bind models to topics via the web UI (**Settings → Models → Edit → Topics*
 
 | Key | Default | Purpose |
 |---|---|---|
-| `swarm.perUserSpawnsPerMinute` | 30 | Per-user rate limit on `spawn_child` invocations. Enforced by `rate-limiter.ts`. |
+| `swarm.perUserSpawnsPerMinute` | 30 | Per-user rate limit on `spawn_child` invocations. |
 | `swarm.orphanReaperIntervalMs` | 600000 | Interval for the orphan reaper sweep that flips long-running `swarm_nodes` to `cancelled` after process restart. |
 
-Swarm level budgets are configurable under `swarm.levelDefaults.root`, `.agent`, and `.subagent` (`tokens`, `wallMs`, `fanOut`, `maxPendingDetached`). `getLevelDefault` in `src/core/swarm/types.ts` reads them, falling back to `LEVEL_DEFAULT`. These are execution bounds, not exact billing limits. `swarm.contractRetries` defaults to `1` (range 0–5) for retryable failed scorer gates.
+Swarm level budgets are configurable under `swarm.levelDefaults.root`, `.agent`, and `.subagent` (`tokens`, `wallMs`, `fanOut`, `maxPendingDetached`). See [swarm defaults](../rust/crates/octipus-core/src/swarm.rs). These are execution bounds, not exact billing limits. `swarm.contractRetries` defaults to `1` (range 0–5) for retryable failed scorer gates.
 
 In **Settings → Configuration → Swarm**, `root.tokens` is the root turn's initial shared pool (`swarm.levelDefaults.root.tokens`, default 2,000,000). It is separate from **Agent → maxTokenBudget** (`agent.maxTokenBudget`), which bounds the worker and is also the default session budget. Raising the general agent budget does not raise the root swarm pool. New root turns snapshot their configured tokens, wall-clock and fan-out limits; their stored token cap is what the swarm tree displays. Existing tree rows retain their recorded caps. The spawn budget calculation can adopt a higher live parent pool for subsequent delegation without rewriting historical tree rows.
 
 
 `swarm.worktreeIsolation` (default `false`, env `SWARM_WORKTREE_ISOLATION`) gives each coding-role child running on a CLI adapter (Claude Code, Codex, or any other CLI model) its own git worktree under `~/.octipus/worktrees/<id>` on a branch `octipus/<id>`. It applies only to dev-mode sessions whose project directory is itself a git repository root (never the per-user sandbox), and only when that project has no uncommitted tracked changes at spawn time: a worktree starts at `HEAD` and would not see them, and its merge would be skipped anyway, so such a child runs on the shared tree. Retries of the same child reuse its worktree. On completion the framework commits any uncommitted work on that branch and reports `{branch, headSha, diffStat, filesChanged, merge}` on the child's receipt. It merges the branch into the project's current branch (`git merge --no-ff`) only when the child finished `ok` from an attempt that ran in the worktree (not a native backup-model attempt, `skipped_other_attempt`), and the project is on a branch, has no uncommitted tracked changes or merge in progress (`skipped_dirty`), and still contains the commit the worktree started from (`skipped_moved`). A conflict is aborted and the branch kept. Unmerged branches are never deleted, and a worktree whose `HEAD` is on no branch (a detached commit) is removed only after that commit is kept by fast-forwarding `octipus/<id>` or by a `octipus/<id>-detached` ref. Every server-side git call runs with repository hooks and fsmonitor disabled. Agents spawned by a worktree child (and their own children) inherit its worktree instead of creating another: a CLI descendant runs there, a native descendant's file and shell tools resolve against it (its `projectPath`), and their evidence gates measure it; their work is captured by the worktree child's own commit and merge. A fresh worktree has no dependencies installed, so when the repo root has `node_modules`, the worktree's `node_modules` is a single symlink to it, and `/node_modules` is added once, with a comment, to the repository's `.git/info/exclude` (git keeps that file in the shared git directory, so the line also applies to the main tree, where it only affects an untracked root `node_modules`). That `node_modules` is shared, not isolated: an install or delete inside a worktree changes the project's real dependencies. `swarm.worktreeLinkNodeModules` (default `true`, env `SWARM_WORKTREE_LINK_NODE_MODULES`) turns the symlink off, leaving worktrees without `node_modules`. While the flag is on, the orphan reaper removes an abandoned worktree only when it is clean and its `HEAD` and branch are merged into the project, and reports the rest; a worktree whose owning process is still alive (`<id>.pid`) is left alone. If a worktree cannot be created, the child runs on the shared tree as before.
 
-Both this `tokens` cap and `AGENT_MAX_TOKEN_BUDGET` (`agent.maxTokenBudget`, per-agent) are spend proxies, not context-fill meters. `AgentWorker`'s own budget gate (`src/core/agent-worker.ts:973`) checks `this.billableTokensUsed` directly — fresh input plus paid cache writes plus output, cache reads excluded (`billableTokens` in `src/models/billable-tokens.ts`) — a field the worker always owns, so there's no fallback there. `checkSpawnBudget`'s `syncParentTokenUsage` (`src/core/swarm/spawn-budget.ts:68`) reads the same billable figure off the worker via `getBillableTokens?.()`, but falls back to `getTotalTokens?.()` — the grand total — for a worker reference with no billable method. `getTotalTokens()` itself, and `sessions.token_count`, stay on the grand total including cache reads; a well-cached run can show a large token count there while staying cheap and nowhere near its budget.
+The swarm token cap and `agent.maxTokenBudget` are spend limits. The runner tracks billable usage separately from total session tokens, which can include cache reads. See [the runner](../rust/crates/octipus-agent/src/runner.rs) and [usage accounting](../rust/crates/octipus-models/src/cost.rs).
 
 ## Pipeline Config
 
@@ -315,35 +317,15 @@ header is read right to left, skipping trusted proxies, and the first other
 hop is the client. An entry that is not an address or CIDR range is rejected
 when the configuration loads.
 
-The bundled web server (`web/serve.mjs`: port 3007 in the image, published as
-3017 by `docker-compose.yml`) proxies `/api`, `/a` and `/__artifacts__` to the
-backend over loopback and appends its peer address to `X-Forwarded-For`. In
-that setup, set `TRUSTED_PROXIES=127.0.0.1,::1` so the backend sees each
-browser's address instead of one shared one; a client that forges the header
-only adds hops left of the real one, which are ignored. If nginx or a load
-balancer sits in front of port 3017, list it too, and have it set or append
-`X-Forwarded-For` as above (a front proxy that sends only `X-Real-IP` is not
-enough here, because the bundled server always sends `X-Forwarded-For`).
+The Rust backend serves the bundled web UI and API on the same port. With a
+reverse proxy in front, list the proxy in `TRUSTED_PROXIES` and have it set
+or append the forwarding header as described above.
 
-## Docker Services
+## Docker services
 
-Embedded mode requires no external database service. For external mode, provide PostgreSQL with pgvector. The following is an example for operators who maintain a separate `~/docker-services` Compose project; that directory is not shipped by Octipus:
-
-```bash
-# Start required services
-cd ~/docker-services
-docker compose up -d db
-
-# Start optional services
-docker compose up -d ollama litellm searxng
-```
-
-| Service | Port | Image | Required |
-|---------|------|-------|----------|
-| PostgreSQL | 5432 | `pgvector/pgvector:pg18` | External storage mode only |
-| Ollama | 11434 | `ollama/ollama:rocm` | No |
-| LiteLLM | 4000 | `ghcr.io/berriai/litellm:main-latest` | No |
-| SearXNG | 8888 | `searxng/searxng:latest` | No |
+The checked-in [Compose stack](../docker-compose.yml) runs the Rust backend
+and external PostgreSQL with pgvector. See [Docker deployment](DOCKER.md)
+for the service names and published ports.
 
 ## Artifacts hosting
 
@@ -421,18 +403,11 @@ Both retention settings are also in Settings → Artifacts
 (`artifacts.retentionDays`, `artifacts.trashDays`) and take effect at the next
 hourly cleanup pass; see [ARTIFACTS.md](./ARTIFACTS.md#cleanup-and-retention).
 
-## Backend build freshness
+## Backend binary selection
 
-`npm run build` records source-content fingerprints and runtime-output checksums
-in `dist/build-info.json`. In a source checkout, `octi start`/`restart` rebuilds
-when inputs or outputs differ, including restored files with fresh timestamps.
-Older bundles without a receipt rebuild once. Packaged installs without source
-retain their existing launch behavior.
-
-Supervisor status separates the checkout's `checkoutCommit` from the verified
-artifact's `commit`, `artifactSha256` and `buildDirty`. An unverified or legacy
-artifact reports an unknown commit rather than borrowing the checkout's SHA.
-
+`bin/octi` runs the Rust backend binary. Set `OCTIPUS_BIN` to select an
+explicit path. Otherwise the launcher checks the local release build and
+PATH. Use [Development](DEVELOPMENT.md#build-and-run) for the build command.
 
 ### Default token budgets
 
@@ -467,3 +442,5 @@ Concurrency, API rate limits, model context/output limits and security
 boundaries have not been increased by this budget change. Companion already
 starts with a 10,000,000-token daily budget and a 1,000,000-token background-turn
 budget.
+
+**Last updated 2026-12-21.** Checked bootstrap and port settings against source. Settings were not applied to a running instance.

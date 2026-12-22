@@ -1,16 +1,19 @@
 # Audit exceptions and the legacy allowlist
 
-## CI: `scripts/audit-exceptions.json`
+Use this guide to interpret npm dependency audits and manage scoped exceptions.
+The Rust workspace uses `cargo deny check` from `rust/`.
+
+## CI for npm dependencies
 
 CI runs `npm run audit:all` in `.github/workflows/dependency-audit.yml` on pull
-requests, pushes to main, and daily. It checks all three npm lockfiles, including
+requests, pushes to main, and daily. It checks the root client/tooling and `web/` lockfiles, including
 development dependencies, and fails on any reported vulnerability or audit error
 that `scripts/audit-exceptions.json` does not accept (`scripts/audit-exceptions.mjs`
 decides). Each entry:
 
 ```jsonc
 {
-  "folder": "web",                       // ".", "web" or "mcp-server"
+  "folder": "web",                       // "." or "web"
   "advisory": "GHSA-fc5q-39xc-vjpf",     // one advisory
   "package": "picomatch",                // the one package it is in
   "hoisted": true,                       // optional, see below
@@ -85,3 +88,5 @@ The file is a JSON array of entries. Each entry:
 2. Add an entry with a real `reason` and a near-term `expires`.
 3. Re-run the check; it should now pass.
 4. The entry shows up in the diff, so acceptance is reviewable in the PR.
+
+**Last updated 2026-12-21.** Checked the audit scripts and workflow. Audits were not run.

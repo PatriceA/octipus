@@ -121,7 +121,7 @@ last run did counts as done.
   the inbox watch). The choice is the
   `modules.picked` answer; picking other use cases starts it again.
 - **`GET /api/onboarding`** reports what is already set up
-  (`src/core/onboarding/state.ts`). Install-wide facts (model rows, provider
+  (`rust/crates/octipus-api/src/routes/onboarding_state.rs`). Install-wide facts (model rows, provider
   keys, MCP servers, CLI tools on the host) are only read for admins. Every
   source fails soft to "not set up".
 - **`GET /api/onboarding/progress`** returns only the saved progress. The home
@@ -156,20 +156,11 @@ step to hand to the admin.
 
 ## Setup journey and readiness boundaries
 
-The installer automatically installs Octipus's application dependencies.
-`octi start` also checks the lockfiles and installs changed application
-dependencies before rebuilding. It does not install Node or arbitrary host
-programs: those remain system prerequisites or optional capabilities.
-
-The entry paths share the same terminal wizard (`scripts/setup-wizard.ts`):
-Linux/macOS/WSL use `scripts/install.sh`, Windows uses `scripts/install.ps1`,
-and Docker uses remote setup against the container API. The quick installer
-builds the application and starts the web UI. The full wizard prints the
-start command; it does not leave the whole web stack running automatically.
+The Linux, macOS, and WSL2 installer builds the Rust backend and MCP binaries, then runs `octipus setup --non-interactive`. Complete model checks and optional configuration in the web guide. On Windows, install through WSL2 or Docker.
 
 | Stage | What it does | What that proves |
 | --- | --- | --- |
-| Installer | Checks Git/Node/npm, installs dependencies, builds the application | The application can start on that machine; it does not install every optional program |
+| Installer | Checks Git, curl, and Cargo, then builds the Rust binaries | The application can start on that machine; it does not install every optional program |
 | Terminal setup | Chooses storage, creates/reuses secrets, starts a temporary backend, registers/logs in the admin | A reachable backend and an administrator account |
 | Model setup | Stores the provider key in the vault, registers a model and assigns the text lanes | Configuration exists; the terminal wizard does not itself run a model completion |
 | Basic web guide | Reads existing setup, collects any missing model details, runs the model check, then binds a newly chosen model | An API/local model responds, or the selected CLI executable is present; tool use and CLI sign-in still need a real chat |
@@ -182,14 +173,12 @@ or start unattended work. Those choices belong in Settings → Companion &
 automation and Settings → Environments & Access. Document search is left
 off by default until someone chooses and configures an embedding model.
 
-Remaining limits for a completely beginner-friendly install:
+Host and provider requirements:
 
-- The installer still requires Git and a supported Node/npm installation.
+- The installer still requires Git, curl, and a Rust toolchain.
   Missing prerequisites produce instructions, not automatic installation.
 - API providers require an account, credentials and any required billing.
-  Local models need Ollama and a downloaded model; the optional terminal
-  hardware recommendation can help, but the web guide does not download a
-  model just because its name was entered.
+  Local Ollama models need an Ollama server and the downloaded model.
 - Model checks prove connectivity, not tool-calling quality or successful
   completion of arbitrary work. Custom providers without standard connection
   details and non-admin users need their administrator to verify the model.
@@ -198,3 +187,5 @@ Remaining limits for a completely beginner-friendly install:
   it should not be mistaken for a finished integration.
 - Companion supervision is a separate optional configuration and model
   binding. A working ordinary chat does not imply supervision is enabled.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -25,14 +25,14 @@ This page describes what is built. The full design is
 - Who may do what is `workspace_members (workspace_id, user_id, role)`. It is
   read from the database on every request — never from a cached session —
   through one function, `getMembership(userId, workspaceId)`
-  (`src/core/spaces/service.ts`).
+  (`rust/crates/octipus-api/src/routes/spaces.rs`).
 - A space never appears in the personal workspace list of its creator or its
   members, and the personal workspace routes (`/api/me/workspaces`) cannot
   rename, transfer or delete it.
 
 ## Roles
 
-Roles are code (`src/security/space-access.ts`, `can(role, action)`):
+Roles are code (`rust/crates/octipus-api/src/routes/spaces.rs`, `can(role, action)`):
 
 | Action | owner | editor | commenter | viewer | guest |
 |---|---|---|---|---|---|
@@ -47,7 +47,7 @@ Roles are code (`src/security/space-access.ts`, `can(role, action)`):
   an owner first.
 - A user who is the last owner of a space, or who authored content in one
   (tasks, task comments, notes, documents, links, artifacts), **cannot be
-  deleted** (`assertDeletable`, `src/security/user-deletion.ts`): the account
+  deleted**: the account
   cascade would take that content with it. The refusal names the spaces. A
   user who may be deleted first leaves each space they belong to, with its
   audit row and the consequences below.
@@ -108,7 +108,7 @@ role has one.
 ## When a membership changes
 
 Removing a member, downgrading their role or changing a guest's scope takes
-effect at once (`onMembershipChanged`, `src/core/spaces/membership.ts`):
+effect at once :
 
 - their running agents in the space stop;
 - their queued background jobs there (learning checks, document processing)
@@ -138,7 +138,7 @@ removal, an invite or a purge.
 - **Delete for good** (`DELETE /api/spaces/<id>`, owner) only for a space
   archived at least `spaces.purgeAfterArchiveDays` days (default 7). In one
   transaction it deletes every row of the space — every table listed as
-  `delete` in `WORKSPACE_TABLES` (`src/db/workspace-tables.ts`), plus rows
+  `delete` in `WORKSPACE_TABLES` (`rust/crates/octipus-api/src/routes/space_purge.rs`), plus rows
   keyed by the space's sessions — checks that none is left (and aborts,
   changing nothing, if one is), writes a
   `space_purged` audit row and deletes the space. Its directories
@@ -164,8 +164,7 @@ slug). When it names a space the caller is a member of, the server marks the
 request's principal shared, with the member's role, read from the database
 for that request.
 
-- **Which routes act on the space.** `SPACE_ROUTES`
-  (`src/api/space-routes.ts`): notes, tasks and comments, documents,
+- **Which routes act on the space.** The [route dispatcher](../rust/crates/octipus-api/src/routes/mod.rs) handles these space-scoped resources: notes, tasks and comments, documents,
   artifacts and their hosted pages, knowledge, sessions (the member's own
   private chats in the space, and their files), spaces and notifications.
   Every other route — chat approvals, models, search, settings, memories… —
@@ -177,19 +176,14 @@ for that request.
   lists and stops its agents. Anything that runs the model — starting an
   agent or a pipeline, a follow-up message, resuming or approving a pipeline
   — runs personal, where a space's session is not found; a space principal
-  is refused there outright. `src/api/space-routes.test.ts` classifies every
-  mounted route by method and path.
+  is refused there outright.
 - **Not a member.** A header naming a space you are not a member of (or no
   longer are) answers 404 on every `/api` and `/v1` route, except
   `/api/auth/*`, `/api/health`, `/api/me/workspaces` and `GET /api/spaces`,
   so a removed member's client can recover. The body is
   `{"error": "Space not found", "code": "workspace_denied"}`; the code tells
   a client its selected workspace went away, not a missing resource.
-- **The access layer.** Space routes go through `contentRepos(principal)`
-  (`src/db/repositories/content.ts`): the personal repositories for a
-  personal principal, `spaceRepos` (`src/db/repositories/space.ts`) for a
-  shared one, with the same methods. In a space every query filters
-  `workspace_id = <space>`; writes stamp the space and the member as author
+- **The access layer.** The backend uses the authenticated principal's workspace and space role. Space queries filter by workspace ID; writes stamp the space and the member as author
   (`user_id`, attribution only) and check the role: viewers read, commenters
   also comment on tasks, editors and owners write. Opening a chat, posting
   to it, asking for a learning check, sending a monitor event or plan
@@ -200,7 +194,7 @@ for that request.
 - **The personal door never writes into a space.** A personal-scope create
   (sessions, agents, documents, tasks, notes, artifacts) given a space's id —
   from an agent context in the space, or a caller's `workspaceId` — throws:
-  space writes go through `contentRepos` with the space principal.
+  space writes require an authenticated space principal.
 - **Personal paths never return space rows**, for their author or an admin:
   the personal repositories carry the predicate `notInSharedWorkspace` (a
   row is personal when it has no workspace or a personal one — a row naming a
@@ -208,10 +202,6 @@ for that request.
   outside them (notes graph, global search, memory routes, role-agent and
   heartbeat probes, the weekly review, channel tasks). The admin lists of
   sessions, agents and pipelines, and live agents, never include a space's.
-  `src/db/repositories/space.isolation.test.ts` fails on a new raw read of
-  any table of `WORKSPACE_TABLES` (any case, aliased imports included)
-  outside its allowlist; reads in the unscoped stores each carry an `i2:`
-  comment saying why they cannot reach a personal caller.
 - **Notes and links.** `NoteService` takes a `NoteScope` (personal, or a
   space). Links resolve inside one scope: a `[[link]]` in a space binds only
   to the space's notes, a personal one only to personal notes. Vault sync is
@@ -254,7 +244,7 @@ The owner sets it when creating a guest invite and changes it with
 `PATCH /api/spaces/<id>/members/<userId> {"role": "guest", "scope": {…}}`
 (a PATCH that names no scope keeps the guest's; a member made a guest without
 one starts with the empty scope, which reaches nothing). It is validated on
-write (`parseGuestScope`, `src/security/space-access.ts`): at most 100 rooms
+write (`parseGuestScope`, `rust/crates/octipus-api/src/routes/spaces.rs`): at most 100 rooms
 and 100 folders, every room a room of this space, every folder a relative
 path without `.`/`..`/empty segments or backslashes, stored in one spelling
 (`/client/` is `client`). A folder must also keep its own note-slug form
@@ -529,8 +519,7 @@ A member of another install is represented on the host as follows:
   shown as `name@instance`). A CHECK (`users_kind_chk`) holds all of it;
   `(remote_instance_id, remote_user_ref)` is unique.
 - **Local usernames may not start with `~`.** Registration, admin creation,
-  SCIM (create and rename) and SAML JIT refuse one (`assertLocalUsername`,
-  `src/security/user-kinds.ts`); migration `0135_guests_remote` renamed any
+  SCIM (create and rename) and SAML JIT refuse one (`assertLocalUsername`); migration `0135_guests_remote` renamed any
   existing `~` username to `renamed-<8 hex of the id>-<name>` (with a counter
   when that is taken) before adding the CHECK, and audited each rename
   (`user_updated`, `details.event = 'username_renamed'`, old and new name) so
@@ -648,7 +637,7 @@ With `federation.mode` `host` or `both` and a public URL:
 
 A member's private chat in a space runs the agent in the space.
 
-- **Contexts.** `buildAgentContext` (`src/core/agent/context.ts`) is the only
+- **Contexts.** `buildAgentContext` (`rust/crates/octipus-api/src/agent_host.rs`) is the only
   place an agent context is built; `resolveAgentScope` reads the session's
   workspace and the requester's membership and fails closed: a viewer (role
   without `run_agent`), a removed member and an archived space are refused,
@@ -657,11 +646,9 @@ A member's private chat in a space runs the agent in the space.
   `listen`, `remote`) and `funding` (`own` or `sponsor`, see "Funding and
   budgets"); children inherit all three, and every spawn re-reads the
   membership.
-- **Tools.** Content tools use `reposFor(context)` — `contentRepos` of the
-  agent's principal, which carries the space and the role — so the agent
-  reads and writes exactly what the member may. Writes go only through
+- **Tools.** Content tools use the agent’s space and membership role to scope reads and writes. Writes go only through
   containers known to act on the space (`SPACE_TOOL_IDS`, an allowlist in
-  `src/security/space-tools.ts`: content tools, files, shell, version control,
+  `rust/crates/octipus-tools/src/space_route.rs`: content tools, files, shell, version control,
   sandboxes); personal-only tools (scheduling, monitors, pipelines and
   recipes, memory, profile and skill tools such as `update_skill`,
   `sync_vault`, `index_file`/`index_directory`, meeting notes, MCP server
@@ -672,18 +659,17 @@ A member's private chat in a space runs the agent in the space.
   configuration under the space's files (`.claude/`, `.codex/`, `.gemini/`,
   `.agents/`, `.vibe/`, `.mcp.json`) is never written, by the file tools or a
   CLI model's native writes: a CLI model run in the space would read it.
-- **Decisions.** `routeApprovalFor` (`src/security/approval-route.ts`) is the
+- **Decisions.** `routeApprovalFor` (`rust/crates/octipus-tools/src/middleware.rs`) is the
   one decision for every tool call: it re-reads the membership, applies the
   role cap first (commenters and guests run only `COMMENTER_TOOLS`,
-  `src/security/space-tools.ts`), then the I6 rule — after a private read
+  `rust/crates/octipus-tools/src/space_route.rs`), then the I6 rule — after a private read
   (the session's flow label holds `private`), any call that is not a read
   asks, whatever `agent.flowGuard` says — then the stored ALLOW/ASK/DENY.
   The flow label is stored on the session (`sessions.flow_label`), so a
   restart or another process still asks. A space this process has not seen
   yet is looked up in the database, so a context that names a space without
   its scope is refused.
-- **Memories and profile.** `sessionAudience`
-  (`src/core/agent/audience.ts`) switches the requester's personal memories,
+- **Memories and profile.** The agent switches the requester's personal memories,
   learning and profile facts off in a space session, child workers included.
 - **CLI models.** Each adapter declares the mode it runs in inside a space
   (`CLI_SPACE_MODES`): Claude-binary tools use `--permission-mode default`
@@ -730,7 +716,7 @@ alike — then run on that model, on their key.
   appears in another user's lists (`/models`, `/model list`, `GET
   /api/models`, `/v1/models`). The admin model and topic routes refuse
   personal rows.
-- **Resolution.** `resolveModel` (`src/models/resolve-model.ts`) is the one
+- **Resolution.** The [model resolver](../rust/crates/octipus-models/src/resolve.rs) is the one
   resolver: the user's binding, then the install binding, then (root agent
   only) the default. An explicit model — `/model <name>`, `POST /api/agents`
   `model`, `POST /api/agents/route` `preferredModel`, a pipeline stage model,
@@ -768,7 +754,7 @@ alike — then run on that model, on their key.
 ## Who may use the install's models
 
 Joining a space does not hand someone the owner's models. Each account has
-an install-models flag (`users.install_models`, `src/models/install-access.ts`):
+an install-models flag (`users.install_models`):
 
 - **On** — the account may run on the install's models and keys, like before.
   Admins always are. Accounts that existed before the flag, admin-created
@@ -799,7 +785,7 @@ sponsored turn runs on what the sponsor may use.
 
 A non-admin account sees its own data and the spaces it belongs to — not the
 install's configuration or state. The install-level routes are admin-only
-(`adminDenied`, `src/api/admin-guard.ts`): model configuration, provider
+(`adminDenied`, `rust/crates/octipus-api/src/routes/admin_rest.rs`): model configuration, provider
 lists and CLI status/quotas, detailed health, tool, plugin, MCP and
 capability inventories, evaluations, topic bindings, telephony and voice
 installs, gateway adapters; reloading extensions, plugins and mounted
@@ -861,7 +847,7 @@ the install's MCP servers). The web hides the matching pages
 
 ## Live documents
 
-Space notes are edited together (S3, `src/core/docs/hub.ts`). Opening a
+Space notes are edited together (S3, `rust/crates/octipus-collab/src/hub.rs`). Opening a
 note in the editor joins its live document over the gateway (`doc.join`);
 every member with it open sees the others' text, cursors and selections as
 they type, and an avatar for each in the note's header. There is no Save
@@ -990,7 +976,7 @@ and invisible to every personal path: `/api/sessions`, `/api/chat`, the
 swarm, model and skills usage routes and the gateway's `chat.*`, `voice.set`
 and `replay` answer 404 for a room — its creator included.
 
-- **Access.** `roomAccess(userId, roomId)` (`src/core/rooms/access.ts`) is
+- **Access.** `roomAccess(userId, roomId)` (`rust/crates/octipus-api/src/routes/rooms.rs`) is
   the one door: the membership of the space, read now, plus a
   `room_members` row for a private room (guests enter only the rooms of
   their scope, see "Guests"). `canActInSession(session, userId, action)` replaces the inline
@@ -1011,7 +997,7 @@ and `replay` answer 404 for a room — its creator included.
   with `/` is a command, answered to the poster only and not stored
   (`/help`, `/status`, `/stop`, `/stop queue`, `/cancel`, `/clear`, `/compact`).
 - **Turns.** Only `AgentService.handleRoomMessage` starts a room turn. Turns
-  run one at a time through the room queue (`src/core/rooms/queue.ts`): at
+  run one at a time through the room queue (`rust/crates/octipus-api/src/routes/rooms_queue.rs`): at
   most `rooms.maxQueuedPerMember` requests per member wait, a queued request
   can be cancelled, access is checked again when it is handed over, and a
   turn waiting on its requester's approval for `rooms.approvalTimeoutMinutes`
@@ -1039,7 +1025,7 @@ and `replay` answer 404 for a room — its creator included.
   opens the selected workspace’s task board for agreed follow-ups; it does not
   create tasks automatically.
 - **History.** The model sees a room as one fenced block
-  (`src/core/rooms/room-context.ts`): the checkpoint summary, then the
+  (`rust/crates/octipus-api/src/routes/rooms_queue.rs`): the checkpoint summary, then the
   transcript with each line named by its author (`Octipus (you)` for its own
   replies), in a random-tag fence, and who asked this turn. No native
   snapshot and no CLI session resume in rooms. A room is compacted when its
@@ -1053,7 +1039,7 @@ and `replay` answer 404 for a room — its creator included.
   go to the subscribers of `room:<id>` only; `room.removed` tells a
   connection it lost the room. Every stored message of a room reaches the
   room through one mechanism (`messageEvents` after commit →
-  `src/core/rooms/fanout.ts`); deltas stream to the requester only, the
+  `rust/crates/octipus-api/src/routes/rooms_queue.rs`); deltas stream to the requester only, the
   others see the active companion and requester, public progress updates, and
   the final answer. Waiting turns identify whose approval is needed. A lost
   connection marks the displayed activity as out of date.
@@ -1142,7 +1128,7 @@ owner under Space settings → Funding (`PUT /api/spaces/:id/funding`):
   `listen` turn run as the member who asked and paid by the sponsor. A
   `listen` turn only reads: nobody asked for it and it answers other
   members' text, so its writing tools are withheld and its writes refused.
-  Both use the group channels' gate (`src/channels/group-listen.ts`): quiet
+  Both use the group channels' gate (`rust/crates/octipus-api/src/routes/channels/group.rs`): quiet
   hours in the room's zone, a daily cap, a minimum gap, a question
   unanswered for 10 minutes that came after the agent last spoke, and one
   cheap `background`-topic probe. The probe is install work attributed to
@@ -1293,3 +1279,5 @@ shell in a space can read the space's GitHub token from the tool home.
 ## Routes
 
 See [API.md → Spaces](API.md#spaces).
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

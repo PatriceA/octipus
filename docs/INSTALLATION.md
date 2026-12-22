@@ -2,20 +2,24 @@
 
 ## Before you start
 
-- Git and the Rust toolchain (`cargo`, from [rustup.rs](https://rustup.rs)). The backend is the Rust `octipus` binary; installing, running and updating it needs no Node.js.
+- Git and the Rust 1.96 toolchain (`cargo`, from [rustup.rs](https://rustup.rs)). The backend is the Rust `octipus` binary; installing, running and updating it needs no Node.js.
 - Linux, macOS or WSL2: Bash and curl, plus a C/C++ toolchain to compile the backend. On Windows, Octipus runs inside WSL2 or Docker; the backend does not run natively on Windows.
 - A model: an API key for a hosted provider, or a running Ollama with a downloaded model. Embedded storage (the default) runs a bundled PostgreSQL with pgvector inside the data directory; it needs no Docker, PostgreSQL, Redis or Valkey. The bundle is downloaded once, when the backend is compiled.
 - Vendor CLI subscriptions are another option: install and authenticate the vendor CLI separately, then add its CLI model in Models.
 
 ## One-command installer
 
-Linux, macOS, or WSL:
+On Linux, macOS, or WSL, set the model provider first. This example uses a
+running Ollama instance and a downloaded model.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh | bash -s -- --quick
+curl -fsSL https://raw.githubusercontent.com/PatriceA/octipus/main/scripts/install.sh |
+  OCTIPUS_SETUP_PROVIDER=ollama OCTIPUS_SETUP_MODEL='your-installed-model' bash -s -- --quick
 ```
 
-Windows: install WSL2 (`wsl --install`), open its Linux shell and run the command above; the web app opens in the Windows browser. Alternatively use Docker (see Docker below). `scripts/install.ps1` only prints these instructions.
+On Windows, install WSL2 with `wsl --install` and run the installer in its
+Linux shell. If you installed a web bundle, open the URL printed by the
+installer in your Windows browser. Docker is also supported.
 
 `--quick` uses embedded storage with the default data directory, host and port, asks only for the administrator's username and password, and finishes by starting the backend. Embedded storage needs the bundled PostgreSQL, which is built for Linux x86_64 only; on other platforms (macOS, ARM Linux) the installer stops before building and asks for `OCTIPUS_SETUP_STORAGE=external` with `OCTIPUS_SETUP_DATABASE_URL`, or use Docker. Existing Node installations are upgraded as described in [Upgrading from the Node backend](#upgrading-from-the-node-backend).
 
@@ -34,36 +38,64 @@ octi stop
 
 Flags: `--quick`; `--start` starts the backend after setup; `--skip-setup` builds and installs only (on an existing `.env` it applies migrations and seeds); `--non-interactive` never prompts and reads the `OCTIPUS_SETUP_*` variables (see Headless setup); `--desktop` also installs the desktop client's Tauri system libraries. Pass flags after `bash -s --`. Without `--non-interactive`, the installer asks for the administrator account on the terminal unless `OCTIPUS_SETUP_ADMIN_USER` and `OCTIPUS_SETUP_ADMIN_PASS` are set.
 
-The clients are separate and optional. The web app needs only a browser. The terminal clients (`octi tui`, `octi edit`) and the desktop client run on Node.js as clients and are not installed by the installer; the backend never starts or calls them.
-
 ## Manual source installation
 
 ```bash
 git clone https://github.com/PatriceA/octipus.git
 cd octipus
 (cd rust && cargo build --release --locked --bin octipus --bin octipus-mcp)
-export OCTIPUS_SETUP_ADMIN_USER=admin OCTIPUS_SETUP_ADMIN_PASS='choose-a-unique-strong-password'
-rust/target/release/octipus setup --non-interactive
-bin/octi start
 ```
 
-`bin/octi` finds the backend at `rust/target/release/octipus`, then on PATH; `OCTIPUS_BIN` overrides both.
+For the browser UI, build the static bundle from the checkout. Use a supported
+Node.js release (24.22.1+ on the 24.x line or 26.12.1+ on the 26.x line).
+Run the following from the repository root.
+
+```bash
+npm ci --include=dev --ignore-scripts
+npm --prefix web ci --include=dev
+npm --prefix web run build
+```
+
+This puts the bundle in `web/dist`, which the Rust backend serves on its API
+port. To install this bundle into a different checkout, pass the absolute path
+to `web/dist` in `OCTIPUS_WEB_DIST` when running the installer.
+
+Set up a [model provider](#headless-setup), then run these commands from the
+repository root to create the administrator and start the backend.
+
+```bash
+(
+  read -r -p 'Admin username: ' OCTIPUS_SETUP_ADMIN_USER
+  read -r -s -p 'Admin password: ' OCTIPUS_SETUP_ADMIN_PASS
+  printf '\n'
+  export OCTIPUS_SETUP_ADMIN_USER OCTIPUS_SETUP_ADMIN_PASS
+  rust/target/release/octipus setup --non-interactive
+) && bin/octi start
+```
+
+The example uses Bash. On macOS or ARM Linux, set
+`OCTIPUS_SETUP_STORAGE=external` and `OCTIPUS_SETUP_DATABASE_URL` first.
+`bin/octi` finds the backend at `rust/target/release/octipus`, then on PATH.
+`OCTIPUS_BIN` overrides both.
+
+## Clients
+
+- Open [http://localhost:3005](http://localhost:3005) or run `octi open` after
+  starting a native backend with a web bundle. The browser only needs the
+  address of the server.
+- For `octi tui` and `octi edit`, install a supported Node.js release and run
+  `npm ci` in the Octipus checkout. Run either command from your project
+  directory to use that directory in the session.
+- For `octi desktop`, install Node.js and the desktop build dependencies with
+  `scripts/install-desktop-deps.sh`. Launch from the checkout with
+  `bin/octi desktop` and choose the backend URL when prompted.
 
 ## Dependency audits
 
-The web app and the Node.js clients keep their npm dependency trees; the backend's Rust dependencies are checked by `cargo deny`. `npm run audit:all` checks backend, web, and MCP dependencies, including development/build packages. It checks every package even if an earlier audit fails and returns a nonzero status for vulnerabilities or registry errors. It never rewrites the lockfiles. Internet access to the npm audit registry is needed.
-
-The Dependency Audit workflow runs the same check on pull requests, pushes to main, and daily. Dependabot proposes weekly dependency updates. Newly disclosed vulnerabilities can still appear between checks.
-
-A finding with no fixed release can be accepted in `scripts/audit-exceptions.json`. An exception names one advisory, the one package it is in, the only packages it may sit under, the reason, and a review date. Anything else still fails, including a second advisory on the same packages or the same package elsewhere in the tree. An exception past its review date fails the audit until it is extended or removed. There is none today. botbuilder (the Teams channel) pinned zod 3, which has no fix for [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5): it now runs on our zod 4, adapted at install by `scripts/patch-botbuilder-zod4.mjs`.
-
-Review reported fixes in the affected package. Do not blindly use `npm audit fix --force`: it can downgrade or break tooling. Three scoped backend overrides remove vulnerable legacy dependencies while retaining the current parent packages:
-
-- `@esbuild-kit/core-utils` uses the root esbuild version, removing the old esbuild pulled in by Drizzle Kit ([advisory](https://github.com/advisories/GHSA-67mh-4wv8-2f99)).
-- `mammoth` uses argparse 2, removing the unpatched sprintf-js dependency from its CLI ([advisory](https://github.com/advisories/GHSA-hp3w-g68c-fv3c)).
-- `@azure/identity` (under botbuilder) uses `@azure/msal-node` 7.1, past the affected 5.x-7.0 range its own range allows; botbuilder's direct msal-node 2.16 is not affected.
-
-Keep these overrides until the parent dependencies support safe versions themselves. When changing them, verify Drizzle's TypeScript transforms, Mammoth's CLI, document conversion and the Teams channel tests as well as `npm run audit:all`.
+Run `cargo deny check` from `rust/` for Rust dependencies. The npm audit
+checks the root client/tooling and `web/` lockfiles, including development
+dependencies. Run `npm run audit:all` from the repository root. See the [audit
+policy](../scripts/audit-allowlist.README.md) for exceptions and review dates.
 
 ## Updates
 
@@ -79,7 +111,8 @@ git -C ~/.octipus/app pull --ff-only && bash ~/.octipus/app/scripts/update.sh
 
 It fast-forwards and builds the backend while the Node backend keeps running, then stops the Node backend and its supervisor, imports an embedded PGlite data directory into the bundled Postgres (every table is verified; the original stays next to it as `<DATA_DIR>.pglite-backup-<time>`), applies migrations and seeds, relinks `octi` to `bin/octi`, and starts the Rust backend if the Node one was running. The import refuses to run while another process still holds the PGlite directory. Rerunning the installer with `--skip-setup` does the same and also stops a running backend first.
 
-Rerunning the installer with `--skip-setup` / `-SkipSetup` is equivalent and also refreshes the web app from `OCTIPUS_WEB_DIST`.
+To refresh the web bundle during an upgrade, set `OCTIPUS_WEB_DIST` and rerun
+the native installer with `--skip-setup`.
 
 Back up `.env` together with your database or data directory before updating: `MASTER_KEY` is needed to decrypt the vault. Use the same `OCTIPUS_INSTALL_DIR`, `OCTIPUS_BIN_DIR` and `OCTIPUS_BRANCH` overrides if you installed to a custom location or branch. Updates are in place, not an atomic release switch: if one fails, fix the reported error and run it again before starting.
 
@@ -87,36 +120,25 @@ To intentionally rerun setup, run `octi setup --non-interactive` or the installe
 
 ## Headless setup
 
-Set these variables in your environment or secret manager, then run the installer with `--non-interactive` (or `octipus setup --non-interactive` in a built checkout):
+Set `OCTIPUS_SETUP_ADMIN_PASS` through your secret manager. Set the following values for embedded storage with Ollama, then run the installer with `--non-interactive` (or `octipus setup --non-interactive` in a built checkout):
 
 ```bash
 export OCTIPUS_SETUP_STORAGE=embedded
 export OCTIPUS_SETUP_ADMIN_USER=admin
-export OCTIPUS_SETUP_ADMIN_PASS='choose-a-unique-strong-password'
 export OCTIPUS_SETUP_PROVIDER=ollama
 export OCTIPUS_SETUP_MODEL='your-installed-model'
 export OCTIPUS_SETUP_BASE_URL=http://localhost:11434
 ```
 
-For a hosted provider, select its provider ID/model and set `OCTIPUS_SETUP_API_KEY`. For external storage, set `OCTIPUS_SETUP_STORAGE=external` and `OCTIPUS_SETUP_DATABASE_URL` to an existing PostgreSQL database with pgvector. External services are not created by native setup. Optional extras: `OCTIPUS_SETUP_EMBEDDING=local|ollama|openai` (search across documents and memories, only when no embedding model is bound; [RAG.md → Local embeddings](RAG.md#local-embeddings)) and `OCTIPUS_SETUP_IMAGE_MODEL`. Additional variables are documented in [setup-wizard.ts](../scripts/setup-wizard.ts).
+For a hosted provider, select its provider ID/model and set `OCTIPUS_SETUP_API_KEY`. For external storage, set `OCTIPUS_SETUP_STORAGE=external` and `OCTIPUS_SETUP_DATABASE_URL` to an existing PostgreSQL database with pgvector. External services are not created by native setup. Optional extras: `OCTIPUS_SETUP_EMBEDDING=local|ollama|openai` (search across documents and memories, only when no embedding model is bound; [RAG.md → Local embeddings](RAG.md#local-embeddings)) and `OCTIPUS_SETUP_IMAGE_MODEL`. See the [Rust setup implementation](../rust/crates/octipus-cli/src/setup.rs) for additional inputs.
 
 ## Docker
 
-Docker installation requires Git, Docker with Compose v2, and OpenSSL; host Node/npm is unnecessary:
-
-```bash
-git clone https://github.com/PatriceA/octipus.git
-cd octipus
-bash scripts/install-docker.sh
-```
-
-This creates `.env.compose` with random secrets, builds/starts PostgreSQL and Octipus, waits for health, and runs terminal setup inside the container. Keep `.env.compose` with your backups. The defaults are web **3017**, API **3015**, and database **5442** on the host. Open `http://localhost:3017`. Use `docker compose --env-file .env.compose logs`, `stop`, or `up -d` to manage it. Do not replace existing deployment secrets with newly generated ones: for an existing stack, continue using its existing Compose environment file.
-
-The checked-in Compose file also loads `.env.docker` inside the application
-container. Keep that template file available in the checkout, or create a
-private `.env.docker` with your deployment values, before starting the stack;
-`.env.compose` supplies the generated secrets and Compose interpolation. See
-[Docker deployment](DOCKER.md) for the two-file detail.
+Docker installation requires Git, Docker with Compose v2, and OpenSSL. Follow
+[Docker deployment](DOCKER.md#quick-start) to start the stack and configure
+the administrator account. The application serves the web UI and API on host
+port **3017**. The API also remains reachable on **3015**, and PostgreSQL maps
+to **5442** by default. Keep the Compose environment file with your backups.
 
 Container tools and local model URLs refer to the container's environment: host CLI logins, host files, and `localhost` model servers are not automatically available. See [DOCKER.md](DOCKER.md).
 
@@ -135,3 +157,5 @@ To refresh the launcher without starting a window, run
 `node scripts/install-desktop-entry.mjs` from the checkout. This needs no sudo.
 The bundled desktop and window icons are generated from
 `web/public/app-icon.png`, the white octopus used by the website.
+
+**Last updated 2026-12-21.** Checked installer, updater and setup source. Installation and upgrade were not run.

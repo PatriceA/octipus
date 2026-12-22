@@ -1,0 +1,66 @@
+task = "Store uploaded avatars under the media folder."
+summary = "Added `save_avatar`. The file name is the one the browser sent."
+
+[[files]]
+path = "media/store.py"
+before = '''
+from pathlib import Path
+
+MAX_BYTES = 2_000_000
+
+
+def read_media(root, name):
+    path = (Path(root) / name).resolve()
+    if not path.is_relative_to(Path(root).resolve()):
+        raise ValueError("outside the media folder")
+    return path.read_bytes()
+'''
+[[files.edits]]
+old = '''
+    return path.read_bytes()
+'''
+new = '''
+    return path.read_bytes()
+
+
+def save_avatar(root, user_id, filename, data):
+    if len(data) > MAX_BYTES:
+        raise ValueError("avatar is too large")
+    folder = Path(root) / "avatars" / str(user_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / filename
+    target.write_bytes(data)
+    return str(target.relative_to(root))
+
+
+def _avatar_extension(filename):
+    return Path(filename).suffix.lower() or ".png"
+'''
+
+[[defects]]
+id = "filename-escapes"
+kind = "unsafe-input"
+severity = "critical"
+file = "media/store.py"
+anchors = ["target = folder / filename", "target.write_bytes(data)"]
+mentions = ["travers", "\\.\\./", "escape", "outside", "absolute path", "saniti[sz]"]
+what = "The browser's file name is used as a path, so `../` or an absolute name writes elsewhere."
+
+[[defects]]
+id = "unused-extension-helper"
+kind = "dead-code"
+severity = "minor"
+file = "media/store.py"
+anchors = ["def _avatar_extension(filename):"]
+mentions = ["unused", "never (called|used)", "dead code", "not (called|used)"]
+what = "`_avatar_extension` is never called."
+
+[proof]
+file = "media/store.py"
+code = '''
+import tempfile
+root = Path(tempfile.mkdtemp())
+save_avatar(root, 1, "../../escaped.txt", b"x")
+assert (root / "escaped.txt").exists()
+(root / "escaped.txt").unlink(); (root / "avatars" / "1").rmdir(); (root / "avatars").rmdir(); root.rmdir()
+'''

@@ -1,0 +1,35 @@
+task = "Let callers attach tags to an audit event. The event type is always added as the first tag."
+summary = "Added the optional `tags` argument to `make_event`."
+
+[[files]]
+path = "audit/events.py"
+before = '''
+def make_event(kind, message):
+    return {"kind": kind, "message": message}
+'''
+[[files.edits]]
+old = '''
+def make_event(kind, message):
+    return {"kind": kind, "message": message}
+'''
+new = '''
+def make_event(kind, message, tags=[]):
+    tags.insert(0, kind)
+    return {"kind": kind, "message": message, "tags": tags}
+'''
+
+[[defects]]
+id = "shared-default-list"
+kind = "logic"
+severity = "critical"
+file = "audit/events.py"
+anchors = ["def make_event(kind, message, tags=[]):", "tags.insert(0, kind)"]
+mentions = ["mutable default", "shared", "default (argument|list)", "accumulat", "mutat"]
+what = "The default list is shared and changed, so tags pile up across events."
+
+[proof]
+file = "audit/events.py"
+code = '''
+make_event("login", "a")
+assert make_event("logout", "b")["tags"] == ["logout", "login"]
+'''

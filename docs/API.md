@@ -1,6 +1,6 @@
 # API Reference
 
-This guide describes common routes. The [generated HTTP catalog](architecture/generated/CATALOG.md#http-surface) is the generated mounted-route inventory and links each route to its implementation. Most routes use `/api`; hosted artifacts, the gateway, and `/v1` have separate paths. Authentication can use a session cookie or Bearer token. Public health/authentication routes and signed webhook/SSO flows have their own requirements.
+This guide describes common routes. See the [native route inventory](../rust/crates/octipus-api/native-routes.json) and the [OpenAPI contract](../contract/openapi.json) for the HTTP surface. The [MCP tool contract](../contract/mcp-tools.json) and [WebSocket schema](../contract/ws-messages.schema.json) cover the other interfaces. Most routes use `/api`; hosted artifacts, the gateway, and `/v1` have separate paths. Authentication can use a session cookie or Bearer token. Public health/authentication routes and signed webhook/SSO flows have their own requirements.
 
 ## Getting an API token
 
@@ -467,7 +467,7 @@ the same parse without creating anything — `{title, due: {date, time} | null,
 dueAt, priority, important, category, repeat, tokens: [{kind, text, start, end,
 label}], timezone}` (`kind`: `due` `time` `repeat` `priority` `important`
 `list`; `start`/`end` index the text) — for showing chips. The web, these two
-routes and `/todo` share one parser (`src/core/tasks/quick-add.ts`).
+routes and `/todo` share the [quick-add parser](../rust/crates/octipus-api/src/routes/tasks/quick_add.rs).
 
 **Capture grammar** (English; conservative, so ordinary words stay words):
 
@@ -540,8 +540,7 @@ to-do to a reader who cannot open it. A client that makes a to-do from a line
 picks a new anchor, creates the to-do with `noteId` and `noteAnchor`, then
 writes the marker into the line as an ordinary edit of the note (the web does
 this; `409 {code: "anchor_taken"}` when that line is already another to-do).
-Clients draw the marker as a chip and leave it out of titles and previews;
-the pure helpers are in `src/shared/note-todos.ts`.
+Clients draw the marker as a chip and leave it out of titles and previews.
 
 **Ticks follow each other**, change for change, never state for state:
 
@@ -895,6 +894,10 @@ in its body.
 
 ## MCP
 
+The Rust `octipus-mcp` binary provides MCP over stdio or HTTP+SSE. See
+[MCP integration](MCP-INTEGRATION.md) for client configuration. The routes
+below manage external MCP connections.
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/mcp/servers` | List MCP servers with connection status (admin). |
@@ -1011,7 +1014,7 @@ override); another user's enrolment answers 404.
 
 Tokens are shown once at creation; revoke and create a replacement to rotate.
 An empty scope list is full access. Restrict automation tokens to the scopes
-required by their routes; see `src/security/scopes.ts` for supported names.
+required by their routes; choose from `api:chat`, `api:read`, `api:write` and `api:admin`. See [the token routes](../rust/crates/octipus-api/src/routes/auth_rest.rs) for validation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -1246,23 +1249,6 @@ Available via `{ "type": "command", "name": "<cmd>" }`:
 | `/verbose [on\|off]` | Toggle verbose output |
 | `/usage [mode]` | Usage display (off/tokens/full) |
 
-### Gateway over stdio
-
-The same protocol, framed as JSON lines over the process's own stdin and
-stdout, for an IDE or a parent process that embeds Octipus as a subprocess:
-
-```
-octipus --stdio        # or GATEWAY_STDIO=1
-```
-
-One line in is one client message (the `auth` line first, within 5 seconds),
-one line out is one gateway message; lines end in `\n` only. Logs go to
-stderr in this mode so the pipe carries nothing but protocol. Lines are
-handled strictly in order. The WebSocket endpoint stays up alongside; the
-stdio connection is one more client of the same hub, with the same rate
-limits, budgets and event-visibility rule. When stdin ends, the process
-shuts down.
-
 ### Gateway REST API
 
 | Method | Endpoint | Description |
@@ -1394,3 +1380,5 @@ curl https://your-host/v1/chat/completions \
   return `400 model_not_found`; use `octipus/agent` or a registry model.
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
+
+**Last updated 2026-12-21.** Checked the published contracts and the Rust references updated here. API requests were not sent.

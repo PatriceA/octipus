@@ -15,21 +15,20 @@ same pgvector install:
 
 | Surface | What it stores | Schema | Hot files |
 |---|---|---|---|
-| **Knowledge base** | Chunked documents, captions, per-repo maps, agent artefacts. Never raw source code. | `embeddings` | `src/core/rag/*` — see [RAG.md](RAG.md) |
-| **Long-term memory** | Atomic user-scoped facts with supersession history | `memories` | `src/core/memory/*` |
-| **Workflow state** | Typed sibling-agent outputs scoped to a session | `task_state` | `src/db/repositories/task-state-repository.ts` |
-| **Knowledge graph** | Authored notes and the edges between knowledge entities | `notes`, `knowledge_links` | `src/core/knowledge/*` |
+| **Knowledge base** | Chunked documents, captions, per-repo maps, agent artefacts. Never raw source code. | `embeddings` | `rust/crates/octipus-rag/src/` — see [RAG.md](RAG.md) |
+| **Long-term memory** | Atomic user-scoped facts with supersession history | `memories` | `rust/crates/octipus-memory/src/` |
+| **Workflow state** | Typed sibling-agent outputs scoped to a session | `task_state` | `rust/crates/octipus-tools/src/task_state.rs` |
+| **Knowledge graph** | Authored notes and the edges between knowledge entities | `notes`, `knowledge_links` | `rust/crates/octipus-api/src/notes_tool.rs` |
 
 The code is organised in three tiers, and the source files name their tier in
 their header comment:
 
 | Tier | What | Files |
 |---|---|---|
-| **Tier 1 — edges** | The `knowledge_links` table, `[[wikilink]]`/`#tag` parsing, bounded graph traversal | `wikilink.ts`, `graph.ts`, `db/schema/knowledge-links.ts` |
-| **Tier 2 — authoring** | Notes, the save pipeline, link resolution, suggestions, weekly review | `notes.ts`, `link-resolver.ts`, `suggestions.ts`, `weekly-review.ts` |
-| **Tier 3 — interop** | JSON Canvas projection, two-way Obsidian vault sync | `canvas.ts`, `vault.ts` |
+| **Tier 1 — edges** | The `knowledge_links` table, `[[wikilink]]`/`#tag` parsing, bounded graph traversal | `rust/crates/octipus-api/src/routes/notes_write.rs`, `rust/crates/octipus-api/src/routes/graph.rs` |
+| **Tier 2 — authoring** | Notes, the save pipeline, link resolution, suggestions, weekly review | `rust/crates/octipus-api/src/routes/notes_write.rs`, `rust/crates/octipus-api/src/notes_tool.rs` |
+| **Tier 3 — interop** | JSON Canvas projection | `rust/crates/octipus-api/src/routes/graph.rs` |
 
-All paths below are relative to `src/core/knowledge/` unless stated.
 
 ---
 
@@ -71,7 +70,7 @@ by-ref `(user_id, to_ref)`, and a partial index over ghost rows only
 
 ### Wikilink syntax
 
-`wikilink.ts` is the only place `[[ ]]` / `#tag` syntax is interpreted. It's a
+The parser in `notes_write.rs` interprets `[[ ]]` and `#tag` syntax. It uses a
 dependency-free parser of pure functions — no DB, no I/O.
 
 ```
@@ -103,7 +102,7 @@ are **not drawn** in the graph view. They still appear in backlink lists.
 Resolution binds `to_id`/`to_type` on a ghost edge. It never rewrites
 `to_ref`, so the authored intent survives verbatim.
 
-Three passes, all in `NoteService.save` (`notes.ts`) except where noted:
+Saving a note runs three passes:
 
 1. **Incoming** — when a note is created or renamed, ghost edges whose
    `to_ref` equals its slug bind to it. ("B linked to [[Target]] before Target
@@ -134,7 +133,7 @@ note created at an old slug takes the links saved after it.
 
 ### Fuzzy resolution of ghost links
 
-`link-resolver.ts`. `[[Octipus Architecture]]` slugs to
+the note writer. `[[Octipus Architecture]]` slugs to
 `octipus-architecture`; if the note the author meant is titled "Octipus
 architecture overview", exact resolution never binds it and the two ideas stay
 disconnected forever.
@@ -170,7 +169,7 @@ note save.
 
 ### Traversal
 
-`graph.ts` — bounded BFS over resolved edges, the model-friendly half of
+The graph route uses bounded breadth-first search over resolved edges, the model-friendly half of
 retrieval. Composed with hybrid search (semantic entry → link BFS), it reaches
 items the author *said* are related and can explain *why* something is in
 context ("followed [[X]] → [[Y]]"), which cosine ranking cannot.
@@ -235,7 +234,7 @@ There is no meetings table: the note already indexes into `embeddings` with
 `purpose='note'`, so it inherits search, scoping and retention for free, and
 the only genuinely new thing is who was in the room.
 
-`ingestMeeting` (`src/core/knowledge/meetings.ts`) is the single entry point,
+`ingestMeeting` (`rust/crates/octipus-api/src/notes_tool.rs`) is the single entry point,
 behind `notes.write_meeting_note` for pasted notes and transcripts, and
 `notes.import_calendar_meetings` for the connected Google / Microsoft
 calendars.
@@ -291,7 +290,7 @@ every channel because commands go through the gateway.
 
 ### Link suggestions
 
-`suggestions.ts` — the inversion that makes embeddings and the graph
+Link suggestions use embeddings and the graph
 complementary: embeddings stop pretending to *be* the graph and instead
 *propose* edges. For a note, it hybrid-searches that user's notes, excludes
 self and already-linked targets, and returns candidates with similarity.
@@ -305,7 +304,7 @@ writes a real edge (with `origin='user'`). Reachable via
 
 ### Weekly review
 
-`weekly-review.ts` assembles the week's daily notes, completed `task_state`
+The weekly review assembles the week's daily notes, completed `task_state`
 rows, and new memories, then asks the model bound to the `background`
 topic to write a review note that `[[wikilinks]]` what it references — so the
 review connects into the graph instead of dead-ending. The model comes from
@@ -320,31 +319,9 @@ the registry topic; an unbound topic throws (never a hardcoded model).
 
 ### JSON Canvas
 
-`canvas.ts` projects a note's neighbourhood (a Tier 1 traversal) into the open
-[JSON Canvas](https://jsoncanvas.org/) `{ nodes, edges }` format Obsidian uses
-for its spatial view. The spec ignores unknown fields, so each node carries an
-`octipus:entityRef` extension without breaking interop.
+Use `GET /api/graph/canvas` or the notes tool’s `export_canvas` action to build a [JSON Canvas](https://jsoncanvas.org/) from a note and its links. Save the result as a `.canvas` file to open in Obsidian. Each node carries an `octipus:entityRef` extension that identifies the underlying entity.
 
-No new storage: callers persist the result as an artifact or write it to the
-vault as a `.canvas` file. Available as `GET /api/graph/canvas` and the notes
-tool's `export_canvas`.
-
-### Obsidian vault sync
-
-`vault.ts` — two-way sync where Postgres stays authoritative and the vault is
-a projection plus a read-back path.
-
-- **Export** materialises notes as `.md` with a frontmatter block; the
-  `[[wikilinks]]` are already in the body.
-- **Import** runs each file through `NoteService.save`, so an externally
-  edited file lands in the graph identically to a UI edit.
-- **Conflict policy: DB authoritative.** On import, a note whose body differs
-  from the file is *reported and skipped*, never merged — unless `force`,
-  which lets the file win.
-
-Exposed through the notes tool's `sync_vault` action.
-
----
+The notes tool reports that vault sync is disabled. Markdown notes and links are stored in PostgreSQL.
 
 ## Surfaces
 
@@ -373,7 +350,7 @@ target to draw a line to.
 
 - **`notes` tool** — `write_note`, `read_note`, `list_notes`, `search_notes`,
   `capture_note`, `suggest_links`, `archive_note`, `query_notes`,
-  `export_canvas`, `sync_vault`. `read_note` lists the note's linked to-dos
+  and `export_canvas`. `read_note` lists the note's linked to-dos
   (`linkedTasks`); the tasks tool's `todos_from_note` makes to-dos of its task
   lines.
 - **`knowledge` tool** — `link_knowledge` (create an edge, including a ghost
@@ -408,7 +385,7 @@ saved again when the two changes do not overlap.
 view; ⌘⇧Enter, the line's "+ To-do" or the toolbar makes one of the caret's
 line or the selection (`use-note-todos.ts`), and the context panel lists the
 note's to-dos. The tick of a marked line and its to-do follow each other on
-the server (`src/core/tasks/note-links.ts`, hooked into `NoteService.save`,
+the server (`rust/crates/octipus-api/src/routes/tasks/note_lines.rs`, hooked into `NoteService.save`,
 the live note's refresh and `TaskRepo.update`). See
 [API.md](API.md#note--to-do-links). The graph is a view of the same page:
 `/graph` redirects to `/notes?view=graph` so old links keep working.
@@ -452,7 +429,7 @@ Two caveats worth knowing:
   the `background` topic; embedding comes from the `embedding` topic.
   Unbound = throw or degrade, never a silent default.
 - **One parser, one save path.** `[[ ]]` is interpreted only in
-  `wikilink.ts`; every write goes through `NoteService.save`.
+  the note writer.
 - **Exact beats guessed.** A similarity-bound edge is always reclaimable by
   the note the ref actually names.
 
@@ -460,3 +437,5 @@ Two caveats worth knowing:
 
 - [RAG.md](RAG.md) — the knowledge base, chunking, hybrid search, retention
 - [MULTI-USER.md](architecture/MULTI-USER.md) — tenant scoping model
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

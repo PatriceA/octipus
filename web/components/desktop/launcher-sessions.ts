@@ -18,7 +18,7 @@ export function launcherSessionsQuery(workspaceId: string | null) {
       return {
         retentionDays: data.retentionDays,
         sessions: (data.sessions ?? [])
-          .filter(session => ['active', 'paused', 'failed'].includes(session.status))
+          .filter(session => ['active', 'paused', 'failed', 'completed'].includes(session.status))
           .map(session => ({
             ...session,
             title: session.title || 'Untitled session',

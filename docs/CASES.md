@@ -69,7 +69,7 @@ A follow-up is a task with `remindAt`, linked to the case as `follow_up`. Its
 assignee defaults to the case's assignee, unless that person can no longer be
 assigned (left the space, became a guest); then it is unassigned.
 
-The cron loop checks every minute (`core/tasks/reminders.ts`). For each active
+The cron loop checks every minute (`rust/crates/octipus-api/src/reminders.rs`). For each active
 task (open or in progress) whose `remindAt` has passed and that has not
 reminded yet, it notifies:
 
@@ -134,3 +134,5 @@ they show the space's rows; viewers and commenters see them read-only.
 
 - A case timeline (comments, status history). The audit log records every API
   change and tool call in the meantime.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

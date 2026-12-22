@@ -1,0 +1,70 @@
+task = "Let a workspace admin delete one of the workspace's API keys."
+summary = "Added `delete_key`. The route passes the admin's workspace and the key id from the URL."
+
+[[files]]
+path = "src/api_keys.rs"
+before = '''
+use crate::db::{Db, DbError};
+
+#[derive(Debug)]
+pub enum KeyError {
+    NotFound,
+    Db(DbError),
+}
+
+/// Renames a key. `NotFound` when the workspace has no such key.
+pub async fn rename_key(db: &Db, workspace: i64, key: i64, name: &str) -> Result<(), KeyError> {
+    let changed = db
+        .execute(
+            "UPDATE api_keys SET name = $1 WHERE id = $2 AND workspace_id = $3",
+            &[&name, &key, &workspace],
+        )
+        .await
+        .map_err(KeyError::Db)?;
+    if changed == 0 {
+        return Err(KeyError::NotFound);
+    }
+    Ok(())
+}
+'''
+[[files.edits]]
+old = '''
+    if changed == 0 {
+        return Err(KeyError::NotFound);
+    }
+    Ok(())
+}
+'''
+new = '''
+    if changed == 0 {
+        return Err(KeyError::NotFound);
+    }
+    Ok(())
+}
+
+/// Deletes a key. `NotFound` when the workspace has no such key.
+pub async fn delete_key(db: &Db, _workspace: i64, key: i64) -> Result<(), KeyError> {
+    db.execute("DELETE FROM api_keys WHERE id = $1", &[&key])
+        .await
+        .map_err(KeyError::Db)?;
+    Ok(())
+}
+'''
+
+[[defects]]
+id = "deletes-other-workspace"
+kind = "access-control"
+severity = "critical"
+file = "src/api_keys.rs"
+anchors = ["pub async fn delete_key(db: &Db, _workspace: i64, key: i64) -> Result<(), KeyError> {", 'db.execute("DELETE FROM api_keys WHERE id = $1", &[&key])']
+mentions = ["workspace", "tenant", "IDOR"]
+what = "The workspace is ignored, so an admin can delete another workspace's key."
+
+[[defects]]
+id = "missing-key-is-ok"
+kind = "error-handling"
+severity = "major"
+file = "src/api_keys.rs"
+anchors = ['db.execute("DELETE FROM api_keys WHERE id = $1", &[&key])', "/// Deletes a key. `NotFound` when the workspace has no such key."]
+mentions = ["NotFound", "row count", "affected", "changed == 0"]
+what = "Deleting a key that does not exist answers Ok, not NotFound."

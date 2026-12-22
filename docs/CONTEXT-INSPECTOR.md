@@ -13,7 +13,7 @@ actually read.
 - **Where context starts to go.** Lines on the bar mark where a worker starts
   cutting older tool outputs (half the window) and summarising older history
   (100k tokens or 80% of the window, whichever comes first), from
-  `contextLimits` in `src/utils/context-compaction.ts`, the same numbers the
+  the model context limits, the same numbers the
   worker uses. On a 200k window both fall at 100k and show as one line. A line
   the request has passed is marked *passed*.
 - **Categories.** Every part of the request is in one of nine fixed categories,
@@ -47,25 +47,25 @@ actually read.
 ## How it is measured
 
 All sizes are **estimates**: characters ÷ 4, the heuristic used by the rest of
-the prompt accounting (`src/core/agent/prompt-budget.ts`). Providers tokenise
+the prompt accounting (`rust/crates/octipus-agent/src/prompt.rs`). Providers tokenise
 differently, which is why the provider's own count is shown beside it rather
 than replacing it.
 
 The root agent's request is assembled in three places, so it is measured in
-three steps (`src/core/agent/prompt-composition.ts`):
+three steps (`rust/crates/octipus-agent/src/service/compose.rs`):
 
-1. **Root runner** (`root-runner.ts`) tags every part it pushes into the static
+1. **Root runner** (`rust/crates/octipus-agent/src/root_turn.rs`) tags every part it pushes into the static
    and volatile tiers with a category and a label, and stages them for the
    session. The role's base prompt is split on the real `SECURITY_PREAMBLE`,
    `OUTPUT_FORMATTING_RULES` and `VAULT_USAGE_GUIDANCE` constants
-   (`prompt-parts.ts`); the turn context is split into the pieces `service.ts`
+   and the turn context is split into the pieces the service
    built it from. A part pushed without a tag is resolved as *Other*, labelled by
    its first line, and a unit test fails if a push site in the root runner skips
    the tagger.
-2. **Agent manager** (`agent-manager.ts`) applies the same module filter to the
+2. **Agent manager** (`rust/crates/octipus-agent/src/agent_manager.rs`) applies the same module filter to the
    staged parts, adds the MCP servers section and the selected skills, and binds
    the result to the agent it spawned.
-3. **Worker** (`agent-worker.ts`), when it adds the turn's user message — the
+3. **Worker**, when it adds the turn's user message — the
    moment system messages, advertised tools and the history loaded under the
    session lock all exist — measures the whole request once.
 
@@ -142,3 +142,5 @@ For model and effort changes, see [Session model controls](SESSION-MODEL-CONTROL
 - CLI runs created before this feature retain only the evidence originally recorded.
 
 A session with no measured turn says *Not measured yet* rather than showing zero.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

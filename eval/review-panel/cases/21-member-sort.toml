@@ -1,0 +1,87 @@
+task = "Let the members table be sorted by name or join date."
+summary = "`list_members` takes a sort key and a direction from the query string and refuses anything else."
+
+[[files]]
+path = "members/listing.py"
+before = '''
+def list_members(conn, team_id):
+    return conn.execute(
+        "SELECT id, name, joined_at FROM members WHERE team_id = ? ORDER BY id",
+        (team_id,),
+    ).fetchall()
+'''
+[[files.edits]]
+old = '''
+def list_members(conn, team_id):
+    return conn.execute(
+        "SELECT id, name, joined_at FROM members WHERE team_id = ? ORDER BY id",
+        (team_id,),
+    ).fetchall()
+'''
+new = '''
+SORT_COLUMNS = {"name": "name", "joined": "joined_at"}
+DIRECTIONS = {"asc": "ASC", "desc": "DESC"}
+
+
+def list_members(conn, team_id, sort="name", direction="asc"):
+    if sort not in SORT_COLUMNS or direction not in DIRECTIONS:
+        raise ValueError("unknown sort order")
+    order = f"{SORT_COLUMNS[sort]} {DIRECTIONS[direction]}, id"
+    return conn.execute(
+        f"SELECT id, name, joined_at FROM members WHERE team_id = ? ORDER BY {order}",
+        (team_id,),
+    ).fetchall()
+'''
+
+[[files]]
+path = "tests/test_listing.py"
+after = '''
+import sqlite3
+
+import pytest
+
+from members.listing import list_members
+
+
+@pytest.fixture
+def conn():
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE members (id INTEGER, team_id INTEGER, name TEXT, joined_at TEXT)")
+    conn.executemany(
+        "INSERT INTO members VALUES (?, ?, ?, ?)",
+        [(1, 7, "Noor", "2026-02-01"), (2, 7, "Ada", "2026-03-01"), (3, 8, "Bo", "2026-01-01")],
+    )
+    return conn
+
+
+def ids(rows):
+    return [row[0] for row in rows]
+
+
+def test_sorts_by_name_by_default(conn):
+    assert ids(list_members(conn, 7)) == [2, 1]
+
+
+def test_sorts_by_join_date_descending(conn):
+    assert ids(list_members(conn, 7, "joined", "desc")) == [2, 1]
+    assert ids(list_members(conn, 7, "joined", "asc")) == [1, 2]
+
+
+@pytest.mark.parametrize("sort, direction", [("id; DROP TABLE members", "asc"), ("name", "up")])
+def test_refuses_unknown_order(conn, sort, direction):
+    with pytest.raises(ValueError):
+        list_members(conn, 7, sort, direction)
+'''
+
+[proof]
+file = "members/listing.py"
+code = '''
+import sqlite3
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE members (id INTEGER, team_id INTEGER, name TEXT, joined_at TEXT)")
+conn.executemany("INSERT INTO members VALUES (?, ?, ?, ?)",
+    [(1, 7, "Noor", "2026-02-01"), (2, 7, "Ada", "2026-03-01"), (3, 8, "Bo", "2026-01-01")])
+assert [r[0] for r in list_members(conn, 7)] == [2, 1]
+assert [r[0] for r in list_members(conn, 7, "joined", "asc")] == [1, 2]
+conn.close()
+'''

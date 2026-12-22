@@ -34,14 +34,14 @@ lane BEFORE the turn starts, so a coding brief and a lookup are answered by
 different models on purpose:
 
 ```
-1. session /model override       an explicit choice by the user — always wins
-2. the routed lane's primary     selectLane(message) → getModelForTopic(lane)
-3. the default model             when that lane is unbound
-4. capability gate               reject/reroute no-tools, reasoning, or
+1. session /model override an explicit choice by the user — always wins
+2. the routed lane's primary selectLane(message) → getModelForTopic(lane)
+3. the default model when that lane is unbound
+4. capability gate reject/reroute no-tools, reasoning, or
                                  recently shim-dependent models
 ```
 
-`selectLane` (`src/core/agent/lane-intent.ts`) takes the keyword classifier's
+`selectLane` (`rust/crates/octipus-agent/src/model.rs`) takes the keyword classifier's
 category when it has one and maps it through the lane aliases; failing that, a
 message naming a file, a stack trace or a diff routes to `build`, and everything
 else falls to `everyday`.
@@ -54,18 +54,18 @@ deferred to the model that would be its victim.
 
 ## Resolution order (per spawn)
 
-Both spawn paths — direct workers (`worker-spawner.ts`) and swarm children
-(`swarm/spawner.ts` → `resolveChildModel`) — resolve in this order:
+Both spawn paths — direct workers and swarm children
+(`resolve_child_model`) — resolve in this order:
 
 ```
-1. explicit override            (caller-pinned model, e.g. session override)
-2. lane executorModel           ONLY if the spawn carried a `plan` AND the lane
+1. explicit override (caller-pinned model, e.g. session override)
+2. lane executorModel ONLY if the spawn carried a `plan` AND the lane
                                  has an executor configured — a plan is the
                                  parent saying "the thinking is done, run these
                                  steps", and mechanical steps are what a cheap
                                  executor is for
-3. lane primary                 getModelForTopic(lane)
-4. fail loud                    no inheritance of the parent's model. The
+3. lane primary getModelForTopic(lane)
+4. fail loud no inheritance of the parent's model. The
                                  parent's model is whatever its own routing
                                  picked; inheriting hides routing bugs
 ```
@@ -81,7 +81,7 @@ Two follow-up gates run after selection:
 
 - **Capability reroute**: a child that is equipped with tools but whose bound
   model cannot call tools is rerouted to a tool-capable local (Ollama)
-  fallback (`model-selector.ts` → `findToolCapableFallback`). Warn-and-proceed
+  fallback. Warn-and-proceed
   if none exists.
 - **No cost clamp**: a child's bound model is authoritative even if it is more
   expensive than the parent's. Cost control is done via topic bindings and the
@@ -101,20 +101,20 @@ request to a lane — it does not know or care about executors. The planner is t
 mechanical steps and hand them to `spawn_child` as a plan. Concretely:
 
 ```
-Root agent          — routes the request to a lane. No plans, no executor awareness.
-   └─ Agent          — the PLANNER. For mechanical, fully-specified sub-work
-      (depth 1)         (run these searches, fetch these pages, apply these
+Root agent — routes the request to a lane. No plans, no executor awareness.
+   └─ Agent — the PLANNER. For mechanical, fully-specified sub-work
+      (depth 1) (run these searches, fetch these pages, apply these
                          edits) it passes a `plan`; the sub-task then runs on
                          the lane's cheap executor. Plan-less spawns are for
                          sub-work needing judgment.
-         └─ Subagent  — the EXECUTOR. Runs the steps mechanically on the
-            (depth 2)   lane executorModel. Cannot spawn further.
+         └─ Subagent — the EXECUTOR. Runs the steps mechanically on the
+            (depth 2) lane executorModel. Cannot spawn further.
 ```
 
 The agent learns this from two prompt surfaces (both depth-1 only):
 
 - The static delegation guidance every spawn-capable agent gets
-  (`buildDelegationGuidance`, `swarm/swarm-tool.ts`) — rule 5: mechanical +
+   — rule 5: mechanical and
   fully specified ⇒ pass a `plan`.
 - The `EXECUTOR AVAILABLE` brief block (`composeChildMessage`,
   `swarm/spawner.ts`), injected only when the agent's lane actually binds an
@@ -140,15 +140,14 @@ The backup binding is **retry-on-failure only** — it is consulted when the
 child/worker ends in a provider or tool error after in-node retries:
 
 - Swarm path: one retry on `getBackupModelForTopic(lane)` if a backup is bound
-  and differs from the failed model (`swarm/spawner.ts`).
+  and differs from the failed model.
 - Worker path: transient-error retry → topic backup; a CLI-provider failure
-  can additionally fall back to the default model (`worker-spawner.ts`).
+  can additionally fall back to the default model.
 
 The backup is **not** a cost tier and is never selected for cost or quality.
-Circuit breaker and health checks (`models/circuit-breaker.ts`,
-`health-checker.ts`) gate provider availability.
+Circuit breaker and health checks gate provider availability.
 
-Swarm pre-spawn check (`swarm/lane-availability.ts`): while the child's
+Swarm pre-spawn check: while the child's
 model is resolved — before its tier, prompt and tool surface are chosen — the
 model is checked with signals already in memory:
 
@@ -185,25 +184,20 @@ judge counts as available.
   whether the executor path is being exercised at all. `planned="false"` on
   every spawn in a lane with an executor bound = the split is configured but
   dead.
-- Info logs in `swarm/spawner.ts`:
-  - `Planned child routed to the lane executorModel (cheap executor path)`
-  - `Plan-less child: skipping configured executorModel, resolving topic
-    primary (recon path)`
-- Per-model cost attribution in `cost_log` (`models/cost-tracker.ts`) shows
+- Per-model cost attribution in `cost_log` shows
   the spend shift once planned children start landing on the executor.
 
 ## Source pointers
 
 | Concern | File |
 |---|---|
-| Child model resolution (planned executor → lane primary) | `src/core/swarm/spawner.ts` (`resolveChildModel`) |
-| Worker model resolution | `src/core/agent/worker-spawner.ts` |
-| `plan` schema + validation + delegation guidance | `src/core/swarm/swarm-tool.ts` |
-| Executor binding storage/cache | `src/models/topic-config.ts` (`topics_config`) |
-| Primary/backup topic bindings | `src/models/model-registry.ts` (`getModelForTopic`, `getBackupModelForTopic`) |
-| Tool-capability reroute | `src/core/agent/model-selector.ts` |
-| Root task vs conversation selection | `src/core/agent/model-selector.ts`, `src/core/agent/root-runner.ts` |
-| Spawn metrics | `src/core/telemetry.ts` (`recordSwarmSpawn`) |
+| Child model resolution (planned executor → lane primary) | `rust/crates/octipus-agent/src/swarm/routing.rs` (`resolveChildModel`) |
+| Worker model resolution | `rust/crates/octipus-agent/src/agent_manager.rs` |
+| `plan` schema + validation + delegation guidance | `rust/crates/octipus-agent/src/service/mod.rs` |
+| Executor binding storage/cache | `rust/crates/octipus-models/src/registry.rs` (`topics_config`) |
+| Primary/backup topic bindings | `rust/crates/octipus-models/src/registry.rs` (`getModelForTopic`, `getBackupModelForTopic`) |
+| Tool-capability reroute | `rust/crates/octipus-agent/src/model.rs` |
+| Root task vs conversation selection | `rust/crates/octipus-agent/src/model.rs`, `rust/crates/octipus-agent/src/root_turn.rs` |
 | Original design | `docs/plans/planner-executor-plan-split.md` |
 
 ## Disabled model settings
@@ -213,3 +207,5 @@ settings or topic assignments. Administrators can still edit it and enable it
 again on Models. Saving capabilities or CLI options alone does not enable it.
 A disabled legacy fallback does not satisfy the default-model requirement;
 enable it or choose an enabled fallback to restore callers that need one.
+
+**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

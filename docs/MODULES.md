@@ -38,8 +38,8 @@ A module can move out of the core into a plugin package
 
 | Module | Now | Removed in |
 |---|---|---|
-| `reader` | The example plugin `plugins/reader` ([PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#bundled-plugins)): the *Reader* page under Plugins, and the agent tools `read_url`, `reader_action`, `save_note`, `create_tasks`. An admin installs it under Admin → Plugin packages → Bundled. It is an example, not a product feature: no use case brings it. | 0.6 |
-| `research` | The example plugin `plugins/research` ([PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#bundled-plugins)): the *Research* page under Plugins, and the agent tools `start_research`, `research_status`, `save_report`. A question is researched in the background by the host's own research agent, as the user (host scope `agent:run`), and the report saved to the documents when the user asks (`documents:write`). An admin installs it under Admin → Plugin packages → Bundled. It is an example, not a product feature: no use case brings it. | 0.6 |
+| `reader` | The example plugin `rust/plugins/reader` ([PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#bundled-plugins)): the *Reader* page under Plugins, and the agent tools `read_url`, `reader_action`, `save_note`, `create_tasks`. An admin installs it under Admin → Plugin packages → Bundled. It is an example, not a product feature: no use case brings it. | 0.6 |
+| `research` | The example plugin `rust/plugins/research` ([PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#bundled-plugins)): the *Research* page under Plugins, and the agent tools `start_research`, `research_status`, `save_report`. A question is researched in the background by the host's own research agent, as the user (host scope `agent:run`), and the report saved to the documents when the user asks (`documents:write`). An admin installs it under Admin → Plugin packages → Bundled. It is an example, not a product feature: no use case brings it. | 0.6 |
 
 The core modules, their routes (`/api/reader`, `/api/research`) and their
 pages (`/reader`, `/research`) are gone. An install whose `modules.enabled`
@@ -61,7 +61,7 @@ A module that is off is gone for everyone, agents included. Its data stays.
 | Web | Its pages leave the sidebar, and a group left empty goes too. A bookmarked page says the module is off and points admins to Settings → Modules. |
 | Links | A case link to an entity of the module (a mail message while `mail` is off) is not shown and not offered. It is kept, and shows again when the module is back. |
 | Fields | With `protection` off, agents see no protection levels in tool results. The REST API still carries the stored field. |
-| Prompts | Prompt text about a module is marked (`<!-- module:<id> -->`, see `src/core/modules/prompt.ts`) and left out of every agent's system prompt while the module is off. |
+| Prompts | Prompt text about a module is marked (`<!-- module:<id> -->`, see [turn composition](../rust/crates/octipus-agent/src/service/compose.rs)) and left out of every agent's system prompt while the module is off. |
 
 ## Who turns them on
 
@@ -105,11 +105,11 @@ switched off:
 | `speak` (text to speech) | a text-to-speech engine is available |
 
 A feature is on only when its module is on **and** every capability it needs
-is configured (`src/core/capabilities/gates.ts`). While one is not:
+is configured. While one is not:
 
 | Where | What happens |
 |---|---|
-| Agent tools | A function that needs it (`requires` on its registration) is in no agent's tool set, not listed or described by `list_tools`/`describe_tool`, not reachable from codemode, and not offered by the MCP server (`mcp-server/`) to external agents. A running worker drops it on its next turn; a call that still names it is refused with what is missing (`capability_not_configured`). Configured again, it is offered again without a restart. |
+| Agent tools | A function that needs it (`requires` on its registration) is in no agent's tool set, not listed or described by `list_tools`/`describe_tool`, not reachable from codemode, and not offered by the `octipus-mcp` server to external agents. A running worker drops it on its next turn; a call that still names it is refused with what is missing (`capability_not_configured`). Configured again, it is offered again without a restart. |
 | Prompts | Text marked `<!-- cap:<id> -->` (or a block closed by `<!-- /cap -->`) is left out; `<!-- cap:!<id> -->` marks the text used instead. |
 | Background work | Nothing runs that would need it. Without an embedding model nothing is chunked or embedded — not even tried: no file is read for indexing, no memory is extracted (no background model call), the recall hook is skipped. |
 | API | Its routes answer 409 `capability_not_configured` with what is missing and where to set it up. |
@@ -130,3 +130,5 @@ yet" as off.
 What is configured is decided once at boot, before anything is served, and
 recomputed whenever a model, a lane binding or a voice setting changes (and
 every minute as a backstop). `GET /api/modules` reports it as `capabilities`.
+
+**Last updated 2026-12-21.** Checked against the Rust source and local documentation links. Runtime examples were not executed.
