@@ -25,8 +25,8 @@ use octipus_agent::service::{
     AgentService, ChatStore, MessageOptions, PgChatStore, RootAgent, RootAgentFactory,
     TrajectorySink, TurnPlan,
 };
-use octipus_agent::trajectories::Outcome;
 use octipus_agent::trajectories::trace::{FinishedTrace, TraceHost, TraceScope};
+use octipus_agent::trajectories::{Mask, Outcome};
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig};
 use octipus_core::{ClassifiedError, FailoverReason, RecoveryAction};
 use octipus_models::{Completion, Request, Usage};
@@ -161,6 +161,10 @@ fn service(pool: &PgPool, root: PathBuf) -> AgentService<Factory> {
             let root = root.clone();
             Box::pin(async move { root })
         }),
+        mask: Arc::new(|user, ws| {
+            assert_eq!((user.as_str(), ws.as_deref()), (U, Some(W)));
+            Box::pin(async { Some(Arc::new(|s: &str| s.replace("boom", "[X]")) as Mask) })
+        }),
     })
 }
 
@@ -221,6 +225,7 @@ async fn root_turns_are_recorded_like_node() {
     assert!(ok.get("failureReason").is_none());
     let failed = &lines[1];
     assert_eq!(failed["outcome"], "failure");
+    assert_eq!(failed["userMessage"], "[X]");
     assert_eq!(failed["failureReason"], "no model");
     assert_eq!(failed["finalResponse"], "");
     assert_eq!(failed["piiRedacted"], false);

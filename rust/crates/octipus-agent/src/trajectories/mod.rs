@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use futures_util::future::BoxFuture;
 use octipus_models::{ClassifiedError, Completion, Request};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -263,6 +264,31 @@ pub struct RecorderOptions {
     pub content_storage_off: bool,
 }
 
+/// Hides in a text the secrets a turn could have seen.
+pub type Mask = Arc<dyn Fn(&str) -> String + Send + Sync>;
+
+/// Reads the secrets that a user (an id) could see in a workspace (an id):
+/// once when called, as a turn may replace or delete one, and again when the
+/// future is awaited, for those it added. `None`: they could not be read, and
+/// then the record has no texts.
+pub type MaskHost =
+    Arc<dyn Fn(String, Option<String>) -> BoxFuture<'static, Option<Mask>> + Send + Sync>;
+
+/// The secrets of one turn.
+struct Secrets {
+    host: MaskHost,
+    /// Read for the first time when the root agent started.
+    begun: Option<BoxFuture<'static, Option<Mask>>>,
+}
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secrets")
+            .field("begun", &self.begun.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 /// Observer of one root turn: create it when the turn starts, call
 /// [`TrajectoryRecorder::finalize`] once.
 #[derive(Debug)]
@@ -274,6 +300,7 @@ pub struct TrajectoryRecorder {
     log: Arc<TurnLog>,
     /// The root agent's full trace, once it runs.
     trace: Option<TraceRun>,
+    secrets: Secrets,
 }
 
 /// `toClassification`.
@@ -308,7 +335,7 @@ fn iso(t: DateTime<Utc>) -> String {
 
 impl TrajectoryRecorder {
     #[must_use]
-    pub fn new(opts: RecorderOptions) -> Self {
+    pub fn new(opts: RecorderOptions, mask: MaskHost) -> Self {
         Self {
             disabled: logging_disabled() || opts.content_storage_off,
             opts,
@@ -316,7 +343,15 @@ impl TrajectoryRecorder {
             classification: to_classification(None),
             log: Arc::default(),
             trace: None,
+            secrets: Secrets {
+                host: mask,
+                begun: None,
+            },
         }
+    }
+
+    fn read_secrets(&self) -> BoxFuture<'static, Option<Mask>> {
+        (self.secrets.host)(self.opts.user_id.clone(), self.opts.workspace_id.clone())
     }
 
     /// Ask `host` whether the turn is traced. Never for a recorder that
@@ -344,6 +379,7 @@ impl TrajectoryRecorder {
         if self.disabled {
             return None;
         }
+        self.secrets.begun = Some(self.read_secrets());
         self.trace = self.log.open_trace(run);
         let log = Arc::clone(&self.log);
         Some((Arc::clone(&log), RunLog::new(log, self.trace.as_ref())))
@@ -377,9 +413,12 @@ impl TrajectoryRecorder {
         final_response: &str,
         outcome: Outcome,
         failure_reason: Option<&str>,
+        mask: Option<&Mask>,
     ) -> Value {
-        let (user, user_red) = redact(&self.opts.user_message);
-        let (resp, resp_red) = redact(final_response);
+        let hide = |text: &str| mask.map(|m| m(text)).unwrap_or_default();
+        // The secrets first: the PII filter could change a part of one.
+        let (user, user_red) = redact(&hide(&self.opts.user_message));
+        let (resp, resp_red) = redact(&hide(final_response));
         let mut r = json!({
             "schemaVersion": 1,
             "rootSessionId": self.opts.root_session_id,
@@ -402,7 +441,10 @@ impl TrajectoryRecorder {
         r["steps"] = steps.list.into();
         // JSON.stringify drops `undefined` members.
         if let Some(f) = failure_reason {
-            r["failureReason"] = json!(f);
+            r["failureReason"] = json!(hide(f));
+        }
+        if mask.is_none() {
+            r["contentOmitted"] = json!(true);
         }
         r["totalTokens"] = json!(steps.total_tokens);
         r["modelsUsed"] = json!(steps.models);
@@ -441,7 +483,18 @@ impl TrajectoryRecorder {
             }
             None => None,
         };
-        let mut record = self.record(ended_at, final_response, outcome, failure_reason);
+        let secrets = match self.secrets.begun.take() {
+            Some(begun) => begun,
+            None => self.read_secrets(),
+        };
+        let mask = secrets.await;
+        let mut record = self.record(
+            ended_at,
+            final_response,
+            outcome,
+            failure_reason,
+            mask.as_ref(),
+        );
         if let Some(v) = checks {
             record["verification"] = v;
         }
@@ -554,6 +607,53 @@ mod tests {
         }
     }
 
+    /// A host that finds no secret.
+    fn no_secrets() -> MaskHost {
+        Arc::new(|_, _| Box::pin(async { Some(Arc::new(str::to_owned) as Mask) }))
+    }
+
+    async fn closed_db() -> PgPool {
+        let db = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgresql://localhost/unused")
+            .unwrap();
+        db.close().await;
+        db
+    }
+
+    #[tokio::test]
+    async fn secrets_are_hidden_in_every_text_and_no_text_is_written_without_them() {
+        let host: MaskHost = Arc::new(|user, ws| {
+            assert_eq!((user.as_str(), ws.as_deref()), ("u", None));
+            Box::pin(async {
+                let hide = |s: &str| s.replace("a@b.de-key", "[KEY]").replace("new-key", "[KEY]");
+                Some(Arc::new(hide) as Mask)
+            })
+        });
+        let db = closed_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut o = opts(dir.path());
+        o.user_message = "use a@b.de-key".into();
+        let r = TrajectoryRecorder::new(o, host)
+            .finalize(&db, "it is new-key", Outcome::Failure, Some("401 new-key"))
+            .await
+            .unwrap();
+        assert_eq!(r["userMessage"], "use [KEY]");
+        assert_eq!(r["finalResponse"], "it is [KEY]");
+        assert_eq!(r["failureReason"], "401 [KEY]");
+
+        let unreadable: MaskHost = Arc::new(|_, _| Box::pin(async { None }));
+        let dir = tempfile::tempdir().unwrap();
+        let r = TrajectoryRecorder::new(opts(dir.path()), unreadable)
+            .finalize(&db, "it is new-key", Outcome::Failure, Some("401 new-key"))
+            .await
+            .unwrap();
+        for text in ["userMessage", "finalResponse", "failureReason"] {
+            assert_eq!(r[text], "", "{text}");
+        }
+        assert_eq!(r["contentOmitted"], true);
+        assert_eq!(r["outcome"], "failure");
+    }
+
     #[test]
     fn env_opt_out_matches_node() {
         for v in ["false", " FALSE ", "0", "no", "off"] {
@@ -578,8 +678,9 @@ mod tests {
     #[test]
     fn lines_count_up_and_record_is_redacted() {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let rec = TrajectoryRecorder::new(opts(dir.path()));
-        let r = rec.record(Utc::now(), "ok", Outcome::Success, None);
+        let rec = TrajectoryRecorder::new(opts(dir.path()), no_secrets());
+        let mask: Mask = Arc::new(str::to_owned);
+        let r = rec.record(Utc::now(), "ok", Outcome::Success, None, Some(&mask));
         assert_eq!(r["userMessage"], "mail me at [EMAIL]");
         assert_eq!(r["piiRedacted"], true);
         assert!(r.get("failureReason").is_none());
@@ -595,7 +696,7 @@ mod tests {
     fn content_storage_off_disables() {
         let mut o = opts(Path::new("/nowhere"));
         o.content_storage_off = true;
-        assert!(TrajectoryRecorder::new(o).is_disabled());
+        assert!(TrajectoryRecorder::new(o, no_secrets()).is_disabled());
     }
 
     #[test]
@@ -656,17 +757,10 @@ mod tests {
     #[tokio::test]
     async fn finalize_opt_out_and_io_errors_never_require_database() {
         let dir = tempfile::tempdir().unwrap();
-        let db = sqlx::postgres::PgPoolOptions::new()
-            .connect_lazy("postgresql://localhost/unused")
-            .unwrap();
-        db.close().await;
+        let db = closed_db().await;
         let make = |root: &Path, disabled| TrajectoryRecorder {
-            opts: opts(root),
-            started_at: Utc::now(),
-            classification: to_classification(None),
             disabled,
-            log: Arc::default(),
-            trace: None,
+            ..TrajectoryRecorder::new(opts(root), no_secrets())
         };
         let missing = dir.path().join("disabled");
         assert!(

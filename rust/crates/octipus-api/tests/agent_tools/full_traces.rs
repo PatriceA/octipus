@@ -235,7 +235,13 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
         .collect();
     assert!(results[1].contains("[EMAIL] child-shell"), "{results:?}");
 
-    // The compact record: the path, no content, the row's tokens its own.
+    // The compact record: its texts masked, the path, the row's tokens its own.
+    assert_eq!(compact["userMessage"], format!("TRACE-RUN {mask} [EMAIL]"));
+    let answer = compact["finalResponse"].as_str().unwrap();
+    assert!(
+        answer.starts_with(&format!("ROOT-DONE {mask} [EMAIL]")),
+        "{answer}"
+    );
     let path = root.path().join(compact["trace"].as_str().unwrap());
     assert_eq!(lines(&path)[0], parent[0]);
     let tokens: i32 = sqlx::query_scalar("SELECT total_tokens FROM trajectory_runs")
@@ -299,6 +305,7 @@ async fn only_a_turn_with_both_opt_ins_and_a_readable_vault_is_traced() {
             recorded += 1;
             let compact = record(root.path(), recorded).await;
             assert_eq!(compact.get("trace").is_some(), traced, "{case}");
+            assert_eq!(compact["userMessage"], "hello there", "{case}");
         }
         assert_eq!(
             trace_files(root.path()).len(),
@@ -314,6 +321,13 @@ async fn only_a_turn_with_both_opt_ins_and_a_readable_vault_is_traced() {
     let compact = record(root.path(), recorded + 1).await;
     assert!(compact.get("trace").is_none(), "{compact}");
     assert_eq!(trace_files(root.path()).len(), 1);
+    // Its compact record stays, without the texts.
+    assert_eq!(compact["contentOmitted"], true);
+    assert_eq!(
+        (&compact["userMessage"], &compact["finalResponse"]),
+        (&json!(""), &json!(""))
+    );
+    assert!(!compact["steps"].as_array().unwrap().is_empty());
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -366,6 +380,12 @@ async fn what_changes_during_a_turn_counts() {
     assert_eq!(
         trace.last().unwrap()["finalResponse"],
         "[REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]"
+    );
+
+    // The compact record hides both too, traced or not.
+    assert_eq!(
+        compact["finalResponse"],
+        trace.last().unwrap()["finalResponse"]
     );
 
     slow_chat(&app, &fake, opt_in(&app, false)).await;

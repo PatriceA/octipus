@@ -212,7 +212,7 @@ impl SkillDistill {
             ));
         };
         let material = trajectory_material(&record);
-        if material.is_empty() {
+        if material.is_empty() || record["contentOmitted"] == true {
             return Ok(Err(
                 json!({ "error": "Trajectory record has no usable content" }),
             ));

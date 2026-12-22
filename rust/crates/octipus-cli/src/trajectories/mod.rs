@@ -640,6 +640,10 @@ fn export_record(
         summary.skip("unknown schemaVersion");
         return Ok(());
     }
+    if value.get("contentOmitted") == Some(&Value::Bool(true)) {
+        summary.skip("recorded without its texts");
+        return Ok(());
+    }
     let parsed = serde_json::from_value::<Record>(value)
         .ok()
         .and_then(|r| Some((parse_time(&r.started_at).ok()?, r)));

@@ -18,6 +18,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use futures_util::FutureExt as _;
 use futures_util::future::{BoxFuture, Shared};
 use octipus_agent::trajectories::trace::{FinishedTrace, TraceHost, TraceScope, TraceTurn};
+use octipus_agent::trajectories::{Mask, MaskHost};
 use octipus_tools::shell::sandbox::SandboxMode;
 use serde_json::Value;
 use sqlx::PgPool;
@@ -108,7 +109,7 @@ async fn allowed(
 type Secrets = Option<Arc<MaskOnly>>;
 
 async fn secrets(state: &AppState, turn: &TraceTurn) -> Secrets {
-    match MaskOnly::read(state, &turn.user_id, &turn.workspace_id).await {
+    match MaskOnly::read(state, &turn.user_id, Some(&turn.workspace_id)).await {
         Ok(values) => Some(Arc::new(values)),
         Err(err) => {
             tracing::warn!(
@@ -119,6 +120,30 @@ async fn secrets(state: &AppState, turn: &TraceTurn) -> Secrets {
             None
         }
     }
+}
+
+/// The secrets to hide in the compact records of the agent service.
+pub(crate) fn mask_host(state: Weak<AppState>) -> MaskHost {
+    async fn read(state: Weak<AppState>, user: String, ws: Option<String>) -> Option<MaskOnly> {
+        MaskOnly::read(&*state.upgrade()?, &user, ws.as_deref())
+            .await
+            .inspect_err(|err| {
+                tracing::warn!(
+                    ?err,
+                    user_id = user,
+                    "Trajectory recorded without its texts: the vault values to mask could not be read"
+                );
+            })
+            .ok()
+    }
+    Arc::new(move |user, ws| {
+        let before = tokio::spawn(read(state.clone(), user.clone(), ws.clone()));
+        let after = read(state.clone(), user, ws);
+        Box::pin(async move {
+            let (before, after) = (before.await.ok()??, after.await?);
+            Some(Arc::new(MaskOnly::mask(&[&before, &after])) as Mask)
+        })
+    })
 }
 
 /// The `with_traces` host of the agent service.

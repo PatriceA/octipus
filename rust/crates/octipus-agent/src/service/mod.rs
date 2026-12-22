@@ -561,6 +561,8 @@ pub struct TrajectorySink {
     /// The install's absolute workspace root (`workspace.rootPath`), read
     /// when a turn starts.
     pub root: Arc<dyn Fn() -> BoxFuture<'static, std::path::PathBuf> + Send + Sync>,
+    /// Hides the vault values the user could see.
+    pub mask: trajectories::MaskHost,
 }
 
 /// Sessions whose prompt fill is kept (`MAX_TRACKED_SESSIONS`).
@@ -642,7 +644,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             Some(w) => Some(w.clone()),
             None => trajectories::default_workspace(&sink.db, user_id).await,
         };
-        Some(TrajectoryRecorder::new(RecorderOptions {
+        let options = RecorderOptions {
             root_session_id: session.id.clone(),
             user_id: user_id.to_owned(),
             user_message: message.to_owned(),
@@ -654,7 +656,8 @@ impl<F: RootAgentFactory> AgentService<F> {
                 .context
                 .get("remoteRoom")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false)),
-        }))
+        };
+        Some(TrajectoryRecorder::new(options, Arc::clone(&sink.mask)))
     }
 
     /// `trajectory.finalize(...)`, not awaited: recording never delays or

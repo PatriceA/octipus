@@ -1572,17 +1572,19 @@ pub(crate) async fn vault_values(
 }
 
 /// The values of [`vault_values`], read without an audit row or access count:
-/// a full trace reads them twice per turn, which would bury the real accesses.
+/// the records of a turn read them twice, which would bury the real accesses.
 /// They cannot be taken out again; all a caller gets is a function that hides
 /// them ([`MaskOnly::mask`]). Whoever needs a value uses the vault.
 pub(crate) struct MaskOnly(Vec<String>);
 
 impl MaskOnly {
     /// What `user` could have seen in workspace `ws`.
-    pub(crate) async fn read(state: &AppState, user: &str, ws: &str) -> Result<Self, Failure> {
-        read_vault_values(state, user, Some(ws), false)
-            .await
-            .map(Self)
+    pub(crate) async fn read(
+        state: &AppState,
+        user: &str,
+        ws: Option<&str>,
+    ) -> Result<Self, Failure> {
+        read_vault_values(state, user, ws, false).await.map(Self)
     }
 
     /// Replaces the values of all `reads`, and their secret parts, in a text.
@@ -1605,7 +1607,6 @@ async fn read_vault_values(
         .native
         .as_ref()
         .ok_or_else(|| Failure::internal("native route without a database"))?;
-    let keys = native.vault_keys().await?;
     let mut values = vec![];
     for owner in [user, "system"] {
         let found: Vec<VaultRow> = sqlx::query_as(
@@ -1621,6 +1622,11 @@ async fn read_vault_values(
         .bind(owner == user && owner != "system")
         .fetch_all(&native.db)
         .await?;
+        if found.is_empty() {
+            // An install without a MASTER_KEY has no credentials to hide.
+            continue;
+        }
+        let keys = native.vault_keys().await?;
         for (
             scope,
             workspace_id,
