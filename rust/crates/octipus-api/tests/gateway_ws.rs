@@ -375,15 +375,24 @@ async fn a_frame_over_the_cap_closes_with_1009_and_events_reach_the_socket() {
     assert_eq!(close.map(|f| u16::from(f.code)), Some(1009));
 }
 
+/// An artifact viewer of `a1` signs in with `token`.
+fn viewer_auth(token: &str) -> Message {
+    let credentials = json!({ "artifactId": "a1", "token": token });
+    let auth = json!({ "type": "auth", "method": "artifact_token", "credentials": credentials, "clientType": "webchat" });
+    Message::Text(auth.to_string().into())
+}
+
 #[tokio::test]
 async fn artifact_viewers_ping_and_follow_only_their_artifact() {
     let mut stub = baseline_stub();
-    let exp = chrono::Utc::now().timestamp() + 2;
-    stub.viewers = vec![("view", exp)];
+    // Two tokens: one outlives the test, however slow the machine is, and one
+    // is there to expire.
+    let now = chrono::Utc::now().timestamp();
+    stub.viewers = vec![("view", now + 3600), ("brief", now + 1)];
     let front = front(&["gateway"], stub, 262_144).await;
     let mut ws = connect(front.addr, "/gateway").await;
     let mut got = vec![];
-    ws.send(Message::Text(json!({"type": "auth", "method": "artifact_token", "credentials": {"artifactId": "a1", "token": "view"}, "clientType": "webchat"}).to_string().into())).await.unwrap();
+    ws.send(viewer_auth("view")).await.unwrap();
     read_until(&mut ws, &mut got, |f| f["type"] == "auth_ok").await;
     assert_eq!(got[0]["userId"], "artifact:a1");
     assert_eq!(got[0]["capabilities"], json!(["subscribe", "ping"]));
@@ -413,6 +422,9 @@ async fn artifact_viewers_ping_and_follow_only_their_artifact() {
         .publish_to_resource("artifact:a1", &json!({"type": "event", "x": 1}));
     read_until(&mut ws, &mut got, |f| f["x"] == 1).await;
     // The token expires: the connection closes.
+    let mut ws = connect(front.addr, "/gateway").await;
+    ws.send(viewer_auth("brief")).await.unwrap();
+    read_until(&mut ws, &mut got, |f| f["type"] == "auth_ok").await;
     let close = loop {
         match tokio::time::timeout(Duration::from_secs(5), ws.next())
             .await
