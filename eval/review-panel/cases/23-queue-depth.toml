@@ -12,7 +12,9 @@ pub struct Queue<T> {
 
 impl<T> Queue<T> {
     pub fn new() -> Self {
-        Self { jobs: VecDeque::new() }
+        Self {
+            jobs: VecDeque::new(),
+        }
     }
 
     pub fn push(&mut self, job: T) {
@@ -39,7 +41,9 @@ pub struct Queue<T> {
 [[files.edits]]
 old = '''
     pub fn new() -> Self {
-        Self { jobs: VecDeque::new() }
+        Self {
+            jobs: VecDeque::new(),
+        }
     }
 
     pub fn push(&mut self, job: T) {
@@ -48,7 +52,10 @@ old = '''
 '''
 new = '''
     pub fn new(capacity: usize) -> Self {
-        Self { jobs: VecDeque::new(), capacity }
+        Self {
+            jobs: VecDeque::new(),
+            capacity,
+        }
     }
 
     /// Adds a job, or gives it back when the queue is full.

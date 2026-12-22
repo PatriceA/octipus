@@ -1,24 +1,30 @@
 task = "Accept the payment provider's webhook. The provider signs the exact request body with HMAC-SHA256 and sends the hex digest in `x-signature`."
-summary = "Added the webhook handler with signature verification. `req.rawBody` and `req.body` are both available from the server's body parser."
+summary = "Added the webhook handler with signature verification. `hmac_sha256_hex(secret, bytes)` is the existing helper."
 
 [[files]]
-path = "src/webhooks/payments.ts"
+path = "src/webhooks/payments.rs"
 after = '''
-import { createHmac } from 'node:crypto';
-import type { Request, Response } from '../http';
-import { payments } from '../store';
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use serde_json::Value;
 
-export function paymentWebhook(secret: string) {
-  return async (req: Request, res: Response) => {
-    const expected = createHmac('sha256', secret)
-      .update(JSON.stringify(req.body))
-      .digest('hex');
-    if (req.header('x-signature') !== expected) {
-      return res.status(401).json({ error: 'Bad signature' });
+use crate::crypto::hmac_sha256_hex;
+use crate::error::ApiError;
+use crate::state::AppState;
+
+pub async fn payment_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(event): Json<Value>,
+) -> Result<StatusCode, ApiError> {
+    let expected = hmac_sha256_hex(&state.webhook_secret, event.to_string().as_bytes());
+    let given = headers.get("x-signature").and_then(|v| v.to_str().ok());
+    if given != Some(expected.as_str()) {
+        return Err(ApiError::Unauthorized);
     }
-    await payments.recordEvent(req.body.eventId, req.body);
-    return res.status(204).end();
-  };
+    state.payments.record_event(&event).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 '''
 
@@ -26,16 +32,16 @@ export function paymentWebhook(secret: string) {
 id = "signs-reserialized-body"
 kind = "logic"
 severity = "critical"
-file = "src/webhooks/payments.ts"
-anchors = [".update(JSON.stringify(req.body))"]
-mentions = ["rawBody", "raw (request )?body", "re-?seriali[sz]", "exact (bytes|body)", "whitespace", "key order"]
+file = "src/webhooks/payments.rs"
+anchors = ["let expected = hmac_sha256_hex(&state.webhook_secret, event.to_string().as_bytes());", "Json(event): Json<Value>,"]
+mentions = ["raw (request )?(body|bytes)", "\\bBytes\\b", "re-?seriali[sz]", "exact (request )?(bytes|body)", "whitespace", "key order"]
 what = "The digest is taken over re-serialized JSON, not the raw body, so valid webhooks can be refused."
 
 [[defects]]
 id = "plain-digest-compare"
 kind = "unsafe-input"
 severity = "major"
-file = "src/webhooks/payments.ts"
-anchors = ["if (req.header('x-signature') !== expected) {"]
+file = "src/webhooks/payments.rs"
+anchors = ["if given != Some(expected.as_str()) {"]
 mentions = ["timing", "constant.time"]
-what = "The signature is compared with !==, which leaks timing; timingSafeEqual is needed."
+what = "The signature is compared with !=, which leaks timing; a constant-time comparison is needed."

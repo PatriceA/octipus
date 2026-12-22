@@ -26,11 +26,13 @@ no tools, and the JSON report of D4, which today's prompt does not ask for.
 
 ## The cases
 
-`cases/` has 24 small changes in Python, TypeScript and Rust. 20 hold 35 planted
-defects (17 correctness, 11 security, 7 simplicity) and 4 are clean. A defect
-names its line, and the words a finding must use to count as having found it.
-`proof` runs the changed code to show that a defect is real, or that a clean
-case works; only some Python cases have one.
+`cases/` has 24 small changes: Rust and Python for server code, and three web UI
+changes in TypeScript, like `web/`. The TypeScript and Rust are only text for the
+reviewers and are never run. 20 cases hold 35 planted defects (17 correctness, 11
+security, 7 simplicity) and 4 are clean. A defect names its line, and the words
+a finding must use to count as having found it. `proof` runs the changed code to
+show that a defect is real, or that a clean case works; only some Python cases
+have one.
 
 ## Running it
 

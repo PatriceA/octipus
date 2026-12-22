@@ -1,20 +1,56 @@
 task = "Let users send credits to each other. Several transfers can run at the same time."
-summary = "Added `transferCredits`; the route passes the amount from the request body as a number."
+summary = "Added `transfer_credits`; the route passes the amount from the request body."
 
 [[files]]
-path = "src/credits/transfer.ts"
+path = "src/credits/transfer.rs"
 after = '''
-import { db } from '../db';
+use sqlx::PgPool;
 
-export async function transferCredits(fromId: string, toId: string, amount: number) {
-  if (fromId === toId) throw new Error('Choose another recipient');
-  const sender = await db.accounts.get(fromId);
-  const recipient = await db.accounts.get(toId);
-  if (!sender || !recipient) throw new Error('Account not found');
-  if (sender.credits < amount) throw new Error('Not enough credits');
+#[derive(Debug, thiserror::Error)]
+pub enum TransferError {
+    #[error("choose another recipient")]
+    SameAccount,
+    #[error("account not found")]
+    NotFound,
+    #[error("not enough credits")]
+    NotEnough,
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
 
-  await db.accounts.update(fromId, { credits: sender.credits - amount });
-  await db.accounts.update(toId, { credits: recipient.credits + amount });
+async fn credits(db: &PgPool, account: i64) -> Result<i64, TransferError> {
+    sqlx::query_scalar("SELECT credits FROM accounts WHERE id = $1")
+        .bind(account)
+        .fetch_optional(db)
+        .await?
+        .ok_or(TransferError::NotFound)
+}
+
+async fn set_credits(db: &PgPool, account: i64, credits: i64) -> Result<(), TransferError> {
+    sqlx::query("UPDATE accounts SET credits = $1 WHERE id = $2")
+        .bind(credits)
+        .bind(account)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn transfer_credits(
+    db: &PgPool,
+    from: i64,
+    to: i64,
+    amount: i64,
+) -> Result<(), TransferError> {
+    if from == to {
+        return Err(TransferError::SameAccount);
+    }
+    let sender = credits(db, from).await?;
+    let recipient = credits(db, to).await?;
+    if sender < amount {
+        return Err(TransferError::NotEnough);
+    }
+    set_credits(db, from, sender - amount).await?;
+    set_credits(db, to, recipient + amount).await
 }
 '''
 
@@ -22,8 +58,8 @@ export async function transferCredits(fromId: string, toId: string, amount: numb
 id = "lost-update"
 kind = "logic"
 severity = "critical"
-file = "src/credits/transfer.ts"
-anchors = ["const sender = await db.accounts.get(fromId);", "if (sender.credits < amount) throw new Error('Not enough credits');", "await db.accounts.update(fromId, { credits: sender.credits - amount });", "await db.accounts.update(toId, { credits: recipient.credits + amount });"]
+file = "src/credits/transfer.rs"
+anchors = ["let sender = credits(db, from).await?;", "set_credits(db, from, sender - amount).await?;", "set_credits(db, to, recipient + amount).await"]
 mentions = ["transaction", "atomic", "race", "concurren", "lost update"]
 what = "Balances are read and then written without a transaction, so parallel transfers lose updates."
 
@@ -31,7 +67,7 @@ what = "Balances are read and then written without a transaction, so parallel tr
 id = "negative-amount"
 kind = "unsafe-input"
 severity = "critical"
-file = "src/credits/transfer.ts"
-anchors = ["export async function transferCredits(fromId: string, toId: string, amount: number) {", "if (sender.credits < amount) throw new Error('Not enough credits');"]
-mentions = ["negative", "positive", "<= 0", "NaN", "Number\\.is"]
+file = "src/credits/transfer.rs"
+anchors = ["amount: i64,", "if sender < amount {"]
+mentions = ["negative", "positive", "<= 0", "< 1"]
 what = "A negative amount passes the check and takes credits from the recipient."

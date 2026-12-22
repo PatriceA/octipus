@@ -24,7 +24,10 @@ pub fn import_contacts(rows: Vec<Contact>) -> Vec<Contact> {
             continue;
         }
         seen.push(email.clone());
-        contacts.push(Contact { email, name: row.name });
+        contacts.push(Contact {
+            email,
+            name: row.name,
+        });
     }
     contacts
 }

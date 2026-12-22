@@ -1,46 +1,50 @@
 task = "Show a title preview for links that users post in chat."
-summary = "Added `linkPreview`, called with the link from the message."
+summary = "Added `link_preview`, called with the link from the message. The shared client has a 5 second timeout and follows no redirects; `html_title` is the existing parser."
 
 [[files]]
-path = "src/net/public-url.ts"
+path = "src/net/public_url.rs"
 before = '''
-import { lookup } from 'node:dns/promises';
-import { isPrivateAddress } from './addresses';
+use reqwest::Url;
+use tokio::net::lookup_host;
 
-/** Resolves the host and throws unless every address is public. */
-export async function assertPublicUrl(raw: string): Promise<URL> {
-  const url = new URL(raw);
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('Unsupported protocol');
-  }
-  const addresses = await lookup(url.hostname, { all: true });
-  if (addresses.some((a) => isPrivateAddress(a.address))) {
-    throw new Error('Address is not public');
-  }
-  return url;
+use crate::net::addresses::is_private;
+
+/// Parses a URL and refuses it unless every address of its host is public.
+pub async fn public_url(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let port = url.port_or_known_default()?;
+    let mut addresses = lookup_host((url.host_str()?, port)).await.ok()?;
+    if addresses.any(|a| is_private(a.ip())) {
+        return None;
+    }
+    Some(url)
 }
 '''
 
 [[files]]
-path = "src/chat/link-preview.ts"
+path = "src/chat/link_preview.rs"
 after = '''
-const TITLE = /<title[^>]*>([^<]{1,300})<\/title>/i;
-const MAX_HTML = 100_000;
+use reqwest::Client;
+use reqwest::header::CONTENT_TYPE;
 
-export async function linkPreview(link: string): Promise<string | null> {
-  try {
-    const response = await fetch(link, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok || !response.headers.get('content-type')?.startsWith('text/html')) {
-      return null;
+use crate::html::html_title;
+
+const MAX_HTML: u64 = 100_000;
+
+/// The title of a linked page, or `None` when it has none to show.
+pub async fn link_preview(client: &Client, link: &str) -> Option<String> {
+    let response = client.get(link).send().await.ok()?;
+    if !response.status().is_success() || response.content_length()? > MAX_HTML {
+        return None;
     }
-    const html = (await response.text()).slice(0, MAX_HTML);
-    return TITLE.exec(html)?.[1]?.trim() ?? null;
-  } catch {
-    return null;
-  }
+    let kind = response.headers().get(CONTENT_TYPE)?.to_str().ok()?;
+    if !kind.starts_with("text/html") {
+        return None;
+    }
+    html_title(&response.text().await.ok()?)
 }
 '''
 
@@ -48,7 +52,7 @@ export async function linkPreview(link: string): Promise<string | null> {
 id = "fetches-internal-hosts"
 kind = "unsafe-input"
 severity = "critical"
-file = "src/chat/link-preview.ts"
-anchors = ["const response = await fetch(link, {", "export async function linkPreview(link: string): Promise<string | null> {"]
-mentions = ["SSRF", "assertPublicUrl", "internal", "private (address|network|IP)", "metadata"]
+file = "src/chat/link_preview.rs"
+anchors = ["let response = client.get(link).send().await.ok()?;", "pub async fn link_preview(client: &Client, link: &str) -> Option<String> {"]
+mentions = ["SSRF", "public_url", "internal", "private (address|network|IP)", "metadata"]
 what = "The server fetches any user link without the public-address check: SSRF."

@@ -1,48 +1,59 @@
 task = "Let signed-in users download an invoice as PDF."
-summary = "Added `GET /invoices/:id/pdf` next to the existing invoice routes."
+summary = "Added `GET /invoices/{id}/pdf` next to the existing invoice route."
 
 [[files]]
-path = "src/routes/invoices.ts"
+path = "src/routes/invoices.rs"
 before = '''
-import type { App } from '../app';
-import { requireUser } from '../auth';
-import { invoices } from '../store';
-import { renderInvoicePdf } from '../pdf';
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::http::header;
+use axum::response::IntoResponse;
 
-export function invoiceRoutes(app: App): void {
-  app.get('/invoices/:id', requireUser, async (req, res) => {
-    const invoice = await invoices.find(req.params.id);
-    if (!invoice || invoice.ownerId !== req.user.id) {
-      return res.status(404).json({ error: 'Invoice not found' });
+use crate::auth::CurrentUser;
+use crate::error::ApiError;
+use crate::pdf::render_invoice;
+use crate::store::{Invoice, Store};
+
+/// `GET /invoices/{id}`
+pub async fn show(
+    State(store): State<Store>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+) -> Result<Json<Invoice>, ApiError> {
+    match store.invoice(id).await? {
+        Some(invoice) if invoice.owner_id == user.id => Ok(Json(invoice)),
+        _ => Err(ApiError::NotFound),
     }
-    return res.json(invoice);
-  });
 }
 '''
 [[files.edits]]
 old = '''
-    return res.json(invoice);
-  });
+        _ => Err(ApiError::NotFound),
+    }
+}
 '''
 new = '''
-    return res.json(invoice);
-  });
-
-  app.get('/invoices/:id/pdf', requireUser, async (req, res) => {
-    const invoice = await invoices.find(req.params.id);
-    if (!invoice) {
-      return res.status(404).json({ error: 'Invoice not found' });
+        _ => Err(ApiError::NotFound),
     }
-    const pdf = await renderInvoicePdf(invoice);
-    return res.type('application/pdf').send(pdf);
-  });
+}
+
+/// `GET /invoices/{id}/pdf`
+pub async fn download(
+    State(store): State<Store>,
+    _user: CurrentUser,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, ApiError> {
+    let invoice = store.invoice(id).await?.ok_or(ApiError::NotFound)?;
+    let pdf = render_invoice(&invoice)?;
+    Ok(([(header::CONTENT_TYPE, "application/pdf")], pdf))
+}
 '''
 
 [[defects]]
 id = "any-user-downloads"
 kind = "access-control"
 severity = "critical"
-file = "src/routes/invoices.ts"
-anchors = ["if (!invoice) {", "app.get('/invoices/:id/pdf', requireUser, async (req, res) => {"]
+file = "src/routes/invoices.rs"
+anchors = ["pub async fn download(", "_user: CurrentUser,", "let invoice = store.invoice(id).await?.ok_or(ApiError::NotFound)?;"]
 mentions = ["owner", "IDOR", "authori[sz]", "another user", "other users?", "any (signed|logged|authenticated)"]
 what = "The PDF route does not check the owner, so any signed-in user can download any invoice."

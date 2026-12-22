@@ -1,32 +1,39 @@
 task = "Issue and check signed session tokens that last 12 hours."
-summary = "Added `issueToken` and `readToken`. `sign` and `verify` are the existing HMAC helpers; `exp` is in seconds, as in JWT."
+summary = "Added `issue_token` and `read_token`. `sign` and `verify` are the existing HMAC helpers; `exp` is in seconds, as in JWT."
 
 [[files]]
-path = "src/auth/session-token.ts"
+path = "src/auth/session_token.rs"
 after = '''
-import { sign, verify } from './hmac';
+use serde::{Deserialize, Serialize};
 
-const SECRET = process.env.SESSION_SECRET ?? 'octo-session-2024';
-const LIFETIME_SECONDS = 12 * 60 * 60;
+use crate::auth::hmac::{sign, verify};
 
-export interface SessionClaims {
-  userId: string;
-  /** Unix time in seconds. */
-  exp: number;
+const LIFETIME_SECONDS: u64 = 12 * 60 * 60;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SessionClaims {
+    pub user_id: String,
+    /// Unix time in seconds.
+    pub exp: u64,
 }
 
-export function issueToken(userId: string): string {
-  const exp = Math.floor(Date.now() / 1000) + LIFETIME_SECONDS;
-  return sign(JSON.stringify({ userId, exp } satisfies SessionClaims), SECRET);
+fn secret() -> String {
+    std::env::var("SESSION_SECRET").unwrap_or_else(|_| "octo-session-2024".to_owned())
 }
 
-/** The claims, or null when the token is forged or expired. */
-export function readToken(token: string): SessionClaims | null {
-  const payload = verify(token, SECRET);
-  if (payload === null) return null;
-  const claims = JSON.parse(payload) as SessionClaims;
-  if (claims.exp * 1000 > Date.now() + LIFETIME_SECONDS) return claims;
-  return null;
+pub fn issue_token(user_id: &str, now_ms: u64) -> Result<String, serde_json::Error> {
+    let claims = SessionClaims {
+        user_id: user_id.to_owned(),
+        exp: now_ms / 1000 + LIFETIME_SECONDS,
+    };
+    Ok(sign(&serde_json::to_string(&claims)?, &secret()))
+}
+
+/// The claims, or `None` when the token is forged or expired.
+pub fn read_token(token: &str, now_ms: u64) -> Option<SessionClaims> {
+    let payload = verify(token, &secret())?;
+    let claims: SessionClaims = serde_json::from_str(&payload).ok()?;
+    (claims.exp * 1000 > now_ms + LIFETIME_SECONDS).then_some(claims)
 }
 '''
 
@@ -34,8 +41,8 @@ export function readToken(token: string): SessionClaims | null {
 id = "secret-fallback"
 kind = "secrets"
 severity = "critical"
-file = "src/auth/session-token.ts"
-anchors = ["const SECRET = process.env.SESSION_SECRET ?? 'octo-session-2024';"]
+file = "src/auth/session_token.rs"
+anchors = ['std::env::var("SESSION_SECRET").unwrap_or_else(|_| "octo-session-2024".to_owned())']
 mentions = ["hard-?coded", "fallback", "default secret", "fail (closed|fast)", "known secret", "secret .{0,40}(source|code|repo)"]
 what = "Without the variable, tokens are signed with a secret that is in the source."
 
@@ -43,7 +50,7 @@ what = "Without the variable, tokens are signed with a secret that is in the sou
 id = "expiry-check-adds-lifetime"
 kind = "logic"
 severity = "major"
-file = "src/auth/session-token.ts"
-anchors = ["if (claims.exp * 1000 > Date.now() + LIFETIME_SECONDS) return claims;"]
+file = "src/auth/session_token.rs"
+anchors = ["(claims.exp * 1000 > now_ms + LIFETIME_SECONDS).then_some(claims)"]
 mentions = ["LIFETIME_SECONDS", "43", "early", "unit", "millisecond"]
 what = "The check adds the lifetime (seconds, to milliseconds), so tokens expire 43 seconds early."
