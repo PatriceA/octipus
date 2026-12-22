@@ -1,12 +1,11 @@
 # Specialist reviewers: a review panel inside Code Review
 
-Status: proposed 2026-12-01, checked against `main` at `56f5425` on
-2026-12-22. Nothing here is built. The Rust backend merged in #634 and #645,
-so this plan now targets the Rust code. It is not in `ROADMAP.md`'s
+Status: proposed 2026-12-01, checked against the Rust backend on 2026-12-22.
+Step 0, a bug fix the plan depends on, merged in #649. The panel itself is not
+built, and step 1 decides whether it should be. It is not in `ROADMAP.md`'s
 "After the Rust port" order yet; where it goes is an owner decision.
 
-The findings about `main` below come from reading the code. No pipeline was
-run to confirm them.
+Apart from step 0, the findings about `main` below come from reading the code.
 
 ## Why
 
@@ -46,20 +45,14 @@ run to compare with, so it is a precedent and not evidence.
 | Waiting for an agent slot | `StageResult::AtCapacity`: the walker waits 500 ms and visits the stage again |
 | Fenced-JSON parsing and one correction turn | `verdict_fence_bodies`, `qa_verdict_correction_input`, `octipus-agent/src/qa_gate.rs` |
 
-Four things on `main` get in the way:
+Three things on `main` get in the way:
 
-1. **Preset stages lose their role.** `template_specs` reads `step.role` and
-   falls back to `general`. No preset step has `role`; they declare `topic`.
-   Node mapped one to the other (`stageRoleOf` in
-   `src/core/agent/templates.ts` at `fe3a173`). As written, every preset
-   stage, Code Review included, runs as `general`, with that role's prompt,
-   tools and model instead of the reviewer's. Step 0 fixes this.
-2. **`security` is on the builder's lane.** `canonical_topic` maps `security`
+1. **`security` is on the builder's lane.** `canonical_topic` maps `security`
    to `build` and `review` to `verify`. A security reviewer that used its
    role's topic would share the model that wrote the code.
-3. **The same-model notice is gone.** `docs/plans/gauntlet-loop.md` describes
+2. **The same-model notice is gone.** `docs/plans/gauntlet-loop.md` describes
    a `qa_same_model` notice. The Rust code has none.
-4. **Custom recipes cannot declare review stages.** `step_config`
+3. **Custom recipes cannot declare review stages.** `step_config`
    (`octipus-api/src/routes/pipelines.rs`) refuses unknown fields, and its
    list has no `readOnly`, `runsCommands` or `verifyCommand`.
 
@@ -98,7 +91,7 @@ pub struct Reviewer {
 
 - `enabled` works like `verifyCommand: '{{param.verifyCommand}}'`: a recipe
   parameter fills it, and empty means off.
-- `topic` defaults to `verify` because of point 2 above. `run_worker` and
+- `topic` defaults to `verify` because of point 1 above. `run_worker` and
   `stage_model` resolve the model from the role's topic only, so both need
   this override.
 - Validation (`stage_errors`): 2–5 reviewers, unique keys, exactly one
@@ -228,13 +221,13 @@ decides. The panel feeds that loop and adds none.
 
 ## Steps
 
-### Step 0. Give preset stages their role back
+### Step 0. Give preset stages their role back (done, #649)
 
-A bug fix worth making whether or not the panel is built. `template_specs`
-derives the role from `topic` with Node's rules: a registered role is used, a
-lane name runs as `general`, and anything else is kept so it fails as an
-unknown role. Test: the shipped Full Development Cycle resolves Code Review
-to `review` and QA Validation to `qa`.
+Every preset stage ran as `general`, because `template_specs` read a `role`
+field that recipes do not have. It now resolves the role from `topic`, so Code
+Review runs as `review` on the `verify` lane. File changes are now judged only
+by the stage's own `readOnly`; a read-only role just loses its file-writing
+tools. The panel's snapshot (D6) follows the stage flag too.
 
 ### Step 1. Measure, with no product change
 
