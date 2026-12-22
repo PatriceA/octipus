@@ -345,30 +345,52 @@ pub(crate) async fn create(
     Ok(Reply::status(StatusCode::CREATED, parse(&row)?))
 }
 
-/// `PATCH /api/me/workspaces/{id}`: the renamed row (`rename`).
-pub(crate) async fn rename(
+/// `PATCH /api/me/workspaces/{id}`: the changed row (`rename`). `fullTrace`
+/// opts the caller's own personal workspace in to full traces
+/// ([`crate::trace_store`]) or out again; setting it also resumes tracing
+/// paused at the space cap. An admin acting as the user cannot consent for
+/// them, only withdraw the consent.
+pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body(&bytes)?;
-    let name = string(&b, "name", 1, 120, true)?.unwrap_or_default();
+    let full_trace = match b.get("fullTrace") {
+        None => None,
+        Some(Value::Bool(v)) => Some(*v),
+        Some(_) => return Err(invalid()),
+    };
+    let name = string(&b, "name", 1, 120, full_trace.is_none())?;
     let user = user_or_reply!(p);
-    let name = match checked_name(name) {
+    let name = match name.map(checked_name).transpose() {
         Ok(n) => n,
         Err(reply) => return Ok(reply),
     };
+    let impersonated = p.user.as_ref().is_some_and(|u| u.actor_user_id.is_some());
+    if full_trace == Some(true) && impersonated {
+        return Ok(coded(
+            StatusCode::FORBIDDEN,
+            "only the workspace owner can turn on full traces, not an admin acting as them",
+            "impersonating",
+        ));
+    }
+    // A shared workspace has no owning user, so it is not found here.
+    let db = state.db()?;
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH w AS (
-           UPDATE workspaces SET name = $3, updated_at = now()
+           UPDATE workspaces SET name = coalesce($3, name), updated_at = now(),
+             metadata = CASE WHEN $4::boolean IS NULL THEN metadata
+               ELSE (metadata - 'traceFull') || jsonb_build_object('fullTrace', $4::boolean) END
            WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))
     .bind(&id)
     .bind(user)
     .bind(name)
-    .fetch_optional(state.db()?)
+    .bind(full_trace)
+    .fetch_optional(db)
     .await?;
     match row {
         Some(r) => Ok(Reply::ok(parse(&r)?)),
@@ -466,6 +488,7 @@ pub(crate) async fn delete(
     if !deleted {
         return Ok(not_found());
     }
+    crate::trace_store::workspace_deleted(&state, &id).await;
     // `removeWorkspaceFiles`: `rm -rf`, a missing directory is fine.
     let dir = workspace_dir(&data_root(native).await?, user, &existing.files_dir)?;
     match tokio::fs::remove_dir_all(&dir).await {
@@ -586,7 +609,8 @@ pub(crate) async fn transfer(
     let mut tx = db.begin().await?;
     let updated: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "WITH w AS (
-           UPDATE workspaces SET user_id = $3::uuid, slug = $4, is_default = false, files_dir = $1, updated_at = now()
+           UPDATE workspaces SET user_id = $3::uuid, slug = $4, is_default = false, files_dir = $1, updated_at = now(),
+             metadata = metadata - ARRAY['fullTrace', 'traceFull']
            WHERE id = $1::uuid AND user_id = $2::uuid RETURNING *)
          SELECT {ROW_JSON} FROM w"
     )))

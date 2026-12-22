@@ -2,7 +2,8 @@
 //! that the cron owner runs from [`super::state_tick`]: the weekly knowledge
 //! cleanup (`maybeCleanupKnowledge`) and agent history cleanup
 //! (`maybeCleanupAgents`), the daily trajectory gzip
-//! (`maybeCompressTrajectories`) and the daily log and media cache prune
+//! (`maybeCompressTrajectories`) with the sweep of the full traces
+//! ([`crate::trace_store::sweep`]), and the daily log and media cache prune
 //! (`maybePruneLogs`). Each keeps Node's interval and its in-memory marker:
 //! `lastX = 0`, so the first tick after start runs every sweep, and the next
 //! run waits a full interval from that tick.
@@ -90,6 +91,9 @@ pub async fn tick(state: &crate::AppState, now: DateTime<Utc>) -> Vec<tokio::tas
             Ok(Ok(_)) => {}
             Ok(Err(err)) => tracing::warn!(%err, "Trajectory compress failed — continuing"),
             Err(err) => tracing::warn!(%err, "Trajectory compress failed — continuing"),
+        }
+        if let Err(err) = crate::trace_store::sweep(state, now).await {
+            tracing::warn!(%err, "Full trace sweep failed — continuing");
         }
     }
     let mut handles = Vec::new();
