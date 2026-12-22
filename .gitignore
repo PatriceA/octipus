@@ -126,3 +126,5 @@ logs.zip
 
 # Frozen Node reference (conformance/scripts/node-reference.sh)
 /conformance/node-reference
+
+__pycache__/
