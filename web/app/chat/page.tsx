@@ -50,18 +50,11 @@ import { useGateway, useGatewayMessages, useGatewayStatus } from '@/lib/gateway-
 import { useWorkspace } from '@/lib/workspace-context';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
 import SessionModelControlsPanel from '@/components/chat/session-model-controls';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 import { workspaceDeskSchema, workspaceRunsSchema } from '../../../src/shared/workspace-desk';
 
-/**
- * `error` frame codes that refuse a `chat.send` before any turn starts: too
- * long or malformed, rate-limited, or a session that is gone. No `chat.error`
- * follows them.
- */
-const REFUSED_SEND_CODES: ReadonlySet<string> = new Set(['INVALID_MESSAGE', 'RATE_LIMITED', 'SESSION_NOT_FOUND']);
 const EXTERNAL_CHANNELS: ReadonlySet<string> = new Set(EXTERNAL_CHANNEL_TYPES);
 
 interface ToolCallInfo {
@@ -186,13 +179,11 @@ export default function ChatPage() {
   const { activeWorkspace } = useWorkspace();
   const router = useRouter();
   const companionChat = useCompanionChat();
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const [showComposerModels, setShowComposerModels] = useState(false);
   const reviewRequestRef = useRef<HTMLDivElement>(null);
   const reviewActiveRequest = useCallback(() => reviewRequestRef.current?.focus(), []);
   const [activityBySession, setActivityBySession] = useState<Record<string, SessionActivity>>({});
   const changeActivity = (id: string, change: (previous?: SessionActivity) => SessionActivity | undefined) => {
-    if (!desktop) return;
     setActivityBySession(previous => {
       const current = previous[id];
       const next = change(current);
@@ -245,12 +236,12 @@ export default function ChatPage() {
     ].filter(({ sessionId }) => sessionId && (listed?.has(sessionId)
       || (sessionId === activeSessionId && confirmedHistory?.has(sessionId))));
   }, [permissions, approvals, knownSessionScope, knownHistoryScope, activeSessionId, activeWorkspace?.id]);
-  // Observe the dock's workspace-scoped live snapshot so the sidebar does not
+  // Observe the dock's workspace-scoped live snapshot so the session list does not
   // create a separate poll or infer runtime state from the active session flag.
   const workspaceId = activeWorkspace?.id;
   const liveWork = useQuery({
     queryKey: ['workspace-live-work', workspaceId],
-    enabled: desktop && !!workspaceId && activeWorkspace?.kind !== 'remote',
+    enabled: !!workspaceId && activeWorkspace?.kind !== 'remote',
     queryFn: async () => {
       if (api.getWorkspaceId() !== workspaceId) throw new Error('The active workspace changed.');
       return workspaceRunsSchema.parse(await api.get('/sessions/desk?view=live', { retryRateLimit: false }));
@@ -260,7 +251,7 @@ export default function ChatPage() {
   });
   const savedWork = useQuery({
     queryKey: ['workspace-desk', workspaceId],
-    enabled: desktop && !!workspaceId && activeWorkspace?.kind === 'personal',
+    enabled: !!workspaceId && activeWorkspace?.kind === 'personal',
     queryFn: async () => {
       if (api.getWorkspaceId() !== workspaceId) throw new Error('The active workspace changed.');
       return workspaceDeskSchema.parse(await api.get('/sessions/desk', { retryRateLimit: false }));
@@ -271,7 +262,7 @@ export default function ChatPage() {
   });
   const sessionStatuses = useMemo(() => {
     const status = new Map<string, SessionListStatus>();
-    if (!desktop || !workspaceId || knownSessionScope?.workspaceId !== workspaceId) return status;
+    if (!workspaceId || knownSessionScope?.workspaceId !== workspaceId) return status;
     const runs = new Map((liveWork.data?.sessions ?? []).map(run => [run.id, run]));
     const saved = new Map((savedWork.data?.sessions ?? []).map(session => [session.id, session.state]));
     const requests = new Set(activityRequests.map(request => request.sessionId));
@@ -289,7 +280,7 @@ export default function ChatPage() {
       else if (state === 'blocked') status.set(id, 'blocked');
     }
     return status;
-  }, [desktop, workspaceId, knownSessionScope, liveWork.data, savedWork.data, activityRequests, sessions, connectionStatus, activityBySession]);
+  }, [workspaceId, knownSessionScope, liveWork.data, savedWork.data, activityRequests, sessions, connectionStatus, activityBySession]);
   const selectionVersion = useRef(0);
   const clearActiveSelection = useCallback(() => {
     selectionVersion.current++;
@@ -380,7 +371,7 @@ export default function ChatPage() {
    * shows the server took it. A send refused before its turn starts gets an
    * `error` frame only (no `chat.error`); this is where it is reported.
    */
-  const pendingSendRef = useRef<{ sid: string; turnId?: string } | null>(null);
+  const pendingSendRef = useRef<{ sid: string; turnId: string } | null>(null);
   /** A view's answer in that send: told when the server refuses it, so the block says why and opens again. */
   const pendingActionRef = useRef<{ sid: string; refused: (message: string) => void } | null>(null);
   /** Sessions this tab created: the only ones an event may open while no session is. */
@@ -393,6 +384,9 @@ export default function ChatPage() {
   const activeState = activeSessionId ? sessionStates.get(activeSessionId) : null;
   const destinationReady = !activeSessionId || sessions.some(session => session.id === activeSessionId) || appliedMessageLoadsRef.current.has(activeSessionId);
   const messages = activeState?.messages || [welcomeMessage()];
+  const activityUpdates = useMemo(() => activeState?.messages.filter(message =>
+    message.activityOnly || message.role === 'narration'
+  ) ?? [], [activeState?.messages]);
   const trackedAgents = activeState?.trackedAgents || new Map();
   const teams = activeState?.teams || new Map();
   const sessionTotalTokens = activeState?.totalTokens || 0;
@@ -445,7 +439,7 @@ export default function ChatPage() {
       if (data?.retentionDays != null) setRetentionDays(data.retentionDays);
       if (data?.sessions?.length) {
         const items: SessionInfo[] = data.sessions
-          .filter(s => s.status === 'active' || (desktop && (s.status === 'paused' || s.status === 'failed')))
+          .filter(s => ['active', 'paused', 'failed'].includes(s.status))
           .filter(s => !deletedSessionsRef.current.has(s.id))
           .slice(0, 50)
           .map(s => ({
@@ -482,7 +476,7 @@ export default function ChatPage() {
       }
     }
     return [];
-  }, [desktop, updateSessionState, setPendingDraft]);
+  }, [updateSessionState, setPendingDraft]);
 
   // Load messages for a session
   const loadSessionMessages = useCallback(async (sessionId: string) => {
@@ -865,7 +859,7 @@ export default function ChatPage() {
       // error frame is not its refusal. Other events of the session are not
       // this answer — a running turn's stream can arrive before the refusal.
       const pending = pendingSendRef.current;
-      if (message.sessionId === pending?.sid && (!desktop || message.turnId === pending.turnId)) pendingSendRef.current = null;
+      if (message.sessionId === pending?.sid && message.turnId === pending.turnId) pendingSendRef.current = null;
       if (message.sessionId === pendingActionRef.current?.sid) pendingActionRef.current = null;
     } else if (message.type === 'error') {
       handleSendRefused(message);
@@ -902,9 +896,8 @@ export default function ChatPage() {
     const pending = pendingSendRef.current;
     if (!pending) return;
     const { sid, turnId } = pending;
-    // A native preview send has an explicit correlation ID. Classic sends
-    // retain the older code filter because their errors may lack a turn ID.
-    if (desktop ? !turnId || message.sessionId !== sid || message.turnId !== turnId : !REFUSED_SEND_CODES.has(message.code)) return;
+    // A send's correlation ID distinguishes it from refusals for other turns.
+    if (message.sessionId !== sid || message.turnId !== turnId) return;
     const text = message.message;
     pendingSendRef.current = null;
     changeActivity(sid, () => ({ status: message.code === 'CHAT_CANCELLED' ? 'stopped' : 'failed', detail: text }));
@@ -1044,7 +1037,7 @@ export default function ChatPage() {
 
   /** A swarm lifecycle event (`swarm.*`). */
   const handleSwarmEvent = (data: { event: string; payload: unknown; timestamp?: number }, eventSessionId: string | undefined) => {
-    // Persona narration: render as inline chat bubble so the root agent
+    // Persona narration: retain as a live activity update so the root agent
     // appears to "speak" while subagents work. Without this the bridge
     // emits but no surface displays it, which manifests as "narration
     // never fires" in the UI.
@@ -1717,7 +1710,7 @@ export default function ChatPage() {
   // Session management
   const createSession = () => {
     if (creatingSession.current) return;
-    if (desktop && pendingDraft) router.push(`/chat?session=${encodeURIComponent(pendingDraft)}`);
+    if (pendingDraft) router.push(`/chat?session=${encodeURIComponent(pendingDraft)}`);
     else setShowNewSessionDialog(true);
   };
 
@@ -1748,7 +1741,7 @@ export default function ChatPage() {
           projectName: opts.projectName,
         };
         ownSessionsRef.current.add(item.id);
-        if (desktop) setPendingDraft(item.id);
+        setPendingDraft(item.id);
         selectionVersion.current++;
         setSessions(prev => [item, ...prev]);
         setActiveSessionId(item.id);
@@ -1784,11 +1777,11 @@ export default function ChatPage() {
   useEffect(() => {
     if (!mounted || newSessionParam !== '1') return;
     const params = new URLSearchParams(window.location.search);
-    if (desktop && pendingDraft) params.set('session', pendingDraft);
+    if (pendingDraft) params.set('session', pendingDraft);
     else if (!creatingSession.current) setShowNewSessionDialog(true);
     params.delete('new');
     router.replace(`/chat${params.size ? `?${params}` : ''}`);
-  }, [mounted, newSessionParam, router, desktop, pendingDraft]);
+  }, [mounted, newSessionParam, router, pendingDraft]);
   useEffect(() => {
     if (mounted && sessionParam) selectSession(sessionParam);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1929,11 +1922,12 @@ export default function ChatPage() {
       // flicker when the 10s poll later re-hydrated them from the DB.
     }));
 
+    const turnId = crypto.randomUUID();
     const frame: ClientMessage = {
       type: 'chat.send',
       sessionId: sid,
       content: userInput,
-      ...(desktop ? { turnId: crypto.randomUUID() } : {}),
+      turnId,
       // A session the server has not seen yet is created in this workspace.
       ...(activeWorkspace ? { workspaceId: activeWorkspace.id } : {}),
       ...(fileRefs ? { fileRefs } : {}),
@@ -1983,7 +1977,7 @@ export default function ChatPage() {
     // up while the real answer is still streaming in over the connection that
     // finally came back. Every tab of this user sees the turn's events.
     const chatSend = () => {
-      pendingSendRef.current = { sid, turnId: frame.turnId };
+      pendingSendRef.current = { sid, turnId };
       if (gateway.send(frame)) return true;
       pendingSendRef.current = null;
       return false;
@@ -2382,12 +2376,15 @@ export default function ChatPage() {
           <button disabled={historyErrors[activeSessionId].startsWith('Chat sync is taking a short pause')}
             className="mt-1 text-primary underline disabled:opacity-50" onClick={() => void loadSessionMessages(activeSessionId)}>Retry sync</button>
         </div>}
-        {desktop && activeSessionId && (
+        {activeSessionId && (
           <ChatActivityStrip
             key={activeSessionId}
             sessionId={activeSessionId}
             connected={connectionStatus === 'connected'}
             loading={isLoading}
+            listening={voiceActive && realtime.state === 'listening'}
+            statusMessage={statusMessage}
+            updates={activityUpdates}
             agents={trackedAgents}
             activity={activityBySession[activeSessionId]}
             requests={activityRequests}
@@ -2415,7 +2412,7 @@ export default function ChatPage() {
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
-            separateActivity={desktop && !!activeSessionId}
+            separateActivity={!!activeSessionId}
           />
         </InlineUiProvider>
 
@@ -2425,19 +2422,18 @@ export default function ChatPage() {
             content and the floating banner). The component is inline
             for /chat; other pages still use the floating version via
             app-shell. */}
-        {desktop ? activeSessionId && <div ref={reviewRequestRef} role="group" tabIndex={-1} aria-label="Requests for this conversation" className="shrink-0 min-[1100px]:order-2">
+        {activeSessionId && <div ref={reviewRequestRef} role="group" tabIndex={-1} aria-label="Requests for this conversation" className="shrink-0 min-[1100px]:order-2">
           <GlobalPermissionBanner inline sessionId={activeSessionId} />
-        </div> : <GlobalPermissionBanner inline />}
+        </div>}
 
         {/* After a complex, successful run: the offer to distil it into a skill. */}
-        {desktop ? <div className="min-[1100px]:order-2">
+        <div className="min-[1100px]:order-2">
           <DistillNudge key={activeSessionId ?? 'none'} sessionId={activeSessionId}
             refreshKey={activeSessionId ? distillNudgeRefresh[activeSessionId] ?? 0 : 0} hidden={isLoading} />
-        </div> : <DistillNudge key={activeSessionId ?? 'none'} sessionId={activeSessionId}
-          refreshKey={activeSessionId ? distillNudgeRefresh[activeSessionId] ?? 0 : 0} hidden={isLoading} />}
+        </div>
 
         {/* Prompt input */}
-        <div className={`border-t border-outline-variant/10 bg-surface-container p-3 ${desktop ? 'min-[1100px]:order-3' : ''}`}>
+        <div className="border-t border-outline-variant/10 bg-surface-container p-3 min-[1100px]:order-3">
           {/* Edit-and-continue attachments (left) + chat/work-split toggle (right). */}
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map((f) => (
@@ -2479,7 +2475,7 @@ export default function ChatPage() {
               ))}
             </div>
           </div>
-          {desktop && activeSessionId && <div className="border-t border-outline-variant/30 px-3 py-1 text-xs">
+          {activeSessionId && <div className="border-t border-outline-variant/30 px-3 py-1 text-xs">
             <div className="flex items-center gap-2">
               <button type="button" className="rounded px-2 py-1 text-primary hover:bg-surface-container-high"
                 aria-expanded={showComposerModels} onClick={() => setShowComposerModels(value => !value)}>Session models</button>

@@ -33,7 +33,6 @@ test('desktop Sessions filters verified activity and remembers the chosen densit
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/settings?tab=appearance');
-  await page.getByLabel('Workspace layout').selectOption('desktop');
   await page.getByLabel('Session list density').selectOption('compact');
   await page.goto('/chat?session=running');
 

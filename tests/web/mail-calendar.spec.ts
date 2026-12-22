@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures/auth';
+import { test, expect, STUB_USER } from './fixtures/auth';
 import { json, stubAllDefaults } from './fixtures/api-stubs';
 import type { MailAccountView, MailMessageView } from '../../src/shared/mail';
 
@@ -116,9 +116,44 @@ test('read-only shared mailbox users can read but cannot manage or send', async 
   // Reading changes nothing, and Refresh does not sync a mailbox the viewer cannot change.
   await page.getByRole('button', { name: 'Refresh' }).click();
   expect(changes).toBe(0);
-  await page.getByRole('button', { name: 'Manage mailboxes' }).click();
+  await page.getByRole('link', { name: 'Mailbox settings' }).click();
   await expect(page.getByRole('heading', { name: 'Mailboxes', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add mailbox', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Edit Work', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Test login' })).toHaveCount(0);
+});
+
+test('shared spaces launch Mail and exclude the personal Email route from panes', async ({ authenticatedPage: page }) => {
+  const id = '0b9d3c55-5f2c-4c37-9a3e-6d1f00000001';
+  const space = { id, name: 'Team', slug: 'team', role: 'editor', archivedAt: null, memberCount: 2, createdBy: 'owner', createdAt: new Date().toISOString(), funding: 'own' };
+  await page.addInitScript(({ id, userId }) => {
+    localStorage.setItem('octipus.activeWorkspace', id);
+    localStorage.setItem('octipus-desktop-panes', JSON.stringify({
+      state: { desks: { [`${userId}/${id}`]: [{ id: 'old-email-pane', href: '/email' }] }, layouts: {} },
+      version: 0,
+    }));
+  }, { id, userId: STUB_USER.id });
+  await page.route('**/api/spaces', route => json(route, 200, { spaces: [space] }));
+  await page.route(`**/api/spaces/${id}`, route => json(route, 200, space));
+  await page.route('**/api/mail/accounts', route => json(route, 200, [{ ...account(), workspaceId: id }]));
+  await page.route('**/api/mail/client/messages?**', route => json(route, 200, { provider: null, mailbox: 'imap:a1', items: [] }));
+  const personalRequests: string[] = [];
+  await page.route('**/api/email/accounts', route => {
+    personalRequests.push(route.request().url());
+    return json(route, 200, { accounts: [] });
+  });
+
+  await page.goto('/settings?tab=appearance');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('mail');
+  await expect(launcher.getByRole('link', { name: 'Mail', exact: true })).toHaveAttribute('href', '/mail');
+  await expect(page.locator('[data-desktop-pane="side"][aria-label="Mail pane"]')).toHaveCount(0);
+  await launcher.getByRole('button', { name: 'Open Mail beside', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Mail pane' }).getByRole('combobox', { name: 'Mailbox' })).toHaveValue('a1');
+  await expect(page).toHaveURL(/\/settings\?tab=appearance$/);
+
+  await page.goto('/email');
+  await expect(page.getByRole('link', { name: 'Open shared Mail' })).toHaveAttribute('href', '/mail');
+  expect(personalRequests).toEqual([]);
 });

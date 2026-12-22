@@ -190,6 +190,8 @@ test('a deletion still on offer is made when the page is left', async ({ authent
   await page.keyboard.press('Delete');
   await expect(page.getByTestId('undo-toast')).toBeVisible();
   expect(patches).toEqual([]);
-  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  const dock = page.getByRole('navigation', { name: 'Workspace dock' });
+  await dock.getByRole('link', { name: 'Desktop', exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
   await expect.poll(() => patches).toEqual([{ status: 'archived' }]);
 });

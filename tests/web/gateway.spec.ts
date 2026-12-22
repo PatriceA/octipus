@@ -34,8 +34,12 @@ test('two tabs of one user both receive the user\'s events', async ({ authentica
 
   // A failed turn stops both spinners with the error.
   gateway.event('chat.error', { error: 'model unavailable' }, 'sess-1');
-  await expect(page.getByText('Error: model unavailable')).toBeVisible();
-  await expect(second.getByText('Error: model unavailable')).toBeVisible();
+  for (const tab of [page, second]) {
+    const activity = tab.getByRole('region', { name: 'Chat activity' });
+    await expect(activity.getByRole('status')).toHaveText('Failed');
+    await activity.getByText('Agent activity', { exact: true }).click();
+    await expect(activity.getByRole('list', { name: 'Session updates' }).getByText('Error: model unavailable')).toBeVisible();
+  }
 });
 
 test('a message sent from one tab goes out as chat.send with the workspace', async ({ authenticatedPage: page }) => {
@@ -47,7 +51,10 @@ test('a message sent from one tab goes out as chat.send with the workspace', asy
   await input.fill('Hello there');
   await input.press('Enter');
   await expect.poll(() => gateway.sent.find((m) => m.type === 'chat.send'))
-    .toEqual({ type: 'chat.send', sessionId: 'sess-1', content: 'Hello there', workspaceId: 'ws-1', renders: ['inline_ui', 'skill_nudge'] });
+    .toEqual({
+      type: 'chat.send', sessionId: 'sess-1', content: 'Hello there', workspaceId: 'ws-1',
+      renders: ['inline_ui', 'skill_nudge'], turnId: expect.any(String),
+    });
 });
 
 test('an in-app delivery shows in its session', async ({ authenticatedPage: page }) => {
@@ -111,19 +118,20 @@ test('a chat.send the server refuses stops the spinner and says why', async ({ a
   await input.fill('Hello there');
   await input.press('Enter');
   await expect.poll(() => gateway.sent.find((m) => m.type === 'chat.send')?.content).toBe('Hello there');
-  await expect(page.getByText('Thinking...', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toBeVisible();
 
   // Refused before any turn started: an error frame only, no chat.error.
-  gateway.send({ type: 'error', code: 'RATE_LIMITED', message: 'Rate limited. Retry after 12s' });
+  const turn = gateway.sent.find(message => message.type === 'chat.send');
+  gateway.send({ type: 'error', sessionId: 'sess-1', turnId: turn?.turnId, code: 'RATE_LIMITED', message: 'Rate limited. Retry after 12s' });
   await expect(page.getByText('Message not sent: Rate limited. Retry after 12s')).toBeVisible();
-  await expect(page.getByText('Thinking...', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toHaveCount(0);
 
   // A message over the length limit is refused here, before it is sent.
   const sends = gateway.sent.filter((m) => m.type === 'chat.send').length;
   await input.fill('x'.repeat(100_001));
   await input.press('Enter');
   await expect(page.getByText(/Message not sent: it is 100,001 characters/)).toBeVisible();
-  await expect(page.getByText('Thinking...', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toHaveCount(0);
   expect(gateway.sent.filter((m) => m.type === 'chat.send')).toHaveLength(sends);
 });
 
@@ -155,7 +163,7 @@ test('another session\'s turn events leave the open tab\'s turn alone', async ({
   gateway.event('chat.response', { response: { response: 'Long task done.' } }, 'sess-1');
   await expect(page.getByText('Long task done.', { exact: true })).toBeVisible();
   await expect(page.getByText('Working on the long task')).toHaveCount(0);
-  await expect(page.getByText('Thinking...', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toHaveCount(0);
 });
 
 test('a reconnect without a watermark reloads from REST, and a replayed reply is not shown twice', async ({ authenticatedPage: page }) => {

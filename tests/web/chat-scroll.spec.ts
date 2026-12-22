@@ -23,8 +23,8 @@ test('chat opens at the latest message, follows late layout, and respects readin
   await expect.poll(distance).toBeLessThanOrEqual(2);
   await timeline.evaluate(el => { el.scrollTop = 300; });
   await expect(page.getByRole('button', { name: 'Scroll to bottom', exact: true })).toBeVisible();
-  gateway.event('rootAgent.status', { message: 'A fresh progress update', messageId: 'new-progress', createdAt: new Date().toISOString() }, 'sess-1');
-  await expect(page.locator('[data-message-id="new-progress"]')).toBeAttached();
+  gateway.event('chat.message', { role: 'assistant', content: 'A fresh conversation message' }, 'sess-1');
+  await expect(timeline.getByText('A fresh conversation message', { exact: true })).toBeAttached();
   await expect.poll(() => timeline.evaluate(el => el.scrollTop)).toBeLessThan(400);
   await page.getByRole('button', { name: 'Scroll to bottom', exact: true }).click();
   await expect.poll(distance).toBeLessThanOrEqual(2);

@@ -26,19 +26,25 @@ test('midrun messages appear once, survive reload and keep the active turn runni
   await input.fill('Investigate the regression');
   await input.press('Enter');
   await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send')).toMatchObject({ sessionId: 'sess-1', content: 'Investigate the regression' });
-  await expect(page.getByText('Thinking...', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toBeVisible();
+  const activity = page.getByRole('region', { name: 'Chat activity' });
+  const updates = activity.getByRole('list', { name: 'Session updates' });
   const createdAt = new Date().toISOString();
   const update = { message: 'Found the cause; verifying the fix.', messageId: 'progress-1', createdAt };
   gateway.event('rootAgent.status', update, 'sess-1');
   gateway.event('rootAgent.status', update, 'sess-1');
-  await expect(page.getByText(update.message, { exact: true })).toHaveCount(1);
-  await expect(page.getByText('Thinking...', { exact: true })).toBeVisible();
+  await activity.getByText('Agent activity', { exact: true }).click();
+  await expect(updates.getByText(update.message, { exact: true })).toHaveCount(1);
+  await expect(page.getByTestId('chat-timeline').getByText(update.message, { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toBeVisible();
   persisted = [{ id: 'progress-1', role: 'assistant', content: update.message, createdAt, metadata: { kind: 'progress' } }];
   gateway.event('chat.response', { response: { response: 'Fixed and tested.' } }, 'sess-1');
   await expect(page.getByText('Fixed and tested.', { exact: true })).toHaveCount(1);
   await page.reload();
   await selectChatSession(page, 'sess-1');
-  await expect(page.getByText(update.message, { exact: true })).toHaveCount(1);
+  await activity.getByText('Agent activity', { exact: true }).click();
+  await expect(updates.getByText(update.message, { exact: true })).toHaveCount(1);
+  await expect(page.getByTestId('chat-timeline').getByText(update.message, { exact: true })).toHaveCount(0);
 });
 
 test('a pasted image is uploaded, referenced in the turn, and survives history reload', async ({ authenticatedPage: page }) => {

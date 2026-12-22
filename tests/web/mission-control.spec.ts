@@ -39,16 +39,16 @@ test('mission control lists every run of the day with who started it', async ({ 
   await expect(glance).toContainText('Approvals waiting in chat');
   await expect(glance).toContainText('$1.82');
 
-  const table = page.getByRole('table');
-  await expect(table.getByRole('row', { name: /researcher/ })).toContainText('by Octipus');
-  await expect(table.getByRole('row', { name: /writer/ })).toContainText('writer heartbeat');
-  await expect(table.getByRole('row', { name: /writer/ })).toContainText('not recorded');
-  await expect(table.getByRole('row', { name: /coder/ })).toContainText('gh auth expired');
+  const runs = page.getByRole('region', { name: 'All runs today' });
+  await expect(runs.getByRole('listitem').filter({ hasText: 'researcher' })).toContainText('by Octipus');
+  await expect(runs.getByRole('listitem').filter({ hasText: 'writer' })).toContainText('writer heartbeat');
+  await expect(runs.getByRole('listitem').filter({ hasText: 'writer' })).toContainText('not recorded');
+  await expect(runs.getByRole('listitem').filter({ hasText: 'coder' })).toContainText('gh auth expired');
   // A row written before origins were recorded says so; it is not counted as chat.
-  await expect(table.getByRole('row', { name: /analyst/ })).toContainText('Not recorded');
+  await expect(runs.getByRole('listitem').filter({ hasText: 'analyst' })).toContainText('Not recorded');
 
   await page.getByRole('button', { name: /^Heartbeat/ }).click();
-  await expect(table.getByRole('row')).toHaveCount(2);
+  await expect(runs.getByRole('listitem')).toHaveCount(1);
   await expect(page.getByRole('region', { name: 'Up next' })).toContainText('every 60m');
 });
 

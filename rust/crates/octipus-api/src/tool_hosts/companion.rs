@@ -1,19 +1,25 @@
-//! The read side of the `companion` tool group (src/tools/companion/index.ts):
-//! `list`, `read`, `read_part` and `inspect_session` over the owner's goals,
-//! through the `/api/companion` handlers as the agent's user. Reading a goal
-//! raises the session's protection level to the goal's and marks its flow
+//! The `companion` tool group (src/tools/companion/index.ts) over the owner's
+//! goals, through the `/api/companion` handlers as the agent's user. Reading a
+//! goal raises the session's protection level to the goal's and marks its flow
 //! label with what the goal holds (`carry`), as Node does.
 //!
-//! Not ported, so not advertised: every tool that writes or acts for the
-//! owner (`create`, `update`, `adopt`, `start_session`, `message_session`,
-//! `control_session`, incidents, maintenance, `activate`, briefings,
-//! `report`, instructions, `find_sessions`, `read_session`, `read_report`,
-//! `heartbeat_status`). They rest on pieces this host lacks: the turn's
-//! `trigger` and authority revision, the supervisor's settings binding
-//! (`mutationService`), the owner-quote check (`verifyCompanionBasis`) and the
-//! `basis` / `sourceSessionId` the action rows record, and the maintenance
-//! runtime. The owner's own Companion page does all of that natively; an
-//! agent gets no weaker check by their absence, only no tool.
+//! Served: `list`, `read`, `read_part`, `inspect_session`, and, in [`ops`],
+//! `find_sessions`, `read_session`, `read_report`, `create`, `update`,
+//! `adopt`, `start_session`, `message_session`, `control_session`,
+//! `remember_instruction` and `retire_instruction` (with `mutationService`'s
+//! supervisor checks, `verifyCompanionBasis`, and the basis and authority the
+//! action rows record).
+//!
+//! Not ported, so not advertised: the incident tools (`detect_incident`,
+//! `advance_incident`, `reopen_incident`, `verify_incident`), the maintenance
+//! tools (`start_maintenance`, `maintenance_run`, `maintenance_inspect`,
+//! `maintenance_check`, `maintenance_review`, `activate`,
+//! `reconcile_activation`), `request_briefing`, `report` and
+//! `heartbeat_status`. They belong to the controller side (incident state
+//! machine, maintenance runtime, briefings, background check-ins and their
+//! report gate, `listRoleAgents`), which Rust does not run yet; see the
+//! ponytail in `companion_dispatch`. An agent gets no weaker check by their
+//! absence, only no tool.
 
 use std::sync::Arc;
 
@@ -21,21 +27,37 @@ use axum::Extension;
 use axum::extract::{Path, State};
 use octipus_tools::permissions::{Level, Permission};
 use octipus_tools::session_level::SessionLevels;
-use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup};
+use octipus_tools::{Handler, ToolContext, ToolError, ToolGroup, WorkspaceConfig};
 use serde_json::{Map, Value, json};
 
 use super::route::{Front, block, failed, schema, string_of, value};
 use crate::pipeline::workspace::is_uuid;
 use crate::routes::companion as routes;
 
+mod ops;
+
 const ID: &str = "companion";
 
-const PERMISSIONS: &[Permission] = &[Permission {
-    action: "read",
-    description: "Inspect your supervised goals",
-    default_level: Level::Allow,
-    dangerous: false,
-}];
+const PERMISSIONS: &[Permission] = &[
+    Permission {
+        action: "read",
+        description: "Inspect your supervised goals",
+        default_level: Level::Allow,
+        dangerous: false,
+    },
+    Permission {
+        action: "write",
+        description: "Create or change supervised goals",
+        default_level: Level::Ask,
+        dangerous: false,
+    },
+    Permission {
+        action: "execute",
+        description: "Start project sessions and send instructions under this goal",
+        default_level: Level::Ask,
+        dangerous: false,
+    },
+];
 
 /// `read_part`'s page sizes: the criteria are a list, the rest text.
 const TEXT_PAGE: usize = 4000;
@@ -44,53 +66,62 @@ const LIST_PAGE: usize = 10;
 pub(crate) struct Companion {
     front: Front,
     levels: Arc<SessionLevels>,
+    /// `WorkspaceFS.forAgent`'s configuration (`start_session`'s `projectPath`).
+    workspace: WorkspaceConfig,
     handlers: Vec<Handler>,
 }
 
 impl Companion {
-    pub(crate) fn new(front: Front, levels: Arc<SessionLevels>) -> Self {
+    pub(crate) fn new(
+        front: Front,
+        levels: Arc<SessionLevels>,
+        workspace: WorkspaceConfig,
+    ) -> Self {
         let h = |name, description, props: Value, required: &[&str]| Handler {
             name,
             description,
             parameters: schema(&props, required),
             permission_action: "read",
         };
+        let mut handlers = vec![
+            h(
+                "list",
+                "List enrolled Companion goals only, not all conversations. Use find_sessions when the owner names a chat/session. An empty result never establishes that a named conversation is missing.",
+                json!({}),
+                &[],
+            ),
+            h(
+                "read",
+                "Read a goal, linked executions and durable action receipts before retrying work.",
+                json!({ "id": { "type": "string", "description": "Goal ID" } }),
+                &["id"],
+            ),
+            h(
+                "read_part",
+                "Retrieve bounded pages of the full original request, outcome or acceptance criteria. Use this when the status view was truncated. All source content remains available.",
+                json!({
+                    "id": { "type": "string", "description": "Goal ID" },
+                    "field": { "type": "string", "enum": ["request", "outcome", "acceptanceCriteria"] },
+                    "offset": { "type": "number", "description": "Page offset (default 0)" },
+                }),
+                &["id", "field"],
+            ),
+            h(
+                "inspect_session",
+                "Inspect an adopted or created session: bounded recent messages, current workers and pipelines. Read this evidence before diagnosing or continuing work.",
+                json!({
+                    "id": { "type": "string", "description": "Goal ID" },
+                    "sessionId": { "type": "string", "description": "A session linked to the goal" },
+                }),
+                &["id", "sessionId"],
+            ),
+        ];
+        handlers.extend(ops::handlers());
         Self {
             front,
             levels,
-            handlers: vec![
-                h(
-                    "list",
-                    "List enrolled Companion goals only, not all conversations. An empty result never establishes that a named conversation is missing.",
-                    json!({}),
-                    &[],
-                ),
-                h(
-                    "read",
-                    "Read a goal, linked executions and durable action receipts before retrying work.",
-                    json!({ "id": { "type": "string", "description": "Goal ID" } }),
-                    &["id"],
-                ),
-                h(
-                    "read_part",
-                    "Retrieve bounded pages of the full original request, outcome or acceptance criteria. Use this when the status view was truncated. All source content remains available.",
-                    json!({
-                        "id": { "type": "string", "description": "Goal ID" },
-                        "field": { "type": "string", "enum": ["request", "outcome", "acceptanceCriteria"] },
-                        "offset": { "type": "number", "description": "Page offset (default 0)" },
-                    }),
-                    &["id", "field"],
-                ),
-                h(
-                    "inspect_session",
-                    "Inspect an adopted or created session: bounded recent messages, current workers and pipelines. Read this evidence before diagnosing or continuing work.",
-                    json!({
-                        "id": { "type": "string", "description": "Goal ID" },
-                        "sessionId": { "type": "string", "description": "A session linked to the goal" },
-                    }),
-                    &["id", "sessionId"],
-                ),
-            ],
+            workspace,
+            handlers,
         }
     }
 
@@ -106,7 +137,7 @@ impl Companion {
 
     fn uuid(args: &Map<String, Value>, key: &str) -> Result<String, ToolError> {
         match args.get(key) {
-            Some(Value::String(s)) if is_uuid(s) => Ok(s.clone()),
+            Some(Value::String(s)) if is_uuid(s) => Ok(s.to_ascii_lowercase()),
             _ => Err(failed(format!("{key}: Invalid UUID"))),
         }
     }
@@ -297,7 +328,7 @@ impl Companion {
                 .await?;
                 Ok(out)
             }
-            _ => Ok(json!({ "error": format!("Tool 'companion__{name}' not found") })),
+            _ => self.act(name, args, ctx, p).await,
         }
     }
 }

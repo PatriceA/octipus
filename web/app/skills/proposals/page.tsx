@@ -6,7 +6,6 @@ import Link from 'next/link';
 import { useState } from 'react';
 import DiffView from '@/components/chat/diff-view';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -60,7 +59,6 @@ function reportSentence(r: ConsolidationReport): string {
 }
 
 export default function SkillProposalsPage() {
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,10 +132,10 @@ export default function SkillProposalsPage() {
   }
 
   return (
-    <div className={desktop ? "text-on-surface" : "min-h-screen bg-background text-on-surface p-6"}>
+    <div className="text-on-surface">
       <div className="max-w-5xl mx-auto">
         <PageHeader
-          title={desktop ? 'Skill suggestions' : 'skills/proposals'}
+          title="Skill suggestions"
           description="Skills and patches drafted from your sessions and from distill_skill. Suggestions on the same topic are merged into one. The → badge shows what approving does; nothing activates until you approve."
         />
 

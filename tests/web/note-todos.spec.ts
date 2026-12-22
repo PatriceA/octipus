@@ -209,11 +209,11 @@ test.describe('a to-do\'s notes', () => {
   });
 });
 
-test('Ctrl+K adds a line to today\'s note from anywhere', async ({ authenticatedPage: page }) => {
+test('Header search adds a line to today\'s note from anywhere', async ({ authenticatedPage: page }) => {
   await stubGateway(page);
   const s = await serve(page);
   await page.goto('/tasks');
-  const search = page.getByPlaceholder(/search, or type a to-do/);
+  const search = page.getByPlaceholder('Search workspace content');
   await search.fill('Idea: a reading lamp');
   await page.getByTestId('search-capture-note').click();
   await expect.poll(() => s.posts('/notes/capture').at(-1)).toMatchObject({ text: 'Idea: a reading lamp', date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });

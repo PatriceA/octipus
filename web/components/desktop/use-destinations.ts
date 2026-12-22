@@ -44,7 +44,9 @@ export function useDestinationGroups() {
   ].map(group => ({
     ...group,
     entries: group.entries
-      .map(entry => entry.id === 'mail' && !pageOn('/email') ? { ...entry, href: '/mail' } : entry)
+      .map(entry => entry.id === 'mail' && kind === 'personal' && pageOn('/email')
+        ? { ...entry, href: '/email', alternatePath: pageOn('/mail') ? '/mail' : undefined }
+        : entry)
       .filter(available),
   })).filter(group => group.entries.length);
 

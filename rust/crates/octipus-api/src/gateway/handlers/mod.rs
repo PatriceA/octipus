@@ -40,6 +40,7 @@ use sqlx::PgPool;
 
 pub(crate) mod commands;
 pub(crate) mod compaction;
+mod intake;
 pub(crate) mod side_question;
 
 use super::connections::error_frame;

@@ -5,7 +5,6 @@ import { RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
-import { useWorkspaceLayout } from '@/lib/workspace-layout';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -68,7 +67,6 @@ export default function TriggersPage() {
   });
   const unavailable = isError || errorUpdatedAt > dataUpdatedAt;
   const heartbeats = (data?.triggers ?? []).filter((t) => t.kind === 'heartbeat');
-  const desktop = useWorkspaceLayout(state => state.layout === 'desktop');
   const [explain, setExplain] = useState<string | null>(null);
   const explained = heartbeats.find((t) => t.id === explain) ?? heartbeats[0];
 
@@ -77,7 +75,6 @@ export default function TriggersPage() {
       <PageHeader
         title="Triggers"
         description="Background checks and work that starts without you typing: heartbeats, schedules, webhooks, event hooks, session monitors and Companion goals. Each shows what it did today, and a heartbeat says why it did not run."
-        actions={!desktop && <Link href="/hooks" className="rounded-lg border border-outline-variant px-3 py-2 text-sm hover:bg-surface-container">Edit in Hooks & schedules</Link>}
       />
       <DesktopPageNav label="Trigger views" links={[
         { label: 'Trigger overview', href: '/agents/triggers', active: true },
