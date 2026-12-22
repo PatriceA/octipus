@@ -48,7 +48,7 @@ impl<'a> Attempt<'a> {
         let m = &raw["metadata"];
         let open = if let Some(reply) = m["turnFailed"].as_str() {
             Some(format!("turn failed: {reply}"))
-        } else if m["modelConfirmed"] == true || cut_off(raw) {
+        } else if m["modelConfirmed"] == true || cut_off(raw) || broken_call(raw) {
             None
         } else {
             Some("the reply does not show which model answered".to_owned())
@@ -72,6 +72,13 @@ impl<'a> Attempt<'a> {
 fn cut_off(raw: &Value) -> bool {
     let m = &raw["metadata"];
     m["timedOut"] == true || m["askedUser"] == true
+}
+
+/// Did the turn end at a tool call that could not be read? No usage says which
+/// model wrote it, but only the one under test ends the turn that way: a child's
+/// failure goes back to its parent.
+fn broken_call(raw: &Value) -> bool {
+    raw["metadata"]["brokenCall"].is_string()
 }
 
 /// One results file: its attempts by `suite/test`.
@@ -183,18 +190,27 @@ impl<'a> Run<'a> {
         run
     }
 
-    fn open(&self) -> Vec<String> {
-        let mut out = vec![];
+    /// The open attempts by reason, as `suite/test #1 #2`.
+    fn open(&self) -> Value {
+        let mut out: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
         for (task, attempts) in &self.tasks {
+            let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
             for (i, a) in attempts.iter().enumerate() {
                 if let Some(why) = &a.open {
                     let n = a.raw["attempt"].as_u64().unwrap_or(i as u64 + 1);
-                    let why: String = why.chars().take(160).collect();
-                    out.push(format!("{task} #{n}: {why}"));
+                    let why = why.chars().take(160).collect();
+                    found.entry(why).or_default().push(format!("#{n}"));
                 }
             }
+            for (why, numbers) in found {
+                let (count, places) = out.entry(why).or_default();
+                *count += numbers.len();
+                places.push(format!("{task} {}", numbers.join(" ")));
+            }
         }
-        out
+        out.into_iter()
+            .map(|(why, (n, places))| json!({ "why": why, "attempts": n, "where": places }))
+            .collect()
     }
 
     /// What disqualifies this file on its own.
@@ -551,6 +567,12 @@ fn remarks(runs: [(&Run<'_>, &str); 2]) -> Vec<String> {
                 "{cut} attempt(s) in the {name} file were ended by the harness (turn too long, or waiting for the user) and count as failed."
             ));
         }
+        let broken = run.attempts().filter(|a| broken_call(a.raw)).count();
+        if broken > 0 {
+            out.push(format!(
+                "{broken} attempt(s) in the {name} file broke off at a tool call that could not be read and count as failed. If the server's tool-call parser does not fit the model, that is the cause, not the model."
+            ));
+        }
         let repeated = run
             .attempts()
             .filter(|a| a.raw["metadata"]["failedTurns"].is_array())
@@ -621,6 +643,31 @@ fn number(v: &Value) -> String {
         let digits = usize::from(n.fract() != 0.0);
         format!("{n:.digits$}")
     })
+}
+
+/// The open attempts of both files, two lines per reason.
+fn open_lines(open: &Value) -> Vec<String> {
+    let line = |side: &str, group: &Value| {
+        let places: Vec<&str> = group["where"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        format!(
+            "  {side}, {} attempt(s): {}\n    {}",
+            group["attempts"],
+            group["why"].as_str().unwrap_or("?"),
+            places.join(", ")
+        )
+    };
+    let mut out = vec![];
+    for side in ["base", "candidate"] {
+        for group in open[side].as_array().into_iter().flatten() {
+            out.push(line(side, group));
+        }
+    }
+    out
 }
 
 /// The comparison for a person.
@@ -699,13 +746,7 @@ fn report(c: &Value) -> String {
     for n in list(&c["notes"]) {
         let _ = writeln!(out, "NOTE: {n}");
     }
-    let open: Vec<String> = ["base", "candidate"]
-        .iter()
-        .flat_map(|side| {
-            let attempts = list(&c["open"][side]);
-            attempts.into_iter().map(move |a| format!("  {side}: {a}"))
-        })
-        .collect();
+    let open = open_lines(&c["open"]);
     if !open.is_empty() {
         let _ = writeln!(
             out,
@@ -915,9 +956,21 @@ mod tests {
         let c = compare(&base, &same);
         assert_eq!(c["verdict"], "NOT DECIDED");
         assert_eq!(c["rules"], json!([]));
-        assert_eq!(c["open"]["base"].as_array().unwrap().len(), 10);
+        // One line for all of them.
+        assert_eq!(
+            c["open"]["base"],
+            json!([{
+                "why": "turn failed: I encountered an error: 503", "attempts": 10,
+                "where": ["s/t00 #1 #2 #3", "s/t01 #1 #2 #3", "s/t02 #1 #2 #3", "s/t03 #1"],
+            }])
+        );
         let text = report(&c);
-        assert!(text.contains("  base: s/t03 #1: turn failed: I encountered an error: 503"));
+        assert!(
+            text.contains(
+                "  base, 10 attempt(s): turn failed: I encountered an error: 503\n    s/t00 #1 #2 #3, "
+            ),
+            "{text}"
+        );
         assert!(text.contains("Gate: NOT DECIDED"), "{text}");
         // An outage of the candidate is no proof against it.
         let mut out = run("b", "33333333333333333300", 10);
@@ -1011,7 +1064,8 @@ mod tests {
         // Only the candidate had this help: its passes are not its own.
         let c = compare(&run("a", "000000", 10), &better);
         assert_eq!(c["verdict"], "NOT DECIDED");
-        assert!(said(&c["open"], "candidate", "gpt-big took part"));
+        let open = &c["open"]["candidate"][0];
+        assert!(open["why"].as_str().unwrap().contains("gpt-big took part"));
         // The model under test of the other file is no stranger.
         with(&mut better, "A", 18);
         let c = compare(&run("a", "000000", 10), &better);
@@ -1025,6 +1079,10 @@ mod tests {
             a.as_object_mut().unwrap().remove("usage");
         }
         attempts(&mut slow)[0]["metadata"]["failedTurns"] = json!(["503"]);
+        // Neither does one that ended at a broken tool call.
+        fail_turn(&mut slow, 17);
+        attempts(&mut slow)[17]["metadata"] =
+            json!({ "mode": "integration", "brokenCall": "malformed" });
         let c = compare(&run("a", "333330", 10), &slow);
         assert_eq!(
             (&c["verdict"], &c["open"]["candidate"]),
@@ -1034,6 +1092,11 @@ mod tests {
             &c,
             "warnings",
             "2 attempt(s) in the candidate file were ended"
+        ));
+        assert!(said(
+            &c,
+            "warnings",
+            "1 attempt(s) in the candidate file broke off at a tool call"
         ));
         assert!(said(
             &c,
@@ -1115,11 +1178,9 @@ mod tests {
         let some = edit(&|s| unknown(s, 1));
         let c = compare(&base, &some);
         assert_eq!(c["verdict"], "NO PASS");
-        assert!(said(
-            &c["open"],
-            "candidate",
-            "s/t00 #1: the reply does not show"
-        ));
+        let open = &c["open"]["candidate"][0];
+        assert_eq!(open["where"], json!(["s/t00 #1"]));
+        assert!(open["why"].as_str().unwrap().contains("does not show"));
         let mut better = run("b", "333", 10);
         unknown(&mut better["suites"][0], 8);
         let c = compare(&run("a", "003", 10), &better);

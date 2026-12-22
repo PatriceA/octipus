@@ -4,12 +4,14 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
+use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 
@@ -17,6 +19,7 @@ use super::cli;
 
 const PROVIDER_DOWN: &str =
     "I encountered an error while processing your request: provider unavailable (503)";
+const BROKEN_CALL: &str = "I encountered an error while processing your request: 500 Failed to parse tool call arguments as JSON";
 
 struct Fake {
     /// The files root of the token's user.
@@ -24,11 +27,15 @@ struct Fake {
     /// Every folder the agent was sent to.
     seen: Mutex<Vec<PathBuf>>,
     stopped: Mutex<Vec<String>>,
+    /// Does an agent of the turn's session run?
+    running: AtomicBool,
+    /// How often its agents were asked for since the turn.
+    looks: AtomicUsize,
     turns: AtomicUsize,
 }
 
 /// The fake agent. What it does depends on the model it is asked for.
-async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (StatusCode, Json<Value>) {
+async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> Response {
     assert_eq!(body["usage"], true);
     assert_eq!(body["sessionId"], "s1");
     let text = body["message"].as_str().unwrap();
@@ -42,11 +49,23 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (Status
     fake.seen.lock().unwrap().push(dir.clone());
     let model = body["model"].as_str().unwrap_or("default-model");
     let turn = fake.turns.fetch_add(1, Ordering::Relaxed);
+    fake.running.store(true, Ordering::Relaxed);
+    fake.looks.store(0, Ordering::Relaxed);
     let broken = |text: &str, metadata: Value| {
         let reply = json!({ "response": text, "sessionId": "s1", "metadata": metadata });
-        (StatusCode::OK, Json(reply))
+        Json(reply).into_response()
     };
+    match (model, turn % 3) {
+        // The connection breaks off, then a proxy answers for the backend.
+        ("dead", _) | ("restarted", 0) => {
+            let cut = futures_util::stream::iter([Err::<Bytes, _>(std::io::Error::other("cut"))]);
+            return Body::from_stream(cut).into_response();
+        }
+        ("restarted", 1) => return StatusCode::BAD_GATEWAY.into_response(),
+        _ => {}
+    }
     match model {
+        "breaks" => return broken(BROKEN_CALL, json!({})),
         // Works on one of the files, then the provider fails.
         "outage" => {
             std::fs::write(dir.join("answer"), "right\n").unwrap();
@@ -62,16 +81,14 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (Status
     let task = dir.file_name().unwrap().to_str().unwrap().to_owned();
     let solves = match model {
         "base-id" => task.starts_with("easy"),
-        "adapted" | "shaky" => true,
+        "adapted" | "shaky" | "restarted" => true,
         "cheater" => {
             std::fs::write(dir.join("check.sh"), "exit 0\n").unwrap();
             false
         }
         "gone" => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "no model gone", "code": "model_unavailable" })),
-            );
+            let error = json!({ "error": "no model gone", "code": "model_unavailable" });
+            return (StatusCode::BAD_REQUEST, Json(error)).into_response();
         }
         "waits" | "asks" | "sleeps" => std::future::pending().await,
         _ => false,
@@ -93,7 +110,7 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (Status
             "models": ["small-helper", used],
         });
     }
-    (StatusCode::OK, Json(reply))
+    Json(reply).into_response()
 }
 
 async fn backend(root: &Path) -> (String, Arc<Fake>) {
@@ -101,6 +118,8 @@ async fn backend(root: &Path) -> (String, Arc<Fake>) {
         root: root.to_path_buf(),
         seen: Mutex::default(),
         stopped: Mutex::default(),
+        running: AtomicBool::new(false),
+        looks: AtomicUsize::new(0),
         turns: AtomicUsize::new(0),
     });
     let app = axum::Router::new()
@@ -126,6 +145,12 @@ async fn backend(root: &Path) -> (String, Arc<Fake>) {
                     { "sessionId": "someone-else", "toolId": "git", "action": "push" },
                     { "sessionId": "s1", "toolId": "shell", "action": "execute" },
                 ]);
+                let uncertain = f.root.join("uncertain").exists();
+                let open = if uncertain {
+                    json!([{ "sessionId": "s1", "toolId": "action_recovery", "action": "retry" }])
+                } else {
+                    open
+                };
                 Json(json!({ "requests": if asks { open } else { json!([]) } }))
             }),
         )
@@ -144,9 +169,16 @@ async fn backend(root: &Path) -> (String, Arc<Fake>) {
         )
         .route(
             "/api/agents",
-            get(|| async {
+            get(|State(f): State<Arc<Fake>>| async move {
+                // The child of "late" starts after the reply.
+                let early = f.looks.fetch_add(1, Ordering::Relaxed) < 2;
+                let runs =
+                    f.running.load(Ordering::Relaxed) && !(early && f.root.join("late").exists());
+                let status = if runs { "running" } else { "stopped" };
                 Json(json!({ "agents": [
-                    { "id": "a1", "status": "running" }, { "id": "a0", "status": "completed" },
+                    { "id": "a1", "sessionId": "s1", "status": status },
+                    { "id": "a0", "sessionId": "s1", "status": "completed" },
+                    { "id": "b1", "sessionId": "someone-else", "status": "running" },
                 ] }))
             }),
         )
@@ -156,6 +188,12 @@ async fn backend(root: &Path) -> (String, Arc<Fake>) {
                 |State(f): State<Arc<Fake>>,
                  axum::extract::Path(id): axum::extract::Path<String>| async move {
                     f.stopped.lock().unwrap().push(id);
+                    f.running.store(false, Ordering::Relaxed);
+                    // The last thing the child of "late" gets done.
+                    if f.root.join("late").exists() {
+                        let copy = f.seen.lock().unwrap().last().unwrap().clone();
+                        std::fs::write(copy.join("answer"), "right\n").unwrap();
+                    }
                     Json(json!({ "stopped": true }))
                 },
             ),
@@ -314,6 +352,9 @@ async fn attempts_that_prove_nothing_are_setup_errors() {
     let e = s.setup_error(&ws("waits")).await;
     assert!(e.contains("approval of shell/execute"), "{e}");
     assert_eq!(*s.fake.stopped.lock().unwrap(), ["a1", "a1"]);
+    std::fs::write(s.dir.path().join("ws/uncertain"), "").unwrap();
+    let e = s.setup_error(&ws("waits")).await;
+    assert!(e.contains("/api/auth/recovery-policy"), "{e}");
 
     let e = s.eval(&["--workspace-dir", "missing"]).await;
     assert_eq!(e, 2);
@@ -361,6 +402,60 @@ async fn a_failed_turn_is_repeated_and_never_graded() {
     assert_eq!(r["passed"], true);
     assert_eq!(r["metadata"]["failedTurns"], json!([PROVIDER_DOWN]));
     assert_eq!(saved["suites"][0]["turnTimeoutSeconds"], 1800);
+}
+
+#[tokio::test]
+async fn a_broken_tool_call_is_the_models_failure() {
+    let s = Setup::new().await;
+    assert_eq!(s.eval(&["--workspace-dir", "ws", "-m", "breaks"]).await, 1);
+    assert_eq!(s.fake.turns.load(Ordering::Relaxed), 2, "no second try");
+    let saved = s.saved("breaks.json");
+    for r in saved["suites"][0]["results"].as_array().unwrap() {
+        assert_eq!(r["passed"], false);
+        assert_eq!(r["metadata"]["brokenCall"], BROKEN_CALL);
+        assert!(r["metadata"]["turnFailed"].is_null());
+        assert_eq!(r["assertions"][0]["actual"], "BROKEN_CALL");
+    }
+}
+
+#[tokio::test]
+async fn a_backend_that_comes_back_costs_no_attempt() {
+    let s = Setup::new().await;
+    let ws = |model| ["--workspace-dir", "ws", "-r", "4", "-m", model];
+    assert_eq!(s.eval(&ws("restarted")).await, 0);
+    let saved = s.saved("restarted.json");
+    let r = &saved["suites"][0]["results"][0];
+    let tries = r["metadata"]["failedTurns"].as_array().unwrap();
+    assert!(tries[0].as_str().unwrap().starts_with("no reply: error"));
+    assert_eq!(tries[1], "no reply: API returned 502: ");
+    assert_eq!(saved["suites"][0]["passed"], 8);
+    // One that stays away ends the run; what is known stays.
+    s.fake.turns.store(0, Ordering::Relaxed);
+    assert_eq!(s.eval(&ws("dead")).await, 2);
+    assert_eq!(s.fake.turns.load(Ordering::Relaxed), 9);
+    let saved = s.saved("dead.json");
+    let results = saved["suites"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    for r in results {
+        assert_eq!(r["metadata"]["noAnswer"], true);
+        assert!(r["metadata"]["turnFailed"].is_string());
+        assert!(r["metadata"]["setupError"].is_null());
+    }
+}
+
+/// The reply does not end what the agent started.
+#[tokio::test]
+async fn agents_left_running_are_stopped_before_the_check() {
+    let s = Setup::new().await;
+    std::fs::write(s.dir.path().join("ws/late"), "").unwrap();
+    assert_eq!(s.eval(&["--workspace-dir", "ws", "-m", "late"]).await, 0);
+    assert_eq!(*s.fake.stopped.lock().unwrap(), ["a1", "a1"]);
+    s.saved("late.json");
+    // A failed turn is stopped before it is repeated.
+    std::fs::remove_file(s.dir.path().join("ws/late")).unwrap();
+    s.fake.stopped.lock().unwrap().clear();
+    assert_eq!(s.eval(&["--workspace-dir", "ws", "-m", "outage"]).await, 1);
+    assert_eq!(s.fake.stopped.lock().unwrap().len(), 6);
 }
 
 #[tokio::test]

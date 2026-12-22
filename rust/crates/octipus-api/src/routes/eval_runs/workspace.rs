@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncReadExt;
 
-use super::suites::{Integration, elapsed};
+use super::suites::{CallError, Integration, Miss, elapsed};
 
 /// Stands for the copy's path in a test's input.
 pub(super) const PLACEHOLDER: &str = "{{workspace}}";
@@ -28,6 +28,12 @@ const OUTPUT_KEPT: usize = 4000;
 const DEFAULT_COMMAND_SECONDS: u64 = 60;
 /// How often a running turn is checked for an open approval.
 const POLL: Duration = Duration::from_secs(2);
+/// How often at most, and with which pause, the harness looks for agents that a
+/// turn left, and how many times in a row it must find none: a child can start
+/// a moment after the reply of its parent.
+const LOOKS: usize = 20;
+const LOOK_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 500 });
+const QUIET: usize = 4;
 /// Lies in `eval-runs/`, above the copies, so that the agent's file tool takes
 /// them for a project: it writes a file that is in none to the session's folder
 /// instead of the path the agent named. This one of the names it knows
@@ -403,11 +409,14 @@ impl Workspaces {
 
     /// One turn in a session of its own. While it runs, an approval that
     /// nobody will give ends it: `/api/chat` would wait for it, for a
-    /// permission even without limit.
+    /// permission even without limit. The agents it leaves running are
+    /// stopped: they would work on in a copy that is graded or gone, and slow
+    /// down the next attempt. Also answers how long the turn took, in ms.
     ///
     /// # Errors
     /// Why the attempt says nothing about the model.
-    pub async fn turn(&self, i: &Integration, mut body: Value) -> Result<Turn, String> {
+    pub async fn turn(&self, i: &Integration, mut body: Value) -> Result<(Turn, u64), Miss> {
+        let start = Instant::now();
         let session = i
             .call(
                 reqwest::Method::POST,
@@ -415,15 +424,17 @@ impl Workspaces {
                 Some(&json!({ "channelType": body["channel"], "title": "octipus eval", "context": { "oneShot": true } })),
             )
             .await
-            .map_err(|e| format!("could not open a session: {e}"))?;
+            .map_err(|e| e.miss("could not open a session"))?;
         let session = session["id"]
             .as_str()
-            .ok_or("could not open a session: the answer has no id")?
+            .ok_or_else(|| "could not open a session: the answer has no id".to_owned())?
             .to_owned();
         body["sessionId"] = session.as_str().into();
         // The list of questions names no session: what was open before the
         // turn is not this agent's.
-        let before = open_questions(i).await;
+        let before = open_questions(i)
+            .await
+            .map_err(|e| e.miss("could not ask for open questions"))?;
         let asked = async {
             loop {
                 tokio::time::sleep(POLL).await;
@@ -431,19 +442,23 @@ impl Workspaces {
                     return Wait::Permission(tool);
                 }
                 let new = |q: &(String, String)| !before.iter().any(|(id, _)| *id == q.0);
-                if let Some((_, question)) = open_questions(i).await.into_iter().find(new) {
+                let open = open_questions(i).await.unwrap_or_default();
+                if let Some((_, question)) = open.into_iter().find(new) {
                     return Wait::Question(question);
                 }
             }
         };
         let end = tokio::select! {
             reply = i.call(reqwest::Method::POST, "/api/chat", Some(&body)) => {
-                reply.map(Turn::Reply).map_err(|e| e.to_string())
+                reply.map(Turn::Reply).map_err(|e| e.miss("no reply"))
             }
             wait = asked => match wait {
+                Wait::Permission(tool) if tool.starts_with("action_recovery/") => Err(format!(
+                    "the agent waits for an approval of {tool}: Octipus does not know how an earlier tool call ended (a command that ran out of time, for example) and asks before the next change. Let it go on by itself for the eval user: PUT /api/auth/recovery-policy with {{\"autoApproveRecovery\":true}} (docs/guides/harness-fit.md, section 3)."
+                ).into()),
                 Wait::Permission(tool) => Err(format!(
-                    "the agent waits for an approval of {tool}, which nobody gives in an eval run. Allow it for the eval user first (docs/guides/harness-fit.md)."
-                )),
+                    "the agent waits for an approval of {tool}, which nobody gives in an eval run. Allow it for the eval user first (docs/guides/harness-fit.md, section 3)."
+                ).into()),
                 Wait::Question(question) => Ok(Turn::Cut {
                     flag: "askedUser",
                     reason: format!("The agent stopped to ask the user: {question}"),
@@ -454,10 +469,9 @@ impl Workspaces {
                 reason: format!("The turn did not end within {} s", self.turn_timeout.as_secs()),
             }),
         };
-        if !matches!(end, Ok(Turn::Reply(_))) {
-            stop_agents(i, &session).await;
-        }
-        end
+        let took = elapsed(start);
+        stop_agents(i, &session).await;
+        Ok((end?, took))
     }
 
     /// The verdict of every `command_passes` of `test`, by its place in the
@@ -578,13 +592,10 @@ async fn open_approval(i: &Integration, session: &str) -> Option<String> {
 }
 
 /// `(id, question)` of every question the user has not answered.
-async fn open_questions(i: &Integration) -> Vec<(String, String)> {
+async fn open_questions(i: &Integration) -> Result<Vec<(String, String)>, CallError> {
     let path = "/api/chat/approvals/pending";
-    let open = i
-        .call(reqwest::Method::GET, path, None)
-        .await
-        .unwrap_or_default();
-    open["approvals"]
+    let open = i.call(reqwest::Method::GET, path, None).await?;
+    let questions = open["approvals"]
         .as_array()
         .into_iter()
         .flatten()
@@ -592,24 +603,53 @@ async fn open_questions(i: &Integration) -> Vec<(String, String)> {
             let text = a["question"].as_str().or(a["summary"].as_str());
             Some((a["requestId"].as_str()?.into(), text.unwrap_or("?").into()))
         })
-        .collect()
+        .collect();
+    Ok(questions)
 }
 
-/// Stop what still runs in the session of an abandoned turn.
+/// Stop what still runs in the session of a turn that is over: its root agent,
+/// or the children it did not wait for.
 async fn stop_agents(i: &Integration, session: &str) {
     let path = format!("/api/agents?sessionId={session}");
-    let agents = i
-        .call(reqwest::Method::GET, &path, None)
-        .await
-        .unwrap_or_default();
-    for a in agents["agents"].as_array().into_iter().flatten() {
-        if let (Some(id), Some("idle" | "running")) = (a["id"].as_str(), a["status"].as_str()) {
+    let mut quiet = 0;
+    for look in 0..LOOKS {
+        if look > 0 {
+            tokio::time::sleep(LOOK_PAUSE).await;
+        }
+        let agents = match i.call(reqwest::Method::GET, &path, None).await {
+            Ok(a) => a,
+            Err(e) => {
+                eprintln!("Could not ask for the agents of session {session}: {e}");
+                return;
+            }
+        };
+        // Some channels list the agents of related sessions too.
+        let running: Vec<&str> = agents["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| {
+                a["sessionId"] == session
+                    && matches!(a["status"].as_str(), Some("idle" | "running"))
+            })
+            .filter_map(|a| a["id"].as_str())
+            .collect();
+        if running.is_empty() {
+            quiet += 1;
+            if quiet == QUIET {
+                return;
+            }
+            continue;
+        }
+        quiet = 0;
+        for id in running {
             let path = format!("/api/agents/{id}/stop");
             if let Err(e) = i.call(reqwest::Method::POST, &path, Some(&json!({}))).await {
                 eprintln!("Could not stop agent {id}: {e}");
             }
         }
     }
+    eprintln!("Agents of session {session} still run after its turn");
 }
 
 /// A finished command.
