@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, ArrowUpRight, Maximize, Minimize, X } from 'lucide-react';
-import { Component, createContext, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, createContext, Suspense, useContext, useEffect, useState, type ReactNode } from 'react';
 import { NavigationType, UNSAFE_LocationContext, UNSAFE_RouteContext, useLocation, useNavigate } from 'react-router-dom';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { useSessionValue } from '@/components/chat/use-session-value';
@@ -17,18 +17,27 @@ import { usePaneStore, type Pane, type PaneBounds, type PaneLayout } from './pan
 import { useDestinationGroups } from './use-destinations';
 import { useLauncherSessions } from './launcher-sessions';
 import { isFullBleedPage, windowLocation } from './window-pages';
-import { initialPageBounds, newWindowBounds, useWindowPlacement } from './window-placement';
+import {
+  fullWindow, useWindowPlacement, windowCapacity, windowPatterns, WindowPlacementPicker, WindowPlacementPreview,
+  type WindowPattern, type WindowPreview,
+} from './window-placement';
+import './window-placement.css';
 
 const noPanes: Pane[] = [];
+interface WindowCandidate { id: string; href?: string; onOpen?: () => void }
+interface WindowSelection { pattern: WindowPattern; slot: number }
 
 interface DesktopPanes {
   panes: Pane[];
   hidden: Pane[];
   allPanes: Pane[];
   canOpen: (href: string) => boolean;
+  canPlace: (href: string) => boolean;
+  place: (href: string, onOpen?: () => void) => void;
+  arrange: () => void;
   title: (href: string) => string;
-  open: (href: string) => void;
-  openSession: (href: string) => void;
+  open: (href: string, onOpen?: () => void) => void;
+  openSession: (href: string, onOpen?: () => void) => void;
   openCurrent: (href: string, replace?: boolean) => boolean;
   openFullPage: (href: string) => void;
   focus: (id: string) => void;
@@ -41,14 +50,14 @@ interface DesktopPanes {
   depth: (id: string) => number;
   layout: PaneLayout;
   setLayout: (layout: PaneLayout) => void;
-  setBounds: (id: string, bounds: PaneBounds) => void;
-  pageBounds: PaneBounds;
-  setPageBounds: (bounds: PaneBounds) => void;
+  placement: (id: string) => Parameters<typeof useWindowPlacement>[3];
+  bounds: (id: string) => PaneBounds;
+  picker: (desk: HTMLElement) => ReactNode;
+  preview: WindowPreview[];
   closePage: () => void;
   setHref: (id: string, href: string) => void;
   setFocus: (focus: string | null) => void;
   capacity: number;
-  columns: number;
   setDimensions: (size: { width: number; height: number }) => void;
 }
 const Context = createContext<DesktopPanes | null>(null);
@@ -66,7 +75,9 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   const setPanes = usePaneStore(state => state.setPanes);
   const layout = usePaneStore(state => (key ? state.layouts[key] : undefined) ?? 'tiles');
   const saveLayout = usePaneStore(state => state.setLayout);
-  const pageBounds = usePaneStore(state => (key ? state.pageBounds[key] : undefined) ?? initialPageBounds);
+  const pageBounds = usePaneStore(state => key ? state.pageBounds[key] : undefined);
+  const arrangement = usePaneStore(state => key ? state.arrangements[key] : undefined);
+  const snapArrangement = usePaneStore(state => state.snapArrangement);
   const savePageBounds = usePaneStore(state => state.setPageBounds);
   const { groups, available: destinationAvailable } = useDestinationGroups();
   const entries = groups.flatMap(group => group.entries);
@@ -78,6 +89,10 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   const primaryIdentity = windowLocation(primaryHref)?.identity;
   const primaryKey = primaryIdentity ?? primaryHref;
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+  const [pendingPlacement, setPendingPlacement] = useState<(WindowCandidate & { desk: string | null; location: string }) | null>(null);
+  const [preview, setPreview] = useState<{
+    desk: string | null; location: string; dimensions: typeof dimensions; windows: WindowPreview[];
+  } | null>(null);
   const [focusedWindow, setFocusedWindow] = useState<{ pane: string | null; desk: string | null; location: string } | null>(null);
   const focus = focusedWindow?.location === primaryKey && focusedWindow.desk === key ? focusedWindow.pane : null;
   const setFocus = (pane: string | null) => setFocusedWindow({ pane, desk: key, location: primaryKey });
@@ -119,56 +134,200 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     const active = previous?.desk === key ? previous.ids.filter(item => item !== id && (item === 'main' || panes.some(pane => pane.id === item))) : [];
     return { desk: key, ids: [...active, id] };
   });
-  const columns = Math.max(2, Math.min(3, Math.floor(dimensions.width / 460)));
-  const rows = Math.max(1, Math.floor(dimensions.height / 420));
-  const capacity = dimensions.width < 700 ? 1 : Math.min(6, columns * rows);
+  const capacity = windowCapacity(dimensions);
+  const contents = [...(primaryIsDesk ? [] : ['main']), ...panes.map(pane => pane.id)];
+  const order = [
+    ...(arrangement?.ids.filter(id => contents.includes(id)) ?? []),
+    ...contents.filter(id => !arrangement?.ids.includes(id)),
+  ];
 
-  const validFocus = focus === 'main' || panes.some(pane => pane.id === focus) ? focus : null;
+  function visibleWindows(id: string | null) {
+    const visible = order.slice(0, capacity);
+    // Keep the address-bar page available on desktop. A compact viewport can
+    // show it through the window switcher while an auxiliary page is selected.
+    const retainMain = !primaryIsDesk && capacity > 1 && !visible.includes('main');
+    if (retainMain) visible[visible.length - 1] = 'main';
+    if (id && !visible.includes(id)) {
+      if (visible.length < capacity) visible.push(id);
+      else {
+        const last = visible.length - 1;
+        visible[capacity > 1 && visible[last] === 'main' ? last - 1 : last] = id;
+      }
+    }
+    return visible;
+  }
+
+  const active = selected && order.includes(selected) ? selected : null;
+  const visible = visibleWindows(active ?? (capacity === 1 && !primaryIsDesk ? 'main' : null));
+  const validFocus = focus === 'main' || panes.some(pane => pane.id === focus) ? focus
+    : capacity === 1 && active !== 'main' ? active : null;
   const floating = layout === 'floating' && capacity > 1 && !validFocus;
-  const sideSlots = primaryIsDesk ? capacity : capacity - 1;
-  const slots = panes.slice(0, sideSlots).map(pane => pane.id);
-  if (sideSlots > 0 && selected && !slots.includes(selected) && panes.some(pane => pane.id === selected)) slots[sideSlots - 1] = selected;
-  const shown = validFocus ? panes.filter(pane => pane.id === validFocus)
-    : floating ? panes : panes.filter(pane => slots.includes(pane.id));
-  const hidden = panes.filter(pane => !shown.some(item => item.id === pane.id));
-
+  const shown = panes.filter(pane => validFocus ? pane.id === validFocus : visible.includes(pane.id));
+  const hidden = panes.filter(pane => !shown.includes(pane));
+  const visibleStack = ids.filter(id => id === 'main' || shown.some(pane => pane.id === id));
+  const patternsFor = (count: number) => windowPatterns(count, dimensions.width, dimensions.height);
+  const patterns = patternsFor(visible.length);
+  const layoutPattern = patterns.find(pattern => pattern.id === arrangement?.pattern) ?? patterns[0];
+  const mainTitle = title(primaryHref);
+  const windowTitle = (id: string, candidate?: WindowCandidate) => {
+    const href = candidate?.id === id && candidate.href || panes.find(pane => pane.id === id)?.href;
+    return href ? title(href) : mainTitle;
+  };
   const update = (next: Pane[] | ((previous: Pane[]) => Pane[])) => { if (key) setPanes(key, next); };
-  function open(href: string) {
-    if (!available(href)) return;
-    const identity = windowLocation(href)?.identity;
-    const previous = panes.find(pane => windowLocation(pane.href)?.identity === identity);
-    if (previous) {
-      update(panes => panes.map(pane => pane.id === previous.id ? { ...pane, href } : pane));
-      showPane(previous.id);
-      return;
-    }
-    const bounds = newWindowBounds([primaryIsDesk ? undefined : pageBounds, ...panes.map(pane => pane.bounds)]);
-    const pane = { id: randomId(), href, bounds };
-    update(panes => [...panes.filter(item => windowLocation(item.href)?.identity !== identity), pane]);
-    showPane(pane.id);
-  }
-
-  function openSession(href: string) {
-    const target = windowLocation(href);
-    if (!chatAvailable || target?.url.pathname !== '/chat') return;
-    const creating = target.url.searchParams.get('new') === '1';
-    const next = creating && pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : href;
-    const identity = windowLocation(next)?.identity;
-    const intentional = !!target.url.hash || [...target.url.searchParams.keys()].some(key => key !== 'session' && !(key === 'new' && pendingDraft));
-    if (identity === primaryIdentity) {
-      setFocus(null);
-      setSelected('main');
-      if (intentional && next !== primaryHref) navigate(next);
-      return;
-    }
-    const existing = !intentional && panes.find(pane => windowLocation(pane.href)?.identity === identity);
-    if (existing) showPane(existing.id);
-    else open(next);
-  }
 
   function showPane(id: string) {
     setSelected(id);
-    setFocus(capacity === 1 ? id : null);
+    setFocus(null);
+  }
+
+  function storeCandidate({ id, href }: WindowCandidate) {
+    if (!href) return;
+    const identity = windowLocation(href)?.identity;
+    update(previous => previous.some(pane => pane.id === id)
+      ? previous.map(pane => pane.id === id ? { ...pane, href } : pane)
+      : [...previous.filter(pane => windowLocation(pane.href)?.identity !== identity), { id, href }]);
+  }
+
+  function candidateFor(href: string, onOpen?: () => void) {
+    if (!available(href)) return;
+    const identity = windowLocation(href)?.identity;
+    const previous = panes.find(pane => windowLocation(pane.href)?.identity === identity);
+    return { id: previous?.id ?? randomId(), href, onOpen };
+  }
+
+  function selectCandidate(candidate: WindowCandidate) {
+    storeCandidate(candidate);
+    showPane(candidate.id);
+    candidate.onOpen?.();
+  }
+
+  function requestPlacement(candidate: WindowCandidate) {
+    if (capacity <= 1 || !order.length) {
+      selectCandidate(candidate);
+      return;
+    }
+    setPreview(null);
+    setPendingPlacement({ ...candidate, desk: key, location: location.key });
+  }
+
+  function open(href: string, onOpen?: () => void) {
+    const candidate = candidateFor(href, onOpen);
+    if (!candidate) return;
+    if (capacity > 1 && !order.includes(candidate.id) && (order.length >= capacity
+      || floating && (pageBounds && !primaryIsDesk || panes.some(pane => pane.bounds)))) {
+      requestPlacement(candidate);
+    } else {
+      selectCandidate(candidate);
+    }
+  }
+
+  function normalizeSession(href: string) {
+    const target = windowLocation(href);
+    const creating = target?.url.pathname === '/chat' && target.url.searchParams.get('new') === '1';
+    return creating && pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : href;
+  }
+
+  function openSession(href: string, onOpen?: () => void) {
+    const target = windowLocation(href);
+    if (!chatAvailable || target?.url.pathname !== '/chat') return;
+    const next = normalizeSession(href);
+    const identity = windowLocation(next)?.identity;
+    const intentional = !!target.url.hash || [...target.url.searchParams.keys()].some(key => key !== 'session' && !(key === 'new' && pendingDraft));
+    if (identity === primaryIdentity) {
+      showPane('main');
+      if (intentional && next !== primaryHref) navigate(next);
+      onOpen?.();
+      return;
+    }
+    const existing = !intentional && panes.find(pane => windowLocation(pane.href)?.identity === identity);
+    if (existing) {
+      showPane(existing.id);
+      onOpen?.();
+    } else open(next, onOpen);
+  }
+
+  const canPlace = (href: string) => capacity > 1
+    && (available(normalizeSession(href)) || !!primaryIdentity && windowLocation(normalizeSession(href))?.identity === primaryIdentity);
+
+  function place(href: string, onOpen?: () => void) {
+    const next = normalizeSession(href);
+    if (primaryIdentity && windowLocation(next)?.identity === primaryIdentity) {
+      requestPlacement({ id: 'main', onOpen: () => {
+        if (next !== primaryHref) navigate(next);
+        onOpen?.();
+      } });
+      return;
+    }
+    const candidate = candidateFor(next, onOpen);
+    if (candidate) requestPlacement(candidate);
+  }
+
+  function arrange() {
+    const id = validFocus && order.includes(validFocus) ? validFocus : active ?? visible[0];
+    if (id) requestPlacement({ id });
+  }
+
+  function bounds(id: string) {
+    if (validFocus) return fullWindow;
+    const storedBounds = id === 'main' ? pageBounds : panes.find(pane => pane.id === id)?.bounds;
+    return (floating ? storedBounds : undefined) ?? layoutPattern.slots[visible.indexOf(id)]?.bounds ?? fullWindow;
+  }
+
+  function arrangeWindows(candidate: WindowCandidate, choice: WindowSelection) {
+    const ids = visibleWindows(candidate.id).filter(id => id !== candidate.id);
+    ids.splice(choice.slot, 0, candidate.id);
+    return ids;
+  }
+
+  function previewArrangement(candidate: WindowCandidate, choice: WindowSelection | null) {
+    setPreview(choice ? {
+      desk: key,
+      location: location.key,
+      dimensions,
+      windows: arrangeWindows(candidate, choice).map((id, index) => ({
+        id, bounds: choice.pattern.slots[index].bounds, title: windowTitle(id, candidate), target: id === candidate.id,
+      })),
+    } : null);
+  }
+
+  function confirmPlacement(candidate: WindowCandidate, choice: WindowSelection) {
+    if (!key) return;
+    const ids = arrangeWindows(candidate, choice);
+    storeCandidate(candidate);
+    snapArrangement(key, { pattern: choice.pattern.id, ids: [...ids, ...order.filter(id => !ids.includes(id))] }, ids);
+    setPendingPlacement(null);
+    setPreview(null);
+    showPane(candidate.id);
+    candidate.onOpen?.();
+  }
+
+  function saveBounds(id: string, bounds: PaneBounds) {
+    if (!key) return;
+    saveLayout(key, 'floating');
+    if (id === 'main') savePageBounds(key, bounds);
+    else update(panes => panes.map(pane => pane.id === id ? { ...pane, bounds } : pane));
+  }
+
+  const candidate = pendingPlacement?.desk === key && pendingPlacement?.location === location.key && capacity > 1
+    && (pendingPlacement.href ? available(pendingPlacement.href) : order.includes(pendingPlacement.id))
+    ? pendingPlacement : null;
+  const activePreview = preview?.desk === key && preview?.location === location.key && capacity > 1
+    && preview.dimensions.width === dimensions.width && preview.dimensions.height === dimensions.height
+    && (!pendingPlacement || candidate)
+    ? preview : null;
+  // Drop invalid work before the discarded context can return (resize or Back).
+  if (pendingPlacement && !candidate) setPendingPlacement(null);
+  if (preview && !activePreview) setPreview(null);
+
+  function picker(desk: HTMLElement) {
+    if (!candidate) return null;
+    const slots = visibleWindows(candidate.id);
+    const displaced = visible.find(id => !slots.includes(id));
+    return <WindowPlacementPicker title={windowTitle(candidate.id, candidate)} patterns={patternsFor(slots.length)}
+      desk={desk} displaced={displaced ? windowTitle(displaced) : undefined}
+      confirm={choice => confirmPlacement(candidate, choice)}
+      preview={choice => previewArrangement(candidate, choice)}
+      close={() => { setPendingPlacement(null); setPreview(null); }} />;
   }
 
   const value = {
@@ -176,6 +335,9 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     hidden,
     allPanes: panes,
     canOpen: available,
+    canPlace,
+    place,
+    arrange,
     title,
     open,
     openSession,
@@ -197,12 +359,19 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     floating,
     selected,
     setSelected,
-    depth: (id: string) => 2 + ids.indexOf(id),
+    depth: (id: string) => 2 + visibleStack.indexOf(id),
     layout,
     setLayout: (next: PaneLayout) => { if (key) saveLayout(key, next); setFocus(null); },
-    setBounds: (id: string, bounds: PaneBounds) => update(panes => panes.map(pane => pane.id === id ? { ...pane, bounds } : pane)),
-    pageBounds,
-    setPageBounds: (bounds: PaneBounds) => { if (key) savePageBounds(key, bounds); },
+    bounds,
+    placement: (id: string) => ({
+      patterns: patternsFor(visibleWindows(id).length),
+      place: () => requestPlacement({ id }),
+      save: (bounds: PaneBounds) => saveBounds(id, bounds),
+      snap: (choice: WindowSelection) => confirmPlacement({ id }, choice),
+      preview: (choice: WindowSelection | null) => previewArrangement({ id }, choice),
+    }),
+    picker,
+    preview: activePreview?.windows ?? [],
     closePage: () => {
       if (primaryIdentity) update(panes => panes.filter(pane => windowLocation(pane.href)?.identity !== primaryIdentity));
       setFocus(null);
@@ -211,7 +380,6 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
     setHref: (id: string, href: string) => update(previous => previous.map(pane => pane.id === id ? { ...pane, href } : pane)),
     setFocus,
     capacity,
-    columns,
     setDimensions,
   };
 
@@ -221,11 +389,11 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
 export function DesktopPaneGrid({ children }: { children: ReactNode }) {
   const desktop = useDesktopPanes()!;
   const location = useLocation();
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [chatHeader, setChatHeader] = useState<HTMLDivElement | null>(null);
   const { setDimensions } = desktop;
   useEffect(() => {
-    const node = containerRef.current;
+    const node = container;
     if (!node) return;
     const observer = new ResizeObserver(([entry]) => setDimensions({
       width: entry.contentRect.width,
@@ -233,7 +401,7 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
     }));
     observer.observe(node);
     return () => observer.disconnect();
-  }, [setDimensions]);
+  }, [container, setDimensions]);
   const primaryIsDesk = location.pathname === '/' && !location.search;
   const primaryVisible = !desktop.activeFocus && (!primaryIsDesk || desktop.panes.length === 0);
   const showing = desktop.panes.length + Number(primaryVisible);
@@ -241,33 +409,28 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
   const primaryTitle = desktop.title(location.pathname + location.search + location.hash);
   const primaryChat = location.pathname === '/chat';
   const primaryFloating = floating && !primaryIsDesk;
-  const { element: primaryRef, frame: primaryFrame, controls: primaryControls } = useWindowPlacement<HTMLDivElement>(
-    primaryTitle, desktop.pageBounds, primaryFloating && primaryVisible, desktop.setPageBounds,
+  const hasWindowControls = !primaryIsDesk && desktop.capacity > 1;
+  const primaryPlacement = useWindowPlacement(
+    primaryTitle, desktop.bounds('main'), hasWindowControls && primaryVisible && !desktop.focused, desktop.placement('main'),
   );
-  return <div ref={containerRef} className="desktop-pane-grid" data-count={showing}
-    data-columns={Math.min(showing, desktop.columns)} data-floating={floating || undefined}>
-    <div ref={primaryRef} hidden={!primaryVisible} className="desktop-pane" data-desktop-pane="primary"
-      data-floating={primaryFloating || undefined} data-active={desktop.selected === 'main' || undefined}
-      style={primaryFrame && { ...primaryFrame, zIndex: desktop.depth('main') }}
+  return <div ref={setContainer} className="desktop-pane-grid" data-count={showing} data-compact={desktop.capacity === 1 || undefined}>
+    <div hidden={!primaryVisible} className="desktop-pane" data-desktop-pane="primary" data-home={primaryIsDesk || undefined}
+      data-moving={primaryPlacement.moving || undefined} data-floating={primaryFloating || undefined}
+      data-active={desktop.selected === 'main' || undefined}
+      style={{ ...primaryPlacement.frame, zIndex: primaryPlacement.moving ? 20 : desktop.depth('main') }}
       onPointerDown={primaryFloating ? () => desktop.setSelected('main') : undefined}
       onFocus={primaryFloating ? () => desktop.setSelected('main') : undefined}>
-      {(primaryFloating || showing > 1 || desktop.focused && !primaryIsDesk) && <div className="desktop-pane-bar">
+      {!primaryIsDesk && (hasWindowControls || showing > 1 || desktop.focused) && <div className="desktop-pane-bar">
         {primaryChat
           ? <div ref={setChatHeader} className="desktop-pane-chat-header" role="group" aria-label="Conversation header"><span>{primaryTitle}</span></div>
           : <span className="truncate" title={primaryTitle}>{primaryTitle}</span>}
-        {primaryControls}
+        {primaryPlacement.controls}
         <PaneControl aria-label={desktop.focused ? 'Restore split view' : 'Focus current page'}
           tooltip={desktop.focused ? 'Restore workspace layout' : 'Maximize current page'}
           onClick={() => desktop.setFocus(desktop.focused ? null : 'main')}>
           {desktop.focused ? <Minimize size={15} aria-hidden /> : <Maximize size={15} aria-hidden />}
         </PaneControl>
         <PaneControl aria-label={`Close ${primaryTitle} pane`} onClick={desktop.closePage}><X size={15} aria-hidden /></PaneControl>
-      </div>}
-      {desktop.hidden.length > 0 && <div className="desktop-pane-bar">
-        <span>Off screen</span>
-        {desktop.hidden.map(pane => <button key={pane.id} type="button" onClick={() => desktop.focus(pane.id)}>
-          {desktop.title(pane.href)}
-        </button>)}
       </div>}
       {!primaryChat && <DesktopPageContext />}
       <ChatWindowVisibility.Provider value={primaryVisible}>
@@ -276,6 +439,8 @@ export function DesktopPaneGrid({ children }: { children: ReactNode }) {
     </div>
     {desktop.allPanes.map(pane => <Tile key={pane.id} pane={pane} floating={floating}
       hidden={!desktop.panes.includes(pane)} primaryIsDesk={primaryIsDesk} />)}
+    <WindowPlacementPreview windows={desktop.preview} />
+    {container && desktop.picker(container)}
   </div>;
 }
 
@@ -312,8 +477,8 @@ function Tile({ pane, hidden, floating, primaryIsDesk }: {
   const { url, View, matches, identity } = windowLocation(current)!;
   const title = desktop.title(current);
   const chat = url.pathname === '/chat';
-  const { element: windowRef, frame, controls } = useWindowPlacement<HTMLElement>(
-    title, pane.bounds ?? initialPageBounds, floating && !hidden, bounds => desktop.setBounds(pane.id, bounds),
+  const { frame, controls, moving } = useWindowPlacement(
+    title, desktop.bounds(pane.id), desktop.capacity > 1 && !hidden && !desktop.focused, desktop.placement(pane.id),
   );
 
   function show(next: typeof trail) {
@@ -350,11 +515,11 @@ function Tile({ pane, hidden, floating, primaryIsDesk }: {
     prefetch: () => {},
   };
 
-  return <section ref={windowRef} hidden={hidden} className="desktop-pane" data-desktop-pane="side" aria-label={`${title} pane`}
-    data-floating={floating || undefined} data-active={desktop.selected === pane.id || undefined}
+  return <section hidden={hidden} className="desktop-pane" data-desktop-pane="side" aria-label={`${title} pane`}
+    data-floating={floating || undefined} data-moving={moving || undefined} data-active={desktop.selected === pane.id || undefined}
     onPointerDown={() => { if (floating) desktop.setSelected(pane.id); }}
     onFocus={() => { if (floating) desktop.setSelected(pane.id); }}
-    style={frame && { ...frame, zIndex: desktop.depth(pane.id) }}>
+    style={{ ...frame, zIndex: moving ? 20 : desktop.depth(pane.id) }}>
     <div className="desktop-pane-bar">
       {chat
         ? <div ref={setChatHeader} className="desktop-pane-chat-header" role="group" aria-label="Conversation header"><span>{title}</span></div>
@@ -370,7 +535,10 @@ function Tile({ pane, hidden, floating, primaryIsDesk }: {
       {(desktop.capacity > 1 || !primaryIsDesk) && <PaneControl
         aria-label={desktop.activeFocus ? desktop.capacity > 1 ? 'Restore split view' : 'Show current page' : `Focus ${title}`}
         tooltip={desktop.activeFocus ? desktop.capacity > 1 ? 'Restore workspace layout' : 'Show current page' : `Maximize ${title}`}
-        onClick={() => desktop.setFocus(desktop.activeFocus ? null : pane.id)}>
+        onClick={() => {
+          if (desktop.activeFocus && desktop.capacity === 1) desktop.focus('main');
+          else desktop.setFocus(desktop.activeFocus ? null : pane.id);
+        }}>
         {desktop.activeFocus ? <Minimize size={15} aria-hidden /> : <Maximize size={15} aria-hidden />}
       </PaneControl>}
       <PaneControl aria-label={`Close ${title} pane`} onClick={() => desktop.close(pane.id)}><X size={15} aria-hidden /></PaneControl>

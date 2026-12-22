@@ -39,13 +39,13 @@ export function CalendarSidebar({ anchor, shown, today, firstDay, calendars, loa
   const sharedMicrosoft = (calendars?.calendars ?? []).some((c) => c.provider === 'microsoft' && c.shared);
 
   return (
-    <aside aria-label="Calendars" className="w-full md:w-60 shrink-0 space-y-5 md:overflow-y-auto md:pr-1">
+    <aside aria-label="Calendars" className="calendar-sidebar space-y-4">
       <div>
         <div className="flex items-center justify-between mb-1.5">
           <p className="text-sm font-semibold text-on-surface">{noonOf(month).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</p>
           <div className="flex">
-            <button aria-label="Previous month in the small calendar" onClick={() => page(-1)} className="p-1 rounded-full text-on-surface-variant hover:bg-surface-container-high cursor-pointer"><ChevronLeft className="w-4 h-4" /></button>
-            <button aria-label="Next month in the small calendar" onClick={() => page(1)} className="p-1 rounded-full text-on-surface-variant hover:bg-surface-container-high cursor-pointer"><ChevronRight className="w-4 h-4" /></button>
+            <button type="button" aria-label="Previous month in the small calendar" onClick={() => page(-1)} className="calendar-icon-button"><ChevronLeft size={16} aria-hidden /></button>
+            <button type="button" aria-label="Next month in the small calendar" onClick={() => page(1)} className="calendar-icon-button"><ChevronRight size={16} aria-hidden /></button>
           </div>
         </div>
         <div className="grid grid-cols-7 text-center">
@@ -67,8 +67,8 @@ export function CalendarSidebar({ anchor, shown, today, firstDay, calendars, loa
       <div className="space-y-3">
         {loading && Array.from({ length: 4 }, (_, i) => <div key={i} className="h-5 rounded-xs bg-surface-container-highest animate-pulse" />)}
         {groups.map(({ provider, account, list }) => (
-          <fieldset key={`${provider}:${account ?? ''}`} disabled={saving}>
-            <legend className="text-[11px] uppercase tracking-wide text-on-surface-variant mb-1">{providerName(provider)}{account && <span className="normal-case tracking-normal"> · {account}</span>}</legend>
+          <fieldset key={`${provider}:${account ?? ''}`} disabled={saving} className="min-w-0">
+            <legend className="mb-1 max-w-full break-words text-xs font-medium text-on-surface-variant">{providerName(provider)}{account && <span> · {account}</span>}</legend>
             {list.map((calendar) => (
               <label key={calendarKey(calendar)} className="flex items-center gap-2 py-1 text-sm text-on-surface cursor-pointer" title={calendar.owner ? `Shared by ${calendar.owner}` : undefined}>
                 <input type="checkbox" checked={calendar.visible} onChange={(e) => onToggleCalendar(calendar, e.target.checked)} className="w-4 h-4 rounded-xs shrink-0" style={{ accentColor: colorOf(calendar) }} />

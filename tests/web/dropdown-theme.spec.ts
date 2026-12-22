@@ -30,12 +30,12 @@ test('native selects use workspace surfaces with readable text', async ({ authen
 
   expect(colors).toEqual({
     colorScheme: 'light',
-    controlBackground: 'rgb(238, 243, 245)',
-    controlColor: 'rgb(32, 50, 61)',
-    controlBorder: 'rgb(38, 94, 89)',
+    controlBackground: 'rgb(226, 240, 238)',
+    controlColor: 'rgb(17, 52, 59)',
+    controlBorder: 'rgb(8, 100, 88)',
     optionBackground: 'rgb(255, 255, 255)',
-    optionColor: 'rgb(32, 50, 61)',
-    outlineColor: 'rgb(38, 94, 89)',
+    optionColor: 'rgb(17, 52, 59)',
+    outlineColor: 'rgb(8, 100, 88)',
     outlineStyle: 'solid',
     outlineWidth: '2px',
   });

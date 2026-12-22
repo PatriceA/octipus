@@ -1,0 +1,27 @@
+.room-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 100%;
+  gap: 0.75rem;
+  padding: 1.5rem;
+  color: var(--color-on-surface-variant);
+  text-align: center;
+  font-size: 0.875rem;
+}
+.room-empty h1, .room-heading {
+  font: normal 1.35rem/1.2 Georgia, serif;
+}
+.room-empty h1 { font-size: 1.875rem; color: var(--color-on-surface); }
+.room-empty label { width: min(100%, 22rem); }
+.room-window > nav { max-height: 100%; }
+.room-header { min-width: 0; }
+.room-actions button { min-height: 1.85rem; }
+
+@container rooms (max-width: 44rem) {
+  .room-action-label { display: none; }
+  .room-header [data-testid='room-offline'] span { width: 1px; height: 1px; position: absolute; overflow: hidden; clip-path: inset(50%); }
+}
+@container rooms (max-width: 28rem) {
+  .room-header [data-testid='room-presence'] { display: none; }
+}

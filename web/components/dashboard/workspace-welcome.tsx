@@ -20,7 +20,7 @@ export function WorkspaceWelcome() {
   return (
     <section className="flex flex-col sm:flex-row sm:items-center gap-5 rounded-2xl border border-outline-variant/60 bg-surface-container-low p-5 sm:p-6" aria-label="Start work">
       <div className="self-start rounded-2xl bg-companion-paper p-2 shrink-0">
-        <CompanionAvatar size={88} appearance={persona?.appearance} />
+        <CompanionAvatar own size={88} appearance={persona?.appearance} />
       </div>
       <div className="min-w-0">
         <p className="text-xs text-primary mb-1">{persona?.name || 'Octipus'} · your companion</p>

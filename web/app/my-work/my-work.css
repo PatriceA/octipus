@@ -1,0 +1,8 @@
+.assigned-work { container: assigned-work / inline-size; }
+.assigned-work-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+
+@container assigned-work (max-width: 35rem) {
+  .assigned-work-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .assigned-work-meta { grid-row: 2; grid-column: 1; }
+  .assigned-work-arrow { grid-row: 1 / span 2; grid-column: 2; }
+}

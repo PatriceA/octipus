@@ -49,7 +49,7 @@ test('session header omits the repetitive spawned-agent strip', async ({ authent
   await page.goto('/chat');
   await selectChatSession(page, 'sess-1');
 
-  const header = page.locator('header[aria-label="Conversation header"]');
+  const header = page.locator('[aria-label="Conversation header"]');
   await expect(header.getByTestId('current-session-title')).toBeVisible();
   await expect(header.getByRole('button')).toHaveCount(1);
   await expect(header.getByRole('button', { name: 'Session tools' })).toBeVisible();

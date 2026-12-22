@@ -43,7 +43,7 @@ function OrgSsoPicker() {
           <Link className="block p-3 text-primary hover:underline" href={`/admin/orgs/sso?${new URLSearchParams({ id: org.id })}`}>{org.name}</Link>
         </li>)}
       </ul>
-      : <p className="text-on-surface-variant">Create an organization in <Link href="/admin/orgs" className="text-primary underline">Organizations</Link> before configuring single sign-on.</p>}
+      : <p className="text-on-surface-variant">Create an organization in <Link href="/admin/orgs" aria-label="Organizations" className="text-primary underline">Organizations</Link> before configuring single sign-on.</p>}
   </section>;
 }
 
@@ -104,12 +104,12 @@ function OrgSsoDetail({ id }: { id: string }) {
   const attrs = { ...DEFAULT_ATTRS, ...draft.samlAttributeMap };
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="admin-section max-w-3xl space-y-5">
       <div className="flex items-center gap-3">
         <Link href="/admin/orgs" className="text-on-surface-variant hover:text-on-surface">
           <ArrowLeft className="w-4 h-4" />
         </Link>
-        <h2 className="section-label">sso + scim</h2>
+        <h2 className="section-label">SSO + SCIM</h2>
         {savedToast && <span className="text-xs text-tertiary">saved ✓</span>}
       </div>
 
@@ -117,7 +117,7 @@ function OrgSsoDetail({ id }: { id: string }) {
       <section className="term-frame rounded-xs p-5 space-y-4">
         <div className="flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 text-on-surface-variant" />
-          <h3 className="text-[13px] text-on-surface"><span aria-hidden className="text-primary font-bold">&gt; </span>SAML 2.0</h3>
+          <h3 className="text-[13px] text-on-surface">SAML 2.0</h3>
           <label className="ml-auto flex items-center gap-2 text-sm text-on-surface-variant">
             <input
               type="checkbox"
@@ -139,9 +139,9 @@ function OrgSsoDetail({ id }: { id: string }) {
 
         <div className="text-xs text-on-surface-variant space-y-1">
           <p>SP metadata URL — give this to the IdP:</p>
-          <code className="block px-2 py-1 bg-background rounded text-on-surface">{metadataUrl}</code>
+          <code className="block break-all rounded bg-background px-2 py-1 text-on-surface">{metadataUrl}</code>
           <p className="mt-2">ACS URL:</p>
-          <code className="block px-2 py-1 bg-background rounded text-on-surface">{acsUrl}</code>
+          <code className="block break-all rounded bg-background px-2 py-1 text-on-surface">{acsUrl}</code>
         </div>
 
         <Field

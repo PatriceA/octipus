@@ -87,7 +87,7 @@ export function NoteDetailsMenu(props: DetailsProps) {
   }
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="notes-details-anchor relative">
       <button
         type="button"
         onClick={() => (open ? close() : setOpen(true))}

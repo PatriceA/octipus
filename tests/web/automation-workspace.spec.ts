@@ -44,6 +44,71 @@ test.describe('desktop automation workspace', () => {
     await expect(page.getByRole('link', { name: 'Run trace' })).toHaveAttribute('href', '/runs/view?id=session');
   });
 
+  test('opens the compact run history and sends the selected model with a new task', async ({ authenticatedPage: page }) => {
+    let chat: unknown;
+    const topic = 'Release packaging verification';
+    await page.route('**/api/agents?**', route => json(route, 200, {
+      agents: [{ id: 'release-agent', sessionId: 'release-session', topic, role: 'reviewer', status: 'completed',
+        model: `provider/${'long-model-identifier'.repeat(12)}`, createdAt: new Date().toISOString(), iteration: 2 }],
+      total: 1, limit: 50, offset: 0, hasMore: false,
+    }));
+    await page.route('**/api/chat', route => {
+      chat = route.request().postDataJSON();
+      return json(route, 200, { sessionId: 'release-session', response: 'Started' });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/agents/history');
+    const run = page.getByRole('listitem').filter({ hasText: topic });
+    await expect(run.getByRole('link', { name: 'Run trace' })).toHaveAttribute('href', '/runs/view?id=release-session');
+    expect(await run.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.getByRole('button', { name: 'New Agent', exact: true }).click();
+    const modal = page.getByRole('dialog', { name: 'New Agent' });
+    await modal.getByLabel('Task description').fill('Review the next package');
+    await modal.getByLabel('Model (optional)').fill('release-model');
+    await modal.getByRole('button', { name: 'Spawn Agent' }).click();
+    await expect.poll(() => chat).toEqual({ message: 'Review the next package', model: 'release-model' });
+    await expect(modal).toBeHidden();
+  });
+
+  test('dismissing a pending agent task prevents another send and surfaces a later failure', async ({ authenticatedPage: page }) => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    let requests = 0;
+    await page.route('**/api/agents?**', route => json(route, 200, { agents: [], total: 0, limit: 50, offset: 0, hasMore: false }));
+    await page.route('**/api/chat', async route => {
+      requests++;
+      await pending;
+      await json(route, 422, { error: 'The model is unavailable.' });
+    });
+    try {
+      await page.goto('/agents/history');
+      const launch = page.getByRole('button', { name: 'New Agent', exact: true });
+      const modal = page.getByRole('dialog', { name: 'New Agent' });
+      await launch.click();
+      await modal.getByLabel('Task description').fill('Review the package');
+      const submit = modal.getByRole('button', { name: 'Spawn Agent' });
+      await submit.click();
+      await expect.poll(() => requests).toBe(1);
+
+      await modal.getByRole('button', { name: 'Hide', exact: true }).click();
+      await expect(modal).toBeHidden();
+      await expect(page.getByRole('status').filter({ hasText: 'Starting the agent' })).toBeVisible();
+      await launch.click();
+      await expect(submit).toBeDisabled();
+      await page.keyboard.press('Escape');
+      await expect(modal).toBeHidden();
+
+      finish();
+      await expect(page.getByRole('alert').filter({ hasText: 'The model is unavailable.' })).toBeVisible();
+      expect(requests).toBe(1);
+      await launch.click();
+      await expect(modal.getByLabel('Task description')).toHaveValue('Review the package');
+      await expect(submit).toBeEnabled();
+    } finally {
+      finish();
+    }
+  });
+
   test('inspects a run trace beside Mission control without replacing the main page', async ({ authenticatedPage: page }) => {
     const createdAt = new Date().toISOString();
     await page.route('**/api/agents/overview', route => json(route, 200, {

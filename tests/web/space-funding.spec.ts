@@ -119,11 +119,12 @@ test('a member sees funding and their share of the budget read-only', async ({ a
 });
 
 test('My work lists my open tasks grouped by space', async ({ authenticatedPage: page, consoleErrors }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/me/work', (route) => json(route, 200, {
     groups: [
       { workspaceId: null, name: 'Personal', kind: 'personal', tasks: [{ id: 't1', title: 'Renew passport', status: 'open', priority: 0, dueAt: null, workspaceId: null }] },
       { workspaceId: SPACE_ID, name: 'Launch', kind: 'shared', tasks: [
-        { id: 't2', title: 'Ship release notes', status: 'in_progress', priority: 3, dueAt: NOW, workspaceId: SPACE_ID },
+        { id: 't2', title: `Ship release notes ${'reference'.repeat(12)}`, status: 'in_progress', priority: 3, dueAt: NOW, workspaceId: SPACE_ID },
         { id: 't3', title: 'Review the deck', status: 'open', priority: 0, dueAt: null, workspaceId: SPACE_ID },
       ] },
     ],
@@ -134,6 +135,8 @@ test('My work lists my open tasks grouped by space', async ({ authenticatedPage:
   await expect(launch.getByTestId('my-work-task')).toHaveCount(2);
   await expect(launch.getByTestId('my-work-task').first()).toContainText('Ship release notes');
   await expect(launch.getByTestId('my-work-task').first()).toContainText('high');
+  await expect(launch.getByTestId('my-work-task').first()).toContainText('Due');
+  expect(await launch.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(page.getByRole('region', { name: 'Personal' })).toContainText('Renew passport');
   await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
   const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });

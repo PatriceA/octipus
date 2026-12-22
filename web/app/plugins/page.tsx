@@ -219,8 +219,8 @@ function PluginFrame({ page }: { page: PluginPageLink }) {
 
   return (
     <main className="flex h-full min-h-0 flex-col" data-testid="plugin-page">
-      <header className="flex items-center gap-2 border-b border-outline-variant/40 px-4 py-2">
-        <h1 className="text-sm font-semibold text-on-surface">{page.title}</h1>
+      <header className="flex flex-wrap items-center gap-2 border-b border-outline-variant/40 px-4 py-3 wrap-anywhere">
+        <h1 className="text-lg font-serif text-on-surface">{page.title}</h1>
         {page.pluginTitle !== page.title && <span className="text-xs text-on-surface-variant">{page.pluginTitle}</span>}
       </header>
       {navigatedAway && (

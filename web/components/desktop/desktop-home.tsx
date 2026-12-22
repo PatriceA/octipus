@@ -46,14 +46,14 @@ export function DesktopHome() {
   const remaining = parts && parts.overdue.length + parts.due.length + parts.picked.length;
   const recent = [...(sessions.data?.sessions ?? [])]
     .filter(session => session.id !== companion.data?.supervisorSessionId)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 3);
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, 1);
 
   return <section className="workspace-home" aria-label="Desktop">
     <button className="workspace-home-toggle" type="button" onClick={() => setEmpty(value => !value)}>
       {empty ? 'Show workspace' : 'Show empty ocean'}
     </button>
     {!empty && <div className="workspace-home-content">
-      <p className="text-sm text-[#c2e0db]">
+      <p className="workspace-date">
         {now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
       </p>
       <h1>{greeting}{user?.username && `, ${user.username}`}</h1>
@@ -61,9 +61,10 @@ export function DesktopHome() {
         {canChat && access.canWrite && <SessionLink className="workspace-home-action primary" href={pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : "/chat?new=1"}>
           <Plus size={19} aria-hidden />{pendingDraft ? 'Continue your draft' : 'Start a session'}<ArrowRight size={17} aria-hidden />
         </SessionLink>}
-        {canChat && <button type="button" className="workspace-home-action" onClick={openSessionsLauncher}>
-          <MessageSquare size={19} aria-hidden />Browse sessions<ArrowRight size={17} aria-hidden />
-        </button>}
+        {recent.map(session => <SessionLink key={session.id} className="workspace-home-action"
+          href={`/chat?session=${encodeURIComponent(session.id)}`}>
+          <MessageSquare size={19} aria-hidden /><span className="truncate">Resume {session.title}</span><ArrowRight size={17} aria-hidden />
+        </SessionLink>)}
         {canSeeToday && <Link className="workspace-home-action" href="/today">
           <Sun size={19} aria-hidden />Today
           {remaining !== undefined && <span className="text-sm text-[#c2e0db]">{remaining} {remaining === 1 ? 'to-do' : 'to-dos'} left</span>}
@@ -72,18 +73,16 @@ export function DesktopHome() {
         {remote && pageOn('/rooms') && <Link className="workspace-home-action" href="/rooms">
           <MessageSquare size={19} aria-hidden />Rooms<ArrowRight size={17} aria-hidden />
         </Link>}
-        <Link className="workspace-home-action" href="/?view=project"><BookOpen size={19} aria-hidden />Project desk<ArrowRight size={17} aria-hidden /></Link>
+      </div>
+      <div className="workspace-home-links">
+        {canChat && <button type="button" onClick={openSessionsLauncher}>
+          <MessageSquare size={15} aria-hidden />Browse sessions
+        </button>}
+        <Link href="/?view=project"><BookOpen size={15} aria-hidden />Project desk</Link>
       </div>
       {personal && <div className="mt-5 text-on-surface empty:hidden [&>p>a]:text-[#c2e0db]">
         <OnboardingGuide variant="home" />
       </div>}
-      {personal && canChat && recent.length > 0 && <section className="mt-7" aria-labelledby="desktop-recent-title">
-        <h2 id="desktop-recent-title" className="mb-2 text-sm font-medium text-[#c2e0db]">Recent work</h2>
-        <div className="grid gap-2">{recent.map(session => <SessionLink key={session.id} className="workspace-home-action"
-          href={`/chat?session=${encodeURIComponent(session.id)}`}>
-          <MessageSquare size={17} aria-hidden /><span className="truncate">{session.title}</span><ArrowRight size={17} aria-hidden />
-        </SessionLink>)}</div>
-      </section>}
     </div>}
   </section>;
 }

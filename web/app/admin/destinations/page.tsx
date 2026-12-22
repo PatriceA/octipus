@@ -74,10 +74,10 @@ export default function AdminDestinationsPage() {
 
   const destinations = data?.destinations ?? [];
   const inputCls = 'mt-1 w-full px-2 py-1.5 bg-surface-container border border-outline-variant/20 rounded text-sm text-on-surface';
-  const labelCls = 'text-[10px] uppercase tracking-widest font-bold text-on-surface-variant';
+  const labelCls = 'admin-label';
 
   return (
-    <div className="space-y-4">
+    <div className="admin-section space-y-4">
       <div>
         <h2 className="section-label">Notification destinations</h2>
         <p className="mt-1 text-xs text-on-surface-variant">
@@ -86,8 +86,11 @@ export default function AdminDestinationsPage() {
         </p>
       </div>
 
-      <div className="term-frame rounded-xs p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-[auto_1fr_1fr_auto_auto] gap-2 items-end">
+      <form className="admin-editor term-frame space-y-3" onSubmit={event => {
+        event.preventDefault();
+        if (channelId.trim() && !addMutation.isPending) addMutation.mutate();
+      }}>
+        <div className="admin-fields admin-destination-fields">
           <div>
             <label className={labelCls} htmlFor="dest-type">Channel</label>
             <select id="dest-type" value={channelType} onChange={(e) => setChannelType(e.target.value)} className={inputCls}>
@@ -110,8 +113,7 @@ export default function AdminDestinationsPage() {
             </select>
           </div>
           <button
-            type="button"
-            onClick={() => addMutation.mutate()}
+            type="submit"
             disabled={!channelId.trim() || addMutation.isPending}
             className="px-3 py-1.5 text-sm bg-primary text-on-primary font-bold rounded-xs hover:bg-primary-dim disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
           >
@@ -119,26 +121,25 @@ export default function AdminDestinationsPage() {
             {addMutation.isPending ? 'Adding…' : 'Add'}
           </button>
         </div>
-        {error && <p className="text-xs text-error">! {error}</p>}
-      </div>
+        {error && <p role="alert" className="text-xs text-error">{error}</p>}
+      </form>
 
       {isLoading ? (
         <div className="p-8 text-center text-on-surface-variant">Loading…</div>
       ) : destinations.length === 0 ? (
         <div className="p-8 text-center text-on-surface-variant border border-outline-variant/40 rounded-xs border-dashed">
-          <p aria-hidden className="text-[16px] text-outline mb-1">[ ]</p>
-          <p className="text-[12px]">no shared destinations approved</p>
+          No shared destinations approved
         </div>
       ) : (
         <ul className="term-frame rounded-xs divide-y divide-outline-variant/10">
           {destinations.map((d) => (
-            <li key={d.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-              <span className="text-on-surface-variant w-20 shrink-0">{d.channelType}</span>
-              <span className="text-on-surface break-all flex-1">
+            <li key={d.id} className="admin-destination-row">
+              <span className="admin-destination-channel text-on-surface-variant">{d.channelType}</span>
+              <span className="admin-destination-address break-words text-on-surface">
                 {d.channelId}
                 {d.label && <span className="text-on-surface-variant"> · {d.label}</span>}
               </span>
-              <span className="text-xs text-on-surface-variant">{orgName(d.orgId)}</span>
+              <span className="admin-destination-scope text-xs text-on-surface-variant">{orgName(d.orgId)}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -148,7 +149,7 @@ export default function AdminDestinationsPage() {
                 }}
                 title="Remove destination"
                 aria-label={`Remove ${d.channelType}:${d.channelId}`}
-                className="text-on-surface-variant/60 hover:text-error cursor-pointer"
+                className="admin-destination-delete text-on-surface-variant hover:text-error cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>

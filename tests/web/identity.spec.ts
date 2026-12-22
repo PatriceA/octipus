@@ -34,10 +34,14 @@ test('natural portrait uses the saved look and activity respects reduced motion'
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await preview.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
   for (const look of ['Dumbo', 'Reef', 'Inky']) {
-    await page.getByRole('radio', { name: look, exact: true }).check();
+    await page.getByRole('group', { name: 'Shape' }).getByRole('radio', { name: look, exact: true }).check();
     for (const color of ['Sea glass', 'Coral', 'Lavender', 'Sunshine', 'Ocean blue']) {
       await page.getByRole('radio', { name: color, exact: true }).check();
-      await expect.poll(() => preview.evaluate(el => (el as HTMLImageElement).decode().then(() => (el as HTMLImageElement).naturalWidth))).toBe(512);
+      if (look === 'Dumbo' && color === 'Sea glass') {
+        await expect(preview).toHaveAttribute('src', '/desktop-companion/pebble/still.png');
+      } else {
+        await expect.poll(() => preview.evaluate(el => (el as HTMLImageElement).decode().then(() => (el as HTMLImageElement).naturalWidth))).toBe(512);
+      }
     }
   }
   await page.getByTestId('appearance-preview').screenshot({ path: '/tmp/octipus-natural-appearance.png' });

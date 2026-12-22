@@ -54,7 +54,7 @@ export function RunOutcomePanel({ outcome }: { outcome: RunOutcome }) {
       {failedChecks > 0 && <p>{failedChecks} check{failedChecks === 1 ? '' : 's'} failed.</p>}
     </div>}
 
-    <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">
+    <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))]">
       <div className="space-y-2">
         <h3 className={heading}>Deliverables</h3>
         {outcome.claims.length === 0 && outcome.files.length === 0

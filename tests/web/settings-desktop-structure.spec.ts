@@ -27,6 +27,19 @@ test.describe('desktop settings and administration', () => {
     await expect(page).toHaveURL(/\/settings\?group=connections$/);
   });
 
+  test('an admin can reach the live session limit from Settings search', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/settings', route => json(route, 200, { settings: { agent: [
+      { key: 'agent.maxTokenBudget', category: 'agent', valueType: 'number', value: 0, defaultValue: 10000000, isSecret: false, description: 'Session limit' },
+    ] } }));
+    await page.goto('/settings');
+    await page.getByRole('searchbox', { name: 'Find a setting' }).fill('session token budget');
+    await page.getByRole('link', { name: /^Session token budget/ }).click();
+    await expect(page.getByRole('spinbutton')).toHaveValue('0');
+    await expect(page.getByText(/Zero means unlimited/)).toBeVisible();
+    await page.getByRole('link', { name: 'Usage & features', exact: true }).click();
+    await expect(page).toHaveURL(/settings\?group=usage$/);
+  });
+
   test('searches nested administration and legacy settings URLs', async ({ authenticatedPage: page }) => {
     await page.route('**/api/admin/orgs', route => json(route, 200, { orgs: [{ id: 'org-1', name: 'Research' }] }));
     await page.route('**/api/admin/orgs/org-1/sso', route => json(route, 200, {

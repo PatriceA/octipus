@@ -12,7 +12,7 @@ const EXIT_DELAY = 140;
 const VIEWPORT_MARGIN = 8;
 const TOOLTIP_GAP = 6;
 
-/** Keep pane chrome buttons native. The tooltip renders outside the pane's clipping boundary. */
+/** Keep pane chrome buttons native and their tooltips in the active stacking layer. */
 export function PaneControl({
   'aria-label': label,
   'aria-describedby': describedBy,
@@ -44,10 +44,15 @@ export function PaneControl({
   const interaction = useRef({ trigger: false, tooltip: false, keyboard: false });
   const timer = useRef<number | undefined>(undefined);
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [tooltipRoot, setTooltipRoot] = useState<HTMLElement | null>(null);
   const text = tooltip ?? title ?? label;
   const expanded = props['aria-expanded'];
-  const visible = open && expanded !== true && expanded !== 'true';
+  const visible = tooltipRoot !== null && expanded !== true && expanded !== 'true';
+
+  function reveal() {
+    const trigger = button.current;
+    if (trigger) setTooltipRoot(trigger.closest<HTMLDialogElement>('dialog[open]') ?? document.body);
+  }
 
   function cancelTimer() {
     window.clearTimeout(timer.current);
@@ -56,13 +61,13 @@ export function PaneControl({
   function dismiss() {
     cancelTimer();
     interaction.current.tooltip = false;
-    setOpen(false);
+    setTooltipRoot(null);
   }
 
   function closeAfterExit() {
     cancelTimer();
     if (interaction.current.trigger || interaction.current.tooltip || interaction.current.keyboard) return;
-    timer.current = window.setTimeout(() => setOpen(false), EXIT_DELAY);
+    timer.current = window.setTimeout(() => setTooltipRoot(null), EXIT_DELAY);
   }
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -92,7 +97,7 @@ export function PaneControl({
       } else {
         window.clearTimeout(timer.current);
         interaction.current.tooltip = false;
-        setOpen(false);
+        setTooltipRoot(null);
       }
     });
     observer.observe(trigger);
@@ -104,7 +109,7 @@ export function PaneControl({
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place, true);
     };
-  }, [text, visible]);
+  }, [text, tooltipRoot, visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -113,7 +118,7 @@ export function PaneControl({
       if (document.activeElement === button.current) event.preventDefault();
       window.clearTimeout(timer.current);
       interaction.current.tooltip = false;
-      setOpen(false);
+      setTooltipRoot(null);
     };
     document.addEventListener('keydown', cancelWithEscape, true);
     return () => document.removeEventListener('keydown', cancelWithEscape, true);
@@ -137,7 +142,7 @@ export function PaneControl({
         if (event.pointerType === 'touch') return;
         interaction.current.trigger = true;
         cancelTimer();
-        if (!visible) timer.current = window.setTimeout(() => setOpen(true), HOVER_DELAY);
+        if (!visible) timer.current = window.setTimeout(reveal, HOVER_DELAY);
       }}
       onPointerLeave={event => {
         onPointerLeave?.(event);
@@ -153,7 +158,7 @@ export function PaneControl({
         if (event.currentTarget.matches(':focus-visible')) {
           interaction.current.keyboard = true;
           cancelTimer();
-          setOpen(true);
+          reveal();
         }
       }}
       onBlur={event => {
@@ -171,7 +176,7 @@ export function PaneControl({
         onClick?.(event);
       }}
     />
-    {visible && createPortal(
+    {visible && tooltipRoot && createPortal(
       <span ref={popup} id={id} role="tooltip" className="desktop-pane-tooltip"
         onPointerEnter={() => {
           interaction.current.tooltip = true;
@@ -183,7 +188,7 @@ export function PaneControl({
         }}>
         {text}
       </span>,
-      document.body,
+      tooltipRoot,
     )}
   </>;
 }

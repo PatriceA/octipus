@@ -121,35 +121,38 @@ export function MonthView({ days, month, events, loading, today, selectedKey, on
   );
 }
 
-export function AgendaView({ days, events, loading, today, selectedKey, onSelect, onCreate, onOpenDay }: Common & { days: string[] }) {
+export function AgendaView({ days, events, loading, today, selectedKey, onSelect, onCreate, onOpenDay }: Omit<Common, 'onCreate'> & { days: string[]; onCreate?: Common['onCreate'] }) {
   const filled = days.map((day) => ({ day, list: eventsOn(events, day) })).filter((d) => d.list.length > 0 || d.day === today);
   return (
-    <div data-testid="agenda" className="h-full overflow-y-auto rounded-md border border-outline-variant/60 bg-surface">
+    <div data-testid="agenda" className="calendar-agenda">
       {loading && Array.from({ length: 5 }, (_, i) => (
         <div key={i} className="flex gap-3 px-4 py-3 border-b border-outline-variant/30"><div className="h-4 w-20 rounded-xs bg-surface-container-highest animate-pulse" /><div className="h-4 flex-1 rounded-xs bg-surface-container-highest animate-pulse" /></div>
       ))}
-      {!loading && filled.every((d) => d.list.length === 0) && <p className="px-4 py-10 text-center text-sm text-on-surface-variant">Nothing scheduled in these two weeks.</p>}
+      {!loading && filled.every(d => d.list.length === 0) && !(onCreate && filled.length > 0) &&
+        <p className="px-4 py-8 text-center text-sm text-on-surface-variant">Nothing scheduled in this range.</p>}
       {!loading && filled.map(({ day, list }) => (
-        <section key={day} className="flex flex-col sm:flex-row border-b border-outline-variant/30 last:border-b-0">
-          <button onClick={() => onOpenDay(day)} title="Open this day" className={`sm:w-40 shrink-0 px-4 pt-3 pb-1 sm:pb-3 text-left text-sm cursor-pointer hover:underline ${day === today ? 'text-primary font-semibold' : 'text-on-surface-variant'}`}>
+        <section key={day} className="calendar-agenda-day">
+          <button type="button" onClick={() => onOpenDay(day)} title="Open this day" aria-current={day === today ? 'date' : undefined}
+            className={`calendar-agenda-date ${day === today ? 'text-primary font-semibold' : 'text-on-surface-variant'}`}>
             {day === today ? 'Today · ' : ''}{noonOf(day).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}
           </button>
-          <div className="flex-1 min-w-0 py-1.5 pr-2">
-            {list.length === 0 && <button onClick={() => onCreate({ day })} className="px-3 py-1.5 text-sm text-on-surface-variant hover:text-on-surface cursor-pointer">Nothing scheduled. Add an event</button>}
+          <div className="calendar-agenda-events">
+            {list.length === 0 && onCreate && <button type="button" onClick={() => onCreate({ day })}
+              className="calendar-text-button text-on-surface-variant">Add an event</button>}
             {list.map((event) => {
               const declined = event.responseStatus === 'declined';
               return (
-                <button key={eventKey(event)} onClick={(e) => onSelect(event, e.currentTarget.getBoundingClientRect())}
-                  className={`w-full flex items-start gap-3 px-3 py-1.5 rounded-xs text-left cursor-pointer hover:bg-surface-container-high ${selectedKey === eventKey(event) ? 'bg-primary-container/30' : ''} ${day < today ? 'opacity-60' : ''}`}>
-                  <span className="mt-1.5 w-2.5 h-2.5 rounded-full shrink-0" style={{ background: declined ? 'transparent' : colorOf(event), border: `2px solid ${colorOf(event)}` }} aria-hidden />
-                  <span className="w-28 shrink-0 text-sm tabular-nums text-on-surface-variant">{event.allDay ? 'All day' : timeLabel(event)}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className={`block text-sm truncate ${declined ? 'line-through text-on-surface-variant' : 'text-on-surface font-medium'}`}>
+                <button key={eventKey(event)} type="button" onClick={(e) => onSelect(event, e.currentTarget.getBoundingClientRect())}
+                  className={`calendar-agenda-event ${selectedKey === eventKey(event) ? 'bg-primary-container/30' : ''} ${day < today ? 'opacity-70' : ''}`}>
+                  <span className="calendar-agenda-dot" style={{ background: declined ? 'transparent' : colorOf(event), border: `2px solid ${colorOf(event)}` }} aria-hidden />
+                  <span className="calendar-agenda-time tabular-nums text-on-surface-variant">{event.allDay ? 'All day' : timeLabel(event)}</span>
+                  <span className="calendar-agenda-details">
+                    <span className={`block text-sm break-words ${declined ? 'line-through text-on-surface-variant' : 'text-on-surface font-medium'}`}>
                       {event.recurring && <Repeat className="inline w-3 h-3 mr-1 -mt-0.5 opacity-70" aria-hidden />}{event.title}
                     </span>
                     <span className="flex flex-wrap gap-x-3 text-xs text-on-surface-variant">
                       {event.calendarName && <span className="truncate">{event.calendarName}</span>}
-                      {event.location && <span className="inline-flex items-center gap-1 truncate"><MapPin className="w-3 h-3" aria-hidden />{event.location}</span>}
+                      {event.location && <span className="inline-flex min-w-0 items-center gap-1"><MapPin className="size-3 shrink-0" aria-hidden /><span className="truncate">{event.location}</span></span>}
                       {event.meetingUrl && <span className="inline-flex items-center gap-1"><Video className="w-3 h-3" aria-hidden />Online</span>}
                     </span>
                   </span>

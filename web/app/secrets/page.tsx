@@ -51,11 +51,11 @@ export default function SecretsPage() {
   }
 
   return (
-    <div className="space-y-8 max-w-5xl font-mono">
+    <div className="space-y-6 max-w-5xl mx-auto">
       {/* Page header */}
       <PageHeader
         title="secrets"
-        description="manage API keys and provider credentials. all secrets are stored with AES-256-GCM encryption."
+        description="Manage provider keys, channel credentials and vault entries."
       />
 
       {/* Provider Quick Setup */}
@@ -65,7 +65,7 @@ export default function SecretsPage() {
       </section>
 
       {/* OAuth Credentials */}
-      <details className="rounded-lg border border-outline-variant/20 p-4">
+      <details className="rounded-2xl border border-outline-variant/60 p-4">
         <summary className="cursor-pointer font-semibold">OAuth integrations</summary>
         <div className="mt-4"><OAuthCards statuses={statuses} onStatusChange={fetchAll} /></div>
       </details>

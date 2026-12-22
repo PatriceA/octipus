@@ -252,13 +252,13 @@ function LimitRefusalCard({ limit, fallback }: { limit: LimitRefusal; fallback: 
 const assistantBubbleClass = 'bg-surface-container border border-outline-variant/10 px-4 py-3 rounded-2xl rounded-tl-md shadow-xs text-on-surface min-w-0';
 
 /** The same author, avatar and message frame during streaming and after completion. */
-function AssistantMessageFrame({ name, appearance, state, animated, streaming = false, children }: {
-  name: string; appearance?: CompanionAppearance; state: CompanionState; animated: boolean; streaming?: boolean; children: ReactNode;
+function AssistantMessageFrame({ name, appearance, own, state, animated, streaming = false, children }: {
+  name: string; appearance?: CompanionAppearance; own?: boolean; state: CompanionState; animated: boolean; streaming?: boolean; children: ReactNode;
 }) {
-  return <div className="flex gap-3 py-1.5 group" data-role="assistant" data-streaming={streaming || undefined} data-testid={streaming ? 'companion-activity' : undefined}>
-    <div className="shrink-0 mt-1"><CompanionAvatar appearance={appearance} state={state} animated={animated} /></div>
+  return <div className="chat-assistant-frame flex gap-3 py-1.5 group" data-role="assistant" data-streaming={streaming || undefined} data-testid={streaming ? 'companion-activity' : undefined}>
+    <div className="chat-assistant-avatar shrink-0 mt-1"><CompanionAvatar own={own} appearance={appearance} state={state} animated={animated} /></div>
     <div className="flex flex-col gap-1 min-w-0 flex-1">
-      <span className="text-[11px] text-on-surface-variant">{name}</span>
+      <span className="chat-assistant-name text-[11px] text-on-surface-variant">{name}</span>
       {children}
     </div>
   </div>;
@@ -288,7 +288,7 @@ function InlineUiActionValues({ context, align = 'end' }: { context: JsonObject;
   );
 }
 
-function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionName, companionAppearance, motionPaused }: { message: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; companionName: string; companionAppearance?: CompanionAppearance; motionPaused: boolean }) {
+function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionName, companionAppearance, ownCompanion, motionPaused }: { message: ChatMessageData; sessionId?: string; untrusted?: boolean; onOpenFile?: (path: string) => void; companionName: string; companionAppearance?: CompanionAppearance; ownCompanion: boolean; motionPaused: boolean }) {
   const { role, content, timestamp, classification, metadata } = message;
   const timeStr = new Date(timestamp).toLocaleTimeString();
   // Only a freshly mounted reply celebrates. Reopening a session must not
@@ -364,12 +364,12 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
   if (role === 'user') {
     return (
       <div className="flex justify-end py-1.5 group" data-role="user" data-author={message.author?.name} data-pending={message.pending || undefined}>
-        <div className="flex flex-col items-end gap-0.5">
+        <div className="chat-user-message flex min-w-0 flex-col items-end gap-0.5">
           {message.fromInlineUi && (
             <span className="text-[10px] text-on-surface-variant px-1" data-testid="from-inline-ui">from an interactive answer</span>
           )}
           {message.inlineUiAction && <InlineUiActionValues context={message.inlineUiAction.context} />}
-          <div className={cn('bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
+          <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
             <p className="whitespace-pre-wrap text-sm">{content}</p>
           </div>
           <span className="text-[10px] text-on-surface-variant/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -389,6 +389,7 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
     <AssistantMessageFrame
       name={message.companion ? `${message.companion.name} · ${message.companion.ownerName}’s companion` : message.companionName ?? companionName}
       appearance={message.companion || message.companionName ? message.companion?.appearance : companionAppearance}
+      own={ownCompanion && !message.companion}
       state={metadata?.limit ? 'interrupted' : freshArrival ? 'done' : 'idle'} animated={freshArrival && !motionPaused}
     >
         {metadata?.limit ? (
@@ -903,7 +904,8 @@ interface MessageTimelineProps {
   separateActivity?: boolean;
   avatarMotionPaused?: boolean;
   /** Public room activity; answer deltas keep their existing audience. */
-  companionActivity?: { name: string; appearance?: CompanionAppearance; state: CompanionState; label: string };
+  companionActivity?: { name: string; appearance?: CompanionAppearance; own?: boolean; state: CompanionState; label: string };
+  ownCompanion?: boolean;
   companionAppearance?: CompanionAppearance;
   companionName?: string;
   connected?: boolean;
@@ -967,6 +969,7 @@ export default function MessageTimeline({
   companionName = 'Octipus',
   companionAppearance,
   companionActivity,
+  ownCompanion = false,
   connected = true,
   waitingForInput = false,
   listening = false,
@@ -1119,7 +1122,7 @@ export default function MessageTimeline({
   }
 
   const transcript = (
-    <div ref={contentRef} className="space-y-1">
+    <div ref={contentRef} className={cn("space-y-1", separateActivity && "session-reading-column")}>
       {avatarMotionPaused === undefined && <div className="flex justify-end">
         <button type="button" className="text-[11px] text-on-surface-variant hover:text-on-surface rounded px-2 py-1 motion-reduce:hidden"
           aria-pressed={motionPaused} onClick={() => setMotionPaused((paused) => !paused)}>
@@ -1129,7 +1132,7 @@ export default function MessageTimeline({
       {/* Empty state */}
       {messages.length === 0 && !isLoading && !waitingForInput && !listening && !companionActivity && !backgroundWorkRunning && (
         <div className="flex flex-col items-center justify-center h-full text-on-surface-variant gap-3">
-          <CompanionAvatar appearance={companionAppearance} size={64} state={connected ? 'idle' : 'interrupted'} animated={connected && !motionPaused} />
+          <CompanionAvatar own={ownCompanion} appearance={companionAppearance} size={64} state={connected ? 'idle' : 'interrupted'} animated={connected && !motionPaused} />
           <span className="text-sm font-medium">{companionName}</span>
           <p className="text-sm">{emptyLabel}</p>
         </div>
@@ -1140,7 +1143,7 @@ export default function MessageTimeline({
         if (separateActivity && (entry.kind === 'agent' || entry.kind === 'team' || (entry.kind === 'message' && (entry.data.role === 'narration' || entry.data.activityOnly)))) return null;
         switch (entry.kind) {
           case 'message':
-            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} companionName={companionName} companionAppearance={companionAppearance} motionPaused={motionPaused} /></div>;
+            return <div key={`msg-${entry.data.id}`} data-message-id={entry.data.id} tabIndex={-1}><MemoMessageBubble message={entry.data} sessionId={sessionId} untrusted={untrusted} onOpenFile={onOpenFile} companionName={companionName} companionAppearance={companionAppearance} ownCompanion={ownCompanion} motionPaused={motionPaused} /></div>;
           case 'agent':
             return <MemoAgentActivityInline key={`agent-${entry.data.id}`} agent={entry.data} onOpenFile={onOpenFile} />;
           case 'team':
@@ -1163,6 +1166,7 @@ export default function MessageTimeline({
       {streamingText ? (
         <AssistantMessageFrame name={companionActivity?.name ?? companionName}
           appearance={companionActivity ? companionActivity.appearance : companionAppearance}
+          own={companionActivity ? companionActivity.own : ownCompanion}
           state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : 'working')}
           animated={connected && !motionPaused} streaming>
           {!separateActivity && (!connected || waitingForInput) && <p role="status" className="text-sm text-on-surface-variant">
@@ -1174,7 +1178,7 @@ export default function MessageTimeline({
         </AssistantMessageFrame>
       ) : !separateActivity && (messages.length > 0 || isLoading || waitingForInput || listening || companionActivity || backgroundWorkRunning) && (
         <div className="flex items-start gap-3 py-3" data-testid="companion-activity">
-          <CompanionAvatar appearance={companionActivity ? companionActivity.appearance : companionAppearance} state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : isLoading || backgroundWorkRunning ? 'working' : listening ? 'listening' : 'idle')} animated={connected && !motionPaused} />
+          <CompanionAvatar own={companionActivity ? companionActivity.own : ownCompanion} appearance={companionActivity ? companionActivity.appearance : companionAppearance} state={!connected ? 'interrupted' : companionActivity?.state ?? (waitingForInput ? 'waiting' : isLoading || backgroundWorkRunning ? 'working' : listening ? 'listening' : 'idle')} animated={connected && !motionPaused} />
           <div className="min-w-0 flex-1">
             <p className="text-[11px] text-on-surface-variant mb-1">{companionActivity?.name ?? companionName}</p>
             {(!connected || waitingForInput) && <p role="status" className="text-sm text-on-surface-variant mb-1">

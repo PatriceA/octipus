@@ -39,8 +39,8 @@ export default function NewArtifactPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl p-6">
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight">Create a prototype</h1>
+    <div className="mx-auto max-w-2xl">
+      <h1 className="workspace-page-title mb-6 text-2xl font-semibold tracking-tight">Create a prototype</h1>
       <div className="space-y-4">
         <Field label="Slug">
           <input
@@ -50,7 +50,7 @@ export default function NewArtifactPage() {
               setConflict(null);
             }}
             aria-invalid={conflict !== null}
-            className="w-full rounded border border-[#262626] bg-transparent p-2 font-mono"
+            className="w-full rounded-lg border border-outline-variant bg-transparent p-2 font-mono"
             placeholder="my-dashboard"
           />
         </Field>
@@ -58,14 +58,14 @@ export default function NewArtifactPage() {
           <input
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            className="w-full rounded border border-[#262626] bg-transparent p-2"
+            className="w-full rounded-lg border border-outline-variant bg-transparent p-2"
           />
         </Field>
         <Field label="Type">
           <select
             value={type}
             onChange={(e) => setType(e.target.value as (typeof TYPES)[number])}
-            className="w-full rounded border border-[#262626] bg-transparent p-2"
+            className="w-full rounded-lg border border-outline-variant bg-transparent p-2"
           >
             {TYPES.map((t) => (
               <option key={t} value={t}>
@@ -101,7 +101,7 @@ export default function NewArtifactPage() {
         <button
           disabled={!slug || !title || submitting}
           onClick={submit}
-          className="rounded-xs bg-primary px-4 py-2 text-sm text-on-primary hover:bg-primary-dim disabled:opacity-50"
+          className="rounded-lg bg-primary px-4 py-2 text-sm text-on-primary hover:bg-primary-dim disabled:opacity-50"
         >
           {submitting ? 'Creating…' : 'Create'}
         </button>

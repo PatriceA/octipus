@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Bot, Cpu, GitBranch, Globe, Loader2, Server } from 'lucide-react';
+import Link from 'next/link';
 import { api } from '@/lib/api';
 import {
   SecretsRedirectBanner,
@@ -82,7 +83,7 @@ const SECTIONS = [
   },
 ];
 
-export function ConfigurationTab() {
+export function ConfigurationTab({ budgetOnly = false }: { budgetOnly?: boolean }) {
   const { saving, saved, error, handleSave, handleReset } = useSettingActions();
 
   const { data, isLoading } = useQuery({
@@ -99,6 +100,18 @@ export function ConfigurationTab() {
   }
 
   const allSettings = data?.settings || {};
+
+  if (budgetOnly) {
+    const budget = allSettings.agent?.find(item => item.key === 'agent.maxTokenBudget' && !item.isSecret);
+    return <section className="space-y-4">
+      <h2>Session token budget</h2>
+      <p className="text-sm text-on-surface-variant">Set the cumulative limit for a session. Zero means unlimited. Daily limits and explicit session overrides still apply.</p>
+      {budget ? <SettingsGroup settings={[budget]} onSave={handleSave} onReset={handleReset} saving={saving} saved={saved} />
+        : <p role="alert">Session token budget is unavailable.</p>}
+      {error && <p role="alert">{error}</p>}
+      <Link href="/settings?tab=configuration" className="text-primary hover:underline">Advanced configuration</Link>
+    </section>;
+  }
 
   // Filter: only server categories, exclude secret fields
   const getFilteredSettings = (category: string): SettingItem[] => {

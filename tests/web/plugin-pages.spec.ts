@@ -245,6 +245,7 @@ test.describe('plugin pages', () => {
     await expect(row.locator('[data-scope="notes:write"]')).toHaveAttribute('data-approved', 'false');
     await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
     const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+    await launcher.getByRole('button', { name: 'Browse all' }).click();
     await expect(launcher.getByRole('button', { name: /^Apps/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
 
@@ -257,6 +258,7 @@ test.describe('plugin pages', () => {
     expect(patches).toEqual([{ contentHash: HASH, accepted: expect.arrayContaining(['host:notes:read', 'host:notes:write', 'page:dashboard']), enable: true }]);
     await expect(row.locator('[data-scope="notes:write"]')).toHaveAttribute('data-approved', 'true');
     await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    await launcher.getByRole('button', { name: 'Browse all' }).click();
     await launcher.getByRole('button', { name: /^Apps/ }).click();
     await launcher.getByRole('link', { name: 'Host dashboard' }).click();
     await expect(page).toHaveURL(/\/plugins\/host-plugin\/dashboard$/);
@@ -265,6 +267,7 @@ test.describe('plugin pages', () => {
     await page.goto('/admin/plugins');
     await row.getByRole('button', { name: 'Disable host-plugin' }).click();
     await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+    await launcher.getByRole('button', { name: 'Browse all' }).click();
     await expect(launcher.getByRole('button', { name: /^Apps/ })).toHaveCount(0);
     expect(patches.at(-1)).toEqual({ enabled: false });
   });

@@ -15,7 +15,7 @@ test('session list reads recover after a cooldown without reloading the page', a
   expect(reads).toBeLessThanOrEqual(3);
 });
 
-for (const companion of [false, true]) test(`${companion ? 'Companion' : 'ordinary session'} replies keep their styled message bubble while streaming`, async ({ authenticatedPage: page }) => {
+for (const companion of [false, true]) test(`${companion ? 'Companion' : 'ordinary session'} replies keep their reading position and presentation when streaming ends`, async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page);
   await page.route('**/api/companion/settings', route => json(route, 200, { supervisorSessionId: companion ? 'sess-1' : null, modelName: 'Test supervisor', enabled: true }));
   await page.goto('/chat');
@@ -40,8 +40,8 @@ for (const companion of [false, true]) test(`${companion ? 'Companion' : 'ordina
     const style = getComputedStyle(element);
     return { background: style.backgroundColor, border: style.border, radius: style.borderRadius, padding: style.padding, x: element.getBoundingClientRect().x };
   });
-  expect(styles.background).not.toBe('rgba(0, 0, 0, 0)');
-  expect(styles.border).not.toContain('0px');
+  expect(styles.background).toBe('rgba(0, 0, 0, 0)');
+  expect(styles.border).toMatch(/^0px/);
 
   gateway.event('chat.response', { response: { response: start + rest } }, 'sess-1');
   await expect(streaming).toHaveCount(0);

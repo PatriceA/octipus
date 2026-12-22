@@ -200,7 +200,8 @@ test('a new note whose first save lands after the page was left does not pull th
   await page.getByTitle('New note', { exact: true }).click();
   await page.locator('.cm-content').fill('Late note\ntyped quickly');
   await expect(page.getByTestId('note-save-status')).toHaveText('Saving…');
-  await page.getByRole('link', { name: 'To-dos', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  await page.getByRole('dialog', { name: 'Octipus launcher' }).getByRole('link', { name: 'To-dos', exact: true }).click();
   await expect(page).toHaveURL(/\/tasks$/);
   release();
   await page.waitForTimeout(800);

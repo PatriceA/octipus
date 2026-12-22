@@ -49,6 +49,7 @@ export const desktopSettingsGroups: Array<{
   { id: 'usage', name: 'Usage & features', description: 'Available features, personal usage and spending', icon: 'settings', entries: [
     { title: 'Modules', tab: 'modules', scope: 'Installation', keywords: 'Features & modules enable disable modules' },
     { title: 'Usage & budgets', tab: 'usage', scope: ['Account', 'Space'], keywords: 'cost tokens cache limits spend' },
+    { title: 'Session token budget', tab: 'session-budget', scope: 'Installation', admin: true, keywords: 'session tokens cumulative limit agent.maxTokenBudget unlimited' },
     { title: 'My plugin usage', tab: 'plugin-usage', scope: 'Account', keywords: 'plugins packages usage runs cancel background' },
   ] },
 ];

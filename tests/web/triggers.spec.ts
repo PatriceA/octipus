@@ -67,3 +67,18 @@ test('no trigger set up says how to add one', async ({ authenticatedPage: page }
   await open(page, { ...triggers, triggers: [], funnel: { checks: 0, ran: 0, skipped: {} } });
   await expect(page.getByText('No trigger is set up.')).toBeVisible();
 });
+
+test('trigger details and links fit a narrow pane without sideways page scrolling', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const list = page.getByRole('region', { name: 'All triggers' });
+  const monitor = list.getByRole('row', { name: /PR 412 checks/ });
+  await expect(monitor.getByRole('link', { name: 'PR 412 checks' })).toBeVisible();
+  await expect(monitor).toContainText('checks every 30 min');
+  const funnel = page.getByRole('region', { name: 'Heartbeat checks today' });
+  await expect(funnel).toContainText('Needs permission to update to-dos');
+  for (const section of [list, funnel]) {
+    expect(await section.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await expect(page.getByRole('region', { name: 'Trigger timeline' })).toBeVisible();
+});

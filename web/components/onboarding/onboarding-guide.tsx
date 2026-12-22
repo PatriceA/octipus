@@ -289,7 +289,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   };
 
   const shell = (mood: CompanionState, heading: string, line: string, children: React.ReactNode, progress?: { at: number; of: number; label: string }) => (
-    <section aria-label="Set up Octipus" data-testid="onboarding" className="onboarding-guide rounded-xl border border-outline-variant bg-surface-container p-5 sm:p-8 space-y-6 font-sans">
+    <section aria-label="Set up Octipus" data-testid="onboarding" className="onboarding-guide @container rounded-2xl border border-outline-variant/60 bg-surface-container p-4 sm:p-6 space-y-6 font-sans">
       <header className="flex items-start gap-3">
         <div className="flex-1 min-w-0">
           <GuideCompanion state={flash ?? mood} line={line} name={name} appearance={persona?.appearance} heading={heading} />
@@ -330,7 +330,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
           <button type="button" onClick={() => start(true)} className="desk-companion-button mt-4">Start with the basics <ArrowRight className="h-4 w-4" /></button>
         </div>
         <div><h3 className="text-sm font-semibold text-on-surface">Or tailor Octipus to your work</h3><p className="mt-1 text-sm text-on-surface-variant">Optional. Pick what fits; you can add more later.</p></div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @lg:grid-cols-2">
           {USE_CASES.map((u) => {
             const on = useCases.includes(u.id);
             const Icon = USE_CASE_ICONS[u.id];
@@ -557,7 +557,7 @@ function ModulePicker({ modules, enabled, required, picked, onPick }: {
     <fieldset data-testid="module-picker">
       <legend className="text-sm font-medium">Modules to turn on</legend>
       <p className="text-xs text-on-surface-variant">Ticked from what you picked. Add or drop any; they can be changed later in Settings → Modules.</p>
-      <ul className="mt-1.5 grid gap-1.5 sm:grid-cols-2 text-sm">
+      <ul className="mt-1.5 grid gap-1.5 @lg:grid-cols-2 text-sm">
         {modules.map((m) => {
           const on = enabled.includes(m.id);
           const needed = !on && required.includes(m.id);

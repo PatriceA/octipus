@@ -69,12 +69,12 @@ export function SnoozeButton({ onSnooze, disabled }: { onSnooze: (until: Date) =
   const customDate = custom ? new Date(custom) : null;
   const customOk = !!customDate && !!openedAt && Number.isFinite(+customDate) && +customDate > +openedAt + 60_000;
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref}>
       <button className={btnGhost} title="Snooze" aria-label="Snooze" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => { const now = new Date(); setOpenedAt(now); setOpen(!open); setCustom(localInput(at(now, 1, 8))); }}>
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <AlarmClock className="h-4 w-4" />}
       </button>
       {open && (
-        <div role="menu" aria-label="Snooze until" className="absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-outline-variant bg-surface-container p-1 shadow-xl">
+        <div role="menu" aria-label="Snooze until" className="mail-snooze-menu absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-outline-variant bg-surface-container p-1 shadow-xl">
           <p className="px-2.5 py-1.5 text-xs text-on-surface-variant">Back in the inbox, unread, at:</p>
           {openedAt && snoozeChoices(openedAt).map((choice) => (
             <button key={choice.label} role="menuitem" disabled={busy} onClick={() => pick(choice.at)} className="flex w-full items-baseline justify-between gap-3 rounded-md px-2.5 py-1.5 text-left text-sm text-on-surface hover:bg-surface-container-high disabled:opacity-50">
@@ -125,7 +125,7 @@ export function SnoozedPane({ keys, onUnsnoozed }: { keys: string[]; onUnsnoozed
   };
   const rows = (list.data?.snoozed ?? []).filter((s) => keys.includes(s.account ? `${s.provider}:${s.account}` : s.provider));
   return (
-    <section aria-label="Snoozed" className="flex min-h-0 flex-col bg-surface lg:col-span-2">
+    <section aria-label="Snoozed" className="mail-snoozed flex min-h-0 min-w-0 flex-col">
       <div className="flex min-h-10 items-center border-b border-outline-variant/30 px-3 py-1.5 text-sm text-on-surface-variant">
         Snoozed conversations come back to the inbox, unread, at the time shown.
       </div>
@@ -138,10 +138,10 @@ export function SnoozedPane({ keys, onUnsnoozed }: { keys: string[]; onUnsnoozed
             <li key={item.id} className="flex items-start gap-3 px-3 py-2.5">
               <AlarmClock className="mt-1 h-4 w-4 shrink-0 text-on-surface-variant" />
               <div className="min-w-0 flex-1">
-                <p className="flex items-baseline gap-2">
+                <p className="flex flex-wrap items-baseline gap-x-2">
                   <span className="min-w-0 flex-1 truncate text-sm text-on-surface">{who(item.from)}{item.messageIds.length > 1 && <span className="ml-1.5 text-xs text-on-surface-variant">{item.messageIds.length}</span>}</span>
                   {keys.length > 1 && <span className="max-w-28 shrink-0 truncate rounded bg-surface-container-high px-1 text-[10px] text-on-surface-variant">{item.account ?? providerLabel(item.provider)}</span>}
-                  <span className="shrink-0 text-xs text-on-surface-variant">Back {when(new Date(item.wakeAt))}</span>
+                  <span className="text-xs text-on-surface-variant">Back {when(new Date(item.wakeAt))}</span>
                 </p>
                 <p className="truncate text-sm text-on-surface-variant">{item.subject || '(no subject)'}</p>
                 <p className="truncate text-xs text-on-surface-variant/80">{item.snippet}</p>

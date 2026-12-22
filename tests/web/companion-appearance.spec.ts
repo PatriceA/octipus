@@ -45,7 +45,9 @@ test('preview, save and reload appearance; replies opened from the desktop compa
   await expect(preview).toHaveAttribute('data-form', 'ribbon');
   await expect(preview).toHaveAttribute('data-color', 'coral');
   await page.locator('[aria-labelledby="companion-appearance-title"]').screenshot({ path: '/tmp/octipus-companion-appearance.png' });
-  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const bubble = page.getByRole('button', { name: 'Open Octipus companion' });
+  await expect(bubble.locator('img')).toHaveAttribute('src', '/companions/ribbon-coral.webp');
+  await bubble.click();
   const companion = page.getByRole('dialog', { name: 'Octipus companion' });
   await companion.getByRole('link', { name: 'Open full chat' }).click();
   await expect(page.locator('[data-chat-session="sess-1"]')).toBeVisible();
@@ -61,7 +63,7 @@ test('failed saves keep the draft, discard restores saved choices, reduced motio
   await page.route('**/api/persona', route => json(route, 200, { ...persona, appearance: { form: 'pebble', color: 'sea-glass' } }));
   await page.route('**/api/persona/appearance', route => json(route, 409, { error: 'Please retry' }));
   await page.goto('/persona');
-  await page.getByRole('radio', { name: 'Inky', exact: true }).check();
+  await page.getByRole('group', { name: 'Shape' }).getByRole('radio', { name: 'Inky', exact: true }).check();
   await page.getByRole('radio', { name: 'Lavender', exact: true }).check();
   await page.getByRole('button', { name: 'Save appearance', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Could not save appearance');
@@ -72,4 +74,27 @@ test('failed saves keep the draft, discard restores saved choices, reduced motio
   await expect(preview).toHaveAttribute('data-form', 'pebble');
   await expect(preview).toHaveAttribute('data-color', 'sea-glass');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+
+test('the device character stays consistent from the picker to the bubble and personal chat', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  await page.route('**/api/persona', route => json(route, 200, { ...persona, appearance: { form: 'ribbon', color: 'coral' } }));
+  await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, {
+    messages: [{ id: 'existing-reply', role: 'assistant', content: 'Release notes are ready.', createdAt: new Date().toISOString() }],
+  }));
+  await page.goto('/settings?tab=appearance');
+  const character = page.getByRole('group', { name: 'Character on this device' });
+  const bubble = page.getByRole('button', { name: 'Open Octipus companion' }).locator('img');
+  await character.getByRole('radio', { name: 'Pip', exact: true }).check();
+  await expect(bubble).toHaveAttribute('src', '/desktop-companion/pip/still.png');
+
+  await page.goto('/chat?session=sess-1');
+  const reply = page.getByTestId('chat-timeline').locator('[data-role="assistant"]').filter({ hasText: 'Release notes are ready.' });
+  await expect(reply.locator('img.octi-companion')).toHaveAttribute('src', '/desktop-companion/pip/still.png');
+  await expect(bubble).toHaveAttribute('src', '/desktop-companion/pip/still.png');
+
+  await page.goto('/settings?tab=appearance');
+  await character.getByRole('radio', { name: 'Saved appearance' }).check();
+  await expect(bubble).toHaveAttribute('src', '/companions/ribbon-coral.webp');
 });

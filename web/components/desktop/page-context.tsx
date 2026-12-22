@@ -25,7 +25,7 @@ export function DesktopPageContext() {
   const category = group?.title ?? (fallback === 'Manage this space' ? 'Space' : null);
   const divider = <ChevronRight className="shrink-0 text-outline" size={13} aria-hidden />;
 
-  return <nav aria-label="Page location" className="flex shrink-0 items-center gap-1.5 border-b border-outline-variant bg-surface-container-low px-3 py-1.5 text-xs text-on-surface-variant sm:px-4">
+  return <nav aria-label="Page location" className={parent ? 'flex shrink-0 items-center gap-1.5 px-4 py-2 text-xs text-on-surface-variant' : 'sr-only'}>
     {category && <><span className="shrink-0">{category}</span>{divider}</>}
     {entry?.section && <><span className="hidden sm:inline">{entry.section}</span><span className="hidden sm:inline">{divider}</span></>}
     {parent && <><Link className="truncate hover:underline" href={parent.href}>{parent.title}</Link>{divider}</>}

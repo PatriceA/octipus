@@ -10,6 +10,7 @@ import { isPublicPath } from '@/lib/public-routes';
 import { cn } from '@/lib/utils';
 import { GlobalPermissionBanner } from './global-permission-banner';
 import { Header } from './header';
+import './desktop/workspace.css';
 import { ImpersonationBanner } from './impersonation-banner';
 import { ModuleGate } from './module-gate';
 import { SpendBudgetBanner } from './spend-budget-banner';
@@ -66,7 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       tabIndex={pathname === '/chat' ? undefined : 0}
       aria-label="Page content"
       className={cn(
-        'flex-1 overflow-hidden bg-background',
+        'flex-1 overflow-hidden',
         fullBleed ? 'p-0' : 'overflow-y-auto p-3 sm:p-5',
         desktopHome && 'overflow-y-auto'
       )}
@@ -87,12 +88,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   const shell = (
-    <div className="flex h-dvh flex-col overflow-hidden bg-background font-sans text-on-surface">
+    <div className="workspace-shell flex h-dvh flex-col overflow-hidden font-sans text-on-surface">
       <ImpersonationBanner />
       <SpendBudgetBanner />
       <WorkspaceBanner />
       <div className="flex flex-1 min-h-0">
-        <div className="flex flex-col flex-1 min-w-0 bg-background">
+        <div className="workspace-surface flex flex-col flex-1 min-w-0">
           <Header />
           <DesktopPaneGrid>{page}</DesktopPaneGrid>
         </div>
