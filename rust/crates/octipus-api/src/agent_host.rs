@@ -1844,6 +1844,7 @@ impl AgentHost {
                                 install_root(&root)
                             })
                         }),
+                        mask: crate::trace_store::mask_host(Arc::downgrade(state)),
                     })
                     .with_traces(crate::trace_store::host(Arc::downgrade(state), db.clone())),
             ),

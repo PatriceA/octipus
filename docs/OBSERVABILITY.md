@@ -54,6 +54,13 @@ of the checks recorded in the session while the turn ran, whoever caused them,
 and `trace` the path of its full trace,
 when there are any. A child agent that outlives the turn is not in its steps.
 
+The record also holds the user's message, the final answer and, for a failed
+turn, the error. The user's and the system's vault values are masked in them as
+in a full trace, with the same limits, and personal data in the first two. If
+the vault cannot be read, the texts are left out (`contentOmitted: true`).
+Records written before this are not changed: they can hold a vault value that an
+answer repeated.
+
 ### Full traces
 
 A full trace is the whole conversation of one agent run: every request to the

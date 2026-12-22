@@ -177,6 +177,11 @@ fn chat_counts_what_it_cannot_use() {
                 "2026-12-01T10:00:00.000Z",
                 &json!({"schemaVersion": 2}),
             ),
+            record(
+                "no-text",
+                "2026-12-01T10:00:00.000Z",
+                &json!({"userMessage": "", "finalResponse": "", "contentOmitted": true}),
+            ),
             ok("b"),
         ],
     );
@@ -193,11 +198,14 @@ fn chat_counts_what_it_cannot_use() {
             summary.scanned,
             summary.malformed
         ),
-        (3, 1, 7, 3)
+        (3, 1, 8, 3)
     );
     assert_eq!(
         summary.skipped,
-        BTreeMap::from([("unknown schemaVersion", 1)])
+        BTreeMap::from([
+            ("recorded without its texts", 1),
+            ("unknown schemaVersion", 1)
+        ])
     );
     let text = summary.to_string();
     assert!(text.contains("malformed 3"), "{text}");

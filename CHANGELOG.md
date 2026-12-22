@@ -83,6 +83,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Trajectory records hide vault values.** The user's message, the final answer
+  and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for
+  personal data, so an answer that repeated a password was stored with it. Lines
+  written before are not changed; delete old files if that can have happened
+  ([Trajectories](docs/OBSERVABILITY.md#trajectories)).
+
 - **`/model` takes effect.** In the Rust backend the command confirmed the switch
   but every turn still ran on the configured model. The session's choice now
   applies on the socket and over REST, until `/model clear`, the end of the

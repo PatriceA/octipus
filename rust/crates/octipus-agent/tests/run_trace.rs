@@ -11,7 +11,9 @@ use futures_util::future::BoxFuture;
 use octipus_agent::trajectories::trace::{
     FinishedTrace, RunInfo, TraceHost, TraceRun, TraceScope, TraceTurn,
 };
-use octipus_agent::trajectories::{Outcome, RecorderOptions, RunLog, TrajectoryRecorder, TurnLog};
+use octipus_agent::trajectories::{
+    Mask, MaskHost, Outcome, RecorderOptions, RunLog, TrajectoryRecorder, TurnLog,
+};
 use octipus_agent::{Agent, ChatModel, LoopConfig, Tool};
 use octipus_core::{ClassifiedError, FailoverReason, RecoveryAction};
 use octipus_models::{Completion, Message, Request, ToolCall, ToolSpec, Usage};
@@ -385,7 +387,7 @@ async fn a_run_without_a_model_call_or_on_a_cli_is_not_stored() {
 
 fn recorder(content_storage_off: bool) -> (tempfile::TempDir, TrajectoryRecorder) {
     let dir = tempfile::tempdir().unwrap();
-    let rec = TrajectoryRecorder::new(RecorderOptions {
+    let options = RecorderOptions {
         root_session_id: "session".into(),
         user_id: "user".into(),
         user_message: "go".into(),
@@ -393,8 +395,10 @@ fn recorder(content_storage_off: bool) -> (tempfile::TempDir, TrajectoryRecorder
         workspace_id: Some("ws".into()),
         workspace_root: dir.path().to_path_buf(),
         content_storage_off,
-    });
-    (dir, rec)
+    };
+    let no_secrets: MaskHost =
+        Arc::new(|_, _| Box::pin(async { Some(Arc::new(str::to_owned) as Mask) }));
+    (dir, TrajectoryRecorder::new(options, no_secrets))
 }
 
 async fn closed_db() -> sqlx::PgPool {
