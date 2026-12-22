@@ -9,6 +9,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+#[path = "agent_tools/full_traces.rs"]
+mod full_traces;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

@@ -36,6 +36,8 @@ use octipus_agent::swarm::{
     prepare_worktree, resolve_by_name, resolve_child_model, route_refusal, settle_worktree,
     spawn_child_routed, wants_file_evidence,
 };
+use octipus_agent::trajectories::trace::{RunInfo, TraceRun};
+use octipus_agent::trajectories::{Outcome, RunLog, TurnLog};
 use octipus_agent::{Agent, AgentError, LoopConfig, Steering};
 use octipus_models::registry::ModelRegistry;
 use octipus_models::{Message, ToolSpec};
@@ -1159,6 +1161,12 @@ async fn run_child(
         history: Mutex::default(),
         settled: std::sync::atomic::AtomicBool::new(false),
         hooks: &pending,
+        turn_log: state
+            .agents
+            .get()
+            .and_then(|h| h.manager().get(&parent.node.id))
+            .and_then(|p| p.turn_log()),
+        traces: Mutex::default(),
     };
     if let Some(reason) = &route.fallback_reason {
         // The routed model never ran: recorded as not started, so the
@@ -1296,8 +1304,11 @@ async fn run_child(
         },
     );
     result.attempts = std::mem::take(&mut *lock(&child.history));
+    let traces = std::mem::take(&mut *lock(&child.traces));
     drop(child);
     record_outcome(&caller.db, &caller.session_id, params.role, &result).await;
+    // Stored in the background, now that their verdict is.
+    drop(traces);
     result.dispatch_id.get_or_insert(dispatch);
     result
 }
@@ -1410,6 +1421,11 @@ struct ChildRun<'a> {
     settled: std::sync::atomic::AtomicBool,
     /// The context-hook record, counting each attempt's own tool calls.
     hooks: &'a crate::context_turns::Pending,
+    /// The root turn's trajectory log, when it is recorded.
+    turn_log: Option<Arc<TurnLog>>,
+    /// The finished attempts' full traces: held until the scorers' verdict is
+    /// recorded, then stored when dropped.
+    traces: Mutex<Vec<TraceRun>>,
 }
 
 impl ChildRun<'_> {
@@ -1825,6 +1841,19 @@ impl ChildRun<'_> {
                 })
             }))
             .with_tool_fallback(fallback);
+        let mut trace = None;
+        if let Some(log) = &self.turn_log {
+            handle.set_turn_log(Arc::clone(log));
+            trace = log.open_trace(RunInfo {
+                agent_id: id.clone(),
+                parent_agent_id: Some(self.parent_id.clone()),
+                role: self.role.to_owned(),
+                model_name: row.name.clone(),
+                model_id: row.model_id.clone(),
+                provider: row.provider.clone(),
+            });
+            agent = agent.with_log(RunLog::new(Arc::clone(log), trace.as_ref()));
+        }
         started(&id, Arc::clone(&handle), agent.steering());
         self.hooks.bind(&id);
         let at = self.open_attempt(&id, row, attempt.route).await;
@@ -1835,6 +1864,15 @@ impl ChildRun<'_> {
             r = agent.run(message) => r,
         };
         node.record_spend(handle.billable_tokens());
+        if let Some(mut trace) = trace {
+            let (outcome, text) = match &run {
+                Ok(out) => (Outcome::Success, out.text.clone()),
+                Err(AgentError::Stopped) => (Outcome::Cancelled, String::new()),
+                Err(_) => (Outcome::Failure, String::new()),
+            };
+            trace.settle(outcome, text);
+            lock(&self.traces).push(trace);
+        }
         let result = match run {
             Ok(out) => {
                 handle.complete(&out.text);

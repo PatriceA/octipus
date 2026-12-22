@@ -42,6 +42,17 @@ impl SandboxMode {
             Self::Required => "required",
         }
     }
+
+    /// Commands of this mode run on this host with the server's own rights:
+    /// the sandbox is off, or `auto` finds no runner.
+    #[must_use]
+    pub fn runs_unwrapped(self) -> bool {
+        match self {
+            Self::Off => true,
+            Self::Auto => detect_runner().is_none(),
+            Self::Required => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

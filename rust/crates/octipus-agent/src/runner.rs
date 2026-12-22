@@ -38,6 +38,7 @@ use crate::model::ChatModel;
 use crate::prompt::{assemble_system_prompt, build_pre_hook_volatile_parts};
 use crate::steering::Steering;
 use crate::tool_events;
+use crate::trajectories::RunLog;
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
@@ -230,6 +231,23 @@ pub type ToolSink = Arc<
         + Sync,
 >;
 
+/// Summary calls go to the run's log like the loop's own.
+struct Logged<'a, M> {
+    model: &'a M,
+    log: Option<&'a RunLog>,
+}
+
+impl<M: ChatModel> ChatModel for Logged<'_, M> {
+    async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
+        let started = std::time::Instant::now();
+        let out = self.model.complete(req).await;
+        if let Some(log) = self.log {
+            log.side_call(&req.model, &out, started.elapsed());
+        }
+        out
+    }
+}
+
 /// One agent: its history, tools and steering queue. A root turn is
 /// [`Agent::run`] on an agent whose system prompt is the `general` role's.
 pub struct Agent<M> {
@@ -262,6 +280,7 @@ pub struct Agent<M> {
     turn_from: usize,
     /// This turn's messages a compaction took out of `messages`.
     turn_compacted: Vec<Message>,
+    log: Option<RunLog>,
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -301,6 +320,7 @@ impl<M: ChatModel> Agent<M> {
             final_tools: Vec::new(),
             turn_from: 0,
             turn_compacted: Vec::new(),
+            log: None,
         }
     }
 
@@ -348,6 +368,13 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_tool_sink(mut self, sink: ToolSink) -> Self {
         self.tool_sink = Some(sink);
+        self
+    }
+
+    /// Record every model and tool call in `log`.
+    #[must_use]
+    pub fn with_log(mut self, log: RunLog) -> Self {
+        self.log = Some(log);
         self
     }
 
@@ -451,9 +478,12 @@ impl<M: ChatModel> Agent<M> {
             preserve_recent_count,
             ..Default::default()
         };
+        let model = Logged {
+            model: &self.model,
+            log: self.log.as_ref(),
+        };
         let (messages, removed) =
-            compact_messages_with_summary(&self.messages, &opts, &self.model, &self.config.model)
-                .await;
+            compact_messages_with_summary(&self.messages, &opts, &model, &self.config.model).await;
         if removed > 0 {
             tracing::info!(removed, remaining = messages.len(), "Messages compacted");
             // The turn's messages so far stay in its transcript.
@@ -509,7 +539,28 @@ impl<M: ChatModel> Agent<M> {
             tools: self.tool_specs(),
             ..Request::default()
         };
-        self.model.complete(&request).await
+        let Some(log) = &self.log else {
+            return self.model.complete(&request).await;
+        };
+        log.request(&request);
+        let started = std::time::Instant::now();
+        let out = self.model.complete(&request).await;
+        log.answer(&request.model, &out, started.elapsed());
+        out
+    }
+
+    fn log_tool(&self, name: &str, out: &Result<String, String>, took: Option<Duration>) {
+        if let Some(log) = &self.log {
+            log.tool_call(name, out.is_ok(), took);
+        }
+    }
+
+    fn unknown_tool(&self, name: &str) -> Result<String, String> {
+        let out = Err(format!("Tool not found: {name}"));
+        // The model made the name up: it may hold anything, and the log holds
+        // no content.
+        self.log_tool("unknown", &out, None);
+        out
     }
 
     /// Run every call of `completion`, appending the assistant turn and the
@@ -556,10 +607,21 @@ impl<M: ChatModel> Agent<M> {
             .filter_map(|&i| self.dispatch(&calls[i]))
             .collect();
         let mut fanned: Vec<(usize, Result<String, String>)> = if runs.len() == parallel.len() {
+            let timed = runs.into_iter().map(|run| async move {
+                let started = std::time::Instant::now();
+                (run.await, started.elapsed())
+            });
             let outs = self
-                .unless_stopped(futures_util::future::join_all(runs))
+                .unless_stopped(futures_util::future::join_all(timed))
                 .await?;
-            parallel.into_iter().zip(outs).collect()
+            parallel
+                .into_iter()
+                .zip(outs)
+                .map(|(i, (out, took))| {
+                    self.log_tool(&calls[i].name, &out, Some(took));
+                    (i, out)
+                })
+                .collect()
         } else {
             Vec::new()
         };
@@ -573,6 +635,7 @@ impl<M: ChatModel> Agent<M> {
                 Some(run) => {
                     let started = std::time::Instant::now();
                     let out = self.unless_stopped(run).await?;
+                    self.log_tool(&call.name, &out, Some(started.elapsed()));
                     if let Some(handle) = &self.handle {
                         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                         handle.emit(
@@ -587,7 +650,7 @@ impl<M: ChatModel> Agent<M> {
                     }
                     out
                 }
-                None => Err(format!("Tool not found: {}", call.name)),
+                None => self.unknown_tool(&call.name),
             };
             outcomes.push(out);
         }

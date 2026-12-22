@@ -56,6 +56,7 @@ use crate::root_turn::{
 };
 use crate::runner::Agent;
 use crate::swarm::{LevelDefaults, NodeBudget};
+use crate::trajectories::trace::{RunInfo, TraceHost};
 use crate::trajectories::{self, RecorderOptions, TrajectoryRecorder};
 
 /// What a turn cleared while it ran answers.
@@ -541,6 +542,8 @@ pub struct AgentService<F> {
     context_fills: Mutex<HashMap<String, (u64, Option<u64>)>>,
     /// Where root turns are recorded (`TrajectoryRecorder`); `None`: not.
     trajectories: Option<TrajectorySink>,
+    /// Which recorded turns also get a full trace; `None`: none.
+    traces: Option<TraceHost>,
     /// Told each finished turn's session and result (`closeContextTurn`).
     finished: Option<TurnFinished>,
 }
@@ -597,6 +600,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             interjects: Mutex::default(),
             context_fills: Mutex::default(),
             trajectories: None,
+            traces: None,
             finished: None,
         }
     }
@@ -613,6 +617,13 @@ impl<F: RootAgentFactory> AgentService<F> {
     #[must_use]
     pub fn with_trajectories(mut self, sink: TrajectorySink) -> Self {
         self.trajectories = Some(sink);
+        self
+    }
+
+    /// Also trace the recorded turns `host` admits in full.
+    #[must_use]
+    pub fn with_traces(mut self, host: TraceHost) -> Self {
+        self.traces = Some(host);
         self
     }
 
@@ -982,7 +993,13 @@ impl<F: RootAgentFactory> AgentService<F> {
             )
             .await
         {
-            Ok(r) => r,
+            Ok(r) => {
+                // Still here: the session was cleared or no agent ran.
+                if let Some(rec) = trajectory {
+                    rec.discard();
+                }
+                r
+            }
             Err(e) => {
                 self.finalize_trajectory(
                     trajectory,
@@ -1281,6 +1298,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             provider: built.provider.clone(),
             hidden,
         };
+        let usage_model = usage.model_name.clone();
         let sink_store = Arc::clone(store);
         let tools_sink = tool_sink(Arc::clone(store), usage.clone());
         let mut agent = built
@@ -1296,6 +1314,25 @@ impl<F: RootAgentFactory> AgentService<F> {
                 })
             }));
         agent.load_history(history);
+        if let Some(rec) = trajectory.as_mut() {
+            // A room's turn is not the user's alone to share.
+            if let Some(host) = &self.traces
+                && opts.group_context.is_none()
+            {
+                rec.admit(host).await;
+            }
+            if let Some((turn_log, log)) = rec.start_root(RunInfo {
+                agent_id: agent_id.clone(),
+                parent_agent_id: None,
+                role: turn.role.clone(),
+                model_name: usage_model,
+                model_id: built.model.clone(),
+                provider: built.provider.clone(),
+            }) {
+                handle.set_turn_log(turn_log);
+                agent = agent.with_log(log);
+            }
+        }
         let ran = self
             .runner
             .run_spawned(&turn, agent, Arc::clone(&handle), &extras)
@@ -1440,10 +1477,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             trajectory.take(),
             Some(&classification),
             answer.clone(),
-            if ran.outcome == TurnOutcome::Success {
-                trajectories::Outcome::Success
-            } else {
-                trajectories::Outcome::Failure
+            match ran.outcome {
+                TurnOutcome::Success => trajectories::Outcome::Success,
+                TurnOutcome::Failed => trajectories::Outcome::Failure,
+                TurnOutcome::Cancelled => trajectories::Outcome::Cancelled,
             },
             None,
         );

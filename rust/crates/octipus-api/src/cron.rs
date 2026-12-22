@@ -401,6 +401,7 @@ pub async fn cleanup_sessions(
             }
             tx.commit().await?;
             crate::routes::sessions::sessions_removed(state, std::slice::from_ref(&id));
+            crate::trace_store::session_deleted(state, &id).await;
             deleted += 1;
         }
         if deleted > 0 {
