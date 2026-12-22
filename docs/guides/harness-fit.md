@@ -10,14 +10,19 @@ and the comparison are tested with a fake backend and the reference solutions.
 Steps marked **(not tried)** are written from the documentation of the tools they
 name; correct them here when you run them.
 
-You need about 16-20 GB of VRAM for a 27B model at 4 bits, `python3` on the
-machine that runs `octipus eval`, and a backend that answers `usage` on
-`/api/chat`.
+You need:
 
-## 1. Serve both models (not tried)
+- about 16-20 GB of VRAM for **one** 27B model at 4 bits, plus its context;
+- `python3`, version 3.8 or newer, on the machine that runs `octipus eval`, and
+  for the agent's shell. The tasks were checked with 3.8 to 3.13;
+- a backend that answers `usage` on `/api/chat`.
 
-Pick one. Use the same quantization, context size and sampling settings for both
-models.
+## 1. Serve the models (not tried)
+
+Pick one server. Both models need the same quantization, context size, sampling
+settings and **thinking on or off**: any of these changes the results more than an
+adapter may. Write them down. With 16-20 GB, serve one model, do its run, then
+serve the other; both at once need twice the memory, except in vLLM.
 
 **Ollama.** One `Modelfile` for the adapted model:
 
@@ -33,20 +38,25 @@ ollama create qwen3.8-27b-super -f Modelfile
 Ollama takes Safetensors adapters for some architectures only. If it refuses this
 one, convert it with `convert_lora_to_gguf.py` from llama.cpp and name the GGUF
 file in `ADAPTER`. Set the context size as [OLLAMA.md](../OLLAMA.md) says: the
-default of 4096 is too small for agents.
+default of 4096 is too small for agents. Start the server with
+`OLLAMA_MAX_LOADED_MODELS=1`, so that it never holds both. For agents, Octipus
+leaves thinking on with Ollama whatever the model's settings say.
 
-**llama.cpp.** One server per model:
+**llama.cpp.** The first line for the base run, then the second one instead:
 
 ```bash
 llama-server -m qwen3.8-27b-q4_k_m.gguf --jinja -c 32768 --port 8080
-llama-server -m qwen3.8-27b-q4_k_m.gguf --lora super-adapter.gguf --jinja -c 32768 --port 8081
+llama-server -m qwen3.8-27b-q4_k_m.gguf --lora super-adapter.gguf --jinja -c 32768 --port 8080
 ```
 
-**vLLM.** One server for both:
+**vLLM.** One server for both: the adapter shares the weights of the base. The
+weights in full precision (16 bits) take about 54 GB; for less, name a 4-bit
+checkpoint of the same model instead of `Qwen/Qwen3.8-27B`. The super-adapter has
+rank 96, and 128 is the next value vLLM accepts:
 
 ```bash
 vllm serve Qwen/Qwen3.8-27B --served-model-name qwen3.8-27b-base \
-  --enable-lora --max-lora-rank 32 --lora-modules qwen3.8-27b-super=./super-adapter \
+  --enable-lora --max-lora-rank 128 --lora-modules qwen3.8-27b-super=./super-adapter \
   --enable-auto-tool-choice --tool-call-parser hermes
 ```
 
@@ -61,7 +71,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "$URL/api/models/qwen3.8-27b-supe
 ```
 
 Child agents use the model bound to their topic, not `--model`. For a fair run,
-bind the text lanes to the model under test before each run.
+bind the text lanes to the model under test before each run. The comparison names
+every other model that took part, and does not trust attempts with a model that
+only one of the runs used.
 
 ## 3. Prepare an eval user
 
@@ -93,18 +105,49 @@ does ends up in that user's data.
    This lets the agent run any command as the backend's user. Do it only on a
    machine you can afford to lose, and remove the permissions afterwards
    (`DELETE /api/tools/permissions/shell/execute`, ...).
-4. Set `memory.extractionCadence` to `off` while you measure, so that one attempt
+4. Hide the answers. The checks and solutions lie in `eval/fixtures/`, and an
+   agent's shell can read them unless you do one of these:
+   - Install bubblewrap, set `security.shellSandbox` to `required`, and keep the
+     repository outside the workspace, `/usr`, `/etc`, `/opt`, `/tmp` and the
+     folders in `workspace.additionalPaths`. Commands then see the workspace,
+     the system's programs and the user's own program and build-cache folders
+     (`~/.local/bin`, ...), but nothing else. Check that `/usr/bin/bwrap` exists:
+     with Firejail instead, folders elsewhere stay visible.
+   - Run the backend in its container, which has no copy of `eval/`, and run
+     `octipus eval` on the host. Do not mount the repository.
+
+   The sandbox holds for the shell tool. Leave CLI agents and the Docker tool off
+   for this user.
+5. Set `memory.extractionCadence` to `off` while you measure, so that one attempt
    cannot teach the next. Learning checks skip eval sessions by themselves.
 
 ## 4. Run
 
 Run `octipus eval` as the same system user as the backend: both write to the
-copies.
+copies. A backend in a container has its own user; the folders `octipus eval`
+makes under the mount must be writable for it (run the command with that user's
+id, `sudo -u '#<uid>'`).
+
+**First a pilot** with the base model, the 20 tasks once:
 
 ```bash
 export OCTIPUS_API_KEY=...
 DIR=$(curl -s -H "Authorization: Bearer $OCTIPUS_API_KEY" "$URL/api/workspace" | python3 -c 'import json,sys; print(json.load(sys.stdin)["rootPath"])')
 
+octipus eval harness-fit --integration --base-url "$URL" --workspace-dir "$DIR" --model qwen3.8-27b-base
+```
+
+It answers three questions before you spend a day:
+
+- **Does it run?** Setup errors name what is missing, a permission for example.
+- **What does it cost?** The two full runs take six times as long.
+- **Can the tasks show a difference?** Above 90% the base leaves no room for +10
+  points; near 0% nothing is left to compare tool calls on. Then other tasks are
+  needed, not more attempts.
+
+**Then the two runs:**
+
+```bash
 octipus eval harness-fit --integration --base-url "$URL" --workspace-dir "$DIR" --repeat 3 --model qwen3.8-27b-base
 octipus eval harness-fit --integration --base-url "$URL" --workspace-dir "$DIR" --repeat 3 --model qwen3.8-27b-super
 ```
@@ -113,15 +156,16 @@ octipus eval harness-fit --integration --base-url "$URL" --workspace-dir "$DIR" 
   side of that mount instead.
 - Each run prints one line per attempt and saves `eval/results/eval-<time>.json`
   at the end. The exit code is 1 as soon as one task fails, which is normal here.
-- A run that is cut off saves nothing. Ctrl-C removes the copies, but the backend
-  finishes the turn it is in; a killed run (`kill`, a crash) leaves `eval-runs/`
-  behind.
-- Start small: `--tag easy --repeat 1` runs the easy tasks once,
-  `--turn-timeout 600` shortens the wait.
+- A run that is cut off keeps its finished tests in
+  `eval/results/partial-<time>.json`; it cannot be resumed. Ctrl-C removes the
+  copies, but the backend finishes the turn it is in. A killed run (`kill`, a
+  crash) leaves `eval-runs/` in `$DIR`: remove it before the next run.
+- `--turn-timeout 600` shortens the longest wait. Use the same value for both.
 - On one GPU, do not use the backend for anything else meanwhile.
 
-Look at the first attempts before you wait for all 60. Setup errors mean that the
-installation has to be corrected, and the comparison refuses files with any.
+Look at the first attempts before you wait for all 60. The comparison refuses
+files with setup errors. A turn that fails at the model server is repeated twice;
+if attempts still end as `TURN FAILED`, fix the server and repeat the run.
 
 ## 5. Compare
 
@@ -130,10 +174,11 @@ octipus eval compare eval/results/eval-<base>.json eval/results/eval-<super>.jso
 ```
 
 It prints the passes per task, the tasks won and lost, the cost on the tasks both
-solved, and which rule of the gate decided. The rules are in
-[EVALUATIONS.md](../EVALUATIONS.md#comparing-two-models). Twenty tasks show large
-effects only: when it warns that only the +10 point rule holds, run more tasks
-before you act on it.
+solved, and which rule of the gate decided or nearly did. The rules are in
+[EVALUATIONS.md](../EVALUATIONS.md#comparing-two-models). `NOT DECIDED` means that
+attempts without a measurement could tip it: repeat the run that has them. Twenty
+tasks show large effects only: when it warns that the +10 point rule may be
+chance, run more tasks before you act on it.
 
 The other suites of Phase 0 (`capability-tools`, `capability-orchestration`,
 `small-mode`, `routing`) work the same way, without `--workspace-dir`.
@@ -141,6 +186,7 @@ The other suites of Phase 0 (`capability-tools`, `capability-orchestration`,
 ## 6. Write the report
 
 Put it in `docs/reports/harness-adapters-phase0-<date>.md`: the hardware, the
-Octipus commit, both models with quantization, context size and server version,
+Octipus commit, both models with quantization, context size, thinking on or off
+and server version,
 the output of step 5, and what went wrong. Results files are not in git; add the
 passes per task as a table.

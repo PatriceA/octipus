@@ -26,9 +26,10 @@ labels reflect blast radius, not contract guarantees.
   attempt gets a fresh copy, and the new `command_passes` check runs a command
   over the agent's files with the original tests. The `harness-fit` suite has 20
   such coding tasks. Integration results now hold the turn's token and tool-call
-  counts, and an attempt that another model than `--model` answered is a setup
-  error. `octipus eval compare <base> <candidate>` pairs two runs and decides
-  whether the second model is better
+  counts, an attempt that another model than `--model` answered is a setup
+  error, and a turn that failed at the provider is repeated instead of graded.
+  `octipus eval compare <base> <candidate>` pairs two runs and decides whether
+  the second model is better, or says that the runs do not decide it
   ([EVALUATIONS.md](docs/EVALUATIONS.md#workspace-tests),
   [guide](docs/guides/harness-fit.md)).
 

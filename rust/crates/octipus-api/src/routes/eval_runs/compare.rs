@@ -1,7 +1,12 @@
 //! `octipus eval compare <base.json> <candidate.json>`: two saved runs of the
 //! same tests with two models, paired by test, and the gate of
 //! docs/plans/harness-adapters-local-models-2026-12.md. Exit codes: 0 the
-//! candidate passes, 1 it does not, 2 the files cannot be compared.
+//! candidate passes, 1 it does not, 2 the files cannot be compared or do not
+//! decide it.
+//!
+//! PASS must mean that the candidate is better. An attempt that does not show
+//! what its model can do (the provider failed, or the reply does not say who
+//! answered) is open: the gate has to hold however the open ones are counted.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -13,6 +18,12 @@ use serde_json::{Value, json};
 const POINTS: usize = 10;
 const P_LIMIT: f64 = 0.05;
 const FEWER_CALLS: f64 = 0.30;
+/// The rule on tool calls: how many tasks both must have solved, how many are
+/// still a small base, and the share of the attempts on them, in percent, that
+/// must report usage.
+const MIN_TASKS: usize = 5;
+const SMALL_BASE: usize = 10;
+const MIN_REPORTED: usize = 80;
 
 /// What is compared on the tasks both models solved: JSON key, label and the
 /// place in a result.
@@ -23,19 +34,62 @@ const MEASURES: [(&str, &str, &str); 4] = [
     ("latencyMs", "Latency (ms)", "/latencyMs"),
 ];
 
-/// One results file: its attempts by `suite/test`.
-struct Run<'a> {
-    model: Option<&'a str>,
-    tasks: BTreeMap<String, Vec<&'a Value>>,
-    fingerprints: BTreeMap<String, &'a str>,
+/// One attempt of a results file.
+#[derive(Clone)]
+struct Attempt<'a> {
+    raw: &'a Value,
+    passed: bool,
+    /// Why its outcome says nothing certain about the model.
+    open: Option<String>,
 }
 
-fn passed(attempts: &[&Value]) -> usize {
-    attempts.iter().filter(|a| a["passed"] == true).count()
+impl<'a> Attempt<'a> {
+    fn of(raw: &'a Value) -> Self {
+        let m = &raw["metadata"];
+        let open = if let Some(reply) = m["turnFailed"].as_str() {
+            Some(format!("turn failed: {reply}"))
+        } else if m["modelConfirmed"] == true || cut_off(raw) {
+            None
+        } else {
+            Some("the reply does not show which model answered".to_owned())
+        };
+        Self {
+            raw,
+            passed: raw["passed"] == true,
+            open,
+        }
+    }
+
+    /// The models of its turn, child agents included.
+    fn models(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        let models = self.raw["usage"]["models"].as_array();
+        models.into_iter().flatten().filter_map(Value::as_str)
+    }
+}
+
+/// Did the harness end the turn? That is a failure of the model under test, not
+/// an unknown: it was too slow, or asked instead of working.
+fn cut_off(raw: &Value) -> bool {
+    let m = &raw["metadata"];
+    m["timedOut"] == true || m["askedUser"] == true
+}
+
+/// One results file: its attempts by `suite/test`.
+#[derive(Clone)]
+struct Run<'a> {
+    model: Option<&'a str>,
+    tasks: BTreeMap<String, Vec<Attempt<'a>>>,
+    fingerprints: BTreeMap<String, &'a str>,
+    /// `--turn-timeout` of every suite.
+    timeouts: BTreeSet<Option<u64>>,
+}
+
+fn passed(attempts: &[Attempt<'_>]) -> usize {
+    attempts.iter().filter(|a| a.passed).count()
 }
 
 /// A task counts as solved when more than half of its attempts passed.
-fn solved(attempts: &[&Value]) -> bool {
+fn solved(attempts: &[Attempt<'_>]) -> bool {
     2 * passed(attempts) > attempts.len()
 }
 
@@ -45,18 +99,20 @@ impl<'a> Run<'a> {
             model: None,
             tasks: BTreeMap::new(),
             fingerprints: BTreeMap::new(),
+            timeouts: BTreeSet::new(),
         };
         let mut models = BTreeSet::new();
         for s in report["suites"].as_array().into_iter().flatten() {
             let suite = s["suite"].as_str().unwrap_or_default();
             models.insert(s["model"].as_str());
+            run.timeouts.insert(s["turnTimeoutSeconds"].as_u64());
             for r in s["results"].as_array().into_iter().flatten() {
                 let test = r["testId"].as_str().unwrap_or_default();
                 let key = format!("{suite}/{test}");
                 if let Some(print) = s["fingerprints"][test].as_str() {
                     run.fingerprints.insert(key.clone(), print);
                 }
-                run.tasks.entry(key).or_default().push(r);
+                run.tasks.entry(key).or_default().push(Attempt::of(r));
             }
         }
         if models.len() == 1 {
@@ -65,7 +121,7 @@ impl<'a> Run<'a> {
         run
     }
 
-    fn attempts(&self) -> impl Iterator<Item = &&'a Value> {
+    fn attempts(&self) -> impl Iterator<Item = &Attempt<'a>> {
         self.tasks.values().flatten()
     }
 
@@ -79,19 +135,66 @@ impl<'a> Run<'a> {
 
     /// The registry names of the model under test: `--model` may have been an
     /// id in one run and a name in the other.
-    fn answered_by(&self) -> BTreeSet<&str> {
+    fn answered_by(&self) -> BTreeSet<&'a str> {
         self.attempts()
-            .filter_map(|a| a["metadata"]["answeredBy"].as_str())
+            .filter_map(|a| a.raw["metadata"]["answeredBy"].as_str())
             .collect()
     }
 
-    /// `(confirmed, all)` attempts, by whether the reply showed the model.
-    fn confirmed(&self) -> (usize, usize) {
-        let confirmed = self
+    /// The other models of its turns, with the number of attempts.
+    fn helpers(&self) -> BTreeMap<&'a str, usize> {
+        let tested = self.answered_by();
+        let mut out = BTreeMap::new();
+        for a in self.attempts() {
+            let used: BTreeSet<&str> = a.models().filter(|m| !tested.contains(m)).collect();
+            for m in used {
+                *out.entry(m).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// An attempt helped by a model that never took part in the `other` run
+    /// does not show what the tested model can do.
+    fn open_foreign(&mut self, other: &Run<'_>) {
+        let known: BTreeSet<&str> = other
             .attempts()
-            .filter(|a| a["metadata"]["modelConfirmed"] == true)
-            .count();
-        (confirmed, self.attempts().count())
+            .chain(self.attempts())
+            .filter_map(|a| a.raw["metadata"]["answeredBy"].as_str())
+            .chain(other.attempts().flat_map(Attempt::models))
+            .collect();
+        for a in self.tasks.values_mut().flatten() {
+            if a.open.is_none()
+                && let Some(m) = a.models().find(|m| !known.contains(m))
+            {
+                a.open = Some(format!("{m} took part, which never does in the other file"));
+            }
+        }
+    }
+
+    /// The run with every open attempt counted as `outcome`.
+    fn with_open(&self, outcome: bool) -> Self {
+        let mut run = self.clone();
+        for a in run.tasks.values_mut().flatten() {
+            if a.open.is_some() {
+                a.passed = outcome;
+            }
+        }
+        run
+    }
+
+    fn open(&self) -> Vec<String> {
+        let mut out = vec![];
+        for (task, attempts) in &self.tasks {
+            for (i, a) in attempts.iter().enumerate() {
+                if let Some(why) = &a.open {
+                    let n = a.raw["attempt"].as_u64().unwrap_or(i as u64 + 1);
+                    let why: String = why.chars().take(160).collect();
+                    out.push(format!("{task} #{n}: {why}"));
+                }
+            }
+        }
+        out
     }
 
     /// What disqualifies this file on its own.
@@ -100,14 +203,14 @@ impl<'a> Run<'a> {
         if self.tasks.is_empty() {
             return vec![format!("The {name} file holds no results.")];
         }
-        if self.attempts().any(|a| a["metadata"]["mode"] == "unit") {
+        if self.attempts().any(|a| a.raw["metadata"]["mode"] == "unit") {
             out.push(format!("The {name} file is not from an --integration run."));
         }
         if self.model.is_none() {
             out.push(format!(
                 "The {name} file does not name one model; run every suite with --model."
             ));
-        } else if self.confirmed().0 == 0 {
+        } else if self.answered_by().is_empty() {
             out.push(format!(
                 "No reply in the {name} file shows that its model answered. A backend that ignores --model looks like this."
             ));
@@ -115,7 +218,7 @@ impl<'a> Run<'a> {
         let broken = self
             .attempts()
             .filter(|a| {
-                let m = &a["metadata"];
+                let m = &a.raw["metadata"];
                 m["setupError"].is_string() || m["error"].is_string()
             })
             .count();
@@ -182,6 +285,9 @@ fn problems(base: &Run<'_>, candidate: &Run<'_>) -> Vec<String> {
     if !uneven.is_empty() {
         out.push(format!("Different number of attempts: {}.", names(uneven)));
     }
+    if base.timeouts != candidate.timeouts {
+        out.push("The runs had different --turn-timeout values.".into());
+    }
     out
 }
 
@@ -228,8 +334,9 @@ fn measure(base: &Run<'_>, candidate: &Run<'_>, both: &[&String], place: &str) -
     let of = |run: &Run<'_>, key: &String| {
         let values: Vec<f64> = run.tasks[key]
             .iter()
-            .filter(|a| a["passed"] == true)
-            .filter_map(|a| a.pointer(place)?.as_f64())
+            .filter(|a| a.passed)
+            .filter_map(|a| a.raw.pointer(place)?.as_f64())
+            .filter(|n| *n >= 0.0)
             .collect();
         (!values.is_empty()).then(|| mean(&values))
     };
@@ -248,24 +355,83 @@ fn measure(base: &Run<'_>, candidate: &Run<'_>, both: &[&String], place: &str) -
     })
 }
 
-/// The comparison as `--json` prints it.
-fn compare(base: &Value, candidate: &Value) -> Value {
-    let (base, candidate) = (&Run::of(base), &Run::of(candidate));
-    let found = problems(base, candidate);
-    let models = json!({ "base": base.model, "candidate": candidate.model });
-    if !found.is_empty() {
-        return json!({ "verdict": "NOT COMPARABLE", "models": models, "problems": found });
+/// The gate over two runs of the same tests, and the numbers it rests on.
+struct Gate {
+    /// The rules that hold.
+    rules: Vec<String>,
+    warnings: Vec<String>,
+    /// Why a rule that nearly holds does not count.
+    notes: Vec<String>,
+    numbers: Value,
+}
+
+impl Gate {
+    fn passes(&self) -> bool {
+        !self.rules.is_empty()
     }
-    let mut warnings = vec![];
-    for (run, name) in [(base, "base"), (candidate, "candidate")] {
-        let (confirmed, all) = run.confirmed();
-        if confirmed < all {
-            warnings.push(format!(
-                "{} of {all} replies in the {name} file carry no usage, so they do not show which model answered (a failed turn, a CLI agent in it, or no token counts from the provider). They count for passes, not for tool calls and tokens.",
-                all - confirmed
+}
+
+/// Why fewer tool calls do not count; empty when they do.
+fn calls_refused(
+    base: &Run<'_>,
+    candidate: &Run<'_>,
+    both: &[&String],
+    calls: &Value,
+) -> Vec<String> {
+    let mut out = vec![];
+    if candidate.solved() < base.solved() {
+        out.push(format!(
+            "fewer tasks are solved ({} -> {})",
+            base.solved(),
+            candidate.solved()
+        ));
+    }
+    if candidate.passes() < base.passes() {
+        out.push(format!(
+            "{} attempt(s) fewer passed",
+            base.passes() - candidate.passes()
+        ));
+    }
+    for (key, what) in [
+        ("totalChange", "in total"),
+        ("medianChange", "in the median task"),
+    ] {
+        if calls[key].as_f64().is_none_or(|c| c > -FEWER_CALLS + 1e-9) {
+            out.push(format!(
+                "the change {what} is {}, not -30%",
+                percent(&calls[key])
             ));
         }
     }
+    if both.len() < MIN_TASKS {
+        out.push(format!(
+            "only {} task(s) are solved by both, {MIN_TASKS} are needed",
+            both.len()
+        ));
+    }
+    if calls["tasks"] != both.len() {
+        out.push(format!(
+            "they are reported for {} of the {} tasks both solved",
+            calls["tasks"],
+            both.len()
+        ));
+    }
+    for (run, name) in [(base, "base"), (candidate, "candidate")] {
+        let on_both = || both.iter().flat_map(|k| &run.tasks[*k]);
+        let reported = on_both()
+            .filter(|a| a.raw["usage"]["toolCalls"].is_number())
+            .count();
+        let all = on_both().count();
+        if 100 * reported < MIN_REPORTED * all {
+            out.push(format!(
+                "only {reported} of the {all} attempts of the {name} on these tasks report them, {MIN_REPORTED}% are needed"
+            ));
+        }
+    }
+    out
+}
+
+fn gate(base: &Run<'_>, candidate: &Run<'_>) -> Gate {
     let keys: Vec<&String> = base.tasks.keys().collect();
     let state = |k: &String| (solved(&base.tasks[k]), solved(&candidate.tasks[k]));
     let with = |wanted: (bool, bool)| -> Vec<&String> {
@@ -284,41 +450,60 @@ fn compare(base: &Value, candidate: &Value) -> Value {
         .iter()
         .map(|(key, _, place)| ((*key).to_owned(), measure(base, candidate, &both, place)))
         .collect();
+    let (mut rules, mut warnings, mut notes) = (vec![], vec![], vec![]);
 
     // Whole numbers, so that exactly 10 points are 10 points.
-    let points = to >= from && 100 * (to - from) >= POINTS * attempts;
-    let significant = won.len() > lost.len() && p < P_LIMIT;
-    let calls = &measures["toolCalls"];
-    let counted = calls["tasks"] == both.len();
-    let fewer = candidate.solved() >= base.solved()
-        && to >= from
-        && !both.is_empty()
-        && counted
-        && calls["totalChange"]
-            .as_f64()
-            .is_some_and(|c| c <= -FEWER_CALLS + 1e-9);
-    if !counted {
-        warnings.push(format!(
-            "Tool calls were not reported for every task both solved ({} of {}): the rule on tool calls cannot decide.",
-            calls["tasks"],
-            both.len()
-        ));
+    if to >= from && 100 * (to - from) >= POINTS * attempts {
+        if candidate.solved() >= base.solved() {
+            rules.push(format!("pass rate up by at least {POINTS} points"));
+        } else {
+            notes.push(format!(
+                "The pass rate is up by at least {POINTS} points, but this does not count: fewer tasks are solved ({} -> {}).",
+                base.solved(),
+                candidate.solved()
+            ));
+        }
     }
-    if points && !significant && !fewer {
+    if won.len() > lost.len() && p < P_LIMIT {
+        if to >= from {
+            rules.push(format!("more tasks newly solved than lost (p < {P_LIMIT})"));
+        } else {
+            notes.push(format!(
+                "More tasks are newly solved than lost (p = {p:.3}), but this does not count: {} attempt(s) fewer passed.",
+                from - to
+            ));
+        }
+    }
+    if rules.len() == 1 && p >= P_LIMIT {
         warnings.push(format!(
-            "Only the +{POINTS} point rule holds, with p = {p:.3} over {} tasks. That can be chance: run more tasks before paying for training.",
+            "The +{POINTS} point rule holds without evidence from the tasks solved: p = {p:.3} over {} tasks. That can be chance: run more tasks before paying for training.",
             keys.len()
         ));
     }
-    let mut rules = vec![];
-    if points {
-        rules.push(format!("pass rate up by at least {POINTS} points"));
-    }
-    if significant {
-        rules.push(format!("more tasks newly solved than lost (p < {P_LIMIT})"));
-    }
-    if fewer {
-        rules.push("as many tasks solved with at least 30% fewer tool calls".to_owned());
+    let calls = &measures["toolCalls"];
+    let fewer = |key: &str| {
+        calls[key]
+            .as_f64()
+            .is_some_and(|c| c <= -FEWER_CALLS + 1e-9)
+    };
+    if fewer("totalChange") || fewer("medianChange") {
+        let refused = calls_refused(base, candidate, &both, calls);
+        if refused.is_empty() {
+            rules.push("as many tasks solved with at least 30% fewer tool calls".to_owned());
+            if both.len() < SMALL_BASE {
+                warnings.push(format!(
+                    "The rule on tool calls rests on {} tasks only.",
+                    both.len()
+                ));
+            }
+        } else {
+            notes.push(format!(
+                "Tool calls on the tasks both solved: {} in total, {} in the median task, but this does not count: {}.",
+                percent(&calls["totalChange"]),
+                percent(&calls["medianChange"]),
+                refused.join("; ")
+            ));
+        }
     }
     let tasks: Vec<Value> = keys
         .iter()
@@ -329,15 +514,101 @@ fn compare(base: &Value, candidate: &Value) -> Value {
             })
         })
         .collect();
-    json!({
-        "verdict": if rules.is_empty() { "NO PASS" } else { "PASS" },
-        "rules": rules, "models": models, "warnings": warnings, "tasks": tasks,
-        "attempts": attempts, "passed": { "base": from, "candidate": to },
-        "passRate": { "base": rate(from), "candidate": rate(to), "points": rate(to) - rate(from) },
-        "solved": { "base": base.solved(), "candidate": candidate.solved() },
-        "newlySolved": won, "newlyLost": lost, "signTestP": p,
-        "bothSolved": { "tasks": both.len(), "measures": measures },
-    })
+    Gate {
+        rules,
+        warnings,
+        notes,
+        numbers: json!({
+            "tasks": tasks,
+            "attempts": attempts, "passed": { "base": from, "candidate": to },
+            "passRate": { "base": rate(from), "candidate": rate(to), "points": rate(to) - rate(from) },
+            "solved": { "base": base.solved(), "candidate": candidate.solved() },
+            "newlySolved": won, "newlyLost": lost, "signTestP": p,
+            "bothSolved": { "tasks": both.len(), "measures": measures },
+        }),
+    }
+}
+
+/// What a reader has to know about the two runs, whatever the gate says.
+fn remarks(runs: [(&Run<'_>, &str); 2]) -> Vec<String> {
+    let mut out = vec![];
+    for (run, name) in runs {
+        let helpers: Vec<String> = run
+            .helpers()
+            .iter()
+            .map(|(m, n)| format!("{m} in {n}"))
+            .collect();
+        if !helpers.is_empty() {
+            out.push(format!(
+                "Other models took part in attempts of the {name} file: {}. Child agents use the model of their lane; what they did is not the work of {}. Bind the lanes to the model under test.",
+                helpers.join(", "),
+                run.model.unwrap_or("?")
+            ));
+        }
+        let cut = run.attempts().filter(|a| cut_off(a.raw)).count();
+        if cut > 0 {
+            out.push(format!(
+                "{cut} attempt(s) in the {name} file were ended by the harness (turn too long, or waiting for the user) and count as failed."
+            ));
+        }
+        let repeated = run
+            .attempts()
+            .filter(|a| a.raw["metadata"]["failedTurns"].is_array())
+            .count();
+        if repeated > 0 {
+            out.push(format!(
+                "{repeated} attempt(s) in the {name} file had to be repeated because the turn failed."
+            ));
+        }
+    }
+    let (base, all) = (runs[0].0.passes(), runs[0].0.attempts().count());
+    if 100 * (all - base) < POINTS * all {
+        out.push(format!(
+            "The base passed {base} of {all} attempts: +{POINTS} points are out of reach, only the other rules can decide. Harder tasks would show more."
+        ));
+    }
+    out
+}
+
+/// The comparison as `--json` prints it.
+fn compare(base: &Value, candidate: &Value) -> Value {
+    let (mut base, mut candidate) = (Run::of(base), Run::of(candidate));
+    let found = problems(&base, &candidate);
+    let models = json!({ "base": base.model, "candidate": candidate.model });
+    if !found.is_empty() {
+        return json!({ "verdict": "NOT COMPARABLE", "models": models, "problems": found });
+    }
+    base.open_foreign(&candidate);
+    candidate.open_foreign(&base);
+    // The open attempts at their worst for the candidate, as they were
+    // recorded, and at their best for it.
+    let worst = gate(&base.with_open(true), &candidate.with_open(false));
+    let recorded = gate(&base, &candidate);
+    let best = gate(&base.with_open(false), &candidate.with_open(true));
+    let holds = [&worst, &recorded, &best].map(Gate::passes);
+    let verdict = match holds {
+        [true, true, true] => "PASS",
+        [false, false, false] => "NO PASS",
+        _ => "NOT DECIDED",
+    };
+    let mut warnings = remarks([(&base, "base"), (&candidate, "candidate")]);
+    warnings.extend(worst.warnings);
+    let mut out = recorded.numbers;
+    out["verdict"] = verdict.into();
+    // Of the worst case: what is left when nothing speaks for the candidate
+    // but its measured attempts.
+    out["rules"] = if verdict == "PASS" {
+        worst.rules
+    } else {
+        vec![]
+    }
+    .into();
+    out["models"] = models;
+    out["warnings"] = warnings.into();
+    out["notes"] = worst.notes.into();
+    out["open"] = json!({ "base": base.open(), "candidate": candidate.open() });
+    out["otherModels"] = json!({ "base": base.helpers(), "candidate": candidate.helpers() });
+    out
 }
 
 fn percent(v: &Value) -> String {
@@ -425,13 +696,34 @@ fn report(c: &Value) -> String {
     for w in list(&c["warnings"]) {
         let _ = writeln!(out, "WARNING: {w}");
     }
-    let _ = write!(out, "Gate: {}", text(&c["verdict"]));
-    let rules = list(&c["rules"]);
-    if rules.is_empty() {
-        let _ = write!(out, " (no rule holds)");
-    } else {
-        let _ = write!(out, " ({})", rules.join("; "));
+    for n in list(&c["notes"]) {
+        let _ = writeln!(out, "NOTE: {n}");
     }
+    let open: Vec<String> = ["base", "candidate"]
+        .iter()
+        .flat_map(|side| {
+            let attempts = list(&c["open"][side]);
+            attempts.into_iter().map(move |a| format!("  {side}: {a}"))
+        })
+        .collect();
+    if !open.is_empty() {
+        let _ = writeln!(
+            out,
+            "Open attempts, which do not show what the model can do (the numbers above take them as recorded; the gate has to hold when those of the base passed and those of the candidate failed, and the other way round):\n{}",
+            open.join("\n")
+        );
+    }
+    let _ = write!(
+        out,
+        "Gate: {}",
+        match c["verdict"].as_str() {
+            Some("PASS") => format!("PASS ({})", list(&c["rules"]).join("; ")),
+            Some("NOT DECIDED") =>
+                "NOT DECIDED (it depends on the open attempts: repeat the runs that have them)"
+                    .into(),
+            _ => "NO PASS (no rule holds)".to_owned(),
+        }
+    );
     out
 }
 
@@ -527,6 +819,7 @@ mod tests {
         assert_eq!(rules(&better), ["pass rate", "more task"]);
         assert_eq!(better["newlySolved"].as_array().unwrap().len(), 6);
         assert_eq!(better["warnings"], json!([]));
+        assert_eq!(better["notes"], json!([]));
         // Exactly 6 of 60 attempts more, on two tasks: ten points, but no evidence.
         let points = compare(&base, &run("b", "33333330003333333333", 10));
         assert_eq!(
@@ -568,23 +861,185 @@ mod tests {
         );
     }
 
+    /// The attempts of a run, to change them.
+    fn attempts(run: &mut Value) -> &mut Vec<Value> {
+        run["suites"][0]["results"].as_array_mut().unwrap()
+    }
+
+    /// Attempt `i` as it is saved when the provider failed.
+    fn fail_turn(run: &mut Value, i: usize) {
+        let a = &mut attempts(run)[i];
+        a["passed"] = false.into();
+        a["metadata"] =
+            json!({ "mode": "integration", "turnFailed": "I encountered an error: 503" });
+        a.as_object_mut().unwrap().remove("usage");
+    }
+
+    fn said(c: &Value, place: &str, what: &str) -> bool {
+        let lines = c[place].as_array().unwrap();
+        lines.iter().any(|l| l.as_str().unwrap().contains(what))
+    }
+
     #[test]
     fn missing_usage_is_not_zero() {
-        let base = run("a", "33", 10);
-        let mut silent = run("b", "33", 1);
-        for r in silent["suites"][0]["results"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .take(3)
-        {
+        let base = run("a", "333333", 10);
+        let mut silent = run("b", "333333", 1);
+        for r in attempts(&mut silent).iter_mut().take(3) {
             r.as_object_mut().unwrap().remove("usage");
         }
         let c = compare(&base, &silent);
         assert_eq!(c["verdict"], "NO PASS");
-        assert_eq!(c["bothSolved"]["measures"]["toolCalls"]["tasks"], 1);
-        assert_eq!(c["bothSolved"]["measures"]["latencyMs"]["tasks"], 2);
-        assert!(c["warnings"][0].as_str().unwrap().contains("not reported"));
+        assert_eq!(c["bothSolved"]["measures"]["toolCalls"]["tasks"], 5);
+        assert_eq!(c["bothSolved"]["measures"]["latencyMs"]["tasks"], 6);
+        assert!(said(&c, "notes", "reported for 5 of the 6 tasks"), "{c}");
+        // Every task reports them, but too few attempts do.
+        let mut few = run("b", "333333", 1);
+        for (i, r) in attempts(&mut few).iter_mut().enumerate() {
+            if [0, 3, 6, 9].contains(&i) {
+                r.as_object_mut().unwrap().remove("usage");
+            }
+        }
+        let c = compare(&base, &few);
+        assert_eq!(c["verdict"], "NO PASS");
+        assert!(said(&c, "notes", "only 14 of the 18 attempts"), "{c}");
+    }
+
+    #[test]
+    fn a_provider_outage_never_makes_a_pass() {
+        // The same results; ten of sixty base turns failed at the provider.
+        let mut base = run("a", "33333333333333300000", 10);
+        for i in 0..10 {
+            fail_turn(&mut base, i);
+        }
+        let same = run("b", "33333333333333300000", 10);
+        let c = compare(&base, &same);
+        assert_eq!(c["verdict"], "NOT DECIDED");
+        assert_eq!(c["rules"], json!([]));
+        assert_eq!(c["open"]["base"].as_array().unwrap().len(), 10);
+        let text = report(&c);
+        assert!(text.contains("  base: s/t03 #1: turn failed: I encountered an error: 503"));
+        assert!(text.contains("Gate: NOT DECIDED"), "{text}");
+        // An outage of the candidate is no proof against it.
+        let mut out = run("b", "33333333333333333300", 10);
+        for i in 0..9 {
+            fail_turn(&mut out, i);
+        }
+        let clean = run("a", "33333333333333300000", 10);
+        assert_eq!(compare(&clean, &out)["verdict"], "NOT DECIDED");
+        // One open attempt on each side does not hide a clear result.
+        let (mut base, mut better) = (
+            run("a", "33333333000000000000", 10),
+            run("b", "33333333333333333000", 10),
+        );
+        fail_turn(&mut base, 59);
+        fail_turn(&mut better, 0);
+        assert_eq!(compare(&base, &better)["verdict"], "PASS");
+        fail_turn(&mut base, 0);
+        assert_eq!(compare(&base, &base.clone())["verdict"], "NOT COMPARABLE");
+        let mut worse = run("b", "33333300000000000000", 10);
+        fail_turn(&mut worse, 0);
+        assert_eq!(compare(&base, &worse)["verdict"], "NO PASS");
+    }
+
+    #[test]
+    fn a_near_miss_is_explained() {
+        let check = |base: &str, candidate: &str, calls: u64, why: &str| {
+            let c = compare(&run("a", base, 10), &run("b", candidate, calls));
+            assert_eq!(c["verdict"], "NO PASS", "{why}");
+            assert!(said(&c, "notes", why), "{why}: {}", c["notes"]);
+            assert!(report(&c).contains("NOTE: "));
+        };
+        check(
+            "33333333300000000000",
+            "33333331111111111110",
+            10,
+            "fewer tasks are solved (9 -> 7)",
+        );
+        check(
+            "33333333333333111111",
+            "22222222222222222222",
+            10,
+            "8 attempt(s) fewer passed",
+        );
+        check(
+            "33333333333333333333",
+            "33333333333333333332",
+            4,
+            "1 attempt(s) fewer passed",
+        );
+        check("3333", "3333", 1, "only 4 task(s) are solved by both");
+        // One task with very many calls carries the total.
+        let (mut base, mut outlier) = (run("a", "33333333333", 5), run("b", "33333333333", 6));
+        for r in attempts(&mut base).iter_mut().take(3) {
+            r["usage"]["toolCalls"] = 300.into();
+        }
+        let c = compare(&base, &outlier);
+        assert_eq!(c["verdict"], "NO PASS");
+        assert!(said(&c, "notes", "in the median task is +20%"), "{c}");
+        assert!(said(&c, "warnings", "+10 points are out of reach"));
+        // Half of the tasks need far fewer calls, but the total does not fall.
+        for r in attempts(&mut outlier).iter_mut().skip(3).take(18) {
+            r["usage"]["toolCalls"] = 1.into();
+        }
+        for r in attempts(&mut outlier).iter_mut().take(3) {
+            r["usage"]["toolCalls"] = 300.into();
+        }
+        assert!(said(
+            &compare(&base, &outlier),
+            "notes",
+            "the change in total is"
+        ));
+        let small = compare(&run("a", "33333", 10), &run("b", "33333", 5));
+        assert_eq!(small["verdict"], "PASS");
+        assert!(said(&small, "warnings", "rests on 5 tasks only"));
+    }
+
+    #[test]
+    fn helpers_and_cut_turns_are_named() {
+        let with = |run: &mut Value, model: &str, n: usize| {
+            for r in attempts(run).iter_mut().take(n) {
+                r["usage"]["models"] = json!([model]);
+            }
+        };
+        let (mut base, mut better) = (run("a", "000000", 10), run("b", "333333", 10));
+        with(&mut base, "gpt-big", 1);
+        with(&mut better, "gpt-big", 18);
+        let c = compare(&base, &better);
+        assert_eq!(c["verdict"], "PASS");
+        assert_eq!(c["otherModels"]["candidate"], json!({ "gpt-big": 18 }));
+        assert!(said(&c, "warnings", "candidate file: gpt-big in 18"), "{c}");
+        // Only the candidate had this help: its passes are not its own.
+        let c = compare(&run("a", "000000", 10), &better);
+        assert_eq!(c["verdict"], "NOT DECIDED");
+        assert!(said(&c["open"], "candidate", "gpt-big took part"));
+        // The model under test of the other file is no stranger.
+        with(&mut better, "A", 18);
+        let c = compare(&run("a", "000000", 10), &better);
+        assert_eq!(c["verdict"], "PASS");
+
+        // Turns the harness ended show no model, and are failures all the same.
+        let mut slow = run("b", "333330", 10);
+        for (i, flag) in [(15, "timedOut"), (16, "askedUser")] {
+            let a = &mut attempts(&mut slow)[i];
+            a["metadata"] = json!({ "mode": "integration", flag: true });
+            a.as_object_mut().unwrap().remove("usage");
+        }
+        attempts(&mut slow)[0]["metadata"]["failedTurns"] = json!(["503"]);
+        let c = compare(&run("a", "333330", 10), &slow);
+        assert_eq!(
+            (&c["verdict"], &c["open"]["candidate"]),
+            (&json!("NO PASS"), &json!([]))
+        );
+        assert!(said(
+            &c,
+            "warnings",
+            "2 attempt(s) in the candidate file were ended"
+        ));
+        assert!(said(
+            &c,
+            "warnings",
+            "1 attempt(s) in the candidate file had to be repeated"
+        ));
     }
 
     #[test]
@@ -630,10 +1085,14 @@ mod tests {
             (
                 edit(&|s| {
                     for r in s["results"].as_array_mut().unwrap() {
-                        r["metadata"]["modelConfirmed"] = false.into();
+                        r["metadata"] = json!({ "mode": "integration", "modelConfirmed": false });
                     }
                 }),
                 "ignores --model",
+            ),
+            (
+                edit(&|s| s["turnTimeoutSeconds"] = 60.into()),
+                "different --turn-timeout",
             ),
             (json!({ "suites": [] }), "holds no results"),
         ];
@@ -647,15 +1106,24 @@ mod tests {
             );
             assert!(report(&c).contains("Not comparable:"));
         }
-        let some = edit(&|s| s["results"][0]["metadata"]["modelConfirmed"] = false.into());
+        // Attempts of unknown origin count against the candidate.
+        let unknown = |s: &mut Value, n: usize| {
+            for r in s["results"].as_array_mut().unwrap().iter_mut().take(n) {
+                r["metadata"] = json!({ "mode": "integration", "modelConfirmed": false });
+            }
+        };
+        let some = edit(&|s| unknown(s, 1));
         let c = compare(&base, &some);
         assert_eq!(c["verdict"], "NO PASS");
-        assert!(
-            c["warnings"][0]
-                .as_str()
-                .unwrap()
-                .starts_with("1 of 9 replies in the candidate")
-        );
+        assert!(said(
+            &c["open"],
+            "candidate",
+            "s/t00 #1: the reply does not show"
+        ));
+        let mut better = run("b", "333", 10);
+        unknown(&mut better["suites"][0], 8);
+        let c = compare(&run("a", "003", 10), &better);
+        assert_eq!(c["verdict"], "NOT DECIDED");
     }
 
     #[test]

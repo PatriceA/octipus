@@ -71,7 +71,20 @@ pub(super) struct Checkout {
 /// How a workspace turn ended.
 pub(super) enum Turn {
     Reply(Value),
-    TimedOut,
+    /// The harness ended it, which is a failed attempt: `flag` is set in the
+    /// result's metadata, `reason` is the verdict of its checks.
+    Cut {
+        flag: &'static str,
+        reason: String,
+    },
+}
+
+/// What a running turn waits for from a person who is not there.
+enum Wait {
+    /// A tool set to ASK.
+    Permission(String),
+    /// The agent's own question (`request_user_approval`).
+    Question(String),
 }
 
 /// The test's fixture folder, below `<eval-dir>/fixtures`.
@@ -201,14 +214,24 @@ fn copy_tree(from: &Path, to: &Path, strict: bool) -> io::Result<()> {
     Ok(())
 }
 
+/// Is `folder` (an absolute path without symlinks) still what it was made as?
+/// An agent can put a symlink in its place or above it.
+fn in_place(folder: &Path) -> bool {
+    folder.canonicalize().is_ok_and(|real| real == folder)
+}
+
 /// Replace `path` in `work` by the agent's version of it, or by nothing when
-/// the agent has none. A symlink on the way counts as none.
+/// the agent has none. A symlink on the way counts as none, the agent's own
+/// folder included.
 fn take_source(agent: &Path, work: &Path, path: &str) -> io::Result<()> {
     let to = work.join(path);
     if to.is_dir() {
         std::fs::remove_dir_all(&to)?;
     } else if to.exists() {
         std::fs::remove_file(&to)?;
+    }
+    if !in_place(agent) {
+        return Ok(());
     }
     let mut from = agent.to_path_buf();
     for part in Path::new(path).components() {
@@ -290,18 +313,31 @@ impl Workspaces {
         if keep.as_ref().is_some_and(|k| k.starts_with(&host)) {
             return Err("--keep-workspaces must be outside --workspace-dir".into());
         }
+        // Copies that a killed run left hold earlier solutions; another run may
+        // also be working there, so they are not removed here.
+        let runs = host.join("eval-runs");
+        let empty = match std::fs::symlink_metadata(&runs) {
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+            Ok(m) => m.is_dir() && std::fs::read_dir(&runs).is_ok_and(|mut d| d.next().is_none()),
+        };
+        if !empty {
+            return Err(format!(
+                "{} is not an empty folder. If no other eval run is working there, it was left by one that was killed: remove it and start again.",
+                runs.display()
+            ));
+        }
         let run = uuid::Uuid::new_v4().simple().to_string()[..12].to_owned();
         Ok(Self {
             fixtures: eval_dir.join("fixtures"),
             agent: format!("{}/eval-runs/{run}", root.trim_end_matches('/')),
-            host: host.join("eval-runs").join(run),
+            host: runs.join(run),
             keep,
             turn_timeout: o.turn_timeout,
         })
     }
 
     /// A fresh copy of `test`'s fixture for one attempt.
-    pub fn copy(&self, test: &Value, attempt: u32) -> Result<Checkout, String> {
+    pub fn copy(&self, test: &Value, attempt: &str) -> Result<Checkout, String> {
         let from = fixture_dir(&self.fixtures, fixture_of(test).unwrap_or_default())?;
         let id: String = test["id"]
             .as_str()
@@ -315,7 +351,14 @@ impl Workspaces {
             agent_path: format!("{}/{name}", self.agent),
         };
         std::fs::create_dir_all(&self.host)
-            .and_then(|()| copy_tree(&from, &copy.folder.0, true))
+            .and_then(|()| {
+                // An agent of an earlier attempt may have moved the folder.
+                if in_place(&self.host) {
+                    copy_tree(&from, &copy.folder.0, true)
+                } else {
+                    Err(io::Error::other("a symlink leads out of the workspace"))
+                }
+            })
             .map_err(|e| {
                 format!(
                     "could not copy the fixture to {}: {e}",
@@ -328,7 +371,8 @@ impl Workspaces {
     /// Keep a finished copy when `--keep-workspaces` asks for it. The copy
     /// itself goes with its [`Checkout`].
     pub fn finish(&self, copy: &Checkout) {
-        if let (Some(keep), Some(name)) = (&self.keep, copy.folder.0.file_name())
+        if in_place(&copy.folder.0)
+            && let (Some(keep), Some(name)) = (&self.keep, copy.folder.0.file_name())
             && let Some(run) = self.host.file_name()
         {
             let to = keep.join(run).join(name);
@@ -339,7 +383,8 @@ impl Workspaces {
     }
 
     /// One turn in a session of its own. While it runs, an approval that
-    /// nobody will give ends it: `/api/chat` would wait for it without limit.
+    /// nobody will give ends it: `/api/chat` would wait for it, for a
+    /// permission even without limit.
     ///
     /// # Errors
     /// Why the attempt says nothing about the model.
@@ -357,11 +402,18 @@ impl Workspaces {
             .ok_or("could not open a session: the answer has no id")?
             .to_owned();
         body["sessionId"] = session.as_str().into();
+        // The list of questions names no session: what was open before the
+        // turn is not this agent's.
+        let before = open_questions(i).await;
         let asked = async {
             loop {
                 tokio::time::sleep(POLL).await;
                 if let Some(tool) = open_approval(i, &session).await {
-                    return tool;
+                    return Wait::Permission(tool);
+                }
+                let new = |q: &(String, String)| !before.iter().any(|(id, _)| *id == q.0);
+                if let Some((_, question)) = open_questions(i).await.into_iter().find(new) {
+                    return Wait::Question(question);
                 }
             }
         };
@@ -369,10 +421,19 @@ impl Workspaces {
             reply = i.call(reqwest::Method::POST, "/api/chat", Some(&body)) => {
                 reply.map(Turn::Reply).map_err(|e| e.to_string())
             }
-            tool = asked => Err(format!(
-                "the agent waits for an approval of {tool}, which nobody gives in an eval run. Allow it for the eval user first (docs/guides/harness-fit.md)."
-            )),
-            () = tokio::time::sleep(self.turn_timeout) => Ok(Turn::TimedOut),
+            wait = asked => match wait {
+                Wait::Permission(tool) => Err(format!(
+                    "the agent waits for an approval of {tool}, which nobody gives in an eval run. Allow it for the eval user first (docs/guides/harness-fit.md)."
+                )),
+                Wait::Question(question) => Ok(Turn::Cut {
+                    flag: "askedUser",
+                    reason: format!("The agent stopped to ask the user: {question}"),
+                }),
+            },
+            () = tokio::time::sleep(self.turn_timeout) => Ok(Turn::Cut {
+                flag: "timedOut",
+                reason: format!("The turn did not end within {} s", self.turn_timeout.as_secs()),
+            }),
         };
         if !matches!(end, Ok(Turn::Reply(_))) {
             stop_agents(i, &session).await;
@@ -395,28 +456,6 @@ impl Workspaces {
             });
         }
         Ok(out.into())
-    }
-
-    /// The checks of a turn that was cut off: all failed.
-    pub fn unchecked(&self, test: &Value) -> Value {
-        let seconds = self.turn_timeout.as_secs();
-        test["assertions"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|a| {
-                if a["type"] == "command_passes" {
-                    verdict(
-                        a,
-                        false,
-                        "not run",
-                        &format!("The turn did not end within {seconds} s"),
-                    )
-                } else {
-                    Value::Null
-                }
-            })
-            .collect()
     }
 
     async fn check(&self, test: &Value, a: &Value, agent: &Path) -> Result<Value, String> {
@@ -478,6 +517,22 @@ impl Drop for Workspaces {
     }
 }
 
+/// The checks of a turn that was cut off: all failed.
+pub(super) fn unchecked(test: &Value, reason: &str) -> Value {
+    test["assertions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|a| {
+            if a["type"] == "command_passes" {
+                verdict(a, false, "not run", reason)
+            } else {
+                Value::Null
+            }
+        })
+        .collect()
+}
+
 fn verdict(a: &Value, passed: bool, actual: &str, message: &str) -> Value {
     json!({
         "type": "command_passes", "passed": passed, "expected": a["command"], "actual": actual,
@@ -495,6 +550,24 @@ async fn open_approval(i: &Integration, session: &str) -> Option<String> {
         .find(|r| r["sessionId"] == session)?;
     let text = |k: &str| r[k].as_str().unwrap_or("?").to_owned();
     Some(format!("{}/{}", text("toolId"), text("action")))
+}
+
+/// `(id, question)` of every question the user has not answered.
+async fn open_questions(i: &Integration) -> Vec<(String, String)> {
+    let path = "/api/chat/approvals/pending";
+    let open = i
+        .call(reqwest::Method::GET, path, None)
+        .await
+        .unwrap_or_default();
+    open["approvals"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let text = a["question"].as_str().or(a["summary"].as_str());
+            Some((a["requestId"].as_str()?.into(), text.unwrap_or("?").into()))
+        })
+        .collect()
 }
 
 /// Stop what still runs in the session of an abandoned turn.
@@ -617,6 +690,7 @@ mod tests {
 
     /// An eval folder and a run in it, without a backend.
     fn workspaces(fixtures: &Path, dir: &Path) -> Workspaces {
+        let dir = dir.canonicalize().unwrap();
         Workspaces {
             fixtures: fixtures.to_path_buf(),
             host: dir.join("ws/eval-runs/r1"),
@@ -703,7 +777,8 @@ mod tests {
     #[test]
     fn fixtures_and_sources_do_not_follow_symlinks_out() {
         let dir = tempfile::tempdir().unwrap();
-        let (d, link) = (dir.path(), std::os::unix::fs::symlink::<PathBuf, PathBuf>);
+        let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+        let d = &dir.path().canonicalize().unwrap();
         write(&d.join("secret/key"), "s3cret");
         write(&d.join("fixtures/t/repo/a.py"), "a");
         link(d.join("secret"), d.join("fixtures/out")).unwrap();
@@ -715,7 +790,7 @@ mod tests {
         link(d.join("secret/key"), d.join("fixtures/t/repo/b.py")).unwrap();
         let test = json!({ "id": "x/..", "context": { "fixture": "t/repo" } });
         assert!(
-            workspaces(&fixtures, d).copy(&test, 1).is_err(),
+            workspaces(&fixtures, d).copy(&test, "1").is_err(),
             "a symlink in a fixture"
         );
 
@@ -736,6 +811,20 @@ mod tests {
             work.join("pkg/two.py").exists(),
             "only the named source is replaced"
         );
+        // The agent's whole folder is a link: nothing of it counts.
+        write(&d.join("elsewhere/one.py"), "solution");
+        link(d.join("elsewhere"), d.join("moved")).unwrap();
+        take_source(&d.join("moved"), &work, "one.py").unwrap();
+        assert!(!work.join("one.py").exists());
+        // Or the folder above it: the next attempt gets no copy there.
+        std::fs::remove_file(d.join("fixtures/t/repo/b.py")).unwrap();
+        let w = workspaces(&fixtures, d);
+        write(&d.join("ws/eval-runs/x"), "");
+        assert!(w.copy(&test, "1").is_ok());
+        std::fs::remove_dir_all(&w.host).unwrap();
+        link(d.join("elsewhere"), w.host.clone()).unwrap();
+        assert!(w.copy(&test, "2").is_err());
+        assert!(!d.join("elsewhere/x----2").exists());
     }
 
     #[test]
@@ -746,7 +835,7 @@ mod tests {
         let mut w = workspaces(&dir.path().join("fixtures"), dir.path());
         w.keep = Some(dir.path().join("kept"));
         let test = json!({ "id": "x/..", "context": { "fixture": "t/repo" } });
-        let copy = w.copy(&test, 2).unwrap();
+        let copy = w.copy(&test, "2").unwrap();
         assert_eq!(copy.agent_path, "/agent/eval-runs/r1/x----2");
         let host = dir.path().join("ws/eval-runs/r1/x----2");
         assert_eq!(std::fs::read_to_string(host.join("pkg/a.py")).unwrap(), "a");
@@ -757,7 +846,7 @@ mod tests {
         assert!(!host.exists());
         let kept = dir.path().join("kept/r1/x----2/pkg/a.py");
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "changed");
-        let again = w.copy(&test, 2).unwrap();
+        let again = w.copy(&test, "2").unwrap();
         assert_eq!(std::fs::read_to_string(host.join("pkg/a.py")).unwrap(), "a");
         drop(again);
         drop(w);
@@ -867,7 +956,7 @@ mod tests {
         for test in tests {
             let id = test["id"].as_str().unwrap();
             let task = eval.join("fixtures/harness-fit").join(id);
-            let copy = w.copy(test, 1).unwrap();
+            let copy = w.copy(test, "1").unwrap();
             let repo = &copy.folder.0;
             let verdict = async |what: &str, passes: bool| {
                 let v = w.checks(test, &copy).await.unwrap();

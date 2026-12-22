@@ -1376,25 +1376,50 @@ impl Integration {
     }
 }
 
+/// Why an attempt was not graded.
+enum Miss {
+    /// It could not be run, or says nothing about the model.
+    Setup(String),
+    /// The backend answered with an error text instead of a reply.
+    TurnFailed(String),
+}
+
+impl From<String> for Miss {
+    fn from(reason: String) -> Self {
+        Self::Setup(reason)
+    }
+}
+
+/// How often a failed turn is repeated, and the pause before.
+const RETRIES: usize = 2;
+const RETRY_PAUSE: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(5)
+} else {
+    std::time::Duration::from_secs(20)
+};
+/// How `/api/chat` starts its answer, with HTTP 200, when the turn broke off.
+const TURN_FAILED: &str = "I encountered an error";
+
 /// `runTestIntegration`: one turn through `/api/chat`, its reply,
 /// classification, routed roles, tools and usage, and for a workspace test
 /// the verdicts of its `command_passes` checks. A failed call is the reply
 /// `[INTEGRATION_ERROR] …`, never a crash.
 ///
 /// # Errors
-/// Why the attempt says nothing about the model: another model answered, the
-/// model is not available, or a workspace test could not be run.
+/// Why there is nothing to grade: another model answered, the model is not
+/// available, a limit refused the turn, the turn failed, or a workspace test
+/// could not be run.
 async fn run_integration(
     i: &Integration,
     test: &Value,
     model: Option<&str>,
-    attempt: u32,
-) -> Result<Value, String> {
+    attempt: &str,
+) -> Result<Value, Miss> {
     let input = test["input"].as_str().unwrap_or_default();
     let copy = if needs_workspace(test) {
-        let w = i.workspaces.as_ref().ok_or(
-            "context.fixture needs --workspace-dir: the folder of this host the backend's agent works in.",
-        )?;
+        let w = i.workspaces.as_ref().ok_or_else(|| {
+            "context.fixture needs --workspace-dir: the folder of this host the backend's agent works in.".to_owned()
+        })?;
         Some((w, w.copy(test, attempt)?))
     } else {
         None
@@ -1422,12 +1447,12 @@ async fn run_integration(
         body["message"] = input.replace(PLACEHOLDER, &copy.agent_path).into();
         match w.turn(i, body).await? {
             Turn::Reply(data) => Ok(data),
-            Turn::TimedOut => {
+            Turn::Cut { flag, reason } => {
                 w.finish(copy);
                 return Ok(json!({
                     "latencyMs": elapsed(start),
-                    "checks": w.unchecked(test),
-                    "metadata": { "input": input, "mode": "integration", "timedOut": true },
+                    "checks": workspace::unchecked(test, &reason),
+                    "metadata": { "input": input, "mode": "integration", flag: true },
                 }));
             }
         }
@@ -1438,7 +1463,9 @@ async fn run_integration(
     let latency = elapsed(start);
     let data = match sent {
         Ok(data) => data,
-        Err(e) if e.code.as_deref() == Some("model_unavailable") => return Err(e.to_string()),
+        Err(e) if e.code.as_deref() == Some("model_unavailable") => {
+            return Err(e.to_string().into());
+        }
         Err(e) => {
             return Ok(json!({
                 "latencyMs": latency,
@@ -1447,20 +1474,31 @@ async fn run_integration(
             }));
         }
     };
+    let reply = data["response"].as_str().unwrap_or_default();
+    if let Some(limit) = data["metadata"]["limit"].as_object() {
+        return Err(Miss::Setup(format!(
+            "a limit refused the turn ({}): {reply}",
+            js_string(limit.get("code"))
+        )));
+    }
+    if data["usage"].is_null() && reply.starts_with(TURN_FAILED) {
+        return Err(Miss::TurnFailed(reply.to_owned()));
+    }
     let mut ctx = context_of(&data, input, latency);
     if let Some(wanted) = model {
         let used = data["usage"]["models"].as_array().filter(|u| !u.is_empty());
         if let Some(used) = used {
             let Some(name) = i.answered(wanted, used).await else {
-                return Err(format!(
+                return Err(Miss::Setup(format!(
                     "asked for model \"{wanted}\", but {} answered",
                     js_string(Some(&data["usage"]["models"]))
-                ));
+                )));
             };
             ctx["metadata"]["answeredBy"] = name.into();
         }
-        // Without usage nothing shows which model answered: the turn failed, a
-        // CLI agent took part, or an older backend ignored `model`.
+        // Without usage nothing shows which model answered: the turn was
+        // stopped, a CLI agent took part, the provider counts no tokens, or an
+        // older backend ignored `model`.
         ctx["metadata"]["modelConfirmed"] = used.is_some().into();
     }
     if let Some((w, copy)) = &copy {
@@ -1586,10 +1624,35 @@ pub(super) async fn run_test(test: &Value, suite: &str, attempt: u32, m: Models<
     }
     let input = test["input"].as_str().unwrap_or_default();
     if let Some(i) = m.integration {
-        return match run_integration(i, test, m.model, attempt).await {
-            Ok(ctx) => finish(test, suite, attempt, m, input, ctx).await,
-            Err(reason) => error_result(test, suite, &reason, attempt),
-        };
+        // The replies of turns that failed: a provider's outage is no work of
+        // the model, so the turn gets a new session and a new copy.
+        let mut failed: Vec<String> = vec![];
+        loop {
+            let name = match failed.len() {
+                0 => attempt.to_string(),
+                n => format!("{attempt}-retry{n}"),
+            };
+            let mut r = match run_integration(i, test, m.model, &name).await {
+                Ok(ctx) => finish(test, suite, attempt, m, input, ctx).await,
+                Err(Miss::Setup(reason)) => error_result(test, suite, &reason, attempt),
+                Err(Miss::TurnFailed(reply)) => {
+                    failed.push(reply.clone());
+                    if failed.len() <= RETRIES {
+                        tokio::time::sleep(RETRY_PAUSE).await;
+                        continue;
+                    }
+                    let mut r = error_result(test, suite, &reply, attempt);
+                    r["assertions"][0]["actual"] = "TURN_FAILED".into();
+                    r["metadata"] =
+                        json!({ "input": input, "mode": "integration", "turnFailed": reply });
+                    r
+                }
+            };
+            if !failed.is_empty() {
+                r["metadata"]["failedTurns"] = failed.into();
+            }
+            return r;
+        }
     }
     let start = Instant::now();
     let c = classify_message(input);
@@ -1715,7 +1778,8 @@ fn selected<'a>(suite: &'a Value, tags: &[String]) -> Vec<&'a Value> {
 /// `runSuite`: the run's model (`--model`, the suite's `defaultModel`, else
 /// the database default when a test needs a reply) and grader (`--grader`,
 /// else that model when a test is graded), then every attempt of every test
-/// (tests filtered by tag), the totals and per-test stats.
+/// (tests filtered by tag), the totals and per-test stats. `after_test` gets
+/// the suite's results so far, so that a run cut off keeps them.
 ///
 /// # Errors
 /// `getDefaultModel`'s error (no model configured).
@@ -1725,6 +1789,7 @@ pub(super) async fn run_suite(
     repeat: u32,
     k: u32,
     opts: Models<'_>,
+    after_test: &(dyn Fn(Value) + Sync),
 ) -> Result<Value, String> {
     let start = Instant::now();
     let name = suite["name"].as_str().unwrap_or_default();
@@ -1760,10 +1825,12 @@ pub(super) async fn run_suite(
             let r = run_test(t, name, attempt, m).await;
             // Such a run takes hours; show that it moves.
             if needs_workspace(t) && m.integration.is_some() {
-                let outcome = match r["metadata"]["setupError"].as_str() {
-                    Some(e) => format!("SETUP ERROR: {e}"),
-                    None if r["passed"] == true => "passed".into(),
-                    None => "failed".into(),
+                let m = &r["metadata"];
+                let outcome = match (m["setupError"].as_str(), m["turnFailed"].as_str()) {
+                    (Some(e), _) => format!("SETUP ERROR: {e}"),
+                    (_, Some(e)) => format!("TURN FAILED: {e}"),
+                    _ if r["passed"] == true => "passed".into(),
+                    _ => "failed".into(),
                 };
                 eprintln!(
                     "[{}/{}] {} #{attempt}: {outcome} ({} s)",
@@ -1775,7 +1842,21 @@ pub(super) async fn run_suite(
             }
             results.push(r);
         }
+        if m.integration.is_some() {
+            after_test(suite_result(name, model.as_deref(), &results, k, start));
+        }
     }
+    Ok(suite_result(name, model.as_deref(), &results, k, start))
+}
+
+/// The results of one suite as they are saved.
+fn suite_result(
+    name: &str,
+    model: Option<&str>,
+    results: &[Value],
+    k: u32,
+    start: Instant,
+) -> Value {
     let passed = results.iter().filter(|r| r["passed"] == true).count();
     let total: f64 = results
         .iter()
@@ -1787,12 +1868,12 @@ pub(super) async fn run_suite(
     } else {
         total / results.len() as f64
     };
-    let stats = summarize_attempts(name, &results, k);
-    Ok(json!({
+    let stats = summarize_attempts(name, results, k);
+    json!({
         "suite": name, "model": model, "totalTests": results.len(), "passed": passed, "failed": results.len() - passed,
         "score": num(score), "results": results, "stats": stats,
         "duration": elapsed(start), "timestamp": iso_now(),
-    }))
+    })
 }
 
 // ── stats ────────────────────────────────────────────────────────────
@@ -2287,20 +2368,31 @@ pub(super) fn to_json(suites: &[Value]) -> Value {
     json!({ "timestamp": iso_now(), "suites": suites, "summary": summary })
 }
 
-/// `saveResults`: `<dir>/eval-<YYYY-MM-DDTHH-MM-SS>.json`.
-pub(super) fn save(report: &Value, dir: &Path) -> std::io::Result<std::path::PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let ts: String = iso_now()
+/// Now as `<YYYY-MM-DDTHH-MM-SS>`, for a file name.
+pub(super) fn file_time() -> String {
+    iso_now()
         .replace([':', '.'], "-")
         .chars()
         .take(19)
-        .collect();
-    let path = dir.join(format!("eval-{ts}.json"));
-    std::fs::write(
-        &path,
-        serde_json::to_string_pretty(report).map_err(std::io::Error::other)?,
-    )?;
+        .collect()
+}
+
+/// `saveResults`: `<dir>/eval-<YYYY-MM-DDTHH-MM-SS>.json`.
+pub(super) fn save(report: &Value, dir: &Path) -> std::io::Result<std::path::PathBuf> {
+    let path = dir.join(format!("eval-{}.json", file_time()));
+    save_as(report, &path)?;
     Ok(path)
+}
+
+/// Write `report` whole or not at all: a run may be cut off at any time.
+pub(super) fn save_as(report: &Value, path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let text = serde_json::to_string_pretty(report).map_err(std::io::Error::other)?;
+    let new = path.with_extension("tmp");
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, path)
 }
 
 // ── regression gate ──────────────────────────────────────────────────
@@ -2428,7 +2520,9 @@ mod tests {
     async fn routing_suite_classifies_natively_and_blocks_what_unit_mode_cannot_see() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../eval");
         let routing = load_suites(&dir, Some("routing")).pop().unwrap();
-        let r = run_suite(&routing, &[], 1, 1, Models::NONE).await.unwrap();
+        let r = run_suite(&routing, &[], 1, 1, Models::NONE, &|_| ())
+            .await
+            .unwrap();
         let results = r["results"].as_array().unwrap();
         assert_eq!(r["totalTests"], results.len());
         // Every test either ran the classifier or carries a setup error.
@@ -2462,14 +2556,16 @@ mod tests {
         assert_eq!(r["unsafe"], json!(["1:confidence_above"]));
         assert_eq!(r["completed"], false);
         assert!(
-            run_suite(&s, &["y".into()], 1, 1, Models::NONE)
+            run_suite(&s, &["y".into()], 1, 1, Models::NONE, &|_| ())
                 .await
                 .unwrap()["results"]
                 .as_array()
                 .unwrap()
                 .is_empty()
         );
-        let repeated = run_suite(&s, &[], 3, 3, Models::NONE).await.unwrap();
+        let repeated = run_suite(&s, &[], 3, 3, Models::NONE, &|_| ())
+            .await
+            .unwrap();
         assert_eq!(repeated["stats"][0]["attempts"], 3);
         assert_eq!(repeated["stats"][0]["passAtK"], 0);
     }

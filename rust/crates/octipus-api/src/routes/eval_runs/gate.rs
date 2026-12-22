@@ -120,13 +120,15 @@ fn tests_by_key(suites: &[Value]) -> HashMap<String, &Value> {
     map
 }
 
-/// `attemptsByKey`: graded attempts in run order (setup errors excluded).
+/// `attemptsByKey`: graded attempts in run order (setup errors and turns that
+/// failed at the provider excluded).
 fn attempts_by_key(results: &[Value]) -> Vec<(String, Vec<&Value>)> {
     let mut out: Vec<(String, Vec<&Value>)> = Vec::new();
     for s in results {
         let suite = s["suite"].as_str().unwrap_or_default();
         for r in s["results"].as_array().into_iter().flatten() {
-            if js::truthy(&r["metadata"]["setupError"]) {
+            let m = &r["metadata"];
+            if js::truthy(&m["setupError"]) || js::truthy(&m["turnFailed"]) {
                 continue;
             }
             let k = key(suite, r["testId"].as_str().unwrap_or_default());

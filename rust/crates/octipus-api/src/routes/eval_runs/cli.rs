@@ -2,7 +2,8 @@
 //! plus `octipus eval decisions` (decisions-cli.ts) and `octipus eval
 //! compare`. Same options and exit
 //! codes: 0 every test passed, 1 a test failed or regressed (or bad usage),
-//! 2 the run could not be set up. Ctrl-C cancels with 130 and saves nothing.
+//! 2 the run could not be set up. Ctrl-C cancels with 130; an integration run
+//! keeps what it had in `eval/results/partial-<time>.json`.
 
 use std::path::Path;
 use std::time::Duration;
@@ -121,7 +122,9 @@ Options:
   --turn-timeout <s>      Longest time of a turn in such a test (default 1800)
   --detailed, -d          Show all assertion details (not just failures)
   --json, -j              Output JSON only (no console table)
-  --no-save               Don't save results to eval/results/
+  --no-save               Don't save results to eval/results/. Otherwise a run
+                          with --integration that is cut off leaves the finished
+                          tests there as partial-<time>.json.
   --eval-dir <path>       Custom eval directory (default: ./eval)
   --baseline <path>       Gate on regressions against a previous results file.
                           Pass \"latest\" for the newest file in eval/results/.
@@ -268,12 +271,38 @@ pub(super) async fn run(
         model: o.model.as_deref(),
         grader: o.grader.as_deref(),
     };
+    let results_dir = dir.join("results");
+    let partial = results_dir.join(format!("partial-{}.json", suites::file_time()));
+    if o.integration && !o.no_save {
+        eprintln!(
+            "Until the run ends, finished tests are kept in {}",
+            partial.display()
+        );
+    }
     let mut results = vec![];
     for s in &loaded {
-        match suites::run_suite(s, &o.tags, repeat, k, models).await {
-            Ok(mut r) => {
-                // What `eval compare` needs to know that two runs match.
-                r["fingerprints"] = gate::fingerprints(s, &dir);
+        // What `eval compare` needs to know that two runs match.
+        let prints = gate::fingerprints(s, &dir);
+        let complete = |mut r: serde_json::Value| {
+            r["fingerprints"] = prints.clone();
+            if o.workspace_dir.is_some() {
+                r["turnTimeoutSeconds"] = turn_timeout(&o).into();
+            }
+            r
+        };
+        let keep = |so_far: serde_json::Value| {
+            if o.no_save {
+                return;
+            }
+            let mut all = results.clone();
+            all.push(complete(so_far));
+            if let Err(e) = suites::save_as(&suites::to_json(&all), &partial) {
+                eprintln!("Could not save the results so far: {e}");
+            }
+        };
+        match suites::run_suite(s, &o.tags, repeat, k, models, &keep).await {
+            Ok(r) => {
+                let r = complete(r);
                 results.push(r);
             }
             Err(e) => {
@@ -296,11 +325,14 @@ pub(super) async fn run(
     } else {
         println!("{}", suites::report_console(&results, o.detailed));
     }
-    let results_dir = dir.join("results");
     if !o.no_save {
         match suites::save(&report, &results_dir) {
-            Ok(p) if !o.json_only => println!("Results saved to {}", p.display()),
-            Ok(_) => {}
+            Ok(p) => {
+                let _ = std::fs::remove_file(&partial);
+                if !o.json_only {
+                    println!("Results saved to {}", p.display());
+                }
+            }
             Err(e) => {
                 eprintln!("Eval runner failed: could not save results: {e}");
                 return 2;
@@ -344,10 +376,15 @@ fn unconfirmed(results: &[serde_json::Value]) -> Option<String> {
     let open = asked.iter().filter(|c| !**c).count();
     (open > 0).then(|| {
         format!(
-            "WARNING: {open} of {} replies do not show which model answered. The turn failed, a CLI agent took part, or the backend is older than --model and ignored it. If it is all of them, these results are no measurement of the model.",
+            "WARNING: {open} of {} replies do not show which model answered: a CLI agent took part, the provider counts no tokens, or the backend is older than --model and ignored it. If it is all of them, these results are no measurement of the model.",
             asked.len()
         )
     })
+}
+
+/// The longest time of a workspace turn, in seconds.
+fn turn_timeout(o: &Opts) -> u32 {
+    o.turn_timeout.unwrap_or(1800)
 }
 
 /// `getApiToken`; empty when there is none.
@@ -387,7 +424,7 @@ async fn integration_of(
         let options = workspace::Options {
             workspace_dir: cwd.join(w),
             keep: o.keep_workspaces.as_ref().map(|k| cwd.join(k)),
-            turn_timeout: Duration::from_secs(o.turn_timeout.unwrap_or(1800).into()),
+            turn_timeout: Duration::from_secs(turn_timeout(o).into()),
         };
         backend.workspaces = Some(workspace::Workspaces::open(&backend, dir, options).await?);
     }

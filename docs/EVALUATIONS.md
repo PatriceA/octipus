@@ -178,7 +178,7 @@ A test can hand the agent a small repository and judge what it did there
       - type: command_passes
         command: python3 -m unittest discover -s tests
         sources: [cache.py]                 # what is taken from the agent
-        overlay: my-suite/fix-cache/checks  # optional: tests it never sees
+        overlay: my-suite/fix-cache/checks  # optional: tests it is not given
         timeoutSeconds: 60                  # default 60
 ```
 
@@ -193,19 +193,30 @@ octipus eval my-suite --integration --workspace-dir ~/.octipus/workspace/users/<
   run of all suites without it skips suites made only of such tests.
 - **Copies.** Every attempt gets its own copy in `eval-runs/` there;
   `{{workspace}}` becomes its path. It is removed afterwards, on Ctrl-C too.
+  A killed run leaves it behind; the next run then stops until you remove it.
   `--keep-workspaces <dir>` keeps the agent's files in another folder.
 - **`command_passes`** passes when the command ends with exit code 0 in time.
   It runs in a new folder made of the fixture, the agent's version of `sources`,
   and `overlay` on top, so changed tests or planted files elsewhere have no
   effect. Exit code, duration, time-out and the end of the output are in the
   results.
-- **It is not a sandbox.** The command runs the agent's code on the machine of
+- **The agent can look for the answers.** With the default
+  `security.shellSandbox=off` its shell reads everything the backend's user can
+  read, `eval/fixtures/` included. Set `security.shellSandbox` to `required`
+  with bubblewrap (`bwrap`) installed and keep the eval folder outside the
+  workspace, `/usr`, `/etc`, `/opt` and `/tmp`, or run the backend in a container
+  without this repository. Firejail is not enough: it hides only what lies in the
+  same top-level folder as the workspace.
+- **The command is not sandboxed.** It runs the agent's code on the machine of
   the harness, as your user, with network access. It gets no variables of the
   harness but `PATH`. Code that sets out to cheat can still end the test process
   with exit code 0. Use a machine or container you can afford to lose.
 - **Turns.** A turn ends after `--turn-timeout` seconds (1800) as a failed
-  attempt. One that waits for an approval is stopped and reported as a setup
-  error with the tool's name.
+  attempt, and so does one in which the agent asks the user a question. One that
+  waits for the permission to use a tool is stopped and reported as a setup error
+  with the tool's name.
+- **Interrupted runs.** Every `--integration` run writes `partial-<time>.json` to
+  `eval/results/` after each test and removes it at the end. There is no resume.
 
 ### Comparing two models
 
@@ -213,30 +224,47 @@ Integration results carry the `usage` the backend counted: tokens, tool calls
 and failed tool calls, child agents included. A failed call is one that broke
 off, not a command that ended with an error or a tool that answered with one.
 The backend leaves `usage` out when a turn failed, a CLI agent took part or the
-provider reported no tokens; that shows as "not reported", never as zero, and
-such an attempt stays out of the comparison of calls and tokens.
+provider reported no tokens; that shows as "not reported", never as zero.
 
-With `--model`, an attempt answered by another model is a setup error, and so is
-a model the backend refuses (`model_unavailable`). An attempt without `usage`
-does not show which model answered: it is graded, but marked
-`modelConfirmed: false`, with a warning. A file with none confirmed is not
-comparable, since a backend that ignores `--model` looks like that.
+- **A turn that fails** ("I encountered an error…", a provider outage) is not
+  graded. It is repeated up to twice, with a new copy and session after 20
+  seconds. If it still fails, the attempt is saved as `turnFailed` with the text.
+- **A limit** (quota or budget), a model the backend refuses and a reply from
+  another model than `--model` are setup errors.
+- **A reply without `usage`** does not show which model answered. It is graded,
+  but marked `modelConfirmed: false`.
 
 ```bash
 octipus eval compare base.json candidate.json   # --json for the raw numbers
 ```
 
-The two files must hold the same tests with the same fingerprints and number of
-attempts, from two models, without setup errors; otherwise the exit code is 2.
-A task is **solved** when more than half of its attempts passed. The gate is
-passed (exit 0, else 1) when one of these holds:
+The two files must hold the same tests with the same fingerprints, number of
+attempts and `--turn-timeout`, from two models, without setup errors, and some
+reply must show each model. A task is **solved** when more than half of its
+attempts passed. The gate holds when one of these does:
 
-- the pass rate over all attempts is at least 10 points higher, or more tasks
-  are newly solved than lost with p < 0.05 in an exact two-sided sign test over
-  those tasks;
-- at least as many tasks are solved and at least as many attempts pass, with 30%
-  fewer tool calls in total on the tasks both solved (the mean of the attempts
-  that passed counts for a task).
+| Rule | Counts only if |
+|---|---|
+| The pass rate over all attempts is at least 10 points higher | no fewer tasks are solved |
+| More tasks are newly solved than lost, p < 0.05 in an exact two-sided sign test over them | the pass rate is not lower |
+| 30% fewer tool calls on the tasks both solved, in total **and** in the median task (the mean of the attempts that passed counts for a task) | no fewer tasks are solved, no fewer attempts pass, both solved at least 5 tasks, each of them reports its calls on both sides, and so do 80% of the attempts on them |
+
+An attempt is **open** when its turn failed, its reply does not show the model, or
+a model took part that never does in the other file. The gate must hold with the
+open attempts counted against the candidate (those of the base passed, its own
+failed), as they were recorded, and in its favour. Otherwise it is not decided,
+and the open attempts are listed.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | `PASS` |
+| 1 | `NO PASS`, however the open attempts are counted |
+| 2 | `NOT DECIDED`, or the files are not comparable |
+
+It also prints why a near miss did not count, whether the base passes too much for
++10 points to be possible, which other models took part (child agents use the
+model of their lane), and how many turns were cut off or repeated. A `PASS` on
+the +10 point rule alone can still be chance; the output says so.
 
 `eval/harness-fit.yaml` holds 20 coding tasks for this.
 [guides/harness-fit.md](guides/harness-fit.md) is the walk-through.

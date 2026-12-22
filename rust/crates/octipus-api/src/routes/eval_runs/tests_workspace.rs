@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Json;
@@ -14,12 +15,16 @@ use serde_json::{Value, json};
 
 use super::cli;
 
+const PROVIDER_DOWN: &str =
+    "I encountered an error while processing your request: provider unavailable (503)";
+
 struct Fake {
     /// The files root of the token's user.
     root: PathBuf,
     /// Every folder the agent was sent to.
     seen: Mutex<Vec<PathBuf>>,
     stopped: Mutex<Vec<String>>,
+    turns: AtomicUsize,
 }
 
 /// The fake agent. What it does depends on the model it is asked for.
@@ -36,10 +41,28 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (Status
     );
     fake.seen.lock().unwrap().push(dir.clone());
     let model = body["model"].as_str().unwrap_or("default-model");
+    let turn = fake.turns.fetch_add(1, Ordering::Relaxed);
+    let broken = |text: &str, metadata: Value| {
+        let reply = json!({ "response": text, "sessionId": "s1", "metadata": metadata });
+        (StatusCode::OK, Json(reply))
+    };
+    match model {
+        // Works on one of the files, then the provider fails.
+        "outage" => {
+            std::fs::write(dir.join("answer"), "right\n").unwrap();
+            return broken(PROVIDER_DOWN, json!({ "latencyMs": 5 }));
+        }
+        "shaky" if turn.is_multiple_of(3) => return broken(PROVIDER_DOWN, json!({})),
+        "poor" => {
+            let limit = json!({ "limit": { "code": "QUOTA_EXCEEDED" } });
+            return broken("The daily budget is used up.", limit);
+        }
+        _ => {}
+    }
     let task = dir.file_name().unwrap().to_str().unwrap().to_owned();
     let solves = match model {
         "base-id" => task.starts_with("easy"),
-        "adapted" => true,
+        "adapted" | "shaky" => true,
         "cheater" => {
             std::fs::write(dir.join("check.sh"), "exit 0\n").unwrap();
             false
@@ -50,7 +73,7 @@ async fn chat(State(fake): State<Arc<Fake>>, Json(body): Json<Value>) -> (Status
                 Json(json!({ "error": "no model gone", "code": "model_unavailable" })),
             );
         }
-        "waits" | "sleeps" => std::future::pending().await,
+        "waits" | "asks" | "sleeps" => std::future::pending().await,
         _ => false,
     };
     if solves {
@@ -78,6 +101,7 @@ async fn backend(root: &Path) -> (String, Arc<Fake>) {
         root: root.to_path_buf(),
         seen: Mutex::default(),
         stopped: Mutex::default(),
+        turns: AtomicUsize::new(0),
     });
     let app = axum::Router::new()
         .route(
@@ -103,6 +127,19 @@ async fn backend(root: &Path) -> (String, Arc<Fake>) {
                     { "sessionId": "s1", "toolId": "shell", "action": "execute" },
                 ]);
                 Json(json!({ "requests": if asks { open } else { json!([]) } }))
+            }),
+        )
+        .route(
+            "/api/chat/approvals/pending",
+            get(|State(f): State<Arc<Fake>>| async move {
+                let mut open = vec![json!({ "requestId": "old", "question": "Someone else?" })];
+                // The agent's question comes with its turn.
+                let turns = f.turns.load(Ordering::Relaxed);
+                if turns > 0 && f.root.join("question").exists() {
+                    let id = format!("new{turns}");
+                    open.push(json!({ "requestId": id, "question": "Shall I go on?" }));
+                }
+                Json(json!({ "approvals": open }))
             }),
         )
         .route(
@@ -266,6 +303,11 @@ async fn attempts_that_prove_nothing_are_setup_errors() {
     );
     let e = s.setup_error(&ws("gone")).await;
     assert!(e.contains("model_unavailable"), "{e}");
+    let e = s.setup_error(&ws("poor")).await;
+    assert!(
+        e.contains("a limit refused the turn (QUOTA_EXCEEDED): The daily"),
+        "{e}"
+    );
     // The agent asks for an approval that nobody gives.
     std::fs::write(s.dir.path().join("ws/asks"), "").unwrap();
     s.fake.stopped.lock().unwrap().clear();
@@ -283,6 +325,57 @@ async fn attempts_that_prove_nothing_are_setup_errors() {
     );
     let inside = ["--workspace-dir", "ws", "--keep-workspaces", "ws/kept"];
     assert_eq!(s.eval(&inside).await, 2);
+    // What a killed run left, solutions perhaps.
+    std::fs::create_dir_all(s.dir.path().join("ws/eval-runs/old/easy-1")).unwrap();
+    assert_eq!(s.eval(&ws("adapted")).await, 2);
+    std::fs::remove_dir_all(s.dir.path().join("ws/eval-runs")).unwrap();
+    std::os::unix::fs::symlink(s.dir.path(), s.dir.path().join("ws/eval-runs")).unwrap();
+    assert_eq!(s.eval(&ws("adapted")).await, 2);
+}
+
+#[tokio::test]
+async fn a_failed_turn_is_repeated_and_never_graded() {
+    let s = Setup::new().await;
+    let ws = |model| ["--workspace-dir", "ws", "-m", model];
+    assert_eq!(s.eval(&ws("outage")).await, 1);
+    let saved = s.saved("outage.json");
+    for r in saved["suites"][0]["results"].as_array().unwrap() {
+        assert_eq!(r["passed"], false);
+        assert_eq!(r["metadata"]["turnFailed"], PROVIDER_DOWN);
+        assert_eq!(r["metadata"]["failedTurns"].as_array().unwrap().len(), 3);
+        assert_eq!(r["assertions"][0]["actual"], "TURN_FAILED");
+        assert_eq!(r["assertions"][0]["message"], PROVIDER_DOWN);
+        assert!(r["metadata"]["setupError"].is_null());
+    }
+    // Every try had a new copy (the fake checks that it is untouched).
+    let mut seen = std::mem::take(&mut *s.fake.seen.lock().unwrap());
+    assert_eq!(seen.len(), 6);
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 6);
+
+    s.fake.turns.store(0, Ordering::Relaxed);
+    assert_eq!(s.eval(&ws("shaky")).await, 0, "the second try answers");
+    let saved = s.saved("shaky.json");
+    let r = &saved["suites"][0]["results"][0];
+    assert_eq!(r["passed"], true);
+    assert_eq!(r["metadata"]["failedTurns"], json!([PROVIDER_DOWN]));
+    assert_eq!(saved["suites"][0]["turnTimeoutSeconds"], 1800);
+}
+
+#[tokio::test]
+async fn an_agent_that_asks_the_user_has_failed() {
+    let s = Setup::new().await;
+    std::fs::write(s.dir.path().join("ws/question"), "").unwrap();
+    assert_eq!(s.eval(&["--workspace-dir", "ws", "-m", "asks"]).await, 1);
+    let saved = s.saved("asks.json");
+    let r = &saved["suites"][0]["results"][0];
+    assert_eq!(r["metadata"]["askedUser"], true, "{r}");
+    assert_eq!(
+        r["assertions"][0]["message"],
+        "The agent stopped to ask the user: Shall I go on?"
+    );
+    assert_eq!(*s.fake.stopped.lock().unwrap(), ["a1", "a1"]);
 }
 
 #[tokio::test]
@@ -307,11 +400,24 @@ async fn a_turn_without_end_is_a_failed_attempt() {
     );
     assert_eq!(*s.fake.stopped.lock().unwrap(), ["a1", "a1"]);
 
-    // Cancelled in the middle of a turn: the copy goes away.
-    let args = ["--workspace-dir", "ws", "-m", "sleeps"];
-    let cut = tokio::time::timeout(std::time::Duration::from_millis(500), s.eval(&args)).await;
+    // Cancelled in the middle of a turn: the copy goes away, the results of
+    // the finished test stay.
+    let args = [
+        "--workspace-dir",
+        "ws",
+        "--turn-timeout",
+        "2",
+        "-m",
+        "sleeps",
+    ];
+    let cut = tokio::time::timeout(std::time::Duration::from_secs(3), s.eval(&args)).await;
     assert!(cut.is_err());
-    assert_eq!(s.fake.seen.lock().unwrap().len(), 3);
+    assert_eq!(s.fake.seen.lock().unwrap().len(), 4);
+    let kept = s.saved("cut.json");
+    let suite = &kept["suites"][0];
+    assert_eq!(suite["results"].as_array().unwrap().len(), 1);
+    assert!(suite["fingerprints"]["easy"].is_string());
+    assert_eq!(suite["turnTimeoutSeconds"], 2);
     assert_eq!(
         std::fs::read_dir(s.dir.path().join("ws")).unwrap().count(),
         0

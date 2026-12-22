@@ -6,9 +6,13 @@ description: Twenty coding tasks on small repositories, each decided by its test
 #
 # fixtures/harness-fit/<task>/
 #   repo/      what the agent gets
-#   checks/    the tests that decide; the agent never sees them, and they check
-#              only what the prompt, the README or the docs in repo/ say
+#   checks/    the tests that decide; they check only what the prompt, the
+#              README or the docs in repo/ say
 #   solution/  one way to pass; proves that the task can be solved
+#
+# The agent is not given checks/ and solution/, but its shell can read them
+# wherever this folder is readable: the guide says how to hide it.
+# Keep everything here working with Python 3.8 and the standard library.
 
 tests:
   - id: recurrence
