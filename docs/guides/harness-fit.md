@@ -79,7 +79,7 @@ does ends up in that user's data.
 
    ```bash
    WS=...                     # the personal workspace's id, GET /api/workspaces
-   END=2026-12-31T00:00:00Z   # when the permission ends
+   END=...                    # when the permission ends, as 2027-01-31T00:00:00Z
    allow() {
      curl -X PUT "$URL/api/tools/permissions" -H "Authorization: Bearer $OCTIPUS_API_KEY" \
        -H 'Content-Type: application/json' \
