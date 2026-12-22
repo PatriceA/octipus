@@ -272,7 +272,10 @@ rollout  {"prompt":[…],"completion":[…],"tools":[…],"reward_inputs":{"veri
 - **Only replies the agent kept are targets.** A reply counts when the next
   request holds it or when it became the final response. One that was dropped
   because new guidance arrived, replaced by the output guard, or summarised away
-  by a compaction before the trace shows it was kept is left out and counted.
+  by a compaction before the trace shows it was kept is left out. So is the last
+  reply of a run that failed or was stopped before it had an answer, with its
+  tool calls: `tools` ends at the reply before it, and `rollout` skips the run,
+  so a reward set holds few stopped or over-budget runs.
 - **`rollout`** ends the prompt before the run's first reply; the rest is the
   completion. `verified` is `null` when no check ran. Runs with a compaction or
   a tool set change after the first reply, and runs whose last reply was left

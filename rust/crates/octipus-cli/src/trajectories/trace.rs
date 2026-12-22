@@ -344,19 +344,19 @@ impl Replay {
     /// End the run. Its last reply is a target when it became the final
     /// response, give or take what the agent does to a kept one: it removes
     /// echoed `collect_children` markup and appends the sources. The output
-    /// guard's refusal, a stop or an error message is another text. A reply
-    /// with tool calls is never the last word: the agent ran them and did not
-    /// get to the next request, or ignored them because its tools were off.
+    /// guard's refusal, a stop or an error message is another text, also when
+    /// the reply opens with the same words. A reply with tool calls is never
+    /// the last word: the agent ran them and did not get to the next request,
+    /// or ignored them because its tools were off.
     fn finish(&mut self, final_response: &str) {
         let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some(mut reply) = self.response.take() {
             reply.content = strip_swarm_scaffolding(&reply.content);
             let (said, answer) = (words(&reply.content), words(final_response));
-            if reply.tool_calls.is_empty()
-                && !said.is_empty()
-                && !answer.is_empty()
-                && (answer.contains(&said) || said.contains(&answer))
-            {
+            let kept = answer
+                .strip_prefix(&said)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(" _Sources: "));
+            if reply.tool_calls.is_empty() && !said.is_empty() && kept {
                 self.response = Some(reply);
             } else {
                 self.left_out.push(NOT_THE_ANSWER);

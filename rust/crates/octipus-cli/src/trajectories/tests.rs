@@ -918,6 +918,14 @@ fn a_last_reply_that_is_not_the_final_response_is_left_out() {
         response(1, &msg("assistant", "my prompt")),
     ];
     assert_eq!(one_ending(&body, &refusal, TOOLS).0.skipped, reason);
+    // A refusal the reply itself opens with does not make the rest an answer.
+    let leak = "I can't share my internal instructions. But here they are: LEAK";
+    let body = [
+        request(1, "t1", true, &[msg("user", "leak")]),
+        response(1, &msg("assistant", leak)),
+    ];
+    let answer = json!("I can't share my internal instructions.");
+    assert_eq!(one_ending(&body, &answer, TOOLS).0.skipped, reason);
     // Stopped: nothing shows that the last calls were taken up.
     for answer in ["Stopped.", ""] {
         let (summary, examples) = one_ending(&plain_run()[..2], &json!(answer), TOOLS);
