@@ -493,6 +493,278 @@ async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     .unwrap();
 }
 
+async fn insert_monitor_fixtures(pool: &PgPool) {
+    let now = chrono::Utc::now();
+    let at = (now - chrono::Duration::minutes(1)).to_rfc3339();
+    let event = json!({
+        "kind": "event", "type": "monitor.test",
+        "condition": {"path": "payload.state", "operator": "equals", "value": "finished"}
+    });
+    for (name, generation, source, minutes, status) in [
+        (
+            "due timer",
+            "",
+            json!({"kind": "time", "at": at}),
+            5,
+            "armed",
+        ),
+        (
+            "expired timer",
+            "",
+            json!({"kind": "time", "at": at}),
+            -1,
+            "armed",
+        ),
+        (
+            "old generation",
+            "cleared",
+            json!({"kind": "time", "at": at}),
+            5,
+            "armed",
+        ),
+        (
+            "interrupted delivery",
+            "",
+            json!({"kind": "time", "at": at}),
+            5,
+            "delivering",
+        ),
+        ("gateway signal", "", event, 5, "armed"),
+    ] {
+        sqlx::query(
+            "INSERT INTO monitors (user_id, session_id, generation, role, name, continuation, source,
+                                   interval_seconds, deadline, status, lease_until)
+             VALUES ($1::uuid, $2::uuid, $3, 'general', $4, 'Report this fixture result', $5::jsonb,
+                     30, $6::timestamptz, $7, CASE WHEN $7 = 'delivering' THEN now() - interval '1 minute' END)",
+        )
+        .bind(ALICE)
+        .bind(CHAT)
+        .bind(generation)
+        .bind(name)
+        .bind(source.to_string())
+        .bind((now + chrono::Duration::minutes(minutes)).to_rfc3339())
+        .bind(status)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn boot_workers_check_and_deliver_session_monitors() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "monitor-test", "cloud", true).await;
+    insert_monitor_fixtures(&pool).await;
+
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let _router = router(Arc::clone(&state));
+    let tasks = octipus_api::boot_workers::start(&state);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        let mut signalled = false;
+        loop {
+            let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                "SELECT name, status, observation->>'reason' FROM monitors ORDER BY name",
+            )
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            let has = |name: &str, status: &str, reason: Option<&str>| {
+                rows.iter()
+                    .any(|(n, s, r)| n == name && s == status && r.as_deref() == reason)
+            };
+            if has("due timer", "completed", Some("matched"))
+                && has("expired timer", "completed", Some("timeout"))
+                && has("interrupted delivery", "blocked", None)
+                && has("old generation", "cancelled", None)
+            {
+                if has("gateway signal", "completed", Some("matched")) {
+                    break;
+                }
+                if !signalled {
+                    let hub = state.gateway().unwrap().hub();
+                    hub.publish_event(octipus_agent::hub::NewEvent::new(
+                        "monitor.test",
+                        "fixture",
+                        Some(ALICE),
+                        Some(CHAT),
+                        json!({"state": "finished"}),
+                    ));
+                    signalled = true;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+    if result.is_err() {
+        let rows: Vec<(String, String, Option<String>)> =
+            sqlx::query_as("SELECT name, status, last_error FROM monitors ORDER BY name")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        panic!("session monitor workers did not finish in time: {rows:?}");
+    }
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| sent_text(call).contains("Monitor wake-up"))
+    );
+}
+
+type GatewaySocket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn gateway_frame(ws: &mut GatewaySocket, matches: impl Fn(&Value) -> bool) -> Value {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while let Some(message) = ws.next().await {
+            if let Message::Text(text) = message.unwrap() {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                assert_ne!(value["type"], "error", "{value}");
+                if matches(&value) {
+                    return value;
+                }
+            }
+        }
+        panic!("Gateway closed before the expected frame");
+    })
+    .await
+    .expect("Gateway frame within 10 seconds")
+}
+
+async fn gateway_turn(ws: &mut GatewaySocket, message: &str) -> Value {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    ws.send(Message::Text(
+        json!({"type": "chat.send", "sessionId": CHAT, "content": message, "turnId": message})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let response = gateway_frame(ws, |v| {
+        v["event"]["type"] == "chat.response" && v["event"]["payload"]["turnId"] == message
+    })
+    .await;
+    assert_eq!(response["event"]["sessionId"], CHAT, "{response}");
+    response["event"]["payload"]["response"].clone()
+}
+
+#[tokio::test]
+async fn gateway_chat_honors_a_live_zero_session_token_budget() {
+    use futures_util::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "budget-model", "cloud", true).await;
+    setting(&pool, "agent.maxTokenBudget", "10000000", "number").await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET token_count = 10000001 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let app = app(&pool, &["agents", "chat", "gateway", "settings"]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/gateway"))
+        .await
+        .unwrap();
+    ws.send(Message::Text(json!({"type": "auth", "method": "session_token", "credentials": {"token": "alice"}, "clientType": "webchat"}).to_string().into())).await.unwrap();
+    gateway_frame(&mut ws, |v| v["type"] == "auth_ok").await;
+    ws.send(Message::Text(
+        json!({"type": "subscribe", "patterns": ["*"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+
+    let refused = gateway_turn(&mut ws, "finite-cap").await;
+    assert_eq!(refused["outcome"], "failed", "{refused}");
+    assert!(
+        refused["response"]
+            .as_str()
+            .unwrap()
+            .contains("10,000,001 / 10,000,000"),
+        "{refused}"
+    );
+    assert!(fake.calls().is_empty());
+
+    // Use the administrator's normal setting route while the same socket and
+    // agent service are still up. No host restart or new conversation.
+    let (status, saved) = send(
+        &app,
+        "PUT",
+        "/api/settings/agent.maxTokenBudget",
+        "admin",
+        json!({"value": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["success"], true, "{saved}");
+    let persisted: String =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'agent.maxTokenBudget'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(persisted, "0");
+
+    let answer = gateway_turn(&mut ws, "unlimited-default").await;
+    assert_eq!(answer["outcome"], "success", "{answer}");
+    assert!(
+        answer["response"].as_str().unwrap().starts_with("reply-"),
+        "{answer}"
+    );
+    let calls = fake.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|request| sent_text(request).contains("unlimited-default"))
+    );
+
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET context = coalesce(context, '{{}}'::jsonb) || '{{\"tokenBudget\":2000000}}'::jsonb WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let refused = gateway_turn(&mut ws, "explicit-cap").await;
+    assert_eq!(refused["outcome"], "failed", "{refused}");
+    let message = refused["response"].as_str().unwrap();
+    assert!(
+        message.contains("/ 2,000,000 tokens") && message.contains("explicit tokenBudget override"),
+        "{refused}"
+    );
+    assert_eq!(fake.calls().len(), calls.len());
+
+    ws.close(None).await.unwrap();
+    server.abort();
+}
+
 /// Every message text the provider was sent on call `i`.
 fn sent_text(call: &Value) -> String {
     call["messages"]

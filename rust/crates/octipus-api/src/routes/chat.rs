@@ -228,6 +228,7 @@ async fn chat_turn(
                 attached_files: body.file_refs.clone(),
                 group_context: None,
                 read_only: false,
+                internal: octipus_agent::service::InternalTurn::default(),
             },
         )
         .await;

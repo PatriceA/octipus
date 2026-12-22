@@ -1089,6 +1089,7 @@ pub(crate) async fn execute_tool(
         model_name: Some("default".into()),
         funding: Some("own".into()),
         trigger: "schedule".into(),
+        companion_revision: None,
     };
     if crate::routes::tools::trusted_extensions(native, &settings.service) {
         return failed(format!(

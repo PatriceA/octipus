@@ -2,7 +2,10 @@
 
 An agent can arm a persistent, one-shot monitor and end its turn. Octipus checks the condition without an LLM and resumes the same session when it matches or reaches its deadline. A session can keep working on other tasks while a monitor waits.
 
-The chat sidebar shows waiting, paused, ready, continuing, finished, cancelled, and needs-review states, with last/next checks, deadlines, errors, and pause/resume/cancel controls. The agent has `monitor__create`, `monitor__list`, `monitor__pause`, `monitor__resume`, and `monitor__cancel`.
+Open **Session tools → Monitors** to see last and next checks, deadlines, errors,
+and pause, resume, or cancel controls. The agent can manage monitors using
+`monitor__create`, `monitor__list`, `monitor__pause`, `monitor__resume`, and
+`monitor__cancel`.
 
 ## Browser pipeline example
 
@@ -30,7 +33,8 @@ After starting a run, capture its specific tab, URL, and status selector, then c
 
 The agent can end its turn after creation succeeds. An agent-created tab referenced by an active monitor is protected from automatic end-of-turn cleanup. The monitor reads the exact tab, verifies its exact URL, and reads only the selected element. It never switches to the active tab, clicks, navigates, or executes agent-supplied JavaScript. Missing elements, navigation to login, and extension disconnection are recorded as errors and retried until the deadline. Tabs retained for a monitor remain open for the continuation/user to inspect and close.
 
-Reload the browser extension after updating: its background script now implements `observe`. The browser must remain available; the server cannot inspect a closed browser. Octipus must be running to check or continue work.
+Keep Octipus and the browser running for each browser check. Connect the
+extension with a personal token from the account that owns the session.
 
 ## Sources and conditions
 
@@ -45,12 +49,20 @@ Authenticated integrations can post an event to `POST /api/sessions/:id/monitors
 
 ## Persistence and continuation
 
-Migration `0110_session_monitors` stores monitor definitions, check leases, observations, and wake-up states. Normal server startup applies migrations. Checks run with bounded concurrency; slow probes do not block delivery. Matching is deterministic and uses no model calls.
+Migration `0110_session_monitors` stores monitor definitions, check leases,
+observations, and wake-up states. The Rust background worker checks and resumes
+monitors. The installation process with `OCTIPUS_CRON_OWNER=rust` runs this
+worker by default. Checks run with bounded concurrency, independently of
+delivery. Matching is deterministic and uses no model calls.
 
 `armed → ready → delivering → completed` is the normal lifecycle. Errors while observing leave a visible error on the armed monitor. Expiration creates a timeout wake-up carrying the last error/observation. Pause does not extend the deadline. Cancellation invalidates pending checks and wake-ups; it cannot undo a continuation that already started. Clearing, deleting, or archiving the session prevents an old monitor from resuming that conversation.
 
 Ready wake-ups survive restart. Claiming delivery is atomic, and session turns share an in-process queue so a monitor waits behind an active user turn. Duplicate events cannot deliver a one-shot monitor twice. Interactive `/stop`, `/clear`, `/status`, `/cancel`, and `/help` bypass the turn queue. Replies are published to webchat/gateway clients and sent back to the original messaging conversation/thread. Failed or cancelled continuations appear as Needs review even when an agent ID was assigned. A stopped/crashed delivery has an uncertain outcome: after its lease expires it becomes `blocked` (Needs review), rather than blindly repeating external actions. Review the session and create another monitor if appropriate.
 
-Monitors use the unattended `monitor` channel. They inherit normal tool permissions; an action needing fresh human approval cannot silently proceed. External observations are explicitly marked as data in the continuation message.
+Monitors use the unattended `monitor` channel. They inherit normal tool
+permissions, and actions needing fresh approval require review. Continuations
+currently require an API or local model and an active personal conversation.
+Vendor CLI and enrolled group-channel continuations go to **Needs review**.
+External observations are marked as data in the continuation message.
 
 The gateway event bus is in-memory: events lost before persistence are not replayed after a crash. Use a tool fallback for important event waits, or have an external sender retry the authenticated event endpoint. Session turn serialization currently assumes the existing single Octipus agent-server process; running multiple agent servers against the same database requires distributed session coordination before it is supported. Browser push/DOM subscriptions, screenshot interpretation, recurring monitors, and composite boolean conditions are not part of this first version. For a recurring agent run that should only spend a model call when something changed, use a scheduled hook with `watch` instead ([Hooks](./HOOKS.md#watch-skip-unchanged-runs)): it probes before each run and skips unchanged ones, but does not wake on a change between runs.

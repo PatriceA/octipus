@@ -2356,6 +2356,7 @@ async fn run_worker(
             model_name: Some(row.name.clone()),
             funding: Some("own".into()),
             trigger: "schedule".into(),
+            companion_revision: None,
         },
     )
     .await;
@@ -2380,6 +2381,7 @@ async fn run_worker(
         retry_backoff: Duration::from_secs(2),
     };
     let usage = UsageContext {
+        hidden: false,
         user_id: user.into(),
         session_id: session.into(),
         agent_id: handle.id(),

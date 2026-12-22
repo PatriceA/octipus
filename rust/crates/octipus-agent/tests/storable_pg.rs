@@ -39,6 +39,7 @@ async fn migrated() -> (Pg, PgPool) {
 
 fn usage(session: &str) -> UsageContext {
     UsageContext {
+        hidden: false,
         user_id: USER.into(),
         session_id: session.into(),
         agent_id: "agent-nul".into(),

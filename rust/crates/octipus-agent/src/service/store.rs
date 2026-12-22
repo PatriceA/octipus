@@ -80,6 +80,8 @@ pub struct UsageContext {
     /// `model_config.name` (`cost_log.model_name`).
     pub model_name: String,
     pub provider: String,
+    /// A private turn (Companion's): its rows stay out of the chat.
+    pub hidden: bool,
 }
 
 /// A store call failed.
@@ -365,13 +367,15 @@ impl ChatStore for PgChatStore {
         Box::pin(async move {
             sqlx::query(
                 "INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, agent_id, metadata)
-                 VALUES ($1::uuid, 'tool', $2, $3, $4, $5, '{}'::jsonb)",
+                 VALUES ($1::uuid, 'tool', $2, $3, $4, $5,
+                         CASE WHEN $6 THEN '{\"visibility\":\"internal\"}'::jsonb ELSE '{}'::jsonb END)",
             )
             .bind(&ctx.session_id)
             .bind(crate::text::storable(&content).as_ref())
             .bind(tool_call_id)
             .bind(tool_name)
             .bind(&ctx.agent_id)
+            .bind(ctx.hidden)
             .execute(&self.0)
             .await
             .map(drop)

@@ -978,6 +978,7 @@ fn turn() -> Turn {
         model_name: Some("chat-model".into()),
         funding: Some("own".into()),
         trigger: "user".into(),
+        companion_revision: None,
     }
 }
 

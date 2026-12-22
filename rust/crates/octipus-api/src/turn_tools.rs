@@ -31,13 +31,8 @@
 //! ([`route_groups`]).
 //!
 //! A name no group here serves keeps answering that it is not available
-//! ([`octipus_agent::service::executed_tools`]). Node tools without a Rust
-//! port yet, all of `companion`'s controller side: the incident tools
-//! (`detect_incident`, `advance_incident`, `reopen_incident`,
-//! `verify_incident`), the maintenance tools (`start_maintenance`,
-//! `maintenance_run`, `maintenance_inspect`, `maintenance_check`,
-//! `maintenance_review`, `activate`, `reconcile_activation`),
-//! `request_briefing`, `report` and `heartbeat_status`.
+//! ([`octipus_agent::service::executed_tools`]). All 29 `companion` tools are
+//! served.
 //!
 //! Public for the crate's integration tests only.
 
@@ -103,6 +98,9 @@ pub struct Turn {
     pub funding: Option<String>,
     /// `AgentTrigger` (`user`, `remote`, …).
     pub trigger: String,
+    /// `metadata.companionAuthorityRevision`: the supervisor settings
+    /// revision the turn started under.
+    pub companion_revision: Option<i64>,
 }
 
 /// One call's selected execution environment.
@@ -1176,6 +1174,107 @@ pub(crate) async fn direct_exists(
         .any(|g| g.id() == id && g.handlers().iter().any(|h| h.name == name)))
 }
 
+/// `verify_incident`'s shell run: `shell__run` in `turn`'s session, judged as
+/// the shell call it is (`getPermissionManager().check` + `routeApprovalFor`)
+/// and run only on route `execute`. An ASK is never put to anyone and never
+/// waits: it is refused. `before` runs once the route allows the call, just
+/// before the command; its error refuses the call.
+///
+/// # Errors
+/// No shell runtime, a refused route, or the run's own failure.
+// ponytail: the goal policy's `hostServices` flag is not passed to the run
+// (Node's `metadata.hostServices`); the session's environment decides.
+pub(crate) async fn run_shell_checked(
+    state: &Arc<AppState>,
+    turn: Turn,
+    project_path: Option<String>,
+    args: Map<String, Value>,
+    before: impl std::future::Future<Output = Result<(), String>>,
+) -> Result<Value, DispatchError> {
+    let fail = DispatchError::Failed;
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| fail("native route without a database".into()))?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or_else(|| fail("settings unavailable".into()))?;
+    let t = build_runtime(state, native, &settings, turn, false)
+        .await
+        .map_err(fail)?;
+    let group = t
+        .groups
+        .iter()
+        .find(|g| g.id() == "shell")
+        .cloned()
+        .ok_or_else(|| fail("Registered shell runtime is unavailable".into()))?;
+    let agent_id = t.agent_id();
+    let selected = t.environment("shell", &agent_id).await.map_err(fail)?;
+    let caller = Caller {
+        agent_id: agent_id.clone(),
+        user_id: t.turn.user_id.clone(),
+        session_id: t.turn.session_id.clone(),
+        workspace_id: t.turn.workspace_id.clone(),
+        role: t.turn.role.clone(),
+        root: t.turn.root,
+        attended: Some(false),
+        trigger: t.turn.trigger.clone(),
+        metadata: stage_metadata(&agent_id),
+        companion_maintenance: t.companion_maintenance().await,
+        flow: None,
+        environment: selected.as_ref().map(|s| s.policy.clone()),
+        environment_now: t.space.is_none().then(|| t.environment_lookup()),
+        space: t.space.clone(),
+    };
+    let mut ctx = t.context(agent_id, selected);
+    if let Some(p) = project_path.filter(|p| p.starts_with('/')) {
+        ctx.project_path = Some(p);
+    }
+    let scope = octipus_tools::permissions::Scope {
+        user_id: caller.user_id.clone(),
+        session_id: caller.session_id.clone(),
+        workspace_id: caller.workspace_id.clone(),
+        email: false,
+        account_authority: caller.trigger != "remote"
+            && caller.environment.as_ref().is_some_and(|e| e.account),
+    };
+    let manifest = group.permissions().iter().find(|p| p.action == "execute");
+    let check = octipus_tools::permissions::check(
+        &t.db, &t.rules, &scope, "shell", "execute", &args, manifest, true,
+    )
+    .await
+    .map_err(fail)?;
+    let call = octipus_tools::middleware::ApprovalCall {
+        tool_id: "shell".into(),
+        action: "execute".into(),
+        tool_name: Some("run".into()),
+        args: Some(args.clone()),
+        scoped_args: group.profile_args("run", &args, &ctx),
+    };
+    let decision = octipus_tools::middleware::route_approval(
+        &t.db,
+        &caller,
+        &call,
+        check.level,
+        check.reason,
+        check.source,
+    )
+    .await?;
+    if decision.route != octipus_tools::middleware::Route::Execute {
+        return Err(DispatchError::NotExecuted(decision.reason.unwrap_or_else(
+            || "Shell verification needs current goal execution authority".into(),
+        )));
+    }
+    before.await.map_err(DispatchError::NotExecuted)?;
+    ctx.authorization_source = Some(decision.source.unwrap_or_else(|| "policy".into()));
+    tokio::task::spawn_blocking(move || group.run("run", &args, &ctx))
+        .await
+        .map_err(|e| fail(e.to_string()))?
+        .map_err(DispatchError::from)
+}
+
 /// The turn's tool executor.
 ///
 /// # Errors
@@ -1229,8 +1328,8 @@ pub(crate) async fn executor_with_mode(
                 return Some((None, name.to_owned()));
             }
             let (id, handler) = name.split_once("__")?;
-            // Only a handler the group registers: a partly ported group
-            // (companion's controller side) leaves its other names to the not-available stub.
+            // Only a handler the group registers: a group leaves its other
+            // names to the not-available stub.
             let group = tools
                 .groups
                 .iter()
@@ -1463,6 +1562,7 @@ pub(crate) async fn artifact_value(
         model_name: None,
         funding: None,
         trigger: "schedule".into(),
+        companion_revision: None,
     };
     let runtime = build_runtime(state, native, &settings, turn, false).await?;
     if let Some(server) = server {
@@ -1471,6 +1571,7 @@ pub(crate) async fn artifact_value(
                 None,
                 "mcp_call_tool",
                 json!({"server_id":server,"tool_name":name,"arguments":args}),
+                false,
             )
             .await;
     }
@@ -1488,7 +1589,57 @@ pub(crate) async fn artifact_value(
             .map(|group| (group, method))
     });
     let (group, handler) = registered.ok_or_else(|| format!("tool not registered: {name}"))?;
-    runtime.call_raw(Some(group), handler, args).await
+    runtime.call_raw(Some(group), handler, args, false).await
+}
+
+/// Run a monitor observation through normal policy with an exact built-in
+/// tool name.
+pub(crate) async fn monitor_value(
+    state: &Arc<AppState>,
+    turn: Turn,
+    name: &str,
+    args: Value,
+) -> Result<Value, String> {
+    let native = state.native.as_ref().ok_or("Monitor storage unavailable")?;
+    let settings = native
+        .settings()
+        .current()
+        .await
+        .ok_or("Settings unavailable")?;
+    if crate::routes::tools::trusted_extensions(native, &settings.service) {
+        return Err(crate::routes::tools::EXTENSION_HOOKS_REFUSAL.into());
+    }
+    let runtime = build_runtime(state, native, &settings, turn, false).await?;
+    let (id, name) = name
+        .split_once("__")
+        .filter(|(id, _)| *id != "monitor")
+        .ok_or("Unknown monitor probe")?;
+    let group = runtime
+        .groups
+        .iter()
+        .find(|g| g.id() == id)
+        .ok_or("Unknown monitor probe")?;
+    let raw = args.as_object().ok_or("Missing monitor arguments")?;
+    monitor_read(group.as_ref(), name, raw).map_err(|error| error.message().to_owned())?;
+    runtime.call_raw(Some(group), name, args, true).await
+}
+
+fn monitor_read(
+    group: &dyn ToolGroup,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Result<(), DispatchError> {
+    let handler = group
+        .handlers()
+        .iter()
+        .find(|h| h.name == name)
+        .ok_or_else(|| DispatchError::NotExecuted("Unknown monitor probe".into()))?;
+    if octipus_tools::monitor::read_only_probe(group, handler, args) {
+        return Ok(());
+    }
+    Err(DispatchError::NotExecuted(
+        "Monitor probe must be a declared read-only action".into(),
+    ))
 }
 
 /// The bridge's name of a plugin package's tool: `mcp__<server>__<tool>`,
@@ -1808,10 +1959,16 @@ impl Tools {
         args: Value,
     ) -> Result<String, String> {
         if name == "request_user_approval" {
+            if self.turn.trigger == "monitor" {
+                return Err(
+                    "This monitor is unattended. Report what still needs the user's approval."
+                        .into(),
+                );
+            }
             let args = args.as_object().cloned().unwrap_or_default();
             return self.ask_user_approval(&self.agent_id(), &args).await;
         }
-        let out = self.call_raw(group, name, args).await;
+        let out = self.call_raw(group, name, args, false).await;
         if let (Ok(_), Some(group)) = (&out, group) {
             crate::context_turns::note_tool_use(
                 &self.turn.session_id,
@@ -1942,6 +2099,7 @@ impl Tools {
             egress_role_chain,
             remote_trigger: t.trigger == "remote",
             trigger: t.trigger.clone(),
+            companion_authority_revision: t.companion_revision,
             // A personal turn has no federated audience.
             audience_federated: false,
             account_authority: selected
@@ -1978,6 +2136,7 @@ impl Tools {
         group: Option<&Arc<dyn ToolGroup>>,
         name: &str,
         args: Value,
+        monitor_probe: bool,
     ) -> Result<Value, String> {
         let args = match args {
             Value::Object(o) => o,
@@ -1999,7 +2158,7 @@ impl Tools {
             workspace_id: t.workspace_id.clone(),
             role: t.role.clone(),
             root: t.root,
-            attended: self.email.then_some(false),
+            attended: (self.email || t.trigger == "monitor").then_some(false),
             trigger: t.trigger.clone(),
             metadata: stage_metadata(&agent_id),
             companion_maintenance: self.companion_maintenance().await,
@@ -2019,6 +2178,8 @@ impl Tools {
             let agent = local_filesystem
                 .then(|| crate::agent_host::live_manager(&state)?.get(&ctx.agent_id))
                 .flatten();
+            let exact = (monitor_probe && group.id() == "browser-ext" && name == "observe")
+                .then(|| args.clone());
             return with_hooks(
                 &state,
                 &self.db,
@@ -2026,6 +2187,16 @@ impl Tools {
                 name,
                 args,
                 |args| async move {
+                    if monitor_probe {
+                        // A hook can rewrite arguments that select the actual
+                        // permission action or the tab a browser probe reads.
+                        monitor_read(group.as_ref(), name, &args)?;
+                        if exact.is_some_and(|original| args != original) {
+                            return Err(DispatchError::NotExecuted(
+                                "A browser monitor requires its exact saved arguments".into(),
+                            ));
+                        }
+                    }
                     let result =
                         dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await;
                     if let (Ok(value), Some(handle)) = (&result, agent) {

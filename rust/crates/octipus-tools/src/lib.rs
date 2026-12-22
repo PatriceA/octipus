@@ -166,6 +166,9 @@ pub struct ToolContext {
     /// `authorizationSource`: what authorized this call (`approval:<id>`,
     /// `rule`, `execution-environment:<id>`, …); set by the dispatcher.
     pub authorization_source: Option<String>,
+    /// `metadata.companionAuthorityRevision`: a supervisor turn's settings
+    /// revision; a mutation under a newer one is stale.
+    pub companion_authority_revision: Option<i64>,
 }
 
 /// `egressRoleChain`: the ancestors' roles under the context metadata's

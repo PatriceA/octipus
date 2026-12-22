@@ -182,6 +182,19 @@ impl Manager {
         timeout: Duration,
         cancel: CancellationToken,
     ) -> Result<Value, Failure> {
+        self.ask_with_id(state, input, timeout, cancel, None).await
+    }
+
+    /// [`Self::ask`], telling `asked` the request id once the row exists
+    /// (`requestApproval`'s `onRequest`).
+    pub(crate) async fn ask_with_id(
+        &self,
+        state: &Arc<AppState>,
+        input: Ask<'_>,
+        timeout: Duration,
+        cancel: CancellationToken,
+        asked: Option<oneshot::Sender<String>>,
+    ) -> Result<Value, Failure> {
         let prompt = Prompt {
             id: uuid::Uuid::new_v4().to_string(),
             user: input.user.to_owned(),
@@ -208,6 +221,9 @@ impl Manager {
         .bind(prompt.created.to_rfc3339())
         .execute(db)
         .await?;
+        if let Some(asked) = asked {
+            let _ = asked.send(prompt.id.clone());
+        }
         let (result, mut answer) = oneshot::channel();
         self.active().insert(
             prompt.id.clone(),

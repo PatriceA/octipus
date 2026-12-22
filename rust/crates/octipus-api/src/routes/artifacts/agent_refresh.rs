@@ -792,6 +792,7 @@ async fn run_agent(
             model_name: Some(model.name.clone()),
             funding: Some("own".into()),
             trigger: if row.schedule { "schedule" } else { "user" }.into(),
+            companion_revision: None,
         },
     )
     .await;
@@ -807,6 +808,7 @@ async fn run_agent(
     });
     let tools = executed_tools(&specs, executor.as_ref());
     let usage = UsageContext {
+        hidden: false,
         user_id: row.owner.clone(),
         session_id: session,
         agent_id: id,

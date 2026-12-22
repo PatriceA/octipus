@@ -373,10 +373,9 @@ pub fn native_handlers(state: &Arc<crate::AppState>) -> Handlers {
     );
     out.insert(
         tasks::REFRESH_TASK.into(),
-        handler(
-            state,
-            |s, t| async move { tasks::handle_refresh(&s, &t).await },
-        ),
+        handler(state, |s, t| async move {
+            Box::pin(tasks::handle_refresh(&s, &t)).await
+        }),
     );
     out.insert(
         tasks::AGENT_TASK.into(),
