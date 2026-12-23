@@ -58,8 +58,8 @@ Order:
      and provider terms" docs page with a risk-by-use table. A login that
      several people use gets a clear warning; nothing is blocked.
    - The My models form says what each CLI accepts.
-   - No rotation between logins of one subscription to get past a usage
-     limit.
+   - A second login of one provider as a backup gets a warning too. Octipus
+     builds no account switcher.
 2. **Quick wins.**
    - Wait for a usage-limit reset, then resume.
    - Cheap gates before scheduled runs (`command` probe, `no_update`,
