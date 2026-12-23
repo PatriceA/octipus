@@ -266,6 +266,37 @@ pub fn verify_marketplace_keys(
     )
 }
 
+/// `signMarketplaceKeys`: the contents of `keys.json.sig`, signed by a root key.
+#[must_use]
+pub fn sign_marketplace_keys(bytes: &[u8], key: &crate::signing::SigningKey) -> SignatureFile {
+    key.sign(&keys_message(bytes))
+}
+
+/// `octi plugin sign-keys`: check `file` as a host reads it (the schema, no
+/// root among the signing keys: `key` and `other_roots`, not expired at
+/// `now_ms`), then write `<file>.sig` over the bytes checked.
+/// `(signature file, sha256:<hex of the file>, root key id)`.
+///
+/// # Errors
+/// The file cannot be read, a host would refuse it, or the signature cannot be written.
+#[allow(clippy::implicit_hasher)]
+pub fn sign_keys_file(
+    file: &std::path::Path,
+    key: &crate::signing::SigningKey,
+    other_roots: &HashSet<String>,
+    now_ms: i64,
+) -> Result<(std::path::PathBuf, String, String), SignatureError> {
+    let bytes =
+        std::fs::read(file).map_err(|e| SignatureError(format!("{}: {e}", file.display())))?;
+    let mut roots = other_roots.clone();
+    roots.insert(key.key_id());
+    let parsed = parse_keys_file(&bytes, &roots).map_err(SignatureError)?;
+    if let Some(expired) = keys_file_expired(&parsed, now_ms) {
+        return Err(SignatureError(expired));
+    }
+    crate::signing::write_detached(file, &bytes, sign_marketplace_keys(&bytes, key))
+}
+
 /// `verifyRegistryIndex(bytes, signatureText, publisher, publishers, …, { revokedKeys })`.
 #[must_use]
 pub fn verify_index(

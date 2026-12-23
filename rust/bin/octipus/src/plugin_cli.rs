@@ -1,7 +1,7 @@
 //! `octipus plugin new|validate|build|pack|test` (replaces `octi plugin` and the JS
 //! templates in `src/plugins/templates/` for runtime `wasm`), and the offline
 //! store commands of Node's `scripts/plugin-offline.ts`: `hash`, `permissions`,
-//! `verify`, `verify-index`, `sign`, `sign-index`, `keygen`, with the same
+//! `verify`, `verify-index`, `sign`, `sign-index`, `sign-keys`, `keygen`, with the same
 //! arguments and `--json` shapes. Exit codes: 0 success, 1 the plugin has
 //! problems, 2 the command could not run (a usage error).
 
@@ -89,6 +89,22 @@ pub enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Sign a marketplace keys file with a ROOT key: writes `<keys.json>.sig`,
+    /// after checking the file as a host reads it (schema, no root among the
+    /// signing keys, not expired). `--json`: `{"sigFile","sha256","keyId"}`.
+    SignKeys {
+        file: PathBuf,
+        #[arg(long, short = 'k')]
+        key: String,
+        /// Another root's public key: refused as a signing key too.
+        #[arg(long = "root-pub")]
+        root_pubs: Vec<String>,
+        /// The passphrase of an encrypted key, in a file or on stdin (`-`).
+        #[arg(long)]
+        passphrase_file: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Make an Ed25519 key pair: `<prefix>.key` (0600) and `<prefix>.pub`.
     /// Never overwrites a file. `--json`: `{"key","pub","keyId","encrypted"}`.
     Keygen {
@@ -128,6 +144,9 @@ pub enum PluginCommand {
         /// Cargo target directory for the build.
         #[arg(long)]
         target_dir: Option<PathBuf>,
+        /// Pack the shipped entry as it is, without building (after `build --check`).
+        #[arg(long)]
+        prebuilt: bool,
         /// Print `{"file","sha256","contentHash","name","version"}`.
         #[arg(long)]
         json: bool,
@@ -197,10 +216,15 @@ pub async fn run(cmd: PluginCommand) -> i32 {
             dir,
             out,
             target_dir: t,
+            prebuilt,
             json,
         } => {
-            let target = target_dir(t, &dir);
-            match authoring::pack_dir(&dir, &target) {
+            let packed = if prebuilt {
+                authoring::pack_prebuilt(&dir)
+            } else {
+                authoring::pack_dir(&dir, &target_dir(t, &dir))
+            };
+            match packed {
                 Ok(packed) => {
                     let out = out.unwrap_or_else(|| PathBuf::from(format!("{}.tgz", packed.root)));
                     if let Err(e) = std::fs::write(&out, &packed.tarball) {
@@ -312,6 +336,34 @@ pub async fn run(cmd: PluginCommand) -> i32 {
                 } else {
                     println!("✅ Signed {}\n   index hash: {sha256}\n   key id: {key_id}\n   wrote {}", file.display(), sig_file.display());
                     println!("   Publish both files unchanged: any change to the index bytes invalidates the signature.");
+                }
+            }), &what)
+        }
+        PluginCommand::SignKeys {
+            file,
+            key,
+            root_pubs,
+            passphrase_file,
+            json,
+        } => {
+            let file = resolve(&file);
+            let what = format!("{} was not signed.", file.display());
+            let signed = load_signing_key(&key, passphrase_file.as_deref()).and_then(|k| {
+                let roots = read_public_keys(&root_pubs)?
+                    .iter()
+                    .map(|(_, pk)| signing::key_id(pk))
+                    .collect();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+                octipus_plugins::marketplace::keys::sign_keys_file(&file, &k, &roots, now)
+            });
+            outcome(signed.map(|(sig_file, sha256, key_id)| {
+                if json {
+                    print_json(&json!({ "sigFile": sig_file, "sha256": sha256, "keyId": key_id }));
+                } else {
+                    println!("✅ Signed {}\n   keys file hash: {sha256}\n   root key id: {key_id}\n   wrote {}", file.display(), sig_file.display());
+                    println!("   Publish both files unchanged, at <marketplace origin>/keys.json and keys.json.sig.");
                 }
             }), &what)
         }

@@ -281,3 +281,35 @@ fn malformed_versions_are_refused_and_never_touch_files_outside_staging() {
         assert_eq!(packed.root, format!("trav-edge-{version}"));
     }
 }
+
+#[test]
+fn prebuilt_pack_ships_the_entry_without_building_the_crate() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("prebuilt-edge");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    // A build would fail: the crate does not compile. Prebuilt never runs it.
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"prebuilt-edge\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/main.rs"),
+        "compile_error!(\"never built\");\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join(pack::MANIFEST_FILE),
+        r#"{"name":"prebuilt-edge","version":"0.1.0","runtime":"wasm","entry":"p.wasm","tools":{}}"#,
+    )
+    .unwrap();
+    assert!(
+        authoring::pack_prebuilt(&dir).is_err(),
+        "missing entry refused"
+    );
+    std::fs::write(dir.join("p.wasm"), b"\0asm shipped").unwrap();
+    let packed = authoring::pack_prebuilt(&dir).unwrap();
+    let expected = pack::pack(&pack::entries(&dir).unwrap(), "prebuilt-edge", "0.1.0").unwrap();
+    assert_eq!(packed.tarball, expected.tarball);
+    assert!(!root.path().join("target").exists() && !dir.join("target").exists());
+}
