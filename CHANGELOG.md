@@ -49,6 +49,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Import from Claude Code, Codex and Cursor.** The MCP servers page and the
+  setup guide show an administrator which MCP servers and instructions these
+  programs have on the Octipus machine, or in a pasted configuration, and take
+  over the ones ticked. Keys and passwords are not copied, and imported servers
+  stay switched off until you review them. See
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a

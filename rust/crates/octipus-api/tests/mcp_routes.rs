@@ -169,6 +169,28 @@ async fn mcp_routes_are_native() {
         json!({"error": "Admin access required"})
     );
 
+    // The import plan of another program's configuration: admins only, and it
+    // creates nothing and repeats no value.
+    let import = "/api/onboarding/import";
+    let paste =
+        json!({"text": "[mcp_servers.docs]\ncommand = \"docs-mcp\"\nenv = { KEY = \"hunter2\" }"});
+    for (method, body) in [("GET", None), ("POST", Some(paste.clone()))] {
+        let (status, _) = call(&app, method, import, "alice-token", body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+    }
+    let (status, plan) = call(&app, "POST", import, a, Some(paste)).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(
+        plan["servers"],
+        json!([{"name": "docs", "source": "Pasted", "exists": false, "needs": ["variable KEY"],
+            "server": {"isEnabled": false, "transport": "stdio", "command": "docs-mcp",
+                "args": [], "env": {"KEY": ""}, "name": "docs"}}])
+    );
+    let unreadable = json!({"text": "{not json"});
+    let (status, _) = call(&app, "POST", import, a, Some(unreadable)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(call(&app, "GET", import, a, None).await.0, StatusCode::OK);
+
     // Gate and body checks.
     assert_eq!(
         call(&app, "GET", "/api/mcp/servers", "alice-token", None).await,

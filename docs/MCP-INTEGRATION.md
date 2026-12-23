@@ -213,6 +213,37 @@ not the internal behavior or isolation of an external MCP server.
 Go to **Settings → MCP** to add, enable/disable, connect, and disconnect MCP servers.
 Expand a connected server to set its exposure, and the exposure of each tool.
 
+### Import from Claude Code, Codex or Cursor
+
+**Import** on the MCP servers page (also linked in the [setup guide](ONBOARDING.md))
+lists what an administrator can take over, and changes nothing until you press
+the button at the end. It reads, for the account Octipus runs as:
+
+| Program | MCP servers | Instructions |
+|---|---|---|
+| Claude Code | `~/.claude.json` (yours and those of each project) | `~/.claude/CLAUDE.md` |
+| Codex | `~/.codex/config.toml` | `~/.codex/AGENTS.md` |
+| Cursor | `~/.cursor/mcp.json` | — |
+
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are respected. In Docker, or when the
+programs run on another machine, paste the configuration file instead.
+
+- **Servers** are created switched off. Review the command, fill in what is
+  missing with **Edit**, then switch the server on. A server whose name is
+  already in use here is shown and left alone.
+- **Credentials are not copied.** Environment variables and headers are listed
+  by name. An argument or a part of an address that looks like a secret, or
+  uses a `${VARIABLE}`, is replaced by `FILL_IN`. Recognizing a secret is a
+  guess: look over the arguments before you import. **Edit** can set
+  `Authorization`; other headers need the API or the configuration file.
+- **Instructions** become a pinned note of yours. Agents see its title in the
+  notes index and look it up. A note with the same title is never overwritten.
+- **Skills** in `~/.claude/skills` and `~/.codex/skills` need no import; they
+  are already on the Skills page.
+
+The list comes from `GET /api/onboarding/import`, or
+`POST /api/onboarding/import` with `{"text": "<file>"}`.
+
 ### Via API
 
 ```bash

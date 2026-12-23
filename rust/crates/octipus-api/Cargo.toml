@@ -63,6 +63,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 webpki-roots = "1"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
+toml = { version = "1.1", default-features = false, features = ["std", "parse", "serde", "preserve_order"] }
 tokio-util.workspace = true
 # The realtime transcription sockets of the live speech engines (wss).
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }

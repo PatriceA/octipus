@@ -54,7 +54,7 @@ status in the session list and launcher (#644, #648).
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Built, except the Antigravity sign-in picker (F4) | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
 | G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
-| G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
+| G3 import | Done for Claude Code, Codex and Cursor | `octipus-api/src/routes/onboarding_import.rs` lists MCP servers and instructions (admins, nothing created, no credentials); **Import** on the MCP servers page and in the setup guide creates the ticked ones, switched off. Skills need no import: the registry reads the skill folders of Claude Code and Codex. Not covered: OpenClaw, and `octipus setup` in the terminal |
 
 Found in the check and not in the known-issues register:
 
