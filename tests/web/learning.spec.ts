@@ -16,7 +16,7 @@ test('learning receipts show real outcomes and manual check stays out of chat', 
   await expect(page.getByRole('heading', { name: 'Results', exact: true })).toHaveCount(0);
   await openChatTool(page, 'Learning');
   const panel = page.getByTestId('learning-panel');
-  await panel.locator('summary').click();
+  await expect(panel.getByText('Found a reusable fix')).toBeVisible();
   await expect(panel).toContainText('Found a reusable fix');
   await expect(panel).toContainText('skill: proposed');
   await expect(panel).toContainText('knowledge: saved unindexed');

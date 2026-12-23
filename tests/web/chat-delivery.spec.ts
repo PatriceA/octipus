@@ -32,7 +32,11 @@ test('midrun messages appear once, survive reload and keep the active turn runni
   const update = { message: 'Found the cause; verifying the fix.', messageId: 'progress-1', createdAt };
   gateway.event('rootAgent.status', update, 'sess-1');
   gateway.event('rootAgent.status', update, 'sess-1');
-  await openChatTool(page, 'Activity');
+  gateway.event('rootAgent.status', { message: 'Running checks' }, 'sess-1');
+  const inspector = await openChatTool(page, 'Activity');
+  await expect(updates).toBeHidden();
+  await inspector.locator('summary').filter({ hasText: 'Session updates' }).click();
+  await expect(updates.getByText('Running checks')).toBeVisible();
   await expect(updates.getByText(update.message, { exact: true })).toHaveCount(1);
   await expect(page.getByTestId('chat-timeline').getByText(update.message, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status').filter({ hasText: 'Working' })).toBeVisible();
@@ -42,6 +46,7 @@ test('midrun messages appear once, survive reload and keep the active turn runni
   await page.reload();
   await selectChatSession(page, 'sess-1');
   await openChatTool(page, 'Activity');
+  await inspector.locator('summary').filter({ hasText: 'Session updates' }).click();
   await expect(updates.getByText(update.message, { exact: true })).toHaveCount(1);
   await expect(page.getByTestId('chat-timeline').getByText(update.message, { exact: true })).toHaveCount(0);
 });

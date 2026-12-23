@@ -557,24 +557,26 @@ export function ToolCallRow({ tc, onOpenFile, terminal }: { tc: ToolCall; onOpen
   // (e.g. codex "git status -sb") — the raw command was previously never shown.
   const secondary = tc.input?.value ?? tc.argsSummary;
   const showSecondary = secondary && secondary !== label;
-  const hasPreview = (tc.result && tc.result.kind !== 'empty') || !!tc.error;
+  const result = tc.result?.kind !== 'empty' ? tc.result : undefined;
+  const hasPreview = !!(result || tc.error || tc.resultPreview);
+  const metadata = <>
+    {statusDot(tc.status, terminal)}
+    <span className="text-on-surface/80 truncate" title={secondary}>{label}</span>
+    {tc.durationMs != null && (
+      <span className="text-on-surface-variant/60 tabular-nums shrink-0">{formatDuration(tc.durationMs)}</span>
+    )}
+  </>;
   return (
     <div className="text-[11px]">
-      <div
-        className={cn('flex items-center gap-1.5 py-0.5', hasPreview && 'cursor-pointer hover:text-on-surface')}
-        onClick={hasPreview ? () => setOpen((v) => !v) : undefined}
-      >
-        {statusDot(tc.status, terminal)}
-        <span className="text-on-surface/80 truncate" title={secondary}>{label}</span>
-        {tc.durationMs != null && (
-          <span className="text-on-surface-variant/60 tabular-nums shrink-0">{formatDuration(tc.durationMs)}</span>
-        )}
-        {hasPreview && (
-          open
-            ? <ChevronDown className="h-3 w-3 text-on-surface-variant ml-auto shrink-0" />
-            : <ChevronRight className="h-3 w-3 text-on-surface-variant ml-auto shrink-0" />
-        )}
-      </div>
+      {hasPreview ? (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+          className="flex min-h-7 w-full cursor-pointer items-center gap-1.5 rounded text-left hover:bg-surface-container-high focus-visible:outline-2 focus-visible:outline-primary">
+          {metadata}
+          {open
+            ? <ChevronDown aria-hidden className="ml-auto h-3 w-3 shrink-0 text-on-surface-variant" />
+            : <ChevronRight aria-hidden className="ml-auto h-3 w-3 shrink-0 text-on-surface-variant" />}
+        </button>
+      ) : <div className="flex items-center gap-1.5 py-0.5">{metadata}</div>}
       {showSecondary && (
         <div className="ml-[18px] truncate font-mono text-[10px] text-on-surface-variant/70" title={secondary}>
           {secondary}
@@ -582,9 +584,9 @@ export function ToolCallRow({ tc, onOpenFile, terminal }: { tc: ToolCall; onOpen
       )}
       {open && (
         <div className="ml-4">
-          {tc.error
-            ? <pre className="mt-1 rounded bg-error-container/20 border border-error/20 px-2 py-1 text-[11px] text-error whitespace-pre-wrap">{tc.error}</pre>
-            : tc.result && <ToolResultPreviewView result={tc.result} onOpenFile={onOpenFile} />}
+          {tc.error ? <pre className="mt-1 max-h-40 overflow-auto rounded border border-error/20 bg-error-container/20 px-2 py-1 text-[11px] text-error whitespace-pre-wrap [overflow-wrap:anywhere]">{tc.error}</pre>
+            : result ? <ToolResultPreviewView result={result} onOpenFile={onOpenFile} />
+              : <pre className="mt-1 max-h-40 overflow-auto rounded bg-surface-container px-2 py-1 text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]">{tc.resultPreview}</pre>}
         </div>
       )}
     </div>

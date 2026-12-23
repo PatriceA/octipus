@@ -23,14 +23,14 @@ export default function LearningPanel({ sessionId }: { sessionId: string | null 
   if (!sessionId) return null;
   const checks = query.data?.checks ?? [];
   const latest = checks[0];
-  return <details className="mx-4 my-1 rounded-lg border border-outline-variant/20 px-3 py-2 text-xs" data-testid="learning-panel">
-    <summary className="cursor-pointer text-on-surface-variant">Learning · {query.isError ? 'unavailable' : query.isLoading ? 'loading' : latest ? latest.stage?.replaceAll('_', ' ') ?? latest.status : 'no checks yet'}</summary>
-    <p className="my-2 text-on-surface-variant">Checks recorded execution evidence for project knowledge, personal memory, and skill proposals. Chat replies stay concise.</p>
-    <button type="button" className="rounded bg-primary/10 px-2 py-1 text-primary" disabled={check.isPending || latest?.status === 'queued' || latest?.status === 'running'}
+  return <section className="space-y-3 text-sm" data-testid="learning-panel">
+    <p className="font-medium text-primary">Latest check · {query.isError ? 'unavailable' : query.isLoading ? 'loading' : latest ? latest.stage?.replaceAll('_', ' ') ?? latest.status : 'no checks yet'}</p>
+    <p className="my-2 text-on-surface-variant">Review recent work for lessons, memories and skill suggestions.</p>
+    <button type="button" className="rounded-full bg-primary/10 px-4 py-2 text-primary" disabled={check.isPending || latest?.status === 'queued' || latest?.status === 'running'}
       onClick={() => check.mutate()}>Check recent work</button>
     {(query.isError || check.isError) && <p role="alert" className="mt-2 text-error">{String((query.error ?? check.error)?.message ?? 'Learning checks unavailable')}</p>}
-    <div className="max-h-60 overflow-auto">
-      {checks.map(item => <div key={item.id} className="mt-3 border-t border-outline-variant/20 pt-2">
+    <div className="space-y-3">
+      {checks.map(item => <div key={item.id} className="space-y-1 rounded-xl bg-surface-container-low p-3">
         <p>{item.title} · {item.status} · {new Date(item.createdAt).toLocaleString()}</p>
         <p className="text-on-surface-variant">{item.result?.reason ?? item.stage?.replaceAll('_', ' ')}</p>
         {item.error && <p className="text-error">{item.error}</p>}
@@ -41,5 +41,5 @@ export default function LearningPanel({ sessionId }: { sessionId: string | null 
       </div>)}
     </div>
     <a href="/skills" className="mt-2 inline-block text-primary hover:underline">Review skills</a>
-  </details>;
+  </section>;
 }

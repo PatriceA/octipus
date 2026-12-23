@@ -65,5 +65,8 @@ test('missing usage and cost are visible without widening a phone conversation',
   await expect(usage.getByText('Missing token usage on 4 model requests.')).toBeVisible();
   await expect(usage.getByText('Missing cost on 620 model requests.')).toBeVisible();
   await expect(usage.getByText('Unavailable', { exact: true })).toBeVisible();
+  await expect(usage.getByRole('heading', { name: 'Token breakdown' })).toBeVisible();
+  await expect(usage.getByText('987,654,321', { exact: true })).toBeVisible();
+  expect(await usage.evaluate(panel => panel.scrollWidth <= panel.clientWidth)).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

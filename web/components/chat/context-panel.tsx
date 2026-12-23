@@ -93,11 +93,10 @@ export default function ContextPanel({ sessionId, running, onCompact }: Props) {
   const pct = contextWindow ? Math.round((used / contextWindow) * 100) : null;
   const marks = contextWindow && contextWindow >= used ? limitMarks(data?.limits ?? null) : [];
 
-  return <section className="context-panel border-t border-outline-variant/50 p-4 space-y-3" aria-label="Context">
+  return <section className="context-panel space-y-4" aria-label="Context">
     <button type="button" className="flex w-full items-start justify-between gap-3 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className="min-w-0">
-        <span className="block text-xs uppercase tracking-widest text-primary mb-1">Context</span>
-        <span className="block text-sm font-semibold">
+        <span className="block text-base font-semibold tabular-nums">
           {!sessionId ? 'What the model reads'
             : !data && !unavailable ? 'Loading context…'
             : data?.cliContext?.usedTokens != null ? <>{compact(data.cliContext.usedTokens)}{data.cliContext.contextWindow ? ` of ${compact(data.cliContext.contextWindow)} · ${Math.round(data.cliContext.usedTokens / data.cliContext.contextWindow * 100)}% full` : ' tokens'} · CLI</>
@@ -105,7 +104,7 @@ export default function ContextPanel({ sessionId, running, onCompact }: Props) {
             : <>~{compact(used)}{latest.source === 'cli-payload' ? ' known tokens · CLI total unavailable' : contextWindow ? <> of {compact(contextWindow)} · {pct}% full</> : ' tokens'}</>}
         </span>
       </span>
-      <span className="text-xs text-primary shrink-0">{open ? 'Collapse' : 'Open'}</span>
+      <span className="rounded-full bg-primary/10 px-3 py-1 text-xs text-primary shrink-0">{open ? 'Collapse' : 'Open'}</span>
     </button>
 
     {latest?.source === 'cli-payload' && <p className="text-[11px] text-on-surface-variant">Known Octipus input · breakdown of the payload, not total CLI context</p>}

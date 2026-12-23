@@ -65,7 +65,7 @@ test('disconnection stops working motion without claiming completion', async ({ 
   await expect(page.getByRole('region', { name: 'Chat activity' }).getByRole('status')).toHaveText('Reconnecting');
 });
 
-test('pending snapshots, pause, and reduced motion work at mobile chat size', async ({ authenticatedPage: page }) => {
+test('mobile chat keeps pending avatars static and Output controls only the response format', async ({ authenticatedPage: page }) => {
   const gateway = await stubGateway(page);
   gateway.setPending({ approvals: [{ requestId: 'approval', sessionId: 'sess-1', summary: 'Review the proposal', question: 'Continue?' }] });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -80,13 +80,14 @@ test('pending snapshots, pause, and reduced motion work at mobile chat size', as
   const avatar = page.getByTestId('companion-activity').locator('.octi-companion');
   await expect(avatar).toHaveAttribute('data-state', 'waiting');
   const tools = await openChatTool(page, 'Output');
-  await tools.getByRole('button', { name: 'Pause avatar motion' }).click();
+  await expect(tools.getByRole('button', { name: /avatar motion/i })).toHaveCount(0);
   await expect(avatar).toHaveAttribute('data-motion', 'off');
   await expect.poll(() => avatar.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
-  await tools.getByRole('button', { name: 'Resume avatar motion' }).click();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect.poll(() => avatar.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
-  await expect(tools.getByRole('button', { name: 'Pause avatar motion' })).toBeHidden();
+  await tools.getByRole('radio', { name: 'Reply in chat' }).check();
+  await tools.locator('header').getByRole('button', { name: 'Plan' }).click();
+  await expect(tools.locator('header').getByRole('button', { name: 'Plan' })).toHaveAttribute('aria-pressed', 'true');
+  await openChatTool(page, 'Output');
+  await expect(tools.getByRole('radio', { name: 'Reply in chat' })).toBeChecked();
   await tools.getByRole('button', { name: 'Close session tools' }).click();
   await expect(status).toHaveText('Waiting for your input');
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
