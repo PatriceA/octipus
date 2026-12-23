@@ -37,8 +37,22 @@ Rust backend:
 - [Steering v2](docs/plans/steering-v2-2026-11.md) covers messages sent while
   a CLI turn runs.
 
+**Checked against `main` on 2026-12-23** (`095edf6`): none of these items is
+started; a few are partly there (the Studio companion, "Needs you" in the
+session list, quota reset times). Each plan opens with a status table.
+
 Order:
 
+0. **Port regressions found in that check.** None is in the known-issues
+   register yet.
+   - A schedule's `watch` is no longer probed, so unchanged runs are not
+     skipped (`rust/crates/octipus-api/src/schedule_fire.rs:17`), while
+     `docs/HOOKS.md` still describes the skip.
+   - OpenTelemetry (OTLP) trace export from 0.8.0 is gone.
+   - The plugin store's three plugins need Node, which the Rust runtime image
+     does not ship, and its tooling is pinned before the port.
+   - The double-send race when a steer meets the end of a turn was carried
+     over from Node (`rust/crates/octipus-agent/src/service/mod.rs:1609`).
 1. **Provider compliance.**
    - A Claude subscription login serves only its owner. Rooms are
      unaffected: each member's turn uses their own login.
@@ -89,15 +103,23 @@ Order:
 9. **Store plugins and core extensions**
    ([plan](docs/plans/store-plugins-and-core-extensions-2026-11.md), from the
    Hermes Agent plugin catalog).
-   - Ten plugins, built and tested on Octipus before going to the store: Home
-     Assistant, board views, video → notes, a Composio bridge, an SEO/AEO
-     audit, an audio studio, a search and crawl pack, Apify actors, a Snyk
-     scan, Spotify.
+   - First, bring the plugin store onto the Rust host: WASM plugins,
+     `octipus` CLI, a post-port pin.
+   - Plugins, written in Rust and compiled to WASM: Home Assistant, board
+     views, a Composio bridge, an audio studio, a search and crawl pack,
+     Apify actors, a Snyk scan, Spotify. The SEO/AEO audit is parked until a
+     business user needs it.
    - The host API additions they need: connection writes with path
-     templates, binary documents, task graph fields.
-   - Core features: a secretary mode for business channels, terminal-output
-     compaction, signed tool-call receipts, recording a browser workflow as a
-     skill, a Langfuse recipe, live task status in chats.
+     templates, binary documents and data files, task graph fields, `notify`
+     that reaches the user.
+   - Core features:
+     - video and podcast notes on the existing transcription;
+     - OTLP restored, then a Langfuse recipe;
+     - a secretary mode for business channels;
+     - terminal-output compaction;
+     - signed tool-call receipts;
+     - recording a browser workflow as a skill;
+     - live task status in chats.
 10. **Harness adapters for local models**
     ([plan](docs/plans/harness-adapters-local-models-2026-12.md), from the
     Hugging Face harness-adapters work of 2026-11-20).
