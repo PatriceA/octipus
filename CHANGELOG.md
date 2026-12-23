@@ -112,6 +112,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Terminal chat and editor: the screen could stay half blank when the window
+  shrank and grew back while the app was busy, such as a pane zoomed and
+  unzoomed. Every size change now draws the whole screen again.
+
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.
 
