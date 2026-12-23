@@ -224,7 +224,7 @@ async fn until(ws: &mut Ws, got: &mut Vec<Value>, done: impl Fn(&Value) -> bool)
         let next = match tokio::time::timeout_at(deadline, ws.next()).await {
             Ok(Some(Ok(next))) => next,
             Ok(end) => panic!("the socket ended ({end:?}) before the awaited frame; got {got:?}"),
-            Err(_) => panic!("no awaited frame in {WAIT:?}; got {got:?}"),
+            Err(late) => panic!("no awaited frame in {WAIT:?} ({late}); got {got:?}"),
         };
         if let Message::Text(t) = next {
             let v: Value = serde_json::from_str(&t).unwrap();
