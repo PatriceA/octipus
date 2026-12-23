@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
+
 - **A chat continues by itself after a usage limit.** When Claude Code, Codex
   or another CLI model reaches its subscription limit during your chat,
   Octipus waits for the reset and then continues the request. The chat shows
@@ -131,6 +137,10 @@ labels reflect blast radius, not contract guarantees.
   your session limit · resets 3:45pm") was treated as an ordinary error, and
   the reset time it reports was ignored. Reset times in plain words are read
   for the other CLIs too.
+
+- **A Codex warning no longer fails the run.** Current Codex versions send notes
+  such as "ignoring 1 unrecognized configuration setting" as error items. A
+  correct answer after one was reported as a failed run.
 
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.

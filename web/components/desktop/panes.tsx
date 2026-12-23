@@ -224,7 +224,12 @@ export function DesktopPanesProvider({ children }: { children: ReactNode }) {
   function normalizeSession(href: string) {
     const target = windowLocation(href);
     const creating = target?.url.pathname === '/chat' && target.url.searchParams.get('new') === '1';
-    return creating && pendingDraft ? `/chat?session=${encodeURIComponent(pendingDraft)}` : href;
+    if (!creating || !pendingDraft) return href;
+    // The empty conversation is reused; a link's prompt or skill goes with it.
+    const params = new URLSearchParams(target.url.searchParams);
+    params.delete('new');
+    params.set('session', pendingDraft);
+    return `/chat?${params}`;
   }
 
   function openSession(href: string, onOpen?: () => void) {
