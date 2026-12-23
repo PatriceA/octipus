@@ -49,7 +49,7 @@ struct Desktop {
     socket: PathBuf,
 }
 
-async fn desktop_socket() -> Option<PathBuf> {
+async fn systemd_socket() -> Option<PathBuf> {
     // Parse data, never evaluate systemctl's shell-escaped environment.
     let mut show = tokio::process::Command::new("systemctl");
     show.args(["--user", "show-environment", "--output=json"])
@@ -73,7 +73,65 @@ async fn desktop_socket() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-pub(super) async fn configure(child: &mut Command) {
+#[derive(Clone, Copy)]
+pub(super) enum Host {
+    Linux,
+    Wsl,
+    Mac,
+}
+
+impl Host {
+    pub(super) fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else if std::env::var_os("WSL_DISTRO_NAME").is_some()
+            || std::env::var_os("WSL_INTEROP").is_some()
+            || std::fs::read_to_string("/proc/sys/kernel/osrelease")
+                .is_ok_and(|release| release.to_ascii_lowercase().contains("microsoft"))
+        {
+            Self::Wsl
+        } else {
+            Self::Linux
+        }
+    }
+
+    async fn candidates(self) -> Vec<PathBuf> {
+        if matches!(self, Self::Mac) {
+            let mut launchctl = tokio::process::Command::new("launchctl");
+            launchctl
+                .args(["getenv", "SSH_AUTH_SOCK"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            if let Ok(Ok(out)) = timeout(LIMIT, launchctl.output()).await
+                && out.status.success()
+                && let Ok(path) = std::str::from_utf8(&out.stdout)
+            {
+                return vec![PathBuf::from(path.trim_end_matches(['\r', '\n']))];
+            }
+            return Vec::new();
+        }
+
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        let mut paths = Vec::from_iter(systemd_socket().await);
+        // Windows named pipes are not Unix sockets. Check existing bridges
+        // in the systemd and interactive locations used by wsl2-ssh-agent.
+        if matches!(self, Self::Wsl) {
+            if let Some(dir) = &runtime {
+                paths.push(dir.join("wsl2-ssh-agent.sock"));
+            }
+            if let Some(home) = std::env::var_os("HOME") {
+                paths.push(PathBuf::from(home).join(".ssh/wsl2-ssh-agent.sock"));
+            }
+        }
+        if let Some(dir) = runtime {
+            paths.push(dir.join("ssh-agent.socket"));
+        }
+        paths
+    }
+}
+
+pub(super) async fn configure(child: &mut Command, host: Host) {
     let inherited = std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from);
     if let Some(path) = &inherited {
         // Respect an explicitly chosen or forwarded agent, even if locked.
@@ -94,10 +152,7 @@ pub(super) async fn configure(child: &mut Command) {
             .env_remove("SSH_AUTH_SOCK")
             .env_remove("SSH_AGENT_PID");
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let desktop = desktop_socket().await;
-    let service = runtime.map(|dir| dir.join("ssh-agent.socket"));
-    if let Some((path, state)) = choose(desktop, service).await {
+    if let Some((path, state)) = choose(host.candidates().await).await {
         child
             .env("SSH_AUTH_SOCK", &path)
             .env_remove("SSH_AGENT_PID");
@@ -114,9 +169,9 @@ pub(super) async fn configure(child: &mut Command) {
     }
 }
 
-async fn choose(desktop: Option<PathBuf>, service: Option<PathBuf>) -> Option<(PathBuf, Agent)> {
+async fn choose(paths: Vec<PathBuf>) -> Option<(PathBuf, Agent)> {
     let mut empty = None;
-    for path in [desktop, service].into_iter().flatten() {
+    for path in paths {
         match probe(&path).await {
             Agent::Loaded => return Some((path, Agent::Loaded)),
             Agent::Empty => {
@@ -141,14 +196,24 @@ mod tests {
         if let Ok(expected) = std::env::var("TEST_OCTIPUS_EXPECT_SOCKET") {
             let mut backend = Command::new("/bin/sh");
             backend.args(["-c", r#"printf '%s|%s' "$SSH_AUTH_SOCK" "$SSH_AGENT_PID""#]);
-            configure(&mut backend).await;
+            let host = match std::env::var("TEST_HOST").as_deref() {
+                Ok("mac") => Host::Mac,
+                Ok("linux") => Host::Linux,
+                Ok("wsl") => Host::Wsl,
+                _ => Host::current(),
+            };
+            configure(&mut backend, host).await;
             let output = backend.output().unwrap();
             assert!(output.status.success());
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
             return;
         }
 
-        let temp = tempfile::tempdir().unwrap();
+        run_cases();
+    }
+
+    fn run_cases() {
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
         let dir = temp.path();
         let install = |name, body| {
             let file = dir.join(name);
@@ -159,6 +224,11 @@ mod tests {
             "systemctl",
             r#"if [ "$TEST_LEGACY" = yes ]; then echo "SSH_AUTH_SOCK=$TEST_DESKTOP"; exit; fi
             printf '{"SSH_AUTH_SOCK":"%s"}' "$TEST_DESKTOP""#,
+        );
+        install(
+            "launchctl",
+            r#"[ "$*" = "getenv SSH_AUTH_SOCK" ] || exit 2
+            printf '%s\n' "$TEST_DESKTOP""#,
         );
         install(
             "ssh-add",
@@ -174,13 +244,28 @@ mod tests {
         let _listeners = ["forwarded", "bad-relay", "empty", "ssh-agent.socket"]
             .map(|name| UnixListener::bind(dir.join(name)).unwrap());
         symlink("herdr.sock.unavailable", dir.join("herdr.sock.agent")).unwrap();
-        for (inherited, desktop, selected) in [
-            ("forwarded", "empty", "forwarded"),
-            ("empty", "forwarded", "empty"),
-            ("herdr.sock.agent", "forwarded", "forwarded"),
-            ("herdr.sock.agent", "empty", "empty"),
-            ("bad-relay", "empty", "ssh-agent.socket"),
-            ("", "missing", "ssh-agent.socket"),
+        std::fs::create_dir(dir.join(".ssh")).unwrap();
+        let _home_bridge = UnixListener::bind(dir.join(".ssh/wsl2-ssh-agent.sock")).unwrap();
+        let _runtime_bridge = UnixListener::bind(dir.join("wsl2-ssh-agent.sock")).unwrap();
+        let _custom = UnixListener::bind(dir.join("custom agent.sock")).unwrap();
+        for (host, inherited, desktop, selected) in [
+            ("linux", "forwarded", "empty", "forwarded"),
+            ("linux", "empty", "forwarded", "empty"),
+            ("linux", "herdr.sock.agent", "forwarded", "forwarded"),
+            ("linux", "herdr.sock.agent", "empty", "empty"),
+            ("linux", "bad-relay", "empty", "ssh-agent.socket"),
+            ("linux", "", "missing", "ssh-agent.socket"),
+            (
+                "mac",
+                "herdr.sock.agent",
+                "custom agent.sock",
+                "custom agent.sock",
+            ),
+            ("mac", "forwarded", "empty", "forwarded"),
+            ("mac", "bad-relay", "missing", ""),
+            ("wsl", "herdr.sock.agent", "empty", "wsl2-ssh-agent.sock"),
+            ("wsl", "custom agent.sock", "empty", "custom agent.sock"),
+            ("wsl", "", "missing", ".ssh/wsl2-ssh-agent.sock"),
         ] {
             let mut test = Command::new(std::env::current_exe().unwrap());
             test.args([
@@ -190,6 +275,8 @@ mod tests {
             ])
             .env_clear()
             .env("PATH", dir)
+            .env("HOME", dir)
+            .env("TEST_HOST", host)
             .env("XDG_RUNTIME_DIR", dir)
             .env("TEST_DESKTOP", dir.join(desktop))
             .env("SSH_AGENT_PID", "123")
@@ -197,11 +284,19 @@ mod tests {
                 "TEST_OCTIPUS_EXPECT_SOCKET",
                 format!(
                     "{}|{}",
-                    dir.join(selected).display(),
+                    if selected.is_empty() {
+                        PathBuf::new()
+                    } else {
+                        dir.join(selected)
+                    }
+                    .display(),
                     if selected == inherited { "123" } else { "" }
                 ),
             );
-            if inherited == "herdr.sock.agent" && desktop == "empty" {
+            if selected.starts_with(".ssh/") {
+                test.env_remove("XDG_RUNTIME_DIR");
+            }
+            if host == "linux" && inherited == "herdr.sock.agent" && desktop == "empty" {
                 test.env("TEST_LEGACY", "yes");
             }
             if !inherited.is_empty() {

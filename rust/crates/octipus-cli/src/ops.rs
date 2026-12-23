@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use octipus_core::config::Env;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod ssh_agent;
 
 const RED: &str = "\x1b[0;31m";
@@ -506,8 +506,8 @@ async fn start_detached(ctx: &Ctx) -> std::io::Result<std::process::Child> {
         .append(true)
         .open(ctx.file("backend.log"))?;
     let mut backend = Command::new(&ctx.exe);
-    #[cfg(target_os = "linux")]
-    ssh_agent::configure(&mut backend).await;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    ssh_agent::configure(&mut backend, ssh_agent::Host::current()).await;
     let child = detached(
         backend
             .arg("serve")

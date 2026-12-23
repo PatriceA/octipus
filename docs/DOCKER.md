@@ -106,6 +106,35 @@ Docker containers are isolated from the host system. This affects what Octipus c
 | **GUI applications** | No display server in the container. | Use the browser extension (runs on host) for browser-based tasks. |
 | **USB/hardware** | No access to host hardware devices. | Not applicable for most Octipus tasks. |
 
+## Sharing an SSH agent
+
+The default Compose configuration leaves the host SSH agent private.
+For a trusted deployment, the optional overlay mounts a single Unix socket
+and sets `SSH_AUTH_SOCK` in the backend. A process with access to that socket
+can request signatures even with a read-only mount. Share only an agent you
+intend the backend to use.
+
+Set `OCTIPUS_SSH_AGENT_SOCKET` to an absolute socket path accessible to the
+Docker daemon and the container user (UID 1000). For example, from a Linux
+or WSL2 shell with a working agent accessible to Docker, run the following.
+
+```bash
+export OCTIPUS_SSH_AGENT_SOCKET="$SSH_AUTH_SOCK"
+docker compose --env-file .env.compose -f docker-compose.yml -f rust/docker/ssh-agent.yml up -d
+docker compose --env-file .env.compose -f docker-compose.yml -f rust/docker/ssh-agent.yml exec octipus ssh-add -l
+```
+
+The check above verifies access from inside the container. Personal shell
+tools also require [SSH agent forwarding](CLI-AGENTS.md) to be enabled
+with `security.shellSshAgent` or `SHELL_SSH_AGENT=true`.
+
+Include the overlay when recreating the container. A Windows named pipe
+cannot be mounted as a Unix socket. If your Docker Desktop installation
+cannot mount a [WSL2 agent bridge](WINDOWS-SANDBOX.md#ssh-agents), run
+Octipus directly in WSL2. For Docker Desktop on macOS, use the
+[Docker Desktop agent socket](https://docs.docker.com/desktop/features/networking/networking-how-tos/#ssh-agent-forwarding)
+at `/run/host-services/ssh-auth.sock` if accessible to the container user.
+
 ## Docker Socket (Sibling Containers)
 
 The Docker socket mount is disabled by default. Enabling it allows Octipus to spawn **sibling containers** on the host's Docker engine and grants access beyond the main application container.

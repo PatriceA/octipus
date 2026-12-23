@@ -9,9 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
-- Linux startup now recovers from missing or disconnected SSH agent sockets
-  such as stale Herdr relays. It checks the desktop and systemd user agents
-  and reports when the selected fallback has no identities.
+- Startup now recovers from disconnected SSH agent sockets such as stale
+  Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
+  agent and checks existing Windows bridges in WSL2. Docker users can share
+  a socket through an optional Compose overlay.
 
 - Session tools opens with a compact agent timeline. Expand a run for its
   recorded details or open Session updates for narration. Plan stays in the
