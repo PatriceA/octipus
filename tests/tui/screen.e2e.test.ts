@@ -7,7 +7,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { TuiHarness } from './harness';
 let tui: TuiHarness | undefined;
 afterEach(async () => { await tui?.stop(); tui = undefined; });
@@ -39,13 +39,28 @@ describe.skipIf(process.platform === 'win32')('the chat screen', () => {
     let seed = 7;
     const next = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
     for (let n = 0; n < 50; n++) tui.resize(30 + Math.floor(next() * 171), 8 + Math.floor(next() * 53));
-    tui.resize(cols, rows); await settle(); await tui.waitFor('pinned draft');
-    // The draft can still be the frame before the last resize: wait for the final one.
-    await expect.poll(async () => (await tui.text()).split('\n').at(-1), { timeout: 5_000 }).toContain('● Octipus');
-    const screen = (await tui.text()).split('\n');
-    const draft = screen.findIndex(row => row.includes('pinned draft'));
-    expect(draft).toBeGreaterThan(screen.findIndex(row => row.includes('History line 199')));
-    expect(tui.screen.buffer.active.cursorY).toBe(draft);
+    tui.resize(cols, rows); await settle();
+    // The draft is already on the frame drawn for the previous size: wait for
+    // the frame of this one, however long a loaded machine takes to draw it.
+    await vi.waitFor(async () => {
+      const screen = (await tui!.text()).split('\n');
+      expect(screen.at(-1)).toContain('● Octipus');
+      const draft = screen.findIndex(row => row.includes('pinned draft'));
+      expect(draft).toBeGreaterThan(screen.findIndex(row => row.includes('History line 199')));
+      expect(tui!.screen.buffer.active.cursorY).toBe(draft);
+    }, { timeout: 8000, interval: 30 });
+  });
+
+  test.each([['alternate screen', [] as string[]], ['--inline', ['--inline']]])('%s: a window back at its size before the app looked is drawn again', async (_label, flags) => {
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 80, 24, flags);
+    await tui.waitFor('connected');
+    tui.send('kept draft'); await tui.waitFor('kept draft');
+    for (let n = 0; n < 5; n++) {
+      // The terminal cuts rows off; the app may only ever see 80x24.
+      tui.resize(80, 6); tui.resize(80, 24);
+      await vi.waitFor(async () => expect((await tui!.text()).split('\n').at(-1)).toContain('● Octipus'), { timeout: 3000, interval: 30 });
+    }
+    expect(await tui.text()).toContain('kept draft');
   });
 
   test('quitting restores the screen and prints the last exchange and the resume command', async () => {
