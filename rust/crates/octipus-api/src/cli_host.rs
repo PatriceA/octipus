@@ -623,8 +623,10 @@ async fn agent_run(
                         content: m.content.clone(),
                     });
                     if !sent {
-                        queue.steer(m);
-                        left.for_each(|m| queue.steer(m));
+                        let _ = queue.steer(m);
+                        left.for_each(|m| {
+                            let _ = queue.steer(m);
+                        });
                         break;
                     }
                 }
@@ -634,6 +636,8 @@ async fn agent_run(
     let text = run.run(last).await;
     if let Some(w) = watcher {
         w.abort();
+        // Guidance in its hands is back in the queue before the loop looks.
+        let _ = w.await;
     }
     let text = match text {
         Ok(text) => text,

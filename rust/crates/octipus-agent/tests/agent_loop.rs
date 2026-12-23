@@ -306,7 +306,7 @@ async fn steering_reaches_the_next_call_and_grants_an_iteration() {
     let tool = Tool::new(spec("get_weather"), move |_| {
         // The person sends guidance while the tool runs.
         if let Some(s) = slot.lock().unwrap().as_ref() {
-            s.steer(Message::user("also check Paris"));
+            let _ = s.steer(Message::user("also check Paris"));
         }
         async { Ok("sunny".to_owned()) }
     });
@@ -464,7 +464,7 @@ async fn steering_during_model_call_discards_stale_tool_calls() {
         ) -> Result<octipus_models::Completion, octipus_models::ClassifiedError> {
             let completion = self.provider.complete(request).await?;
             if let Some(steering) = self.steering.lock().unwrap().take() {
-                steering.steer(Message::user("cancel old action"));
+                let _ = steering.steer(Message::user("cancel old action"));
             }
             Ok(completion)
         }
@@ -494,6 +494,55 @@ async fn steering_during_model_call_discards_stale_tool_calls() {
     );
     assert!(agent.messages().iter().all(|m| m.role != Role::Tool));
     assert_eq!(fake.finish().len(), 2);
+}
+
+#[tokio::test]
+async fn guidance_during_the_final_summary_is_refused_not_lost() {
+    struct Late {
+        provider: Provider,
+        steering: Arc<Mutex<Option<octipus_agent::Steering>>>,
+        taken: Arc<Mutex<Vec<bool>>>,
+    }
+    impl octipus_agent::ChatModel for Late {
+        async fn complete(
+            &self,
+            request: &octipus_models::Request,
+        ) -> Result<octipus_models::Completion, octipus_models::ClassifiedError> {
+            let completion = self.provider.complete(request).await?;
+            // The person writes while the closing summary is being written.
+            if completion.tool_calls.is_empty()
+                && let Some(s) = self.steering.lock().unwrap().as_ref()
+            {
+                let taken = s.steer(Message::user("one more thing")).is_some();
+                self.taken.lock().unwrap().push(taken);
+            }
+            Ok(completion)
+        }
+    }
+    let fake = start(json!([
+        { "match": { "lastUser": "You have reached your iteration budget" }, "reply": { "text": "Summary." } },
+        { "match": { "lastUser": "^work$" },
+          "reply": { "toolCalls": [{ "name": "act", "arguments": {} }] } },
+    ]))
+    .await;
+    let (slot, taken) = (Arc::new(Mutex::new(None)), Arc::default());
+    let model = Late {
+        provider: fake.provider(),
+        steering: Arc::clone(&slot),
+        taken: Arc::clone(&taken),
+    };
+    let (tool, _) = recording("act", Ok("acted"));
+    let mut agent = Agent::new(model, config(1), "sys", vec![tool]);
+    let steering = agent.steering();
+    *slot.lock().unwrap() = Some(steering.clone());
+    let out = agent.run("work").await.unwrap();
+    assert_eq!(
+        (out.text.as_str(), out.end),
+        ("Summary.", RunEnd::IterationLimit)
+    );
+    assert_eq!(*taken.lock().unwrap(), [false]);
+    assert!(!steering.pending());
+    fake.finish();
 }
 
 #[test]

@@ -51,6 +51,24 @@ test('midrun messages appear once, survive reload and keep the active turn runni
   await expect(page.getByTestId('chat-timeline').getByText(update.message, { exact: true })).toHaveCount(0);
 });
 
+test('a message taken by a turn that just ended says so and stops waiting', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+  const input = page.getByPlaceholder(/send a message/i).first();
+  await input.fill('One more thing');
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.some(m => m.type === 'chat.send')).toBe(true);
+  const status = page.getByRole('region', { name: 'Chat activity' }).getByRole('status');
+  await expect(status.filter({ hasText: 'Working' })).toBeVisible();
+  const reason = 'The turn ended just as it took this message; it may not have been acted on.';
+  const { turnId } = gateway.sent.find(m => m.type === 'chat.send')!;
+  gateway.send({ type: 'chat.delivery', sessionId: 'sess-1', mode: 'auto', outcome: 'steered', reason, turnId });
+  await expect(status.filter({ hasText: 'Working' })).toHaveCount(0);
+  await expect(page.getByTestId('chat-timeline').getByText(reason)).toBeVisible();
+});
+
 test('a pasted image is uploaded, referenced in the turn, and survives history reload', async ({ authenticatedPage: page }) => {
   let persisted: any[] = [];
   const gateway = await stubGateway(page);

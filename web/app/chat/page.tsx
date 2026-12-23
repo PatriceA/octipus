@@ -789,6 +789,12 @@ export default function ChatPage() {
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
       if (message.sessionId === activeSessionId) changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+      if (message.outcome === 'steered' && message.reason) {
+        const text = message.reason;
+        if (message.sessionId === activeSessionId) setIsLoading(false);
+        updateSessionState(message.sessionId, prev => ({ ...prev, messages: [...prev.messages,
+          { id: `unconfirmed-${message.turnId ?? Date.now()}`, role: 'system', content: text, timestamp: new Date() }] }));
+      }
       clearPendingDraft(message.sessionId);
       // The server took this tab's send (steered, queued, started): a later
       // error frame is not its refusal. Other events of the session are not

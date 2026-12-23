@@ -118,6 +118,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A message sent as a turn ends runs exactly once.** It could run twice, or,
+  while an agent at its step limit wrote its closing summary, be shown as
+  delivered and never read. Now it waits as the next turn, and if the turn
+  ended just as it took the message, the chat says so.
+
 - **Claude Code's usage limit is recognised.** Its current message ("You've hit
   your session limit · resets 3:45pm") was treated as an ordinary error, and
   the reset time it reports was ignored. Reset times in plain words are read

@@ -853,12 +853,17 @@ impl<M: ChatModel> Agent<M> {
         self.turn_from = self.messages.len();
         self.turn_compacted.clear();
 
+        self.steering.open();
         let mut max_iterations = self.config.max_iterations;
         let mut iteration = 0;
         let mut retries = 0;
         loop {
             max_iterations += self.steering.take_grants();
             if iteration >= max_iterations {
+                // Guidance that just arrived brought an iteration with it.
+                if !self.steering.close_if_empty() {
+                    continue;
+                }
                 let text = self.finalize_gracefully().await;
                 return Ok(outcome(
                     text,
@@ -926,7 +931,7 @@ impl<M: ChatModel> Agent<M> {
                 }
                 continue;
             }
-            if self.steering.pending() {
+            if !self.steering.close_if_empty() {
                 continue;
             }
 

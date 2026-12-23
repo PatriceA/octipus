@@ -55,6 +55,7 @@ use crate::root_turn::{
     turn_event_to_gateway,
 };
 use crate::runner::Agent;
+use crate::steering::Steering;
 use crate::swarm::{LevelDefaults, NodeBudget};
 use crate::trajectories::trace::{RunInfo, TraceHost};
 use crate::trajectories::{self, RecorderOptions, TrajectoryRecorder};
@@ -465,8 +466,12 @@ pub struct SteerAttempt {
     pub steered: bool,
     /// A root turn runs all the same (the message would wait for it).
     pub running: bool,
+    /// Why it was not steered; on a steered message, that the turn ended
+    /// right after taking it, so nobody knows whether the model used it.
     pub reason: Option<String>,
 }
+
+const STEER_UNCONFIRMED: &str = "The turn ended just as it took this message; it may not have been acted on. Send it again if you miss an answer.";
 
 impl SteerAttempt {
     fn no(running: bool, reason: &str) -> Self {
@@ -475,6 +480,24 @@ impl SteerAttempt {
             running,
             reason: Some(reason.to_owned()),
         }
+    }
+}
+
+/// Give `content` to a run that was running a moment ago. When it has `ended`
+/// since: unread, the message is a normal turn's; read, it is never sent a
+/// second time, as it may have had effects.
+fn hand_over(steering: &Steering, content: &str, ended: impl FnOnce() -> bool) -> SteerAttempt {
+    let Some(ticket) = steering.steer(Message::user(content)) else {
+        return SteerAttempt::no(true, "The running turn is already finishing.");
+    };
+    let ended = ended();
+    if ended && steering.take_back(ticket) {
+        return SteerAttempt::no(false, "The running turn ended before the message arrived.");
+    }
+    SteerAttempt {
+        steered: true,
+        running: !ended,
+        reason: ended.then(|| STEER_UNCONFIRMED.to_owned()),
     }
 }
 
@@ -1612,10 +1635,11 @@ impl<F: RootAgentFactory> AgentService<F> {
             );
             return SteerAttempt::no(true, "The input guard blocked this message.");
         }
-        steering.steer(Message::user(content));
-        // It finished between the check and the steer: a normal turn instead.
-        if agent.status() != AgentStatus::Running {
-            return SteerAttempt::no(false, "The running turn ended before the message arrived.");
+        let attempt = hand_over(&steering, content, || {
+            agent.status() != AgentStatus::Running
+        });
+        if !attempt.steered {
+            return attempt;
         }
         let stored = self
             .store
@@ -1628,11 +1652,7 @@ impl<F: RootAgentFactory> AgentService<F> {
         if let Err(err) = counted {
             tracing::error!(%err, session_id, "failed to persist steered user message");
         }
-        SteerAttempt {
-            steered: true,
-            running: true,
-            reason: None,
-        }
+        attempt
     }
 
     /// `sessionAccessError`: `None` when the connection may use the session
@@ -1728,7 +1748,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                     sid,
                     payload,
                 );
-                deliver("steered", None, None);
+                deliver("steered", None, steer.reason.as_deref());
                 return;
             }
             if mode == "steer" {
@@ -1945,6 +1965,24 @@ fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_for_an_ending_turn_runs_once() {
+        // Nobody read it: it comes back out and runs as its own turn.
+        let steering = Steering::default();
+        let unread = hand_over(&steering, "go", || true);
+        assert_eq!((unread.steered, unread.running), (false, false));
+        assert!(steering.drain().is_empty());
+        // The turn read it and then ended: said, and not sent again.
+        let read = hand_over(&steering, "go", || {
+            assert_eq!(steering.drain().len(), 1);
+            true
+        });
+        assert_eq!((read.steered, read.running), (true, false));
+        assert_eq!(read.reason.as_deref(), Some(STEER_UNCONFIRMED));
+        let live = hand_over(&steering, "go", || false);
+        assert!(live.steered && live.running && live.reason.is_none());
+    }
 
     #[test]
     fn helpers_match_node() {
