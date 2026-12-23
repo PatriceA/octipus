@@ -43,7 +43,7 @@ pub fn bind(state: &Arc<AppState>) {
     *STATE.write().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(state);
 }
 
-fn state() -> Option<Arc<AppState>> {
+pub(crate) fn state() -> Option<Arc<AppState>> {
     STATE
         .read()
         .unwrap_or_else(PoisonError::into_inner)

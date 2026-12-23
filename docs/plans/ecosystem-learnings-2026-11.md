@@ -39,7 +39,7 @@ status in the session list and launcher (#644, #648).
 |---|---|---|
 | A1 usage-limit wait | Partial (base) | Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
 | A2 cache-timed compaction | Not started | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
-| A3 schedule gates | **Regressed in the port** | `octipus-api/src/schedule_fire.rs:17-18`: a schedule `watch` is not probed and the run always goes ahead. Watch kinds are only validated (`routes/hooks/rules.rs:99`). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
+| A3 schedule gates | Step 0 done, 1–4 open | A schedule `watch` is probed again and an unchanged run is skipped (`octipus-api/src/schedule_watch.rs`). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Partial | Studio characters with frames for working, listening and waiting (`web/components/companion/companion-avatar.tsx`, `web/public/desktop-companion/`); reduced motion and hidden tabs honoured; `followPointer` still unused; no beats, blink, shared clock or per-state pictures |
 | B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
 | B3 approvals from the tray | Partial | Animated tray icon (`web/src-tauri/src/companion.rs`), no approvals in its menu; the in-window companion is not always on top |
@@ -58,8 +58,8 @@ status in the session list and launcher (#644, #648).
 
 Found in the check and not in the known-issues register:
 
-1. **Schedule `watch` probing is gone** (A3 above). Restore it before adding a
-   `command` kind.
+1. **Schedule `watch` probing was gone** (A3 above). Restored; the `command`
+   kind can build on it.
 2. **OpenTelemetry export is gone.** Node 0.8.0 exported OTLP traces
    (`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing (OpenTelemetry)"); the Rust
    backend has no OTLP code and the doc now covers Prometheus only. The
@@ -98,7 +98,7 @@ server with a web client (Orca #4280, #10687), Telegram/Teams/WhatsApp
 channels (Orca users still ask), Tauri instead of Electron (Orca's memory and
 GPU leaks #19831, #38108, #42961), Docker execution environments, explicit
 and explicit send modes (`auto | queue | steer | restart`). Schedule gates
-for url/file/tasks/inbox/github_prs existed in Node but were not ported (A3).
+for url/file/tasks/inbox/github_prs (A3).
 
 ---
 
@@ -157,12 +157,11 @@ Seen in: Orca `--precheck`, OpenMausBot proactive routines, OpenBot
 
 Exists: the Companion report gate and a once-per-streak `schedule_failed`
 notice (`octipus-api/src/schedule_fire.rs:10`). The schedule `watch` sources
-(url, file, tasks, inbox, github_prs) are validated
-(`routes/hooks/rules.rs:99`) but, since the port, never probed
-(`schedule_fire.rs:17-18`).
+(url, file, tasks, inbox, github_prs) skip a run that has nothing new
+(`octipus-api/src/schedule_watch.rs`).
 
 Change:
-0. **Restore watch probing** in `schedule_fire.rs`, so an unchanged source
+0. *Done.* **Restore watch probing** in `schedule_fire.rs`, so an unchanged source
    skips the run again, as it did in Node 0.8.0, and update `docs/HOOKS.md`
    ("Watch") with it.
 1. New watch kind `command`. Reuse the task queue's `command` wake gate

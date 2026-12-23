@@ -14,8 +14,8 @@
 //! `n8n_workflow` (`executeN8NWorkflow`), and through
 //! [`crate::schedule_actions`] the module gate, `notify`, `spawn_agent` and
 //! `execute_tool`. Only an action name Node does not know is refused
-//! ([`crate::cron::non_native_hooks`]). A schedule `watch` is not probed:
-//! the run always goes ahead, as Node does when its unchanged check fails.
+//! ([`crate::cron::non_native_hooks`]). A schedule with a `watch` is probed
+//! first and skipped while nothing changed ([`crate::schedule_watch`]).
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use octipus_core::config::Env;
@@ -26,19 +26,21 @@ use sqlx::PgPool;
 
 use crate::cron::{Claimed, DueHook, truthy};
 use crate::schedule_actions::{self, Halt};
+use crate::schedule_watch::{self, Ended};
 use crate::ssrf;
 
 /// `NOT_STARTED_PREFIX` (src/core/cron-runner.ts).
 pub const NOT_STARTED_PREFIX: &str = "Not started: ";
 
-/// What a schedule run came to (`ScheduleFireOutcome` without `skipped`,
-/// which only a watched schedule produces).
+/// What a schedule run came to (`ScheduleFireOutcome`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
     Success,
     Failed,
     /// A gate declined it (cooldown, max executions, conditions, owner).
     NotRun,
+    /// Its watched sources did not change: no agent turn.
+    Skipped,
 }
 
 /// `ActionResult` (src/hooks/actions.ts), the parts a native action sets.
@@ -788,6 +790,36 @@ where
         .map(|(r, _)| r))
 }
 
+/// Conditions, cooldown, max executions and the owner: whether the hook may
+/// run now, without reserving a run. A cooldown or max-executions skip is
+/// logged.
+async fn passes_gates(
+    db: &PgPool,
+    hook: &DueHook,
+    fire: Fire<'_>,
+    ctx: &Value,
+) -> Result<bool, sqlx::Error> {
+    let started = now_ms();
+    if !conditions_pass(&hook.conditions, ctx) {
+        return Ok(false);
+    }
+    let logged = sanitize_context(ctx);
+    // runDeclined: cooldown and max executions (not for a test) before the
+    // owner is read.
+    if !fire.manual_test
+        && let Some((reason, detail)) = declined(hook, now_ms())
+    {
+        tracing::debug!(hook_id = %hook.id, reason, "Hook not run");
+        record_skip(db, hook, fire, reason, detail, started, &logged).await;
+        return Ok(false);
+    }
+    if !owner_active(db, &hook.user_id).await? {
+        tracing::info!(hook_id = %hook.id, user_id = %hook.user_id, "Hook skipped: owner is deactivated");
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 async fn run_hook_inner<F>(
     db: &PgPool,
     hook: &DueHook,
@@ -799,23 +831,10 @@ where
     F: Future<Output = ActionResult>,
 {
     let started = now_ms();
-    if !conditions_pass(&hook.conditions, ctx) {
+    if !passes_gates(db, hook, fire, ctx).await? {
         return Ok(None);
     }
     let logged = sanitize_context(ctx);
-    // runDeclined: cooldown and max executions (not for a test) before the
-    // owner is read.
-    if !fire.manual_test
-        && let Some((reason, detail)) = declined(hook, now_ms())
-    {
-        tracing::debug!(hook_id = %hook.id, reason, "Hook not run");
-        record_skip(db, hook, fire, reason, detail, started, &logged).await;
-        return Ok(None);
-    }
-    if !owner_active(db, &hook.user_id).await? {
-        tracing::info!(hook_id = %hook.id, user_id = %hook.user_id, "Hook skipped: owner is deactivated");
-        return Ok(None);
-    }
     let reserved = if fire.manual_test {
         None
     } else if let Some(at) = reserve_run(db, &hook.id).await? {
@@ -1259,7 +1278,70 @@ pub async fn fire_claimed(
 ) -> Outcome {
     let hook = &claimed.hook;
     let ctx = schedule_context(hook, now);
-    let failure = match run_hook_halt(db, env, hook, SCHEDULE, &ctx, now).await {
+    let sources = schedule_watch::sources(hook);
+    if sources.is_empty() {
+        return settle(
+            db,
+            claimed,
+            run_hook_halt(db, env, hook, SCHEDULE, &ctx, now).await,
+        )
+        .await;
+    }
+    // A hook its gates decline is not probed. A database error here is left
+    // to the run, which meets and reports it.
+    if matches!(passes_gates(db, hook, SCHEDULE, &ctx).await, Ok(false)) {
+        return settle(db, claimed, Ok(None)).await;
+    }
+    let started = now_ms();
+    let state = schedule_actions::state();
+    let before = schedule_watch::probe(db, state.as_ref(), hook, &sources).await;
+    if schedule_watch::unchanged(&hook.trigger_config, before.as_deref()) {
+        let result = json!({ "reason": "unchanged", "fingerprint": before });
+        let (ms, logged) = (now_ms() - started, sanitize_context(&ctx));
+        log_execution(
+            db,
+            hook,
+            SCHEDULE,
+            "skipped",
+            Some(&result),
+            None,
+            ms,
+            &logged,
+        )
+        .await;
+        tracing::info!(hook_id = %hook.id, name = %hook.name, next_run = ?claimed.next_run_at, "Scheduled hook skipped: watched sources unchanged");
+        return Outcome::Skipped;
+    }
+    let run = schedule_watch::start(db, hook).await;
+    let result = run_hook_halt(db, env, hook, SCHEDULE, &ctx, now).await;
+    let ended = match &result {
+        Ok(Some((r, Halt::Ran))) if !r.success => Ended::Failed,
+        // A turn that ended without `outcome: "success"` (a refusal, a
+        // command's answer) is not a confirmed success.
+        Ok(Some((r, Halt::Ran))) if r.data.as_ref().is_some_and(|d| d["outcome"] == "success") => {
+            Ended::Success
+        }
+        Ok(_) => Ended::Unconfirmed,
+        Err(_) => Ended::Failed,
+    };
+    // What the run left behind is the baseline.
+    let after = if ended == Ended::Success {
+        schedule_watch::probe(db, state.as_ref(), hook, &sources).await
+    } else {
+        None
+    };
+    schedule_watch::finish(db, hook, &run, ended, after.as_deref()).await;
+    settle(db, claimed, result).await
+}
+
+/// Record on the hook what its run came to.
+async fn settle(
+    db: &PgPool,
+    claimed: &Claimed,
+    result: Result<Option<(ActionResult, Halt)>, sqlx::Error>,
+) -> Outcome {
+    let hook = &claimed.hook;
+    let failure = match result {
         Ok(None) => {
             tracing::info!(hook_id = %hook.id, name = %hook.name, "Scheduled hook not run (cooldown, max executions, conditions or owner)");
             clear_last_error(db, &hook.id).await;

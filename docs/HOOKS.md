@@ -334,10 +334,20 @@ starts and fails, that failure notifies as usual.
 ### Watch
 
 A recurring schedule whose action is an orchestrated `spawn_agent` turn may
-name the sources it depends on in `triggerConfig.watch` (at most 5). The API
-validates the list and stores it with the hook. The Rust scheduler does not
-probe these sources: every scheduled run goes ahead, and no run is recorded
-as `skipped`.
+name the sources it depends on in `triggerConfig.watch` (at most 5). Before
+each scheduled run the scheduler reads them **without a model call** and
+hashes what it read, together with the hook's action config, into a
+fingerprint (`rust/crates/octipus-api/src/schedule_watch.rs`). The run is
+**skipped** only when
+
+1. every source was read,
+2. the fingerprint equals the one the previous run recorded, and
+3. that previous run confirmed success (the turn reported `outcome:
+   "success"`; a refusal does not).
+
+A skipped run starts no agent and spends no tokens. The execution log records
+it as `status: "skipped"` with `result.reason: "unchanged"`; it does not touch
+`lastError` and is not a failure.
 
 ```json
 {
@@ -355,17 +365,35 @@ as `skipped`.
 }
 ```
 
-| `kind` | Names |
+| `kind` | Reads |
 |--------|-------|
-| `url` (`url`) | A public http(s) page |
-| `file` (`path`) | A file or directory in the owner's workspace |
-| `tasks` | The owner's personal task board |
-| `inbox` | Recent inbox mail; needs the `inbox` module and a connected mailbox |
-| `github_prs` | Open pull requests by the token's user whose checks are failing |
+| `url` (`url`) | A public HTML page (5 MB at most): the hash of its title and article text, through the SSRF guard and the egress policy |
+| `file` (`path`) | A file or directory in the owner's workspace. A file up to 5 MB by content, a larger one by size and modification time; a directory by its entries' names, sizes and times (not recursive, at most 1000). A missing path is an observation too |
+| `tasks` | The owner's personal task board: count and latest update |
+| `inbox` | The ids of the inbox mail of the last 3 days (Gmail's bulk tabs excluded); needs the `inbox` module and a connected mailbox |
+| `github_prs` | Open pull requests by the token's user whose checks are failing, through the server's `gh`; admins only, and a DENY on `github/read` wins |
 
 In the web editor this is the **Watch** list of a recurring agent schedule:
 one source per line (`url https://…`, `file reports/today.md`, `tasks`,
 `inbox`, `github_prs`).
+
+**Run now** (the test button) always runs.
+
+- **Unavailable is never unchanged.** A source that fails, takes longer than
+  20 seconds, is switched off or is not connected makes the run go ahead, and
+  that run leaves no fingerprint to compare the next one with.
+- The first run, a run after a failed, refused or interrupted one, a run while
+  another is in progress, and a run after an edit of the prompt or the watch
+  list always go ahead.
+- The fingerprint is read again **after** a successful run, so what the run
+  itself wrote to a watched source is no change next time. A change someone
+  else made while it ran is absorbed too.
+- The hook's own gates (cooldown, max executions, conditions, deactivated
+  owner) come first: a hook they decline is not probed.
+- A skip is decided on what is watched. A prompt that also depends on something
+  else, such as the date or another site, misses those changes.
+- A page that builds its content with JavaScript or changes its text on every
+  request is read as such; there is no selector.
 
 Validation (`rust/crates/octipus-api/src/routes/hooks/rules.rs`):
 
@@ -377,8 +405,9 @@ Validation (`rust/crates/octipus-api/src/routes/hooks/rules.rs`):
 - Editing only the action of a hook whose stored watch it can no longer carry
   (turning off "Route through rootAgent", say) is refused; a hook whose stored
   watch was already ineligible stays editable.
-- `triggerConfig.watchState` is written only by the server; the API drops a
-  value sent by a client.
+- `triggerConfig.watchState` (fingerprint, `running` / `success` / `failed` /
+  `unconfirmed`, run id) is written only by the server; the API drops a value
+  sent by a client. Of two overlapping runs only the later one records it.
 
 ### Cron Expression Format
 
