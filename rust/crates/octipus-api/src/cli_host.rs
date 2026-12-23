@@ -640,13 +640,13 @@ async fn agent_run(
         Err(e) => {
             let waits = turn.is_some_and(|t| t.waits_for_reset) && root;
             let wait = match &e.kind {
-                CliErrorKind::Quota { resets_at, .. } if waits => crate::limit_wait::arm(
+                CliErrorKind::Quota { resets_at, .. } if waits => Box::pin(crate::limit_wait::arm(
                     &host.db,
                     &host.session_id,
                     &host.user,
                     &row.name,
                     resets_at.as_deref(),
-                )
+                ))
                 .await
                 .unwrap_or_else(|err| {
                     tracing::error!(%err, session_id = %host.session_id, "Could not wait for the usage limit reset");

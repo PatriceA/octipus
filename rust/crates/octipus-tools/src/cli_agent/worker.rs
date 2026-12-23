@@ -622,7 +622,7 @@ pub fn provider_reset_at(message: &str) -> Option<String> {
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()
         .map(|d| d.with_timezone(&chrono::Utc))
-        .or_else(|| spoken_reset(text, chrono::Local::now()))
+        .or_else(|| spoken_reset(text, &chrono::Local::now()))
         .map(iso)
 }
 
@@ -631,7 +631,7 @@ pub fn provider_reset_at(message: &str) -> Option<String> {
 /// not read, so its text gives no time rather than a wrong one.
 fn spoken_reset<Z: chrono::TimeZone>(
     text: &str,
-    now: chrono::DateTime<Z>,
+    now: &chrono::DateTime<Z>,
 ) -> Option<chrono::DateTime<chrono::Utc>> {
     use chrono::Datelike;
     static SPOKEN: LazyLock<regress::Regex> = LazyLock::new(|| {
@@ -662,7 +662,7 @@ fn spoken_reset<Z: chrono::TimeZone>(
         let year = part(4).map_or(Some(today.year()), |y| y.parse().ok())?;
         let dated = |y| at(chrono::NaiveDate::from_ymd_opt(y, month, day)?);
         dated(year)
-            .filter(|t| *t > now || part(4).is_some())
+            .filter(|t| t > now || part(4).is_some())
             .or_else(|| dated(year + 1))
     } else {
         let weekday = part(1).and_then(|d| index("sun mon tue wed thu fri sat", &d));
@@ -670,7 +670,7 @@ fn spoken_reset<Z: chrono::TimeZone>(
             .iter_days()
             .take(8)
             .filter(|d| weekday.is_none_or(|w| d.weekday().num_days_from_sunday() == w))
-            .find_map(|d| at(d).filter(|t| *t > now))
+            .find_map(|d| at(d).filter(|t| t > now))
     }?;
     Some(found.with_timezone(&chrono::Utc))
 }
@@ -3284,7 +3284,7 @@ mod tests {
         assert!(!claude.is_quota_error("The file hit the size of the screen"));
         // Wednesday, 14:00 at UTC+1.
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
-        let at = |text: &str| spoken_reset(text, now).map(iso);
+        let at = |text: &str| spoken_reset(text, &now).map(iso);
         for (text, want) in [
             ("3:45pm", "2026-12-23T14:45:00.000Z"),
             ("2pm", "2026-12-24T13:00:00.000Z"),
