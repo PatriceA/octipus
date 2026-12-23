@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A chat continues by itself after a usage limit.** When Claude Code, Codex
+  or another CLI model reaches its subscription limit during your chat,
+  Octipus waits for the reset and then continues the request. The chat shows
+  the time, and you can cancel the wait. See
+  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
+
 - **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
   turn's root agent on the named model, or answers 400 `model_unavailable`
   before a session is created. `toolsUsed` and `routedRoles` are answered again,
@@ -103,6 +109,11 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **Claude Code's usage limit is recognised.** Its current message ("You've hit
+  your session limit · resets 3:45pm") was treated as an ordinary error, and
+  the reset time it reports was ignored. Reset times in plain words are read
+  for the other CLIs too.
 
 - Session monitors now check full tool results and events before shortening
   large observations. Three consecutive identical probe errors wake the

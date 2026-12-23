@@ -35,7 +35,7 @@ use octipus_tools::cli_agent::worker::{
     ContextRow, CredentialOwner, Cursor, INTERRUPT_ACK, Message as CliMessage, QuotaStatus,
     ResolvedSettings, ToolDef, WorkerHost, WorkerSetup, cli_tool_for,
 };
-use octipus_tools::cli_agent::{CliAgentRun, PermissionFn, RunHost, RunSetup};
+use octipus_tools::cli_agent::{CliAgentRun, CliErrorKind, PermissionFn, RunHost, RunSetup};
 use octipus_tools::middleware::{ApprovalCall, Caller, Route, route_approval};
 use octipus_tools::permissions::{self, Rules, Scope};
 use serde_json::{Map, Value, json};
@@ -67,6 +67,8 @@ pub(crate) struct CliTurn {
     /// The turn came in by e-mail (flow guard's `isEmailRun`: the channel, not
     /// unattendedness; a monitor wake is unattended but not e-mail).
     pub(crate) email: bool,
+    /// The conversation waits for a usage limit to reset (`limit_wait`).
+    pub(crate) waits_for_reset: bool,
 }
 
 /// The install's vault, as [`resolve_model_key`] reads a personal row's token.
@@ -633,7 +635,31 @@ async fn agent_run(
     if let Some(w) = watcher {
         w.abort();
     }
-    let text = text.map_err(|e| fatal(e.message))?;
+    let text = match text {
+        Ok(text) => text,
+        Err(e) => {
+            let waits = turn.is_some_and(|t| t.waits_for_reset) && root;
+            let wait = match &e.kind {
+                CliErrorKind::Quota { resets_at, .. } if waits => crate::limit_wait::arm(
+                    &host.db,
+                    &host.session_id,
+                    &host.user,
+                    &row.name,
+                    resets_at.as_deref(),
+                )
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::error!(%err, session_id = %host.session_id, "Could not wait for the usage limit reset");
+                    None
+                }),
+                _ => None,
+            };
+            return Err(fatal(match wait {
+                Some(wait) => format!("{}\n\n{wait}", e.message.trim_end()),
+                None => e.message,
+            }));
+        }
+    };
     let usage = host
         .usage
         .lock()

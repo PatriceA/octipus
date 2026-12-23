@@ -232,6 +232,13 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
         .publish_session_stats(&row.user_id, &row.session_id)
         .await;
     if !no_model && result.outcome != Some(TurnOutcome::Success) {
+        // Stopped by a usage limit: the conversation waits again and says so.
+        if crate::limit_wait::pending(db, &row.session_id)
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
         return Err(if text.is_empty() {
             "The continuation did not complete successfully".into()
         } else {
