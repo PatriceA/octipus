@@ -55,7 +55,6 @@ status in the session list and launcher (#644, #648).
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Built, except the Antigravity sign-in picker (F4) | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
 | G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
-| G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The setting that turns offers off is the tool permission `propose` |
 | G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
 
 Found in the check and not in the known-issues register:
