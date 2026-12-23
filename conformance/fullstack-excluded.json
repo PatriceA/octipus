@@ -73,6 +73,7 @@
   "skills-management.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "slash-commands.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "space-bridge.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "subscription-login.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "tasks-crud.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "triggers.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "voice-conversation.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",

@@ -493,6 +493,166 @@ async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     .unwrap();
 }
 
+async fn add_monitor(pool: &PgPool, name: &str, source: Value) {
+    sqlx::query(
+        "INSERT INTO monitors (user_id, session_id, role, name, continuation, source, interval_seconds, deadline)
+         VALUES ($1::uuid, $2::uuid, 'general', $3, 'SAVED_ACTION_SENTINEL', $4::jsonb, 10, now()+interval '1 hour')",
+    )
+    .bind(ALICE).bind(CHAT).bind(name).bind(source.to_string()).execute(pool).await.unwrap();
+}
+
+#[tokio::test]
+async fn monitor_large_events_preserve_exact_changed_baselines() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    let uri = format!("/api/sessions/{CHAT}/monitors/events");
+    let source = json!({"kind":"event","type":"monitor.test",
+        "condition":{"path":"payload.content","operator":"changed"},
+        "fallback":{"kind":"tool","name":"missing"}});
+    add_monitor(&pool, "change", source).await;
+    // A legacy mixed baseline may belong to the fallback.
+    sqlx::query(r#"UPDATE monitors SET previous = '{"value":"legacy"}' WHERE name='change'"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    add_monitor(
+        &pool,
+        "tail",
+        json!({"kind":"event","type":"monitor.test",
+        "condition":{"path":"payload.content","operator":"contains","value":"guard_faults"}}),
+    )
+    .await;
+    let large = format!("{}\0guard_faults", "x".repeat(174_000));
+    for content in ["small", "small", &large, &large, &large] {
+        let (status, body) = call_json(
+            &app,
+            "POST",
+            &uri,
+            "alice",
+            &json!({"type":"monitor.test","payload":{"content":content}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, reason, baseline, count): (String, String, String, String) = sqlx::query_as(
+        "SELECT status, observation->>'reason', previous->'event'->>'value',
+            observation->'value'->>'consecutiveFailures' FROM monitors WHERE name = 'change'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        (
+            status.as_str(),
+            reason.as_str(),
+            baseline.as_str(),
+            count.as_str()
+        ),
+        ("ready", "probe_error", "small", "3")
+    );
+    let preview: String = sqlx::query_scalar(
+        "SELECT observation->'value'->>'preview' FROM monitors WHERE name='tail' AND status='ready' AND observation->>'reason'='matched'")
+        .fetch_one(&pool).await.unwrap();
+    assert!(preview.len() <= 16_000 && preview.contains("guard_faults"));
+    let (status, _) = call_json(
+        &app,
+        "POST",
+        &uri,
+        "alice",
+        &json!({"type":"monitor.test","payload":"x".repeat(1_048_577)}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+async fn run_monitor(pool: &PgPool, name: &str) -> (String, Option<String>, Option<String>) {
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    );
+    let _router = router(Arc::clone(&state));
+    let tasks = octipus_api::boot_workers::start(&state);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        loop {
+            sqlx::query("UPDATE monitors SET next_check_at=now() WHERE status='armed' AND lease_token IS NULL AND next_check_at > now()")
+                .execute(pool).await.unwrap();
+            let status: String = sqlx::query_scalar(
+                 "SELECT status FROM monitors WHERE name=$1").bind(name).fetch_one(pool).await.unwrap();
+            if status == "completed" || status == "blocked" {break;}
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }).await;
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+    result.unwrap();
+    sqlx::query_as("SELECT observation->>'reason', observation->'value'->>'consecutiveFailures', last_error FROM monitors WHERE name=$1 AND status='completed'").bind(name).fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn monitor_reads_large_file_and_rechecks_before_delivery() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    seed_roles(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "monitor-test", "cloud", true).await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::write(
+        files.join("status.json"),
+        json!({"a":"x".repeat(174_000),"guard_faults":1}).to_string(),
+    )
+    .unwrap();
+    setting(
+        &pool,
+        "workspace.rootPath",
+        &root.path().to_string_lossy(),
+        "string",
+    )
+    .await;
+    add_monitor(&pool, "file", json!({"kind":"tool","name":"filesystem__read_file",
+        "args":{"path":"status.json"},"condition":{"path":"content","operator":"contains","value":"guard_faults"}})).await;
+    let (reason, _, error) = run_monitor(&pool, "file").await;
+    assert_eq!(reason, "matched", "{error:?}");
+    assert!(fake.calls().iter().any(|call| {
+        let text = sent_text(call);
+        text.contains("guard_faults")
+            && text.contains("conditionMet")
+            && !text.contains(&"x".repeat(16_000))
+    }));
+}
+
+#[tokio::test]
+async fn monitor_repeated_probe_error_wakes_without_saved_action() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "monitor-test", "cloud", true).await;
+    add_monitor(&pool, "broken", json!({"kind":"tool","name":"missing"})).await;
+    let (reason, count, error) = run_monitor(&pool, "broken").await;
+    assert_eq!(reason, "probe_error");
+    assert_eq!(count.as_deref(), Some("3"));
+    assert_eq!(error.as_deref(), Some("Unknown monitor probe"));
+    let calls = fake.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| sent_text(call).contains("The condition was not confirmed"))
+    );
+    assert!(
+        calls
+            .iter()
+            .all(|call| !sent_text(call).contains("SAVED_ACTION_SENTINEL"))
+    );
+}
+
 async fn insert_monitor_fixtures(pool: &PgPool) {
     let now = chrono::Utc::now();
     let at = (now - chrono::Duration::minutes(1)).to_rfc3339();

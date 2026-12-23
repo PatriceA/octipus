@@ -37,7 +37,7 @@ After starting a run, capture its specific tab, URL, and status selector, then c
 }
 ```
 
-The agent can end its turn after creation succeeds. An agent-created tab referenced by an active monitor is protected from automatic end-of-turn cleanup. The monitor reads the exact tab, verifies its exact URL, and reads only the selected element. It never switches to the active tab, clicks, navigates, or executes agent-supplied JavaScript. Missing elements, navigation to login, and extension disconnection are recorded as errors and retried until the deadline. Tabs retained for a monitor remain open for the continuation/user to inspect and close.
+The agent can end its turn after creation succeeds. An agent-created tab referenced by an active monitor is protected from automatic end-of-turn cleanup. The monitor reads the exact tab, verifies its exact URL, and reads only the selected element. It never switches to the active tab, clicks, navigates, or executes agent-supplied JavaScript. Missing elements, navigation to login, and extension disconnection are recorded as probe errors and retried subject to the failure limit below. Tabs retained for a monitor remain open for the continuation/user to inspect and close.
 
 Keep Octipus and the browser running for each browser check. Connect the
 extension with a personal token from the account that owns the session.
@@ -51,6 +51,10 @@ extension with a personal token from the account that owns the session.
 
 Conditions select a dotted `path` (empty means the whole result) and support `equals`, `in`, `contains`, and `changed`. `changed` records the first successful observation as its baseline. A missing field is unavailable, not a successful change. Intervals are 10–3600 seconds, deadlines 30 seconds–7 days; defaults are 30 seconds and 30 minutes. There is a limit of 20 active monitors per session.
 
+`equals`, `in`, and `contains` check the full selected value, including on the delivery re-read. If its JSON representation exceeds 16,000 UTF-16 code units, the stored and delivered value is a preview with `truncated`, `preview`, and `offsetBytes`. For a text match, the preview starts near the first hit. The HTTP events endpoint accepts up to 1 MiB of serialized JSON in `payload`.
+
+`changed` requires an exact baseline. Oversized values and values containing NUL characters count as errors and leave the last good baseline intact. Event and fallback readings have independent baselines and error counts. Older combined readings are ambiguous, so each source establishes a fresh baseline on its first successful check after upgrade.
+
 Authenticated integrations can post an event to `POST /api/sessions/:id/monitors/events` with `{ "type": "ci.completed", "payload": { "id": 123 } }`. The session scope and owner are checked before accepting the event. `GET /api/sessions/:id/monitors` lists monitors; `POST /api/sessions/:id/monitors/:monitorId/control` accepts `{ "action": "pause" | "resume" | "cancel" }`.
 
 ## Persistence and continuation
@@ -61,7 +65,7 @@ monitors. The installation process with `OCTIPUS_CRON_OWNER=rust` runs this
 worker by default. Checks run with bounded concurrency, independently of
 delivery. Matching is deterministic and uses no model calls.
 
-`armed → ready → delivering → completed` is the normal lifecycle. Errors while observing leave a visible error on the armed monitor. Expiration creates a timeout wake-up carrying the last error/observation. Pause does not extend the deadline. Cancellation invalidates pending checks and wake-ups; it cannot undo a continuation that already started. Clearing, deleting, or archiving the session prevents an old monitor from resuming that conversation.
+`armed → ready → delivering → completed` is the normal lifecycle. Errors while observing leave a visible error on the armed monitor. Three consecutive identical errors from the same probe wake the session with a `probe_error` diagnostic. This wake omits the saved continuation because the condition is unconfirmed. A successful check clears the count and a different error starts a new count at one. Counts survive restarts. Expiration creates a timeout wake-up carrying the last error/observation. Pause does not extend the deadline. Cancellation invalidates pending checks and wake-ups; it cannot undo a continuation that already started. Clearing, deleting, or archiving the session prevents an old monitor from resuming that conversation.
 
 Ready wake-ups survive restart. Claiming delivery is atomic, and session turns share an in-process queue so a monitor waits behind an active user turn. Duplicate events cannot deliver a one-shot monitor twice. Interactive `/stop`, `/clear`, `/status`, `/cancel`, and `/help` bypass the turn queue. Replies are published to webchat/gateway clients and sent back to the original messaging conversation/thread. Failed or cancelled continuations appear as Needs review even when an agent ID was assigned. A stopped/crashed delivery has an uncertain outcome: after its lease expires it becomes `blocked` (Needs review), rather than blindly repeating external actions. Review the session and create another monitor if appropriate.
 

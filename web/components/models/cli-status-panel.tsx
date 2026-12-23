@@ -3,6 +3,7 @@
 import { ExternalLink, Info, Plus, Terminal } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { PROVIDER_TERMS_URL } from '@/lib/subscription-login';
 import { CliModelPicker } from './cli-model-picker';
 import { PROVIDER_DEFAULTS, type CLITool, type Model } from '@/lib/types/models';
 
@@ -106,7 +107,7 @@ export function CLIStatusPanel({ tools, registeredModels, onAdd, onUpdate }: CLI
         These vendor CLIs were detected on your system. Billing and quota are vendor-managed —
         provider permission, subscription coverage and extra charges are provider decisions. Octipus uses the CLI’s existing login/configuration.
         Quota badges show blocks recorded by Octipus, not live remaining subscription allowance.
-        See <a className="underline" href="/docs/features/cli-providers/" target="_blank" rel="noreferrer">CLI Providers docs</a>.
+        See <a className="underline" href={PROVIDER_TERMS_URL} target="_blank" rel="noreferrer">Subscription logins and provider terms</a>.
       </p>
       <div className="space-y-3">
         {tools.map(tool => {

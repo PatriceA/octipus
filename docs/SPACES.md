@@ -740,7 +740,7 @@ alike — then run on that model, on their key.
   `extraHeaders`. A custom endpoint is resolved and checked against private,
   loopback and link-local ranges on every request, the connection is pinned
   to the checked address, and redirects are not followed.
-- **CLI logins.** A personal CLI row (Claude Code, Codex, Gemini, Vibe) runs
+- **CLI logins.** A personal CLI row (Claude Code or Codex) runs
   with `cliEnvFor(owner)`: `HOME`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME` under
   `<workspace.rootPath>/users/<id>/cli-home`, every server auth variable
   stripped and only the owner's token injected. The credential owner is part
@@ -749,7 +749,8 @@ alike — then run on that model, on their key.
   blocks nobody else. **Limit:** the CLI still runs as the server's OS user;
   this separates vendor state and credentials, not file permissions. In a
   space, your own personal CLI model serves your turns; an install CLI model
-  still needs `sharedUse`.
+  still needs `sharedUse`. See
+  [Subscription logins and provider terms](CLI-AGENTS.md#subscription-logins-and-provider-terms).
 
 ## Who may use the install's models
 
