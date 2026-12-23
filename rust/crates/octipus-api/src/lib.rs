@@ -58,6 +58,7 @@ mod routes;
 mod saved;
 pub mod schedule_actions;
 pub mod schedule_fire;
+mod schedule_guard;
 mod schedule_watch;
 mod settings_registry;
 mod skill_script;

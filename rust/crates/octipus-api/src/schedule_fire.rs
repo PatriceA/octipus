@@ -26,7 +26,8 @@ use sqlx::PgPool;
 
 use crate::cron::{Claimed, DueHook, truthy};
 use crate::schedule_actions::{self, Halt};
-use crate::schedule_watch::{self, Ended};
+use crate::schedule_guard;
+use crate::schedule_watch::{self, Check, Ended};
 use crate::ssrf;
 
 /// `NOT_STARTED_PREFIX` (src/core/cron-runner.ts).
@@ -39,7 +40,8 @@ pub enum Outcome {
     Failed,
     /// A gate declined it (cooldown, max executions, conditions, owner).
     NotRun,
-    /// Its watched sources did not change: no agent turn.
+    /// Nothing to do yet: unchanged sources, a check that said no, a pause
+    /// after failures or the owner's daily limit.
     Skipped,
 }
 
@@ -1278,23 +1280,51 @@ pub async fn fire_claimed(
 ) -> Outcome {
     let hook = &claimed.hook;
     let ctx = schedule_context(hook, now);
+    let started = now_ms();
+    // An error here is left to the run, which meets and reports it.
+    if let Ok(Some((reason, detail))) = schedule_guard::held(db, hook, now).await {
+        let logged = sanitize_context(&ctx);
+        record_skip(db, hook, SCHEDULE, reason, detail, started, &logged).await;
+        tracing::info!(hook_id = %hook.id, name = %hook.name, reason, "Scheduled hook held back");
+        return Outcome::Skipped;
+    }
     let sources = schedule_watch::sources(hook);
     if sources.is_empty() {
-        return settle(
-            db,
-            claimed,
-            run_hook_halt(db, env, hook, SCHEDULE, &ctx, now).await,
-        )
-        .await;
+        let result = run_hook_halt(db, env, hook, SCHEDULE, &ctx, now).await;
+        return settle(db, claimed, result, now).await;
     }
-    // A hook its gates decline is not probed. A database error here is left
-    // to the run, which meets and reports it.
+    // A hook its gates decline is not probed.
     if matches!(passes_gates(db, hook, SCHEDULE, &ctx).await, Ok(false)) {
-        return settle(db, claimed, Ok(None)).await;
+        return settle(db, claimed, Ok(None), now).await;
     }
-    let started = now_ms();
     let state = schedule_actions::state();
-    let before = schedule_watch::probe(db, state.as_ref(), hook, &sources).await;
+    let mut problems = Vec::new();
+    let check = schedule_watch::check_commands(db, hook, &sources, &ctx, now, &mut problems).await;
+    if let Check::NotNeeded(command, code) = check {
+        let detail = json!({ "command": command, "exitCode": code });
+        let logged = sanitize_context(&ctx);
+        record_skip(db, hook, SCHEDULE, "precheck", detail, started, &logged).await;
+        return Outcome::Skipped;
+    }
+    let before = schedule_watch::probe(db, state.as_ref(), hook, &sources, &mut problems).await;
+    if schedule_guard::problems(db, hook, &problems, now).await
+        && let Err(err) = notification(
+            db,
+            hook,
+            &format!(
+                "Scheduled task \"{}\" cannot check what it watches",
+                hook.name
+            ),
+            &format!(
+                "{} Until this works, it runs every time.",
+                js_slice(&problems.join("; "), 280)
+            ),
+            &json!({ "hookId": hook.id, "watchProblem": true }),
+        )
+        .await
+    {
+        tracing::error!(%err, hook_id = %hook.id, "Could not report an unreadable watched source");
+    }
     if schedule_watch::unchanged(&hook.trigger_config, before.as_deref()) {
         let result = json!({ "reason": "unchanged", "fingerprint": before });
         let (ms, logged) = (now_ms() - started, sanitize_context(&ctx));
@@ -1326,12 +1356,12 @@ pub async fn fire_claimed(
     };
     // What the run left behind is the baseline.
     let after = if ended == Ended::Success {
-        schedule_watch::probe(db, state.as_ref(), hook, &sources).await
+        schedule_watch::probe(db, state.as_ref(), hook, &sources, &mut Vec::new()).await
     } else {
         None
     };
     schedule_watch::finish(db, hook, &run, ended, after.as_deref()).await;
-    settle(db, claimed, result).await
+    settle(db, claimed, result, now).await
 }
 
 /// Record on the hook what its run came to.
@@ -1339,6 +1369,7 @@ async fn settle(
     db: &PgPool,
     claimed: &Claimed,
     result: Result<Option<(ActionResult, Halt)>, sqlx::Error>,
+    now: DateTime<Utc>,
 ) -> Outcome {
     let hook = &claimed.hook;
     let failure = match result {
@@ -1374,6 +1405,7 @@ async fn settle(
     };
     let Some(failure) = failure else {
         clear_last_error(db, &hook.id).await;
+        schedule_guard::ended(db, hook, false, now).await;
         tracing::info!(hook_id = %hook.id, name = %hook.name, next_run = ?claimed.next_run_at, "Scheduled hook completed");
         return Outcome::Success;
     };
@@ -1381,6 +1413,7 @@ async fn settle(
     if let Err(err) = record_failure(db, hook, &failure).await {
         tracing::error!(%err, hook_id = %hook.id, "Could not record or report the failed scheduled hook");
     }
+    schedule_guard::ended(db, hook, true, now).await;
     Outcome::Failed
 }
 

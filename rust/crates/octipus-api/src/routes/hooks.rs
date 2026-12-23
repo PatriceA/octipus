@@ -510,6 +510,9 @@ async fn create_inner(
         return Ok(bad_request(e));
     }
     let tc = Value::Object(trigger_config.clone());
+    if let Some(e) = rules::run_limit_error(&tc) {
+        return Ok(bad_request(e));
+    }
     let watch = rules::check_schedule_watch(&WatchHook {
         trigger,
         trigger_config: &tc,
@@ -571,7 +574,11 @@ async fn update(
         if let Some(e) = rules::role_heartbeat_error(db, owner, trigger, &clean, Some(&id)).await? {
             return Ok(bad_request(e));
         }
-        patch.insert("triggerConfig".into(), Value::Object(clean));
+        let clean = Value::Object(clean);
+        if let Some(e) = rules::run_limit_error(&clean) {
+            return Ok(bad_request(e));
+        }
+        patch.insert("triggerConfig".into(), clean);
     }
     if tc_changed || body.contains_key("actionConfig") {
         // `after`, with `??` falling back to the stored configs.

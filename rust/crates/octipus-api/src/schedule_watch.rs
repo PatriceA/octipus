@@ -10,6 +10,9 @@
 //! source is not a change for the next one. A source that cannot be read
 //! never counts as unchanged.
 //!
+//! A `command` source is a check of its own ([`check_commands`]): it decides by
+//! its exit code and is not part of the fingerprint.
+//!
 //! The state (`triggerConfig.watchState`) is written only here; the hooks
 //! routes drop a value a client sends.
 
@@ -26,6 +29,7 @@ use crate::AppState;
 use crate::cron::{DueHook, heartbeat};
 use crate::routes::plugin_host::sha256_hex;
 use crate::routes::recurring_tasks::hooks::rules::{WatchHook, check_schedule_watch};
+use crate::schedule_actions;
 
 /// Files up to this size are hashed by content; larger ones by size and
 /// modification time.
@@ -34,6 +38,8 @@ const HASH_MAX_BYTES: u64 = 5_000_000;
 const DIR_MAX_ENTRIES: usize = 1000;
 /// Longest one probe may take before it counts as unavailable.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest a `command` source may take.
+const COMMAND_TIMEOUT_MS: u32 = 60_000;
 
 /// The sources `hook` watches, empty when it may not carry a watch (a row
 /// written around the API: a one-shot, a reminder or a digest always runs).
@@ -66,31 +72,87 @@ pub(crate) fn unchanged(trigger_config: &Value, fingerprint: Option<&str>) -> bo
         .is_some_and(|f| state["outcome"] == "success" && state["fingerprint"].as_str() == Some(f))
 }
 
+fn is_command(source: &Value) -> bool {
+    source["kind"] == "command"
+}
+
+/// What the `command` sources say about this run.
+pub(crate) enum Check {
+    Run,
+    /// This command ended with this code: no run is needed.
+    NotNeeded(String, i64),
+}
+
+/// Run the `command` sources as the owner's own shell tool, unattended: the
+/// owner's permissions and execution environment decide what they may do.
+/// Exit 0 means run. 126, 127 and a command that could not run at all say
+/// nothing about the task: they are a problem, and the run goes ahead.
+pub(crate) async fn check_commands(
+    db: &PgPool,
+    hook: &DueHook,
+    sources: &[Value],
+    ctx: &Value,
+    now: DateTime<Utc>,
+    problems: &mut Vec<String>,
+) -> Check {
+    for command in sources
+        .iter()
+        .filter(|s| is_command(s))
+        .filter_map(|s| s["command"].as_str())
+    {
+        let call = json!({ "toolId": "shell", "toolAction": "run",
+            "toolParams": { "command": command, "timeout": COMMAND_TIMEOUT_MS,
+                "useShell": command.contains(|c| "|&;<>$`".contains(c)) } });
+        let run = schedule_actions::execute_tool(db, &call, ctx, now);
+        let (result, _) = Box::pin(schedule_actions::scoped(hook, "schedule", run)).await;
+        let code = result.data.as_ref().and_then(|d| d["exitCode"].as_i64());
+        match code {
+            Some(0) => {}
+            Some(code @ 1..126) => return Check::NotNeeded(command.to_owned(), code),
+            _ => {
+                let why = result
+                    .error
+                    .or_else(|| code.map(|c| format!("exit code {c}")))
+                    .unwrap_or_else(|| "it did not finish".into());
+                problems.push(format!("command: {why}"));
+            }
+        }
+    }
+    Check::Run
+}
+
 /// Read every source and hash the observations with the action config.
-/// `None` when one could not be read.
+/// `None` when one could not be read, which `problems` then names.
 pub(crate) async fn probe(
     db: &PgPool,
     state: Option<&Arc<AppState>>,
     hook: &DueHook,
     sources: &[Value],
+    problems: &mut Vec<String>,
 ) -> Option<String> {
-    let read = futures_util::future::join_all(sources.iter().map(|source| async move {
+    let probed: Vec<&Value> = sources.iter().filter(|s| !is_command(s)).collect();
+    let read = futures_util::future::join_all(probed.iter().map(|source| async move {
         tokio::time::timeout(PROBE_TIMEOUT, read_source(db, state, hook, source))
             .await
             .unwrap_or_else(|_| Err(format!("Timed out after {PROBE_TIMEOUT:?}")))
     }))
     .await;
     let mut values = Vec::with_capacity(read.len());
-    for (source, value) in sources.iter().zip(read) {
+    for (source, value) in probed.iter().zip(read) {
         match value {
             Ok(v) => values.push(v),
             Err(reason) => {
                 tracing::info!(hook_id = %hook.id, kind = %source["kind"], reason,
                     "Watched schedule: a source could not be read");
+                let kind = source["kind"].as_str().unwrap_or_default();
+                problems.push(format!(
+                    "{kind}: {}",
+                    reason.chars().take(300).collect::<String>()
+                ));
             }
         }
     }
-    (!sources.is_empty() && values.len() == sources.len())
+    (!probed.is_empty() && values.len() == probed.len())
         .then(|| fingerprint(&hook.action_config, sources, &values))
 }
 

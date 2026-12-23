@@ -45,7 +45,7 @@ pub(super) const SCOPE: &str = "($3 OR h.user_id = $1::uuid)
     AND (h.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = h.workspace_id AND pw.kind = 'personal'))";
 
 /// `SERVER_TRIGGER_CONFIG_KEYS` (src/db/schema/hooks.ts).
-pub(super) const SERVER_KEYS: [&str; 7] = [
+pub(super) const SERVER_KEYS: [&str; 8] = [
     "heartbeatDayKey",
     "heartbeatRunsToday",
     "heartbeatSeen",
@@ -53,6 +53,7 @@ pub(super) const SERVER_KEYS: [&str; 7] = [
     "heartbeatInFlightUntil",
     "heartbeatInFlightToken",
     "watchState",
+    "runState",
 ];
 
 /// Requests whose body the route reads (`rest` follows `/api/recurring-tasks`).
