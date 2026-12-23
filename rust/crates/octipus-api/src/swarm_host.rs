@@ -1466,7 +1466,7 @@ impl ChildRun<'_> {
                     &c.session_id,
                 )
                 .await;
-                let project = if let Ok(Some((profile, _))) = environment {
+                let project: std::path::PathBuf = if let Ok(Some((profile, _))) = environment {
                     let host = profile["backend"].as_str() == Some("host");
                     let root = octipus_agent::swarm::worktrees_root();
                     let reaches = profile["roots"].as_array().is_some_and(|r| {
@@ -1480,7 +1480,15 @@ impl ChildRun<'_> {
                     if !host || !reaches {
                         return None;
                     }
-                    dev_project(&c.db, &c.session_id).await?
+                    let project = dev_project(&c.db, &c.session_id).await?;
+                    crate::routes::sessions::environment_cwd(
+                        &profile,
+                        project.to_str(),
+                        profile["authority"] == "account",
+                    )
+                    .inspect_err(|err| tracing::warn!(%err, "No worktree for this child"))
+                    .ok()?
+                    .into()
                 } else {
                     crate::project_folder::of_session(self.state, &c.user_id, ws, &c.session_id)
                         .await

@@ -337,7 +337,8 @@ async fn compact_cli(
     let binary = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name)
         .await
         .ok_or_else(|| format!("CLI tool \"{}\" is not installed on this system", tool.name))?;
-    let id = record["id"].as_str().unwrap_or_default();
+    let id = octipus_tools::cli_agent::session_store::vendor_id(record)
+        .ok_or("The stored CLI session has no valid id; send a message to start a new one.")?;
     let mut noop = None;
     let _slot = octipus_tools::cli_agent::complete::acquire_cli_slot().await;
     let (usage, done) = match adapter {

@@ -19,31 +19,48 @@ use crate::routes::sessions::{
 /// path, judged and answered as its canonical path.
 ///
 /// # Errors
-/// Why the folder is refused, naming `path`.
+/// Why the folder is refused, naming `path`, or what failed.
 pub(crate) async fn resolve(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
     path: &str,
-) -> Result<String, String> {
+) -> Result<String, Error> {
     let native = state
         .native
         .as_ref()
-        .ok_or("native route without a database")?;
+        .ok_or_else(|| Error::Failed("native route without a database".into()))?;
     let paths = crate::routes::workspace::config_paths(native)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Error::Failed(e.to_string()))?;
     let root = crate::repo_graph::personal_files_root(&native.db, &paths, user, ws)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Error::Failed(e.to_string()))?;
     let folder = octipus_tools::WorkspaceFs::with_root(&root, &paths.additional)
         .resolve(path)
         .map_err(|_| {
-            format!(
+            Error::Refused(format!(
                 "Project folder {path} is outside this workspace's files and the additional workspace paths. Choose a folder inside them, or ask an admin to add its parent to workspace.additionalPaths."
-            )
+            ))
         })?;
-    existing(path, folder)
+    existing(path, folder).map_err(Error::Refused)
+}
+
+/// Why [`resolve`] answers no folder.
+#[derive(Debug)]
+pub(crate) enum Error {
+    /// The folder is not one the session may use, or is not there.
+    Refused(String),
+    /// The check itself failed.
+    Failed(String),
+}
+
+impl From<Error> for String {
+    fn from(e: Error) -> Self {
+        match e {
+            Error::Refused(m) | Error::Failed(m) => m,
+        }
+    }
 }
 
 fn existing(path: &str, folder: String) -> Result<String, String> {
@@ -105,7 +122,7 @@ pub(crate) async fn of_session(
     {
         return Ok(None);
     }
-    Box::pin(resolve(state, user, ws, path)).await.map(Some)
+    Ok(Some(Box::pin(resolve(state, user, ws, path)).await?))
 }
 
 /// Where `session`'s turns start: its project folder, else the files of its

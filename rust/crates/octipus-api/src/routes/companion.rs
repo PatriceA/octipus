@@ -2210,7 +2210,10 @@ pub(crate) async fn start_session_with(
             Some(path) => {
                 let folder = crate::project_folder::resolve(&state, &s.user, Some(&s.ws), path)
                     .await
-                    .map_err(|why| fail("scope_unavailable", &why))?;
+                    .map_err(|why| match why {
+                        crate::project_folder::Error::Refused(m) => fail("scope_unavailable", &m),
+                        crate::project_folder::Error::Failed(m) => internal(&m),
+                    })?;
                 Some(Value::String(folder))
             }
             None => None,

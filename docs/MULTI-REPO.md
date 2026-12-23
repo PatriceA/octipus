@@ -64,7 +64,8 @@ prompt. Chats without one keep working in the workspace files.
   `workspace.additionalPaths` entry. Links and `..` are resolved first, so a
   link to another place is refused.
 - A refused or missing folder fails the turn with the reason. The turn never
-  moves to the workspace files instead.
+  moves to the workspace files instead. The chat's file view answers 409 with the
+  same reason.
 - With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
   environment's folders apply instead.
 - A coding child or pipeline lane with its own worktree works in that worktree.

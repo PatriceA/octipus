@@ -3,8 +3,7 @@
 //! against, and the strict resolver that refuses anything outside it.
 //!
 //! A space turn gets the space's root (`forSpace`), narrowed to a guest's
-//! folders. Not here yet (each arrives with the item that needs it):
-//! execution environments, the companion's source files.
+//! folders.
 
 use std::path::Path;
 
@@ -55,6 +54,8 @@ pub struct WorkspaceFs {
     /// Absolute path of this workspace's files directory (lexical).
     pub root: String,
     extra_allowed: Vec<String>,
+    /// Single files outside the root and the prefixes ([`Self::with_files`]).
+    files: Vec<String>,
     /// `isSpace`: rooted at a shared space's files, not a member's.
     pub is_space: bool,
     /// `guestFolders`: a guest reaches only these folders of the space
@@ -183,6 +184,7 @@ impl WorkspaceFs {
         Ok(Self {
             root: resolve(&[data_root, "spaces", workspace_id, "files"]),
             extra_allowed: Vec::new(),
+            files: Vec::new(),
             is_space: true,
             guest_folders,
         })
@@ -194,9 +196,18 @@ impl WorkspaceFs {
         Self {
             root: resolve(&[root]),
             extra_allowed: extra_allowed.iter().map(|p| resolve(&[p])).collect(),
+            files: Vec::new(),
             is_space: false,
             guest_folders: None,
         }
+    }
+
+    /// Also allow exactly these files, by their canonical paths: nothing
+    /// beside or below them, and not once the path leads elsewhere.
+    #[must_use]
+    pub fn with_files(mut self, files: Vec<String>) -> Self {
+        self.files = files;
+        self
     }
 
     /// `ensureRootSync`: create the root when missing.
@@ -222,6 +233,12 @@ impl WorkspaceFs {
             return Err(OutsideWorkspace);
         }
         let lexical = resolve(&[&self.root, user_path]);
+        if self.files.contains(&lexical)
+            && std::fs::canonicalize(&lexical).is_ok_and(|p| p == Path::new(&lexical))
+            && Path::new(&lexical).is_file()
+        {
+            return Ok(lexical);
+        }
         let real_root = real_path_best_effort(&self.root);
         if !is_inside(&self.root, &lexical)
             && !is_inside(&real_root, &lexical)
@@ -459,6 +476,30 @@ mod tests {
         assert!(fs.resolve("/tmp/assistant-123/x").is_ok());
         assert!(is_real_user_id("11111111-1111-4111-8111-111111111111"));
         assert!(!is_real_user_id("system"));
+    }
+
+    #[test]
+    fn a_listed_file_allows_itself_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+        std::fs::create_dir_all(base.join("root")).unwrap();
+        std::fs::create_dir_all(base.join("folder")).unwrap();
+        std::fs::write(base.join("listed"), "x").unwrap();
+        std::fs::write(base.join("beside"), "x").unwrap();
+        std::fs::write(base.join("folder/inner"), "x").unwrap();
+        let fs = WorkspaceFs::with_root(&at("root"), &[]).with_files(vec![
+            at("listed"),
+            at("folder"),
+            "/".into(),
+        ]);
+        assert_eq!(fs.resolve(&at("listed")).unwrap(), at("listed"));
+        for refused in ["beside", "listed/x", "folder", "folder/inner"] {
+            assert!(fs.resolve(&at(refused)).is_err(), "{refused}");
+        }
+        std::fs::remove_file(base.join("listed")).unwrap();
+        std::os::unix::fs::symlink(base.join("beside"), base.join("listed")).unwrap();
+        assert!(fs.resolve(&at("listed")).is_err());
     }
 
     /// On POSIX a backslash is a name character. Node split on it and let a

@@ -7,6 +7,14 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Security
+
+- A chat's stored context no longer decides which files its file view reaches.
+  The attachments of a Companion goal come from the goal itself, for the session
+  that goal created and those files only. Stored CLI conversation ids that read
+  as command options are ignored, and a child's worktree is only made of a
+  project inside its execution environment. Update installs with several users.
+
 ### Changed
 
 - **A chat works in its project folder without an execution environment.** File
@@ -19,7 +27,8 @@ labels reflect blast radius, not contract guarantees.
   [Project folder of a chat](docs/MULTI-REPO.md#project-folder-of-a-chat).
 
 - The file view of a chat opens a project folder only inside the same allowed
-  folders. Before, it opened any folder the server could read.
+  folders. Before, it opened any folder the server could read. A refused folder
+  answers 409 with the reason.
 
 - Models, Users and Topic assignments now say when other accounts can run on a
   CLI's subscription login, what the provider's terms say about it, and when a

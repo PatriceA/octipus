@@ -179,7 +179,12 @@ async fn a_refused_project_folder_fails_the_turn_with_the_reason() {
             Value::Null,
         )
         .await;
-        assert_ne!(status, StatusCode::OK, "{folder:?}: {body}");
+        assert_eq!(status, StatusCode::CONFLICT, "{folder:?}: {body}");
+        assert_eq!(body["code"], "project_folder");
+        assert!(
+            body["error"].as_str().is_some_and(|e| e.contains(why)),
+            "{folder:?}: {body}"
+        );
     }
     assert!(fake.chats.lock().unwrap().is_empty(), "no model was called");
     assert_eq!(f.found("stray.txt"), Vec::<std::path::PathBuf>::new());
@@ -327,6 +332,126 @@ echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v",
     let (_, body) = chat(&app, "four").await;
     assert!(body.to_string().contains("is outside"), "{body}");
     assert_eq!(started().len(), runs, "the CLI did not start");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// The file view reaches a Companion goal's attachments in the session the
+/// goal created, and in no other: a session's own context grants nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // one goal: its session, then contexts that claim the same
+async fn only_a_goals_own_session_reaches_its_attachments() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let (brief, beside) = (f.files().join("brief.md"), f.files().join("beside.md"));
+    let secret = real(f.outside.path()).join("secret.txt");
+    for file in [&brief, &beside, &secret] {
+        std::fs::write(file, "original").unwrap();
+    }
+    let read = async |session: &str, file: &Path| {
+        let uri = format!("/api/sessions/{session}/files?path={}", file.display());
+        request(&app, "GET", &uri, Value::Null).await
+    };
+    let put = async |session: &str, file: &Path, content: &str| {
+        let uri = format!("/api/sessions/{session}/files");
+        request(&app, "PUT", &uri, json!({"path": file, "content": content})).await
+    };
+
+    let (status, goal) = request(
+        &app,
+        "POST",
+        "/api/companion/goals",
+        json!({
+            "requestKey": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "title": "t", "request": "r",
+            "outcome": "o", "acceptanceCriteria": ["c"],
+            "attachments": [{"path": brief, "protectionLevel": 1}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    let uri = format!("/api/companion/goals/{}", goal["id"].as_str().unwrap());
+    let (status, goal) = request(
+        &app,
+        "PUT",
+        &format!("{uri}/authorization"),
+        json!({"expectedRevision": goal["revision"], "profile": {"executionScope": "run", "repoPath": f.repo()}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{goal}");
+    let (status, started) = request(
+        &app,
+        "POST",
+        &format!("{uri}/sessions"),
+        json!({
+            "requestKey": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "expectedRevision": goal["revision"], "projectPath": f.repo()
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let own = started["sessionId"].as_str().unwrap();
+    let (status, body) = read(own, &brief).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["content"], "original");
+    let (status, body) = request(
+        &app,
+        "PUT",
+        &format!("/api/sessions/{own}/files"),
+        json!({"path": brief, "content": "edited", "baseVersion": body["version"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(std::fs::read_to_string(&brief).unwrap(), "edited");
+    let (status, body) = read(own, &beside).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+
+    // The same claims in contexts the user writes, on create and on change.
+    for path in [Path::new("/"), f.outside.path(), &secret] {
+        let context = json!({"companion": {"goalId": goal["id"], "sourceFiles": [{"path": path}]}});
+        let (status, created) = request(
+            &app,
+            "POST",
+            "/api/sessions",
+            json!({"channelType": "webchat", "channelId": "c", "context": context}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        for id in [CHAT, own] {
+            let (status, body) = request(
+                &app,
+                "PATCH",
+                &format!("/api/sessions/{id}"),
+                json!({"context": context}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        for id in [created["id"].as_str().unwrap(), CHAT, own] {
+            let (status, body) = read(id, &secret).await;
+            assert_ne!(status, StatusCode::OK, "{path:?}: {body}");
+            for file in [secret.clone(), real(f.outside.path()).join("new.txt")] {
+                let (status, body) = put(id, &file, "changed").await;
+                assert_ne!(status, StatusCode::OK, "{path:?}: {body}");
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "original");
+        assert!(!f.outside.path().join("new.txt").exists());
+    }
+
+    // The attachment is that file, not whatever its path leads to later.
+    select(&pool, own, &f.repo()).await;
+    assert_eq!(read(own, &brief).await.0, StatusCode::OK);
+    std::fs::remove_file(&brief).unwrap();
+    std::os::unix::fs::symlink(&secret, &brief).unwrap();
+    let (status, body) = read(own, &brief).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
     drop(fake);
     pool.close().await;
     drop(pg);

@@ -29,6 +29,7 @@ use super::{
 };
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::project_folder::Error as ProjectError;
 
 /// `MAX_FILE_BYTES`.
 const MAX_FILE: u64 = 1024 * 1024;
@@ -167,16 +168,7 @@ pub(crate) async fn session_fs(
             .map_err(|e| Refusal::Fail(Failure::internal(e)));
     }
     let ctx = s.context();
-    let companion: Vec<String> = ctx
-        .get("companion")
-        .and_then(|c| c.get("sourceFiles"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|f| f.get("path").and_then(Value::as_str))
-        .map(|p| resolve(&[p]))
-        .collect();
-    let mut extras: Vec<String> = extra.to_vec();
+    let extras = extra.to_vec();
     let env = session_environment(state, p, s).await?;
     if let Some(env) = env {
         if is_ssh(Some(&env)) {
@@ -209,12 +201,19 @@ pub(crate) async fn session_fs(
         allowed.extend(if account { vec!["/".to_owned()] } else { roots });
         return Ok(WorkspaceFs::with_root(&root, &allowed));
     }
-    extras.extend(companion);
+    let attachments = goal_attachments(sp.db, s).await?;
     if let Some(project) = crate::project_folder::named(&ctx) {
         let folder = crate::project_folder::resolve(state, s.user_id(), s.workspace_id(), project)
             .await
-            .map_err(|e| Refusal::Fail(Failure::internal(e)))?;
-        return Ok(WorkspaceFs::with_root(&folder, &extras));
+            .map_err(|e| match e {
+                // The session's own state is in the way, not this request.
+                ProjectError::Refused(why) => reply(
+                    StatusCode::CONFLICT,
+                    json!({ "error": why, "code": "project_folder" }),
+                ),
+                ProjectError::Failed(why) => Refusal::Fail(Failure::internal(why)),
+            })?;
+        return Ok(WorkspaceFs::with_root(&folder, &extras).with_files(attachments));
     }
     // `forPrincipal(agentPrincipal(session))`: the owner's workspace.
     let segment = match s.workspace_id() {
@@ -246,7 +245,25 @@ pub(crate) async fn session_fs(
         &segment,
         "files",
     ]);
-    Ok(WorkspaceFs::with_root(&root, &extras))
+    Ok(WorkspaceFs::with_root(&root, &extras).with_files(attachments))
+}
+
+/// The attachments of the Companion goal that created this session, from the
+/// owner's goal itself: a session's context can be edited by its user. Each
+/// was checked when the goal was created.
+async fn goal_attachments(db: &sqlx::PgPool, s: &Session) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT f->>'path' FROM companion_session_links l
+           JOIN companion_goals g ON g.id = l.goal_id
+           CROSS JOIN LATERAL jsonb_array_elements(g.attachments) f
+          WHERE l.session_id = $1::uuid AND l.origin = 'created'
+            AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid AND f->>'path' IS NOT NULL",
+    )
+    .bind(s.id())
+    .bind(s.user_id())
+    .bind(s.workspace_id())
+    .fetch_all(db)
+    .await
 }
 
 /// `computeVersion(content, mtimeMs)`.
