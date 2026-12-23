@@ -48,6 +48,15 @@ describe.skipIf(process.platform === 'win32')('the chat screen', () => {
     expect(tui.screen.buffer.active.cursorY).toBe(draft);
   });
 
+  test('a window that shrinks and is back at its size at once is drawn again', async () => {
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 100, 30);
+    await tui.waitFor('● Octipus');
+    await settle();
+    // Both land before the program looks: it only ever sees the size it already has.
+    tui.resize(40, 10); tui.resize(100, 30);
+    await expect.poll(async () => (await tui.text()).split('\n').at(-1), { timeout: 5_000 }).toContain('● Octipus');
+  });
+
   test('quitting restores the screen and prints the last exchange and the resume command', async () => {
     tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24, [], { preamble: PREAMBLE });
     await tui.waitFor('connected');

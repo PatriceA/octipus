@@ -118,6 +118,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **The terminal chat redraws after a quick resize.** A window that changed size
+  and was back at once (a tiling manager, a quick maximize) could be left with
+  blank rows and no status line.
+
 - **Claude Code's usage limit is recognised.** Its current message ("You've hit
   your session limit · resets 3:45pm") was treated as an ordinary error, and
   the reset time it reports was ignored. Reset times in plain words are read

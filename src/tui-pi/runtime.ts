@@ -219,6 +219,11 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     process.stdout.write(TITLE_POP);
   };
   installExitGuards(restore);
+  // Node reports a resize only when the size it reads is a new one. A window
+  // that changed and is already back (a tiling manager, a quick maximize) has
+  // cut rows off all the same, so every signal draws the whole frame. Not
+  // inline: a full draw there erases what the user had above the frame.
+  if (screen === 'alt') process.on('SIGWINCH', () => { if (!restored) tui.requestRender(true); });
 
   let shuttingDown = false;
   const shutdown = async (farewell?: string): Promise<void> => {
