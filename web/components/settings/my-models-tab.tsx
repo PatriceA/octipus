@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Cpu, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { personalCliCredential, PROVIDER_TERMS_URL } from '@/lib/subscription-login';
 import type { PersonalModelSummary, PersonalModelsResponse } from '../../../src/shared/types';
 
 /**
@@ -172,6 +173,8 @@ export function MyModelsTab() {
 
   const canCreate = SLUG.test(slug) && !!chosenProvider && !!modelId.trim() && !!key && (!isCustom || !!endpoint.trim());
 
+  const cliCredential = chosenProvider === 'cli' ? personalCliCredential(modelId) : null;
+
   return (
     <div className="space-y-6">
       <div>
@@ -239,15 +242,22 @@ export function MyModelsTab() {
             </label>
           )}
           <label className="text-xs text-on-surface-variant space-y-1 @3xl:col-span-2">
-            <span>{chosenProvider === 'cli' ? 'CLI token' : 'API key'}</span>
+            <span>{cliCredential?.label ?? 'API key'}</span>
             <input
               type="password"
               value={key}
               onChange={(e) => setKey(e.target.value)}
               autoComplete="off"
+              aria-describedby={cliCredential ? 'cli-credential-note' : undefined}
               className="w-full px-3 py-2 bg-surface-container-high border border-outline-variant rounded-xs text-sm text-on-surface"
             />
           </label>
+          {cliCredential && (
+            <p id="cli-credential-note" className="text-xs text-on-surface-variant @3xl:col-span-2">
+              {cliCredential.note}{' '}
+              <a href={PROVIDER_TERMS_URL} target="_blank" rel="noreferrer" className="underline">Subscription logins and provider terms</a>
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-xs text-on-surface-variant">Use for my</span>

@@ -9,6 +9,7 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { CLIStatusPanel } from '@/components/models/cli-status-panel';
 import { EditModelModal } from '@/components/models/edit-model-modal';
 import { ModelCard } from '@/components/models/model-card';
+import { SharedLoginNotice } from '@/components/models/subscription-login';
 import { SupervisionSettings } from '@/components/companion/supervision-settings';
 import { useWorkspace } from '@/lib/workspace-context';
 import { RootModelNote } from '@/components/models/root-model-note';
@@ -17,6 +18,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { usePageOn } from '@/lib/modules';
+import { installIsShared, subscriptionLogins } from '@/lib/subscription-login';
 import type { CLITool, Model } from '@/lib/types/models';
 
 export default function ModelsPage() {
@@ -54,6 +56,18 @@ export default function ModelsPage() {
     enabled: isAdmin,
   });
   const cliTools = cliData?.tools ?? [];
+
+  // Who else runs on this machine's CLI logins: accounts with the install's
+  // models, and shared spaces for a model marked `sharedUse`.
+  const logins = subscriptionLogins(models);
+  const { data: accounts } = useQuery({
+    queryKey: ['admin', 'users'],
+    queryFn: () => api.get<{ users: Parameters<typeof installIsShared>[0] }>('/admin/users'),
+    enabled: isAdmin && logins.length > 0,
+  });
+  const active = accounts?.users?.filter(account => account.isActive) ?? [];
+  const sharedLogins = installIsShared(active) ? logins
+    : active.length > 1 ? subscriptionLogins(models.filter(model => model.metadata?.cliAgent?.sharedUse === true)) : [];
 
   // Re-fetch the models list; returns a promise so mutation handlers can await it.
   const fetchModels = useCallback(async () => { await refetchModels(); }, [refetchModels]);
@@ -213,6 +227,8 @@ export default function ModelsPage() {
           <button onClick={() => setError('')} className="ml-2 underline">dismiss</button>
         </div>
       )}
+
+      <SharedLoginNotice logins={sharedLogins} lead="Other accounts on this install can run on your login for" />
 
       <RootModelNote />
       {activeWorkspace?.kind === 'personal' && <SupervisionSettings key={activeWorkspace.id} workspaceId={activeWorkspace.id} models={models} compact />}
