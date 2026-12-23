@@ -46,12 +46,11 @@ Order:
 0. **Port regressions found in that check.** None is in the known-issues
    register yet.
    - A schedule's `watch` is no longer probed, so unchanged runs are not
-     skipped (`rust/crates/octipus-api/src/schedule_fire.rs:17`), while
-     `docs/HOOKS.md` still describes the skip.
+     skipped (`rust/crates/octipus-api/src/schedule_fire.rs:17`).
    - OpenTelemetry (OTLP) trace export from 0.8.0 is gone.
    - The plugin store's three plugins need Node, which the Rust runtime image
-     does not ship, and its tooling is pinned before the port. Being fixed in
-     the store repository.
+     does not ship. The store tooling now runs on the Rust CLI (store #12);
+     the plugins themselves are next.
    - The double-send race when a steer meets the end of a turn was carried
      over from Node (`rust/crates/octipus-agent/src/service/mod.rs:1609`).
 1. **Provider compliance.**
@@ -105,8 +104,8 @@ Order:
    ([plan](docs/plans/store-plugins-and-core-extensions-2026-11.md), from the
    Hermes Agent plugin catalog).
    - First, bring the plugin store onto the Rust host: WASM plugins,
-     `octipus` CLI, a post-port pin. In progress: the store pull request is
-     open.
+     `octipus` CLI, a post-port pin. The tooling is done (store #12); the
+     three listed plugins still need porting from Node.
    - Plugins, written in Rust and compiled to WASM: Home Assistant, board
      views, a Composio bridge, an audio studio, a search and crawl pack,
      Apify actors, a Snyk scan, Spotify, and an optional video-platform

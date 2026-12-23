@@ -9,11 +9,13 @@ Only `runtime: wasm` manifest support (#626) arrived meanwhile.
 **What the port changed for this plan:**
 - **Plugins are Rust crates compiled to WebAssembly** (`wasm32-wasip2`) and run
   under Wasmtime. The examples are `rust/plugins/reader` and
-  `rust/plugins/research`. The top-level `plugins/` folder is a stale Node copy.
+  `rust/plugins/research`; the top-level `plugins/` folder keeps their Node
+  versions as the test reference.
 - **The CLI is `octipus plugin …`.**
 - **The plugin store cannot run on the Rust host yet**
-  ([P0](#p0-bring-the-plugin-store-onto-the-rust-host)). Porting it is in
-  progress: a store pull request is open (2026-12-23).
+  ([P0](#p0-bring-the-plugin-store-onto-the-rust-host)). Its tooling now
+  runs on the Rust CLI and accepts WASM (store #12); the three listed plugins
+  still need porting from Node.
 - **Video → notes moved to core** ([E13](#e13-video-and-podcast-notes)) for
   local files, direct media links and podcast feeds: plugins cannot
   transcribe, and core already does. Video platforms such as YouTube stay out
@@ -100,7 +102,7 @@ Rules for every plugin in this plan:
 
 | # | Plugin | Needs from core | Effort |
 |---|---|---|---|
-| P0 | Bring the plugin store onto the Rust host | — (store repository work, in progress) | Medium |
+| P0 | Bring the plugin store onto the Rust host | — (tooling done; the three plugins still to port) | Medium |
 | P1 | Home Assistant | E1, E12 | Medium |
 | P2 | Board views | E3 | Low |
 | P3 | Video platform transcripts (optional) | E13 for the notes | Low–medium |
@@ -114,37 +116,31 @@ Rules for every plugin in this plan:
 
 ### P0. Bring the plugin store onto the Rust host
 
-The store repository (`PatriceA/octipus-plugins`, checked at `8a3b401`) is
-still on the Node format:
-- **Its plugins need Node.** All three (`llama-monitor`, `release-reconcile`,
-  `text-toolkit`) start with `node server.mjs`, and the Rust runtime image
-  ships no Node (decision D14), so they cannot start on a standard install.
-- **It is pinned before the port.** `OCTIPUS_REF` is `d7a70108…` (2026-11-17).
-- **Its tools assume Node.**
-  - The store tool calls the removed `scripts/plugin.ts` through tsx.
-  - `test-plugins` runs `npm test` and a Node smoke test.
-  - The pull-request workflow installs Node.
-- **There is no WASM path.**
+**Status (store repository checked at `c621fb9`, 2026-12-23):** the tooling
+is ported; the plugins are not.
 
-**In progress:** a store pull request for this is open and still failing its
-checks (2026-12-23).
+Done, in store #11 and #12:
+- **The tooling.** The store tool runs only the Rust `octipus plugin` CLI
+  (`$OCTIPUS_CLI`, or the binary built at `OCTIPUS_REF`). The tsx path and
+  `scripts/` are gone.
+- **The pin.** `OCTIPUS_REF` is `6a4706b` (Octipus #642, after the port), for
+  `sign-keys` and `pack --prebuilt`.
+- **CI** builds `octipus` with the `wasm32-wasip2` toolchain.
+- **WASM plugins are accepted.** Tests, builds and packs run `octipus plugin
+  build --check` (a sandboxed, offline rebuild that must be byte-identical),
+  then `pack --prebuilt`. `tests/wasm_e2e.rs` takes a WASM fixture from
+  submission to the signed index.
+- **A Rust starting point:** `plugins/_template-rust`.
+- **A local build** for checks is running (2026-12-23).
 
-Change, in the store repository:
-1. Move `OCTIPUS_REF` to a post-#634 commit.
-2. Have CI build the `octipus` binary and set `OCTIPUS_CLI`; the store tool
-   already supports it, and the Rust CLI has all nine subcommands it needs.
-   Drop the tsx path.
-3. Replace `npm test` and the Node smoke test with `octipus plugin build
-   --check` and `octipus plugin test`.
-4. Replace `plugins/_template` with the SDK template.
-5. Port the three plugins to WASM. `llama-monitor` keeps its approved
-   connection.
-6. In Octipus, replace the stale top-level `plugins/` Node copies (and
-   `plugins/README.md`, which still says `octi`) with a pointer to
-   `rust/plugins/`.
+Still open:
+1. **Port the three plugins to WASM.** `llama-monitor`, `release-reconcile`
+   and `text-toolkit` still start with `node server.mjs`, so they cannot run
+   on a Node-free host (D14). `llama-monitor` keeps its approved connection.
+2. **Retire the Node `plugins/_template`,** in favour of `_template-rust`.
 
-Acceptance: the store's pull-request gate passes on a WASM plugin; all three
-plugins install and run on a Node-free Rust host.
+Acceptance: all three plugins install and run on a Node-free Rust host, and
+the store's gate passes for each.
 
 ### P1. Home Assistant
 
@@ -684,7 +680,7 @@ P5 stays parked; if wanted, it becomes a store plugin.
 Decided 2026-12-23:
 - **No video-platform downloader in core;** an optional plugin instead (P3).
 - **SEO/AEO stays parked,** as a possible plugin (P5).
-- **The store port (P0) is in progress,** with its pull request open.
+- **The store tooling port (P0) is merged** (store #12); the plugins follow.
 
 ## Appendix: the Hermes top 50
 

@@ -4,10 +4,11 @@ Date: 2026-11-25, updated 2026-12-23
 Status: next in line now that the Rust backend is on `main` (PR #634; `v0.8.0`
 is the last Node.js release). Checked against `main` at `095edf6` on
 2026-12-23: **no item is started.** The port carried the Node behaviour over
-almost unchanged, including the double-send race (G4/S1). One thing changed:
-Companion and monitor wake-ups no longer steer a running turn; they wait in
-the turn queue ([S9](#s9-other-senders)). File references below point to the
-Rust backend (`rust/crates/...`).
+almost unchanged, including the double-send race (G4/S1). One thing is
+different by design: Companion and monitor wake-ups do not steer a running
+turn. They wait in the turn queue, and monitor wakes run as their own
+unattended turn ([S9](#s9-other-senders)); this stays as it is. File
+references below point to the Rust backend (`rust/crates/...`).
 Builds on §3 "Explicit send modes" of
 [orchestration-gaps-2026-11](orchestration-gaps-2026-11.md),
 which shipped `mode: auto | queue | steer | restart` and the `chat.delivery`
@@ -63,9 +64,10 @@ Gaps:
    re-queued, shown as "delivery not confirmed").
 3. Every message gets a stable id before any delivery attempt; retries are
    keyed on it.
-4. People's messages may wake a waiting model. Messages from Companion,
-   monitors, schedules and other agents wait for running tools and never
-   interrupt.
+4. People's messages may wake a waiting model. Background senders never
+   steer a running turn. Monitor wakes and Companion messages wait for the
+   turn to end and run as their own turn (decided, see S9); schedules and
+   other agents follow the same rule.
 5. Steers keep passing the input guard and stay root-only.
 6. Each adapter declares its capabilities; nothing is decided by adapter name.
 
@@ -259,15 +261,19 @@ Effort: low–medium.
 
 - Channels keep `queue` as the default. Add `/steer <text>` in Telegram, Slack,
   Teams and WhatsApp for an explicit steer; the reply says what happened.
-- **Changed by the port:** Companion and monitors no longer steer a running
-  turn. Companion holds its message until the turn ends and sends it as a
-  message (`octipus-agent/src/companion_dispatch.rs:19,124`); monitors resume
-  through the turn queue (`monitor_delivery.rs`). There is no
-  `AgentService.steer` any more. Decide whether to keep that (simpler, no
-  mid-turn surprises) or bring back a `waitsForTools` steer for them
-  (principle 4). Note KI #31: a monitor wake-up delivered as steering once
-  broke a running turn. `docs/CLI-AGENTS.md:119` still says the monitor
-  "delivers steering": correct the doc either way.
+- **Monitors and Companion do not steer: decided, keep as is.**
+  - **Monitors.** A monitor wake waits behind an active user turn in the
+    session turn queue (`octipus-api/src/monitor_delivery.rs:1`,
+    `docs/MONITORS.md`). It then runs as its own root turn on the
+    conversation's model, vendor CLIs included (d7ce985).
+  - **Monitor tools and attendance.** The wake gets the root's tools
+    (527b22c) and runs unattended: approval-needing actions are refused, and
+    its children and pipelines run unattended too (70032c8).
+  - **Companion** holds its message until the turn ends and sends it as a
+    message (`octipus-agent/src/companion_dispatch.rs:19,124`).
+  - **Why.** This avoids the KI #31 failure, where a monitor wake-up
+    delivered as steering broke a running turn. Steering v2 does not change
+    it.
 - Channels call `handle_message` directly
   (`octipus-api/src/routes/channels/inbound.rs:343`, `group.rs:935`), so they
   always queue.
@@ -360,12 +366,13 @@ re-checked on the Rust backend at `095edf6` (2026-12-23) and still holds.
 | Read receipt | events exist, not shown | badge "waiting to be read" | dispatch state | read once the agent acts | steered / refused / indeterminate |
 | Channels | always queue | n/a | Slack and Linear steer | never automatically | Slack always queues |
 
-Octipus is ahead in two places (a third was lost in the port):
+Octipus is ahead in two places, and a third design choice differs:
 - **Input guard:** steers pass the same input guard as a normal turn.
 - **Root-only steering:** user steering goes to the root, which decides on
   `steer_child`.
-- ~~One targeting rule~~: no longer true on the Rust backend. Companion and
-  monitors now wait for the turn to end instead of steering (S9).
+- **Background senders do not steer.** Monitor wakes and Companion messages
+  wait for the turn and run as their own unattended turn (S9), instead of
+  sharing the user's steering rule as in Node.
 
 Vendor SDKs (checked 2026-11-25) change little here:
 - **Codex:** the TS Codex SDK spawns `codex exec`.

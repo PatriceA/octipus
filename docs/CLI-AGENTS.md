@@ -116,10 +116,11 @@ Save a continuation that inspects the result, then end the turn. The monitor rea
 the same session- and workspace-scoped status without waiting for the pipeline
 to finish. `collect_children` waits for completion and is not a monitor probe;
 `resume_pipeline` is a mutation and cannot be used as a probe either.
-When the session root is busy collecting results, the monitor delivers steering
-to that root instead of queuing behind its turn. Delivery includes a fresh
-observation beside the original match (or a specific refresh error), so an old
-approval match cannot be mistaken for the current state.
+A monitor wake never steers a running turn, also not while the session root
+is collecting results: it waits behind that turn in the session turn queue and
+then runs as its own unattended turn ([Monitors](MONITORS.md)). Delivery
+includes a fresh observation beside the original match (or a specific refresh
+error), so an old approval match cannot be mistaken for the current state.
 
 Each plan item traverses the configured body stages. Stage execution-contract
 failures retry with the failure reason, up to `maxRetries` (additional attempts).
@@ -1343,4 +1344,4 @@ subscription balance. Grok, z.ai and Kimi use their actual quota-provider IDs,
 independent of their display names. Grok's managed headless runtime cannot
 currently retrieve a plan balance and labels it unavailable.
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-23.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
