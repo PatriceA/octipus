@@ -284,7 +284,8 @@ impl Plan {
                     .flatten()
                     .map(|u| (u, i.id.clone()))
             })
-            .min()
+            // The first in plan order when several wake at the same time.
+            .min_by_key(|(u, _)| *u)
             .map(|(u, i)| (u.to_rfc3339_opts(chrono::SecondsFormat::Millis, true), i));
         let summary = match waits.as_slice() {
             [(_, only)] if self.hold(&waits[0].0.id, now).is_some() => only.clone(),
@@ -545,6 +546,32 @@ mod tests {
         assert!(hold(&block(QA_PARKED, ""), now).is_some());
         assert_eq!(hold(&block("paused", ""), now), None, "lane-only blocks");
         assert_eq!(hold(&Value::Null, now), None);
+    }
+
+    #[test]
+    fn deferrals_to_the_same_time_wake_the_first_item_in_plan_order() {
+        let now = Utc::now();
+        let until = |h| (now + chrono::Duration::hours(h)).to_rfc3339();
+        let lane = |h| json!({ "block": { "kind": DEFERRED, "reason": "r", "until": until(h) } });
+        let items = || {
+            vec![
+                item("cccccccc", 0, "pending", &[]),
+                item("aaaaaaaa", 1, "pending", &[]),
+                item("bbbbbbbb", 2, "pending", &[]),
+            ]
+        };
+        let wake = |hours: [i64; 3]| {
+            let lanes = items()
+                .iter()
+                .zip(hours)
+                .map(|(i, h)| (i.id.clone(), lane(h)))
+                .collect();
+            let plan = Plan::new(items(), lanes, &HashMap::new(), &HashSet::new());
+            plan.stalled(now).1.unwrap().1
+        };
+        assert_eq!(wake([2, 2, 2]), "cccccccc");
+        assert_eq!(wake([2, 1, 1]), "aaaaaaaa");
+        assert_eq!(wake([2, 2, 1]), "bbbbbbbb");
     }
 
     #[test]
