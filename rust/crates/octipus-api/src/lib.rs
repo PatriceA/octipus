@@ -37,6 +37,7 @@ pub(crate) mod meta_tools;
 mod monitor_delivery;
 mod monitor_events;
 mod monitor_probe;
+mod monitor_sample;
 mod monitors;
 mod native;
 mod note_embed;

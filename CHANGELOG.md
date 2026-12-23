@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Models, Users and Topic assignments now say when other accounts can run on a
+  CLI's subscription login, what the provider's terms say about it, and when a
+  backup shares the primary's login. Nothing is blocked. My models says which
+  credential Claude Code and Codex take.
+
 - Startup now recovers from disconnected SSH agent sockets such as stale
   Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
   agent and checks existing Windows bridges in WSL2. Docker users can share
@@ -112,6 +117,11 @@ labels reflect blast radius, not contract guarantees.
   schedule whose watched pages, files, tasks, mail or pull requests did not
   change since its last successful run starts no agent and spends no tokens.
   See [Watch](docs/HOOKS.md#watch).
+
+- Session monitors now check full tool results and events before shortening
+  large observations. Three consecutive identical probe errors wake the
+  session with a diagnostic. The `changed` operator still requires an exact
+  baseline. The HTTP monitor event endpoint accepts JSON payloads up to 1 MiB.
 
 - **Trajectory records hide vault values.** The user's message, the final answer
   and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for

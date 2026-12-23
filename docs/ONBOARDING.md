@@ -20,7 +20,8 @@ model, background agents or Companion supervision to start chatting. Those
 can be added later in Settings or by running `/onboarding` again. API usage
 is billed by the provider; a consumer chat subscription alone is not an API
 key. A coding CLI instead needs its own installation and sign-in on the
-machine running Octipus.
+machine running Octipus; see
+[Subscription logins and provider terms](CLI-AGENTS.md#subscription-logins-and-provider-terms).
 
 The dedicated guide is centered in the workspace and uses the same surfaces,
 typography and Companion accent as the rest of the app, including dark mode.
