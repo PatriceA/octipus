@@ -1,4 +1,4 @@
-import { json, openChatTool } from './fixtures/api-stubs';
+import { json, openChatTool, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
@@ -69,4 +69,69 @@ test('completed agents from session history open without live events', async ({ 
   await dialog.locator('summary').filter({ hasText: 'Completed' }).click();
   await expect(dialog.getByText('review-model')).toBeVisible();
   await expect(dialog.getByText('3 model turns')).toBeVisible();
+});
+
+test('a monitor stays visible after the turn ends and opens its controls directly', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  await page.setViewportSize({ width: 360, height: 740 });
+  let status = 'completed';
+  const monitor = { id: 'm1', name: 'Deployment', source: { kind: 'browser' },
+    nextCheckAt: new Date(Date.now() + 60_000).toISOString(), deadline: new Date(Date.now() + 120_000).toISOString() };
+  await page.route('**/api/sessions/sess-1/monitors', route => json(route, 200, { monitors: [{ ...monitor, status }] }));
+  await page.route('**/api/sessions/sess-1/monitors/m1/control', route => {
+    status = route.request().postDataJSON().action === 'pause' ? 'paused' : 'armed';
+    return json(route, 200, {});
+  });
+  await page.goto('/chat?session=sess-1');
+  const composer = page.getByPlaceholder('Send a message or change direction...');
+  await composer.fill('Watch the deployment');
+  await composer.press('Enter');
+  await expect.poll(() => gateway.sent.some(message => message.type === 'chat.send')).toBe(true);
+  const strip = page.getByRole('region', { name: 'Chat activity' });
+  await expect(strip.getByRole('status')).toContainText('Working');
+  status = 'armed';
+  gateway.event('chat.response', { response: { response: 'Monitor armed.' } }, 'sess-1');
+  const indicator = strip.getByRole('button', { name: /1 monitor · Waiting for wake-up Next check/ });
+  await expect(indicator).toBeInViewport({ timeout: 3000 });
+  await expect(strip.getByRole('status')).toHaveCount(0);
+  expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await indicator.click();
+  const panel = page.getByRole('region', { name: 'Session monitors' });
+  await expect(panel.getByText('Deployment')).toBeVisible();
+  await panel.getByRole('button', { name: 'Pause' }).click();
+  await expect(panel.getByRole('button', { name: 'Resume' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(strip).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Session tools', exact: true })).toBeFocused();
+  await openChatTool(page, 'Monitors');
+  await panel.getByRole('button', { name: 'Resume' }).click();
+  await expect(panel.getByRole('button', { name: 'Pause' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(indicator).toBeVisible();
+  await selectChatSession(page, 'sess-2');
+  await expect(strip).toHaveCount(0);
+});
+
+test('idle monitors reflect queued and delivering wake-ups and clear on completion', async ({ authenticatedPage: page }) => {
+  await page.clock.install();
+  await stubGateway(page);
+  let status = 'armed';
+  await page.route('**/api/sessions/sess-1/monitors', route => json(route, 200, {
+    monitors: [status, status, 'paused', 'cancelled'].map((state, index) => ({
+      id: String(index), name: 'Monitor', source: { kind: 'time' }, status: state,
+      nextCheckAt: '2021-01-01T10:00:00Z', deadline: '2021-01-01T12:00:00Z',
+    })),
+  }));
+  await page.goto('/chat?session=sess-1');
+  const strip = page.getByRole('region', { name: 'Chat activity' });
+  await expect(strip.getByRole('button', { name: '2 monitors · Waiting for wake-up Check due' })).toBeVisible();
+  status = 'ready';
+  await page.clock.fastForward(5_100);
+  await expect(strip).toContainText('Wake-up queued');
+  status = 'delivering';
+  await page.clock.fastForward(5_100);
+  await expect(strip).toContainText('Resuming session');
+  status = 'completed';
+  await page.clock.fastForward(5_100);
+  await expect(strip.getByRole('button', { name: /monitors/ })).toHaveCount(0);
 });
