@@ -4,7 +4,7 @@ import { api } from '@/lib/api';
 import { useWorkspaceId } from '@/lib/workspace-context';
 
 type Monitor = {
-  id: string; name: string; status: string; source: { kind: string }; deadline: string;
+  id: string; name: string; status: string; source: { kind: string; usageLimit?: { model: string } }; deadline: string;
   lastCheckedAt: string | null; nextCheckAt: string; lastError: string | null;
 };
 
@@ -18,6 +18,14 @@ export function monitorSummary(rows: Monitor[], failed: boolean, now: number) {
   const count = pending.length === 1 ? '1 monitor' : `${pending.length} monitors`;
   if (pending.some(row => row.status === 'delivering')) return { label: `${count} · Resuming session`, detail: '' };
   if (pending.some(row => row.status === 'ready')) return { label: `${count} · Wake-up queued`, detail: '' };
+  if (pending.every(row => row.source.usageLimit)) {
+    const at = new Date(Math.min(...pending.map(checkTime)));
+    const today = at.toDateString() === new Date(now).toDateString();
+    return {
+      label: 'Waiting for the usage limit to reset',
+      detail: `Continues at ${at.toLocaleString(undefined, { dateStyle: today ? undefined : 'medium', timeStyle: 'short' })}`,
+    };
+  }
   const next = Math.min(...pending.map(checkTime));
   const label = `${count} · Waiting for wake-up`;
   if (!Number.isFinite(next)) return { label, detail: '' };
