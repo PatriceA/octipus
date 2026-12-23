@@ -49,11 +49,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
-- **The agent can offer a schedule.** When a conversation shows recurring work,
-  or something you owe later, a card asks "Schedule this job?" with the time,
-  the task and what it may do. Nothing runs before you press **Schedule**. Turn
-  offers off by denying the `propose` action of the Scheduling tool. See
-  [Hooks](docs/HOOKS.md#proposed-schedules).
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
 
 - **A chat continues by itself after a usage limit.** When Claude Code, Codex
   or another CLI model reaches its subscription limit during your chat,
@@ -88,6 +88,12 @@ labels reflect blast radius, not contract guarantees.
   retention time and a size limit per workspace. An admin impersonating the
   owner cannot opt in for them, and deleting the session or workspace deletes
   its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
+
+- **The agent can offer a schedule.** When a conversation shows recurring work,
+  or something you owe later, a card asks "Schedule this job?" with the time,
+  the task and what it may do. Nothing runs before you press **Schedule**. Turn
+  offers off by denying the `propose` action of the Scheduling tool. See
+  [Hooks](docs/HOOKS.md#proposed-schedules).
 
 - **Evals that judge the work, not the answer** (`octipus eval`). A test can
   name a fixture repository; with `--integration --workspace-dir <folder>` each

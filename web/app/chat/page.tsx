@@ -50,6 +50,7 @@ import { GlobalPermissionBanner } from '@/components/global-permission-banner';
 import { useVoiceRealtime } from '@/hooks/useVoiceRealtime';
 import type { VoiceStatus } from '@/lib/types/voice';
 import { fetchPersistedAgentEvents } from '@/hooks/useAgentEvents';
+import { linkDraft } from '@/lib/prompt-link';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
 import { useModuleOn, usePageOn } from '@/lib/modules';
@@ -193,6 +194,8 @@ export default function ChatPage() {
   const sessionParam = search.get('session');
   const newSessionParam = search.get('new');
   const requestedTool = search.get('tool');
+  const linkPrompt = search.get('prompt');
+  const linkSkill = search.get('skill');
   const companionChat = useCompanionChat();
   const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
   const toolsButton = useRef<HTMLButtonElement>(null);
@@ -2019,6 +2022,24 @@ export default function ChatPage() {
   // React only needs to open the plan when its route explicitly requests it.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId, destinationReady, requestedTool, sessionParam]);
+
+  // A link's text goes into the composer of the conversation it opened, once,
+  // and leaves the address so that a reload does not add it again.
+  const insertedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (linkPrompt === null && linkSkill === null) { insertedLink.current = null; return; }
+    if (!destinationReady || !activeSessionId || activeSessionId !== sessionParam || showNewSessionDialog || !composerRef.current) return;
+    const key = JSON.stringify([activeSessionId, linkPrompt, linkSkill]);
+    if (insertedLink.current === key) return;
+    insertedLink.current = key;
+    const draft = linkDraft(linkPrompt, linkSkill);
+    if (draft) composerRef.current.insertLink(draft);
+    const next = new URLSearchParams(search);
+    next.delete('prompt');
+    next.delete('skill');
+    router.replace(`/chat?${next}`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId, destinationReady, linkPrompt, linkSkill, sessionParam, showNewSessionDialog]);
 
   // Interactive answers of the open conversation (src/shared/inline-ui):
   // how a block is fetched, and what its buttons do. Stable across renders

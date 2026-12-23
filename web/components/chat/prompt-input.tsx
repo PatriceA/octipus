@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { audioFormatOf, blobToBase64, microphoneError, startClipRecorder } from '@/lib/voice-audio';
 import { PROTECTION_LEVELS, PROTECTION_LEVEL_LABELS, type ProtectionLevel } from '../../../src/shared/protection';
 import { AudioWaveform } from './audio-waveform';
+import type { LinkDraft } from '@/lib/prompt-link';
 import { useChatMemory, useSessionValue } from './use-session-value';
 
 /** The browser's own speech recognition (Chrome, Edge, Safari). What it hears goes to the browser vendor. */
@@ -63,6 +64,8 @@ export interface Attachment {
 export interface PromptInputHandle {
   /** Append `text` on a new line after the draft (never replacing it) and mark it as from that interactive answer. */
   insertDraft: (text: string, source: { inlineUiId: string; title?: string }) => void;
+  /** Append a link's text (lib/prompt-link.ts) after the draft, with a note until it is sent or dismissed. */
+  insertLink: (draft: LinkDraft) => void;
 }
 
 interface PromptInputProps {
@@ -161,6 +164,7 @@ export default function PromptInput({
   // The interactive answer a suggestion in the draft came from; sent with the
   // message (its chip in the transcript). Removable before sending.
   const [inlineUiSource, setInlineUiSource] = useSessionValue<{ inlineUiId: string; title?: string } | null>('inline-source', sessionId, null);
+  const [linkNote, setLinkNote] = useSessionValue<Omit<LinkDraft, 'text'> | null>('link-note', sessionId, null);
   const [commands, setCommands] = useState<Array<{ name: string; description: string }>>([]);
   const [commandError, setCommandError] = useState(false);
   const [commandIndex, setCommandIndex] = useState(0);
@@ -300,6 +304,7 @@ export default function PromptInput({
     setAttachments(EMPTY_ATTACHMENTS);
     setAttachmentProtectionLevel('');
     setInlineUiSource(null);
+    setLinkNote(null);
 
     setTimeout(() => {
       if (textareaRef.current) {
@@ -307,7 +312,7 @@ export default function PromptInput({
         textareaRef.current.focus();
       }
     }, 0);
-  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource]);
+  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource, setLinkNote]);
 
   useImperativeHandle(composerRef, () => ({
     insertDraft: (inserted, source) => {
@@ -316,7 +321,11 @@ export default function PromptInput({
       // The user clicked "Edit in composer": moving focus here is theirs.
       setTimeout(() => textareaRef.current?.focus(), 0);
     },
-  }), [setText, setInlineUiSource]);
+    insertLink: ({ text: inserted, ...note }) => {
+      setText((prev) => (prev.trim() ? `${prev}\n${inserted}` : inserted));
+      setLinkNote(note);
+    },
+  }), [setText, setInlineUiSource, setLinkNote]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -604,6 +613,16 @@ export default function PromptInput({
             from interactive answer{inlineUiSource.title ? ` “${inlineUiSource.title}”` : ''}
           </span>
           <button type="button" onClick={() => setInlineUiSource(null)} className="underline" aria-label="Remove the interactive-answer source">remove</button>
+        </div>
+      )}
+      {linkNote && (
+        <div role="note" className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-on-surface-variant" data-testid="composer-link-note">
+          <span>
+            This text came from a link. Read it before you send it.
+            {linkNote.hidden > 0 && ` ${linkNote.hidden} hidden ${linkNote.hidden === 1 ? 'character was' : 'characters were'} removed.`}
+            {linkNote.cut && ' It was too long and has been cut.'}
+          </span>
+          <button type="button" onClick={() => setLinkNote(null)} className="underline" aria-label="Dismiss the link note">dismiss</button>
         </div>
       )}
       {attachments.length > 0 && (
