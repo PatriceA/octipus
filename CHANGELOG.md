@@ -49,6 +49,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The setup guide ends with a first real task.** It offers up to four requests
+  that fit what is set up, such as a briefing on today or explaining one of your
+  projects. Each opens a chat with the text filled in. See
+  [The setup guide](docs/ONBOARDING.md#what-it-asks).
+
 - **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
   chat with the text in the message field. Nothing is sent, hidden characters
   are removed, and a note says that the text came from a link. The Skills page
