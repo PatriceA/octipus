@@ -1,12 +1,11 @@
-//! Image generation parity: the same calls run through Node's `ImageGenTool`,
-//! image lane and providers (tests/imagegen-peer.test.ts, under vitest) and
-//! through `octipus_tools::ImageGen` + `octipus_models::image_lane`, each
-//! against a fresh fake provider (tests/fake-image-provider.py) and the same
-//! initial workspace. Answers (results, refusals, errors, usage records, turn
-//! media), the requests the provider saw and the files left in the workspace
-//! must be equal. `fixtures/imagegen.json` is Node's side, recorded from the
-//! pinned reference. The tests that still run Node need the repository's
-//! `node_modules` and `python3`.
+//! Image generation parity: calls recorded from Node's `ImageGenTool`, image
+//! lane and providers run through `octipus_tools::ImageGen` +
+//! `octipus_models::image_lane`, each against a fresh fake provider
+//! (tests/fake-image-provider.py) and the same initial workspace. Answers
+//! (results, refusals, errors, usage records, turn media), the requests the
+//! provider saw and the files left in the workspace must be equal.
+//! `fixtures/imagegen.json` is Node's side, recorded from the pinned reference.
+//! Needs `python3`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -16,9 +15,8 @@
     clippy::format_collect
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
@@ -553,59 +551,6 @@ fn sorted_snapshot(v: Value) -> Value {
     Value::Array(a)
 }
 
-fn node(world: &World, ops: &[Value]) -> (Value, Value, Value) {
-    world.reset();
-    let fake = Fake::start(&world.d, "node");
-    let root = node_reference();
-    let ops_file = world.d.join("ops.json");
-    let out_file = world.d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/imagegen.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", world.d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", world.d.join("ws"))
-        .env("LITELLM_URL", format!("{}/litellm", fake.url))
-        .env("FAKE_PROVIDER", &fake.url)
-        .env("IMAGEGEN_OPS", &ops_file)
-        .env("IMAGEGEN_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "imagegen peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    let url = fake.url.clone();
-    let requests = Value::Array(fake.requests());
-    drop(fake);
-    (
-        normalize(answers, world, &url),
-        normalize(requests, world, &url),
-        sorted_snapshot(normalize(world.snapshot(), world, &url)),
-    )
-}
-
 fn answer(group: &ImageGen<Host>, op: &Value, usage: &Arc<Mutex<Vec<Value>>>) -> Value {
     let tool = op["tool"].as_str().unwrap();
     if tool == "#manifest" {
@@ -793,8 +738,7 @@ fn refusals_reach_no_provider() {
     assert!(refused >= 20, "only {refused} refusals exercised");
 }
 
-/// Exercise inclusive boundaries and coercion against the live Node peer,
-/// without replacing the independently recorded fixture.
+/// Inclusive boundaries and coercion.
 #[test]
 fn boundary_cases_match_node() {
     let _serial = SERIAL
@@ -849,9 +793,8 @@ fn boundary_cases_match_node() {
         ),
     ];
     let world = World::new();
-    let started = std::time::Instant::now();
-    let (answers, requests, files) = node(&world, &cases);
-    let node_elapsed = started.elapsed();
+    let want = saved::saved("imagegen", "boundary cases");
+    let (answers, files) = (&want["answers"], &want["files"]);
     assert_eq!(
         answers[0]["notExecuted"],
         "'dog-2.png' already exists; generate_image writes new files only."
@@ -883,12 +826,11 @@ fn boundary_cases_match_node() {
             .iter()
             .all(|f| f["path"] != "dog.png")
     );
-    let want = json!({ "answers": answers, "requests": requests, "files": files });
     let started = std::time::Instant::now();
     let actual = rust(&world, &cases);
     let rust_elapsed = started.elapsed();
     assert_side(&cases, &want, actual, "Node boundary cases");
     eprintln!(
-        "11 boundary flows (includes workspace reset and fake-provider startup; Node also starts Vitest): Node {node_elapsed:?}, Rust {rust_elapsed:?}; observational, no timing threshold"
+        "11 boundary flows (includes workspace reset and fake-provider startup): {rust_elapsed:?}; observational, no timing threshold"
     );
 }

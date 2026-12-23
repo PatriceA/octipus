@@ -1,15 +1,13 @@
-//! Documents parity: the same calls run through Node's `DocumentsTool`
-//! handlers (tests/documents-peer.test.ts, under vitest) and through
-//! `octipus_tools::Documents`. Answers (results, errors, the manifest with
-//! its untrusted sources and requirements, and afterwards the protection
-//! levels read, the knowledge hits handed over and the exported rows) must
-//! be equal. `fixtures/documents.json` is Node's side, recorded with
-//! `RECORD_DOCUMENTS_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! The live comparison needs the repository's `node_modules`.
+//! Documents parity: calls recorded from Node's `DocumentsTool` handlers run
+//! through `octipus_tools::Documents`. Answers (results, errors, the manifest
+//! with its untrusted sources and requirements, and afterwards the protection
+//! levels read, the knowledge hits handed over and the exported rows) must be
+//! equal. `fixtures/documents.json` is Node's side, recorded from the pinned
+//! reference.
 //!
-//! The repository, the knowledge search, `readLevel` / `readKnowledge` and
-//! the export pipeline are not native: both sides get the same in-memory
-//! stand-in (see the peer's header).
+//! The repository, the knowledge search, `readLevel` / `readKnowledge` and the
+//! export pipeline are not native: both sides get the same in-memory stand-in
+//! (see the peer's header).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,11 +15,9 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use octipus_models::js;
@@ -446,84 +442,17 @@ fn rust(ops: &[Value]) -> Value {
     js::normalize(Value::Array(answers))
 }
 
-fn node(d: &Path, ops: &[Value]) -> Value {
-    let root = node_reference();
-    let ops_file = d.join("ops.json");
-    let seed_file = d.join("seed.json");
-    let out_file = d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    std::fs::write(&seed_file, seed().to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/documents.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", d.join("ws"))
-        .env("DOCS_OPS", &ops_file)
-        .env("DOCS_SEED", &seed_file)
-        .env("DOCS_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "documents peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    js::normalize(answers)
-}
-
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/documents.json (record with RECORD_DOCUMENTS_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/documents.json"))
+        .unwrap()
 }
 
-/// Node and Rust give equal answers and stand-in states; Node's side is
-/// still the fixture.
+/// Rust gives the recorded answers and stand-in states.
 #[test]
-fn rust_matches_node() {
+fn rust_matches_the_recorded_fixture() {
     let ops = ops();
     let rust_side = rust(&ops);
-    let want = if node_reference().join("node_modules/.bin/vitest").exists()
-        && node_reference()
-            .join("src/tools/documents/index.ts")
-            .exists()
-    {
-        let d = tempfile::tempdir().unwrap();
-        let live = node(d.path(), &ops);
-        if std::env::var_os("RECORD_DOCUMENTS_FIXTURE").is_some() {
-            std::fs::write(
-                fixture(),
-                serde_json::to_string_pretty(&live).unwrap() + "\n",
-            )
-            .unwrap();
-        }
-        assert_eq!(live, recorded(), "the recorded fixture is stale");
-        live
-    } else {
-        recorded()
-    };
+    let want = recorded();
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(rust_side[i], want[i], "op {i} differs from Node: {op}");
     }
@@ -683,7 +612,7 @@ fn exports_normalize_title_and_format_but_preserve_body() {
 }
 
 #[test]
-fn additional_boundaries_match_live_node() {
+fn additional_boundaries_match_node() {
     let ops = vec![
         op("list_documents", json!({ "limit": 1, "status": "failed" })),
         op("list_documents", json!({ "limit": null, "category": null })),
@@ -706,8 +635,10 @@ fn additional_boundaries_match_live_node() {
         ),
         op("#state", json!({})),
     ];
-    let d = tempfile::tempdir().unwrap();
-    assert_eq!(rust(&ops), node(d.path(), &ops));
+    assert_eq!(
+        rust(&ops),
+        saved::saved("documents", "limits, titles and formats")
+    );
 }
 
 /// Informational throughput sample; correctness never depends on wall time.

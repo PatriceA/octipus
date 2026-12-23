@@ -1,16 +1,13 @@
-//! Mail parity: the same calls run through Node's `MailTool` handlers
-//! (tests/mail-peer.test.ts, under vitest, with nodemailer and imapflow) and
-//! through `octipus_tools::Mail`, each against a fresh fake SMTP + IMAP
-//! server (tests/fake-mail.py). Answers (results, errors, the manifest, the
-//! store afterwards and the protection levels read) and what the servers
+//! Mail parity: calls recorded from Node's `MailTool` handlers (nodemailer and
+//! imapflow) run through `octipus_tools::Mail`, each against a fresh fake SMTP
+//! and IMAP server (tests/fake-mail.py). Answers (results, errors, the manifest,
+//! the store afterwards and the protection levels read) and what the servers
 //! received (envelope, SMTP login, the Sent copy's folder and flags, the
 //! decoded message) must be equal. `fixtures/mail.json` is Node's side,
-//! recorded with `RECORD_MAIL_FIXTURE=1`; it keeps the check alive once src/
-//! is gone. The live comparison needs the repository's `node_modules` and
-//! `python3`.
+//! recorded from the pinned reference. Needs `python3`.
 //!
-//! The repository, vault, channel mailbox and `readLevel` are not native:
-//! both sides get the same in-memory stand-in (see the peer's header).
+//! The repository, vault, channel mailbox and `readLevel` are not native: both
+//! sides get the same in-memory stand-in (see the peer's header).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -19,9 +16,8 @@
     clippy::zombie_processes
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -672,54 +668,6 @@ impl Drop for Fake {
     }
 }
 
-fn node(d: &Path, ops: &[Value]) -> (Value, Value) {
-    let fake = Fake::start(d, "node");
-    let root = node_reference();
-    let ops_file = d.join("ops.json");
-    let seed_file = d.join("node-seed.json");
-    let out_file = d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    std::fs::write(&seed_file, seed(fake.smtp, fake.imap).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/mail.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", d.join("ws"))
-        .env("MAIL_OPS", &ops_file)
-        .env("MAIL_SEED", &seed_file)
-        .env("MAIL_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "mail peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    let received = fake.received();
-    drop(fake);
-    (js::normalize(answers), received)
-}
-
 fn manifest(group: &Mail<Shared>) -> Value {
     let permissions: Vec<Value> = group
         .permissions()
@@ -842,11 +790,15 @@ fn rust(d: &Path, ops: &[Value]) -> (Value, Value) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/mail.json (record with RECORD_MAIL_FIXTURE=1)"),
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/mail.json")).unwrap()
+}
+
+/// Long bodies by size and hash, as the saved answers hold them.
+fn compact((answers, received): &(Value, Value)) -> (Value, Value) {
+    (
+        saved::stable(answers, "<root>"),
+        saved::stable(received, "<root>"),
     )
-    .unwrap()
 }
 
 fn assert_side(ops: &[Value], want: &Value, got: &(Value, Value), what: &str) {
@@ -869,34 +821,17 @@ fn assert_side(ops: &[Value], want: &Value, got: &(Value, Value), what: &str) {
     );
 }
 
-/// Node and Rust give equal answers, store states and server receipts;
-/// Node's side is still the fixture.
+/// Rust gives the recorded answers, store states and server receipts.
 #[test]
-fn rust_matches_node() {
+fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let d = tempfile::tempdir().unwrap();
     let ops = ops();
     let rust_side = rust(d.path(), &ops);
-    let fixture = if node_reference().join("node_modules/.bin/vitest").exists()
-        && node_reference().join("src/tools/mail/index.ts").exists()
-    {
-        let (answers, received) = node(d.path(), &ops);
-        let live = json!({ "answers": answers, "received": received });
-        if std::env::var_os("RECORD_MAIL_FIXTURE").is_some() {
-            std::fs::write(
-                fixture(),
-                serde_json::to_string_pretty(&live).unwrap() + "\n",
-            )
-            .unwrap();
-        }
-        assert_eq!(live, recorded(), "the recorded fixture is stale");
-        live
-    } else {
-        recorded()
-    };
-    assert_side(&ops, &fixture, &rust_side, "Node");
+    let fixture = recorded();
+    assert_side(&ops, &fixture, &rust_side, "the fixture");
 }
 
 /// UTF-16 limits must preserve complete code points at exact boundaries.
@@ -977,7 +912,7 @@ async fn literal_host_policy_boundaries() {
     );
 }
 
-/// Boundary drafts, invalid arguments and send side effects match the live peer.
+/// Boundary drafts, invalid arguments and send side effects match Node.
 #[test]
 fn draft_and_send_boundaries_match_node() {
     let _serial = SERIAL
@@ -1028,13 +963,8 @@ fn draft_and_send_boundaries_match_node() {
     ops.push(op("read_mail", json!({"id": created(3)})));
     ops.push(op("#state", json!({})));
     let got = rust(d.path(), &ops);
-    let (answers, received) = node(d.path(), &ops);
-    assert_side(
-        &ops,
-        &json!({"answers": answers, "received": received}),
-        &got,
-        "live Node boundary cases",
-    );
+    let want = saved::saved("mail", "draft and send boundaries");
+    assert_side(&ops, &want, &compact(&got), "Node's boundary cases");
     assert_eq!(got.0[1]["result"]["sent"], true);
     assert_eq!(
         got.0[3]["error"],
@@ -1079,13 +1009,8 @@ fn partial_recipient_rejection_matches_node() {
     }
     ops.push(op("#state", json!({})));
     let got = rust(d.path(), &ops);
-    let (answers, received) = node(d.path(), &ops);
-    assert_side(
-        &ops,
-        &json!({"answers": answers, "received": received}),
-        &got,
-        "live Node partial rejection",
-    );
+    let want = saved::saved("mail", "partial recipient rejection");
+    assert_side(&ops, &want, &compact(&got), "Node's partial rejection");
     for i in 0..3 {
         assert_eq!(got.0[2 * i + 1]["result"]["sent"], true, "case {i}");
     }
@@ -1137,12 +1062,12 @@ fn recipient_order_limit_and_retry_match_node() {
     }
     ops.push(op("#state", json!({})));
     let got = rust(d.path(), &ops);
-    let (answers, received) = node(d.path(), &ops);
+    let want = saved::saved("mail", "recipient order, limit and retry");
     assert_side(
         &ops,
-        &json!({"answers": answers, "received": received}),
-        &got,
-        "live Node recipient ordering and retry",
+        &want,
+        &compact(&got),
+        "Node's recipient ordering and retry",
     );
     for i in 0..4 {
         assert_eq!(got.0[3 * i + 1]["result"]["sent"], true, "case {i}");

@@ -1,31 +1,31 @@
-//! Executor remainder parity (plan item 3e-2b) against Node
-//! (tests/approval-peer.ts):
+//! Executor remainder parity (plan item 3e-2b) with Node's saved answers:
 //!
-//! - attended ASK: the same filesystem calls of an attended caller through
-//!   Node's registered `execute` and through [`dispatch`]. Every prompt is
-//!   answered by Node's `PermissionManager.approve`/`deny`; on the Rust side
-//!   that answer comes from a separate Node process, so the Rust waiter
-//!   resumes on an answer given elsewhere. Answers, trees and the rows
-//!   (`permission_requests`, `audit_log`, `tool_actions`) must be equal.
-//!   Covered: a dangerous action approved and denied; an uncertain earlier
-//!   action reviewed by a person (approved, then denied).
+//! - attended ASK: filesystem calls of an attended caller through
+//!   [`dispatch`]. Every prompt is answered by a second `PermissionManager`
+//!   on the same database, so the waiter resumes on an answer given
+//!   elsewhere. Answers, trees and the rows (`permission_requests`,
+//!   `audit_log`, `tool_actions`) must be equal. Covered: a dangerous action
+//!   approved and denied; an uncertain earlier action reviewed by a person
+//!   (approved, then denied).
 //! - text: the untrusted envelope (`wrapUntrusted`, `sanitizeSource`,
 //!   `closeOpenEnvelope`, `spliceNotice`, `truncateKeepingEnvelope`), the
 //!   spill preview through an envelope, `mcpEnvelope`, and the spills with
 //!   their saved files.
 //!
-//! Needs Docker and the repository's `node_modules`.
+//! Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use octipus_agent::permissions::PermissionManager;
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
 use octipus_tools::permissions::Rules;
 use octipus_tools::{Filesystem, ToolContext, ToolGroup, WorkspaceConfig, WorkspaceFs, spill};
@@ -67,7 +67,14 @@ struct World {
 impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_string_lossy().into_owned();
+        // Node cuts a preview so that it fits with the path in it, so the
+        // root must have the same length everywhere.
+        let padding = 128_usize
+            .checked_sub(dir.path().as_os_str().len() + 1)
+            .unwrap();
+        let path = dir.path().join("x".repeat(padding));
+        std::fs::create_dir(&path).unwrap();
+        let root = path.to_string_lossy().into_owned();
         Self { _dir: dir, root }
     }
 
@@ -117,52 +124,6 @@ impl World {
     }
 }
 
-fn node(world: &World, url: &str, args: &[&str], stdin: &str) -> Value {
-    use std::io::Write as _;
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/approval-peer.ts"))
-        .args(args)
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .env("WORKSPACE_PATH", &world.root)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("the repository's node_modules (tsx) is required");
-    let mut pipe = child.stdin.take().unwrap();
-    let input = stdin.to_owned();
-    let writer = std::thread::spawn(move || pipe.write_all(input.as_bytes()));
-    let out = child.wait_with_output().unwrap();
-    writer.join().unwrap().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "approval peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn caller(c: &Value) -> (Caller, ToolContext) {
     let caller = Caller {
         agent_id: "agent-1".into(),
@@ -208,7 +169,7 @@ async fn next_prompt(db: &PgPool, seen: &[String]) -> String {
     panic!("no approval prompt within 30s");
 }
 
-async fn rust_ask(world: &World, url: &str, db: &PgPool, ops: &[Value]) -> Vec<Value> {
+async fn rust_ask(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
     let group: Arc<dyn ToolGroup> = Arc::new(Filesystem::new(world.config()));
     let mut answers = Vec::new();
     let mut seen = Vec::new();
@@ -236,16 +197,14 @@ async fn rust_ask(world: &World, url: &str, db: &PgPool, ops: &[Value]) -> Vec<V
             let id = next_prompt(db, &seen).await;
             seen.push(id.clone());
             let user = op["ctx"]["userId"].as_str().unwrap();
-            // Node's answer, from another process.
-            let answered = tokio::task::block_in_place(|| {
-                node(
-                    world,
-                    url,
-                    &["answer", &id, user, answer.as_str().unwrap()],
-                    "",
-                )
-            });
-            assert_eq!(answered, json!(true));
+            // Answered on another manager: the waiter hears it from the row.
+            let other = PermissionManager::new(db.clone());
+            let answered = if answer == "approve" {
+                other.approve(&id, user, None).await
+            } else {
+                other.deny(&id, user, Some("not now")).await
+            };
+            assert!(answered.unwrap());
         }
         answers.push(match run.await.unwrap() {
             Ok(result) => json!({ "result": result }),
@@ -297,68 +256,60 @@ async fn rows(db: &PgPool) -> Value {
     rows
 }
 
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn attended_ask_matches_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let world = World::new();
     let ops = ops();
 
     world.reset();
-    let node_answers = node(
-        &world,
-        &node_url,
-        &["ask"],
-        &Value::from(ops.clone()).to_string(),
-    );
-    let node_tree = world.tree();
-    let node_rows = rows(&PgPool::connect(&node_url).await.unwrap()).await;
+    let expected = saved::saved("approval", "attended ask");
 
     world.reset();
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_answers = rust_ask(&world, &rust_url, &rust_db, &ops).await;
+    let rust_answers = rust_ask(&world, &rust_db, &ops).await;
     let rust_tree = world.tree();
     let rust_rows = rows(&rust_db).await;
 
-    let node_answers = node_answers.as_array().unwrap();
+    let got = saved::stable(
+        &json!({ "answers": rust_answers, "tree": rust_tree, "rows": rust_rows }),
+        &world.root,
+    );
     for (i, op) in ops.iter().enumerate() {
-        assert_eq!(rust_answers[i], node_answers[i], "op {i} differs: {op}");
+        assert_eq!(
+            got["answers"][i], expected["answers"][i],
+            "op {i} differs: {op}"
+        );
     }
-    assert_eq!(rust_tree, node_tree, "the trees differ");
-    assert_eq!(rust_rows, node_rows, "the written rows differ");
+    assert_eq!(got["tree"], expected["tree"], "the trees differ");
+    assert_eq!(got["rows"], expected["rows"], "the written rows differ");
     // The cases are what the test claims: the approved delete ran.
     assert!(
-        !node_tree
+        !rust_tree
             .keys()
             .any(|k| k.contains(U1) && k.ends_with("files/a.txt")),
-        "{node_tree:?}"
+        "{rust_tree:?}"
     );
-    let text = format!("{node_answers:?} {node_rows}");
+    let text = format!("{rust_answers:?} {rust_rows}");
     for needle in [
         "Approval was not granted for filesystem.delete",
         "Recovery approval was not granted",
@@ -377,7 +328,7 @@ async fn attended_ask_matches_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancelled_wait_is_not_granted() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let world = World::new();
     world.reset();
@@ -538,45 +489,47 @@ fn envelope_and_spill_text_match_node() {
     let world = World::new();
     let cases = cases();
     world.reset();
-    let expected = node(
-        &world,
-        "postgres://unused@127.0.0.1:1/none",
-        &["text"],
-        &Value::from(cases.clone()).to_string(),
-    );
-    let node_tree = world.tree();
+    let expected = saved::saved("approval", "envelope and spill text");
     world.reset();
     let actual = rust_text(&world, &cases);
+    let got = saved::stable(
+        &json!({ "answers": actual, "tree": world.tree() }),
+        &world.root,
+    );
     for (i, c) in cases.iter().enumerate() {
-        assert_eq!(actual[i], expected[i], "case {i} ({}) differs", c["fn"]);
+        assert_eq!(
+            got["answers"][i], expected["answers"][i],
+            "case {i} ({}) differs",
+            c["fn"]
+        );
     }
-    assert_eq!(world.tree(), node_tree, "the saved files differ");
+    assert_eq!(got["tree"], expected["tree"], "the saved files differ");
     // The cases reach the branches they are for.
-    let at = |i: usize| expected[i].as_str().unwrap().to_owned();
+    let at = |i: usize| actual[i].as_str().unwrap().to_owned();
     assert!(at(0).contains("<untrusted\u{85}tool_result>") && at(0).contains("&lt;/untrusted"));
     let spliced = at(18);
     let notice = spliced.find("[... ").unwrap();
     assert!(spliced[..notice].ends_with("\n</untrusted_tool_result>\n\n"));
     assert!(spliced[notice..].contains("\n\n<untrusted_tool_result source=\"web\">"));
     assert!(
-        expected[24]["preview"]
+        actual[24]["preview"]
             .as_str()
             .unwrap()
             .contains("&lt;/untrusted_tool_result>")
     );
     assert!(
-        expected[26]
+        actual[26]
             .as_str()
             .unwrap()
             .contains("\"spillId\":\"mcp-1\"")
     );
     assert!(
-        expected[27]
+        actual[27]
             .as_str()
             .unwrap()
             .contains("\"spillId\":\"mcp2\"")
     );
-    assert!(expected[28].is_null());
+    assert!(actual[28].is_null());
 }
 
 /// Exact limits use JavaScript UTF-16 units, including non-ASCII input.
@@ -603,19 +556,21 @@ fn spill_boundaries_match_node() {
         cases.push(json!({"fn": "sanitize", "source": source}));
     }
     world.reset();
-    let expected = node(
-        &world,
-        "postgres://unused@127.0.0.1:1/none",
-        &["text"],
-        &Value::from(cases.clone()).to_string(),
-    );
-    let tree = world.tree();
+    let expected = saved::saved("approval", "spill boundaries");
     world.reset();
     let actual = rust_text(&world, &cases);
+    let got = saved::stable(
+        &json!({ "answers": actual, "tree": world.tree() }),
+        &world.root,
+    );
     for (i, case) in cases.iter().enumerate() {
-        assert_eq!(actual[i], expected[i], "boundary case {i}: {}", case["fn"]);
+        assert_eq!(
+            got["answers"][i], expected["answers"][i],
+            "boundary case {i}: {}",
+            case["fn"]
+        );
     }
-    assert_eq!(world.tree(), tree);
+    assert_eq!(got["tree"], expected["tree"]);
     for base in [0, 3, 6] {
         assert!(actual[base]["preview"].is_null());
         assert!(actual[base + 1]["preview"].is_null());
@@ -645,17 +600,18 @@ fn spill_source_truthiness_matches_node() {
         }
     }
     world.reset();
-    let expected = node(
-        &world,
-        "postgres://unused@127.0.0.1:1/none",
-        &["text"],
-        &Value::from(cases.clone()).to_string(),
-    );
-    let tree = world.tree();
+    let expected = saved::saved("approval", "spill source truthiness");
     world.reset();
     let actual = rust_text(&world, &cases);
+    let got = saved::stable(
+        &json!({ "answers": actual, "tree": world.tree() }),
+        &world.root,
+    );
     for (i, case) in cases.iter().enumerate() {
-        assert_eq!(actual[i], expected[i], "source case {i}: {case}");
+        assert_eq!(
+            got["answers"][i], expected["answers"][i],
+            "source case {i}: {case}"
+        );
         let output = if case["fn"] == "spill" {
             actual[i]["file"].as_str().unwrap()
         } else {
@@ -663,7 +619,10 @@ fn spill_source_truthiness_matches_node() {
         };
         assert_eq!(output.contains("<untrusted_tool_result source="), i >= 6);
     }
-    assert_eq!(world.tree(), tree, "source truthiness changed saved bytes");
+    assert_eq!(
+        got["tree"], expected["tree"],
+        "source truthiness changed saved bytes"
+    );
 }
 
 /// Missing workspace is a best-effort save error; fitting results never save.
@@ -683,13 +642,7 @@ fn mcp_missing_workspace_and_utf16_limits_match_node() {
     }
     world.reset();
     let before = world.tree();
-    let expected = node(
-        &world,
-        "postgres://unused@127.0.0.1:1/none",
-        &["text"],
-        &Value::from(cases.clone()).to_string(),
-    );
-    assert_eq!(world.tree(), before, "Node wrote without a workspace");
+    let expected = saved::saved("approval", "missing workspace and UTF-16 limits");
     let actual = rust_text(&world, &cases);
     for (i, case) in cases.iter().enumerate() {
         assert_eq!(actual[i], expected[i], "missing-context case {i}: {case}");
@@ -711,7 +664,7 @@ fn mcp_missing_workspace_and_utf16_limits_match_node() {
 async fn cancellation_preserves_other_agents_and_resolved_rows() {
     use octipus_tools::approval;
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let (mut owner, _) = caller(&json!({"userId": U1}));
     owner.agent_id = "cancelled-agent".into();
@@ -794,7 +747,7 @@ fn envelope_splice_benchmark() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn revoked_permission_after_prompt_prevents_execution() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let world = World::new();
     world.reset();

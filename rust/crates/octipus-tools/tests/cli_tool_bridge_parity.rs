@@ -1,15 +1,14 @@
 //! CLI tool bridge parity: every scenario starts a bridge with the same tools
-//! and scripted executor, once through Node (`tests/cli-tool-bridge-peer.ts`:
-//! Node's own `startCliToolBridge`) and once through
-//! [`octipus_tools::cli_agent::bridge`], and drives both with the same HTTP
-//! request sequence and the same commands (gate releases, run deactivation,
-//! approval waits, close). The traces must be equal: every response's status
-//! and body, transport errors, command replies, the executor's calls in order
-//! and the `abandoned` / `undelivered` / `delivered` hooks.
+//! and scripted executor, once through Node (`startCliToolBridge`) and once
+//! through [`octipus_tools::cli_agent::bridge`], and drives both with the same
+//! HTTP request sequence and the same commands (gate releases, run
+//! deactivation, approval waits, close). The traces must be equal: every
+//! response's status and body, transport errors, command replies, the
+//! executor's calls in order and the `abandoned` / `undelivered` / `delivered`
+//! hooks.
 //!
-//! `fixtures/cli-tool-bridge.json` is Node's trace, recorded with
-//! `RECORD_CLI_TOOL_BRIDGE_FIXTURE=1`, so the check outlives src/. The live
-//! comparison needs the repository's `node_modules`.
+//! `fixtures/cli-tool-bridge.json` is Node's trace, recorded from the pinned
+//! reference.
 #![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
@@ -19,12 +18,10 @@
     clippy::large_enum_variant
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -32,9 +29,7 @@ use std::time::Duration;
 use futures_util::FutureExt as _;
 use octipus_tools::cli_agent::bridge::{self, BridgeOptions, BridgeTool, CliToolBridge};
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 fn fixture() -> PathBuf {
@@ -303,11 +298,6 @@ impl Gates {
 }
 
 enum Side {
-    Node {
-        child: Child,
-        stdin: ChildStdin,
-        replies: mpsc::UnboundedReceiver<Value>,
-    },
     Rust {
         bridge: Arc<CliToolBridge>,
         gates: Gates,
@@ -324,51 +314,6 @@ struct Target {
 }
 
 impl Target {
-    async fn node(options: &Value) -> Self {
-        let root = node_reference();
-        let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(root.join("rust/crates/octipus-tools/tests/cli-tool-bridge-peer.ts"))
-            .arg(options.to_string())
-            .current_dir(&root)
-            .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-            .env("NODE_ENV", "test")
-            .env("LOG_LEVEL", "fatal")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("the repository's node_modules (tsx) is required");
-        let stdin = child.stdin.take().unwrap();
-        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let first: Value =
-            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-        let events: Events = Arc::default();
-        let (tx, replies) = mpsc::unbounded_channel();
-        let sink = events.clone();
-        tokio::spawn(async move {
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(mut event) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if event["ev"] == "reply" {
-                    let _ = tx.send(event["value"].take());
-                } else {
-                    sink.lock().unwrap().push(event);
-                }
-            }
-        });
-        Self {
-            url: first["url"].as_str().unwrap().to_owned(),
-            key: first["key"].as_str().unwrap().to_owned(),
-            side: Side::Node {
-                child,
-                stdin,
-                replies,
-            },
-            events,
-        }
-    }
-
     async fn rust(spec: &Value) -> Self {
         let events: Events = Arc::default();
         let gates = Gates::default();
@@ -526,26 +471,7 @@ impl Target {
 
     async fn command(&mut self, cmd: &Value) -> Option<Value> {
         let name = cmd["cmd"].as_str().unwrap();
-        let replies = matches!(name, "endApproval" | "toolNames" | "close");
         match &mut self.side {
-            Side::Node {
-                stdin, replies: rx, ..
-            } => {
-                stdin
-                    .write_all(format!("{cmd}\n").as_bytes())
-                    .await
-                    .unwrap();
-                stdin.flush().await.unwrap();
-                if replies {
-                    return Some(
-                        tokio::time::timeout(Duration::from_secs(10), rx.recv())
-                            .await
-                            .unwrap()
-                            .unwrap(),
-                    );
-                }
-                None
-            }
             Side::Rust {
                 bridge,
                 gates,
@@ -588,13 +514,6 @@ impl Target {
 
     async fn shutdown(self) {
         match self.side {
-            Side::Node {
-                mut child, stdin, ..
-            } => {
-                drop(stdin);
-                let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-                let _ = child.kill().await;
-            }
             Side::Rust { bridge, .. } => bridge.close().await,
         }
     }
@@ -709,14 +628,10 @@ async fn run(mut target: Target, steps: &[Value]) -> Value {
     out
 }
 
-async fn traces(node: bool) -> Vec<Value> {
+async fn traces() -> Vec<Value> {
     let mut out = Vec::new();
     for scenario in scenarios() {
-        let target = if node {
-            Target::node(&scenario["options"]).await
-        } else {
-            Target::rust(&scenario["options"]).await
-        };
+        let target = Target::rust(&scenario["options"]).await;
         let trace = run(target, scenario["steps"].as_array().unwrap()).await;
         out.push(json!({ "name": scenario["name"], "trace": trace }));
     }
@@ -762,7 +677,7 @@ async fn retry_keys_and_validation_boundaries_match_node() {
     ];
     for case in cases {
         let steps = case["steps"].as_array().unwrap();
-        let node = run(Target::node(&case["options"]).await, steps).await;
+        let node = saved::saved("cli-tool-bridge", case["name"].as_str().unwrap());
         let rust = run(Target::rust(&case["options"]).await, steps).await;
         assert_eq!(rust, node, "QA scenario {}", case["name"]);
         let responses = node["responses"].as_array().unwrap();
@@ -796,23 +711,8 @@ async fn retry_keys_and_validation_boundaries_match_node() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_bridge_answers_like_node() {
-    let rust = traces(false).await;
-    let node = traces(true).await;
-    if std::env::var_os("RECORD_CLI_TOOL_BRIDGE_FIXTURE").is_some() {
-        std::fs::write(
-            fixture(),
-            serde_json::to_string_pretty(&node).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    assert_eq!(node.len(), rust.len());
-    let differences = diff(&node, &rust);
-    assert!(
-        differences.is_empty(),
-        "Node and Rust differ:\n{}",
-        differences.join("\n")
-    );
+async fn rust_bridge_matches_the_recorded_fixture() {
+    let rust = traces().await;
     let recorded: Vec<Value> =
         serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap();
     let differences = diff(&recorded, &rust);
@@ -826,55 +726,45 @@ async fn rust_bridge_answers_like_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn retry_cache_evicts_oldest_at_500_entries() {
     let options = json!({ "tools": tools(&["write"]) });
-    let mut counts = Vec::new();
-    for node in [true, false] {
-        let target = if node {
-            Target::node(&options).await
-        } else {
-            Target::rust(&options).await
-        };
-        for n in 0..501 {
-            let response = request(
-                &target,
-                &call(
-                    "fill",
-                    "write",
-                    json!({ "clientRequestId": format!("k{n}") }),
-                ),
-            )
-            .await
-            .unwrap();
-            assert_eq!(response["status"], 200);
-            assert_eq!(response["body"]["content"].as_array().unwrap().len(), 1);
-        }
-        // k1 is the oldest surviving entry, k500 the newest. Replaying k1
-        // must not refresh its insertion position or grow the cache.
-        for key in ["k1", "k500"] {
-            let response = request(
-                &target,
-                &call("replay", "write", json!({ "clientRequestId": key })),
-            )
-            .await
-            .unwrap();
-            assert_eq!(response["status"], 200);
-            assert_eq!(response["body"]["content"].as_array().unwrap().len(), 2);
-        }
-        for key in ["k0", "k1"] {
-            let response = request(
-                &target,
-                &call("evicted", "write", json!({ "clientRequestId": key })),
-            )
-            .await
-            .unwrap();
-            assert_eq!(response["status"], 200);
-            assert_eq!(response["body"]["content"].as_array().unwrap().len(), 1);
-        }
-        // Let the Node peer's event reader drain before inspecting call count.
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        counts.push(target.executes());
-        target.shutdown().await;
+    let target = Target::rust(&options).await;
+    for n in 0..501 {
+        let response = request(
+            &target,
+            &call(
+                "fill",
+                "write",
+                json!({ "clientRequestId": format!("k{n}") }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["status"], 200);
+        assert_eq!(response["body"]["content"].as_array().unwrap().len(), 1);
     }
-    assert_eq!(counts, [503, 503]);
+    // k1 is the oldest surviving entry, k500 the newest. Replaying k1
+    // must not refresh its insertion position or grow the cache.
+    for key in ["k1", "k500"] {
+        let response = request(
+            &target,
+            &call("replay", "write", json!({ "clientRequestId": key })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["status"], 200);
+        assert_eq!(response["body"]["content"].as_array().unwrap().len(), 2);
+    }
+    for key in ["k0", "k1"] {
+        let response = request(
+            &target,
+            &call("evicted", "write", json!({ "clientRequestId": key })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["status"], 200);
+        assert_eq!(response["body"]["content"].as_array().unwrap().len(), 1);
+    }
+    assert_eq!(target.executes(), 503);
+    target.shutdown().await;
 }
 
 /// Diagnostic benchmark, excluded from normal gates: no wall-clock threshold.
@@ -883,29 +773,23 @@ async fn retry_cache_evicts_oldest_at_500_entries() {
 async fn benchmark_bridge_round_trips() {
     let options =
         json!({ "tools": tools(&["read"]), "behaviours": { "read": [{ "result": text("ok") }] } });
-    for node in [true, false] {
-        let target = if node {
-            Target::node(&options).await
-        } else {
-            Target::rust(&options).await
-        };
-        let mut times = Vec::new();
-        for n in 0..220 {
-            let start = std::time::Instant::now();
-            let response = request(&target, &call("bench", "read", json!({})))
-                .await
-                .unwrap();
-            assert_eq!(response["status"], 200);
-            assert_eq!(response["body"], text("ok"));
-            if n >= 20 {
-                times.push(start.elapsed());
-            }
+    let target = Target::rust(&options).await;
+    let mut times = Vec::new();
+    for n in 0..220 {
+        let start = std::time::Instant::now();
+        let response = request(&target, &call("bench", "read", json!({})))
+            .await
+            .unwrap();
+        assert_eq!(response["status"], 200);
+        assert_eq!(response["body"], text("ok"));
+        if n >= 20 {
+            times.push(start.elapsed());
         }
-        times.sort_unstable();
-        eprintln!(
-            "bridge benchmark node={node} samples=200 median={:?} p95={:?}",
-            times[100], times[189]
-        );
-        target.shutdown().await;
     }
+    times.sort_unstable();
+    eprintln!(
+        "bridge benchmark samples=200 median={:?} p95={:?}",
+        times[100], times[189]
+    );
+    target.shutdown().await;
 }

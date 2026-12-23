@@ -1,0 +1,8038 @@
+{
+ "draft and send boundaries": {
+  "answers": [
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "r0@example.org"
+       },
+       {
+        "address": "r1@example.org"
+       },
+       {
+        "address": "r2@example.org"
+       },
+       {
+        "address": "r3@example.org"
+       },
+       {
+        "address": "r4@example.org"
+       },
+       {
+        "address": "r5@example.org"
+       },
+       {
+        "address": "r6@example.org"
+       },
+       {
+        "address": "r7@example.org"
+       },
+       {
+        "address": "r8@example.org"
+       },
+       {
+        "address": "r9@example.org"
+       },
+       {
+        "address": "r10@example.org"
+       },
+       {
+        "address": "r11@example.org"
+       },
+       {
+        "address": "r12@example.org"
+       },
+       {
+        "address": "r13@example.org"
+       },
+       {
+        "address": "r14@example.org"
+       },
+       {
+        "address": "r15@example.org"
+       },
+       {
+        "address": "r16@example.org"
+       },
+       {
+        "address": "r17@example.org"
+       },
+       {
+        "address": "r18@example.org"
+       },
+       {
+        "address": "r19@example.org"
+       },
+       {
+        "address": "r20@example.org"
+       },
+       {
+        "address": "r21@example.org"
+       },
+       {
+        "address": "r22@example.org"
+       },
+       {
+        "address": "r23@example.org"
+       },
+       {
+        "address": "r24@example.org"
+       },
+       {
+        "address": "r25@example.org"
+       },
+       {
+        "address": "r26@example.org"
+       },
+       {
+        "address": "r27@example.org"
+       },
+       {
+        "address": "r28@example.org"
+       },
+       {
+        "address": "r29@example.org"
+       },
+       {
+        "address": "r30@example.org"
+       },
+       {
+        "address": "r31@example.org"
+       },
+       {
+        "address": "r32@example.org"
+       },
+       {
+        "address": "r33@example.org"
+       },
+       {
+        "address": "r34@example.org"
+       },
+       {
+        "address": "r35@example.org"
+       },
+       {
+        "address": "r36@example.org"
+       },
+       {
+        "address": "r37@example.org"
+       },
+       {
+        "address": "r38@example.org"
+       },
+       {
+        "address": "r39@example.org"
+       },
+       {
+        "address": "r40@example.org"
+       },
+       {
+        "address": "r41@example.org"
+       },
+       {
+        "address": "r42@example.org"
+       },
+       {
+        "address": "r43@example.org"
+       },
+       {
+        "address": "r44@example.org"
+       },
+       {
+        "address": "r45@example.org"
+       },
+       {
+        "address": "r46@example.org"
+       },
+       {
+        "address": "r47@example.org"
+       },
+       {
+        "address": "r48@example.org"
+       },
+       {
+        "address": "r49@example.org"
+       }
+      ],
+      "subject": "Boundary Bcc: injected@example.org",
+      "preview": ".first last",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000001"
+    }
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "r0@example.org"
+       },
+       {
+        "address": "r1@example.org"
+       },
+       {
+        "address": "r2@example.org"
+       },
+       {
+        "address": "r3@example.org"
+       },
+       {
+        "address": "r4@example.org"
+       },
+       {
+        "address": "r5@example.org"
+       },
+       {
+        "address": "r6@example.org"
+       },
+       {
+        "address": "r7@example.org"
+       },
+       {
+        "address": "r8@example.org"
+       },
+       {
+        "address": "r9@example.org"
+       },
+       {
+        "address": "r10@example.org"
+       },
+       {
+        "address": "r11@example.org"
+       },
+       {
+        "address": "r12@example.org"
+       },
+       {
+        "address": "r13@example.org"
+       },
+       {
+        "address": "r14@example.org"
+       },
+       {
+        "address": "r15@example.org"
+       },
+       {
+        "address": "r16@example.org"
+       },
+       {
+        "address": "r17@example.org"
+       },
+       {
+        "address": "r18@example.org"
+       },
+       {
+        "address": "r19@example.org"
+       },
+       {
+        "address": "r20@example.org"
+       },
+       {
+        "address": "r21@example.org"
+       },
+       {
+        "address": "r22@example.org"
+       },
+       {
+        "address": "r23@example.org"
+       },
+       {
+        "address": "r24@example.org"
+       },
+       {
+        "address": "r25@example.org"
+       },
+       {
+        "address": "r26@example.org"
+       },
+       {
+        "address": "r27@example.org"
+       },
+       {
+        "address": "r28@example.org"
+       },
+       {
+        "address": "r29@example.org"
+       },
+       {
+        "address": "r30@example.org"
+       },
+       {
+        "address": "r31@example.org"
+       },
+       {
+        "address": "r32@example.org"
+       },
+       {
+        "address": "r33@example.org"
+       },
+       {
+        "address": "r34@example.org"
+       },
+       {
+        "address": "r35@example.org"
+       },
+       {
+        "address": "r36@example.org"
+       },
+       {
+        "address": "r37@example.org"
+       },
+       {
+        "address": "r38@example.org"
+       },
+       {
+        "address": "r39@example.org"
+       },
+       {
+        "address": "r40@example.org"
+       },
+       {
+        "address": "r41@example.org"
+       },
+       {
+        "address": "r42@example.org"
+       },
+       {
+        "address": "r43@example.org"
+       },
+       {
+        "address": "r44@example.org"
+       },
+       {
+        "address": "r45@example.org"
+       },
+       {
+        "address": "r46@example.org"
+       },
+       {
+        "address": "r47@example.org"
+       },
+       {
+        "address": "r48@example.org"
+       },
+       {
+        "address": "r49@example.org"
+       },
+       {
+        "address": "r50@example.org"
+       }
+      ],
+      "subject": "Boundary Bcc: injected@example.org",
+      "preview": ".first last",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: A message can have at most 50 recipients"
+   },
+   {
+    "action": "send",
+    "error": "Not sent: This message is not a draft"
+   },
+   {
+    "action": "send",
+    "error": "Not sent: A message can have at most 50 recipients"
+   },
+   {
+    "action": "read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "read",
+    "error": "Message not found"
+   },
+   {
+    "action": "read",
+    "error": "Message not found"
+   },
+   {
+    "action": "read",
+    "error": "Message not found"
+   },
+   {
+    "action": "read",
+    "result": {
+     "messages": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:30:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "messages": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:30:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "messages": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:30:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "messages": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:30:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000002",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        },
+        {
+         "address": "r50@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000023",
+       "accountId": "a0000000-0000-4000-8000-000000000015",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "name": "Ann_Lee 2",
+         "address": "ann@example.org"
+        }
+       ],
+       "subject": "",
+       "preview": "",
+       "date": "2026-11-23T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000022",
+       "accountId": "a0000000-0000-4000-8000-000000000014",
+       "status": "draft",
+       "from": {
+        "address": "imap@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 22",
+       "preview": "",
+       "date": "2026-11-22T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000004",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Grüße aus Köln",
+       "preview": "",
+       "date": "2026-11-22T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000021",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "田中",
+        "address": "tanaka@example.jp"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "日本語の件名",
+       "preview": "",
+       "date": "2026-11-21T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 1
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000002",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "Carol",
+        "address": "carol@example.org"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "aw: Lunch",
+       "preview": "abcdefghij",
+       "date": "2026-11-21T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000025",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "address": "dup@example.org"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Tie",
+       "preview": "",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": true,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000020",
+       "accountId": "a0000000-0000-4000-8000-000000000012",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 20",
+       "preview": "",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "Alice Example",
+        "address": "alice@example.org"
+       },
+       "to": [
+        {
+         "address": "me@octipus.test"
+        }
+       ],
+       "subject": "Quarterly report",
+       "preview": "Numbers attached",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": true,
+       "attachments": 1,
+       "protectionLevel": 3
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000019",
+       "accountId": "a0000000-0000-4000-8000-000000000011",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 19",
+       "preview": "",
+       "date": "2026-11-19T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000018",
+       "accountId": "a0000000-0000-4000-8000-000000000010",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 18",
+       "preview": "",
+       "date": "2026-11-18T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000017",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "address": "ME@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "From myself",
+       "preview": "",
+       "date": "2026-11-17T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000016",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "to0@example.org"
+        },
+        {
+         "address": "to1@example.org"
+        },
+        {
+         "address": "to2@example.org"
+        },
+        {
+         "address": "to3@example.org"
+        },
+        {
+         "address": "to4@example.org"
+        },
+        {
+         "address": "to5@example.org"
+        },
+        {
+         "address": "to6@example.org"
+        },
+        {
+         "address": "to7@example.org"
+        },
+        {
+         "address": "to8@example.org"
+        },
+        {
+         "address": "to9@example.org"
+        },
+        {
+         "address": "to10@example.org"
+        },
+        {
+         "address": "to11@example.org"
+        },
+        {
+         "address": "to12@example.org"
+        },
+        {
+         "address": "to13@example.org"
+        },
+        {
+         "address": "to14@example.org"
+        },
+        {
+         "address": "to15@example.org"
+        },
+        {
+         "address": "to16@example.org"
+        },
+        {
+         "address": "to17@example.org"
+        },
+        {
+         "address": "to18@example.org"
+        },
+        {
+         "address": "to19@example.org"
+        },
+        {
+         "address": "to20@example.org"
+        },
+        {
+         "address": "to21@example.org"
+        },
+        {
+         "address": "to22@example.org"
+        },
+        {
+         "address": "to23@example.org"
+        },
+        {
+         "address": "to24@example.org"
+        },
+        {
+         "address": "to25@example.org"
+        },
+        {
+         "address": "to26@example.org"
+        },
+        {
+         "address": "to27@example.org"
+        },
+        {
+         "address": "to28@example.org"
+        },
+        {
+         "address": "to29@example.org"
+        }
+       ],
+       "subject": "Message 16",
+       "preview": "",
+       "date": "2026-11-16T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000014",
+       "accountId": "a0000000-0000-4000-8000-000000000009",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 14",
+       "preview": "",
+       "date": "2026-11-14T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000013",
+       "accountId": "a0000000-0000-4000-8000-000000000008",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 13",
+       "preview": "",
+       "date": "2026-11-13T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000012",
+       "accountId": "a0000000-0000-4000-8000-000000000007",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 12",
+       "preview": "",
+       "date": "2026-11-12T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000011",
+       "accountId": "a0000000-0000-4000-8000-000000000006",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 11",
+       "preview": "",
+       "date": "2026-11-11T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000010",
+       "accountId": "a0000000-0000-4000-8000-000000000005",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 10",
+       "preview": "",
+       "date": "2026-11-10T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000009",
+       "accountId": "a0000000-0000-4000-8000-000000000004",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 9",
+       "preview": "",
+       "date": "2026-11-09T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000008",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "failed",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "reject@example.org"
+        }
+       ],
+       "subject": "Message 8",
+       "preview": "",
+       "date": "2026-11-08T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000007",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 7",
+       "preview": "",
+       "date": "2026-11-07T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000006",
+       "accountId": "a0000000-0000-4000-8000-000000000002",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 6",
+       "preview": "",
+       "date": "2026-11-06T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000005",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [],
+       "subject": "Message 5",
+       "preview": "",
+       "date": "2026-11-05T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "messages": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:30:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000002",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        },
+        {
+         "address": "r50@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000023",
+       "accountId": "a0000000-0000-4000-8000-000000000015",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "name": "Ann_Lee 2",
+         "address": "ann@example.org"
+        }
+       ],
+       "subject": "",
+       "preview": "",
+       "date": "2026-11-23T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000022",
+       "accountId": "a0000000-0000-4000-8000-000000000014",
+       "status": "draft",
+       "from": {
+        "address": "imap@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 22",
+       "preview": "",
+       "date": "2026-11-22T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000004",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Grüße aus Köln",
+       "preview": "",
+       "date": "2026-11-22T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000021",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "田中",
+        "address": "tanaka@example.jp"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "日本語の件名",
+       "preview": "",
+       "date": "2026-11-21T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 1
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000002",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "Carol",
+        "address": "carol@example.org"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "aw: Lunch",
+       "preview": "abcdefghij",
+       "date": "2026-11-21T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000025",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "address": "dup@example.org"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Tie",
+       "preview": "",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": true,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000020",
+       "accountId": "a0000000-0000-4000-8000-000000000012",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 20",
+       "preview": "",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "Alice Example",
+        "address": "alice@example.org"
+       },
+       "to": [
+        {
+         "address": "me@octipus.test"
+        }
+       ],
+       "subject": "Quarterly report",
+       "preview": "Numbers attached",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": true,
+       "attachments": 1,
+       "protectionLevel": 3
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000019",
+       "accountId": "a0000000-0000-4000-8000-000000000011",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 19",
+       "preview": "",
+       "date": "2026-11-19T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000018",
+       "accountId": "a0000000-0000-4000-8000-000000000010",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 18",
+       "preview": "",
+       "date": "2026-11-18T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000017",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "address": "ME@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "From myself",
+       "preview": "",
+       "date": "2026-11-17T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000016",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "to0@example.org"
+        },
+        {
+         "address": "to1@example.org"
+        },
+        {
+         "address": "to2@example.org"
+        },
+        {
+         "address": "to3@example.org"
+        },
+        {
+         "address": "to4@example.org"
+        },
+        {
+         "address": "to5@example.org"
+        },
+        {
+         "address": "to6@example.org"
+        },
+        {
+         "address": "to7@example.org"
+        },
+        {
+         "address": "to8@example.org"
+        },
+        {
+         "address": "to9@example.org"
+        },
+        {
+         "address": "to10@example.org"
+        },
+        {
+         "address": "to11@example.org"
+        },
+        {
+         "address": "to12@example.org"
+        },
+        {
+         "address": "to13@example.org"
+        },
+        {
+         "address": "to14@example.org"
+        },
+        {
+         "address": "to15@example.org"
+        },
+        {
+         "address": "to16@example.org"
+        },
+        {
+         "address": "to17@example.org"
+        },
+        {
+         "address": "to18@example.org"
+        },
+        {
+         "address": "to19@example.org"
+        },
+        {
+         "address": "to20@example.org"
+        },
+        {
+         "address": "to21@example.org"
+        },
+        {
+         "address": "to22@example.org"
+        },
+        {
+         "address": "to23@example.org"
+        },
+        {
+         "address": "to24@example.org"
+        },
+        {
+         "address": "to25@example.org"
+        },
+        {
+         "address": "to26@example.org"
+        },
+        {
+         "address": "to27@example.org"
+        },
+        {
+         "address": "to28@example.org"
+        },
+        {
+         "address": "to29@example.org"
+        }
+       ],
+       "subject": "Message 16",
+       "preview": "",
+       "date": "2026-11-16T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000014",
+       "accountId": "a0000000-0000-4000-8000-000000000009",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 14",
+       "preview": "",
+       "date": "2026-11-14T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000013",
+       "accountId": "a0000000-0000-4000-8000-000000000008",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 13",
+       "preview": "",
+       "date": "2026-11-13T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000012",
+       "accountId": "a0000000-0000-4000-8000-000000000007",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 12",
+       "preview": "",
+       "date": "2026-11-12T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000011",
+       "accountId": "a0000000-0000-4000-8000-000000000006",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 11",
+       "preview": "",
+       "date": "2026-11-11T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000010",
+       "accountId": "a0000000-0000-4000-8000-000000000005",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 10",
+       "preview": "",
+       "date": "2026-11-10T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "messages": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "sent",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:30:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000002",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test",
+        "name": "Jörg Müller"
+       },
+       "to": [
+        {
+         "address": "r0@example.org"
+        },
+        {
+         "address": "r1@example.org"
+        },
+        {
+         "address": "r2@example.org"
+        },
+        {
+         "address": "r3@example.org"
+        },
+        {
+         "address": "r4@example.org"
+        },
+        {
+         "address": "r5@example.org"
+        },
+        {
+         "address": "r6@example.org"
+        },
+        {
+         "address": "r7@example.org"
+        },
+        {
+         "address": "r8@example.org"
+        },
+        {
+         "address": "r9@example.org"
+        },
+        {
+         "address": "r10@example.org"
+        },
+        {
+         "address": "r11@example.org"
+        },
+        {
+         "address": "r12@example.org"
+        },
+        {
+         "address": "r13@example.org"
+        },
+        {
+         "address": "r14@example.org"
+        },
+        {
+         "address": "r15@example.org"
+        },
+        {
+         "address": "r16@example.org"
+        },
+        {
+         "address": "r17@example.org"
+        },
+        {
+         "address": "r18@example.org"
+        },
+        {
+         "address": "r19@example.org"
+        },
+        {
+         "address": "r20@example.org"
+        },
+        {
+         "address": "r21@example.org"
+        },
+        {
+         "address": "r22@example.org"
+        },
+        {
+         "address": "r23@example.org"
+        },
+        {
+         "address": "r24@example.org"
+        },
+        {
+         "address": "r25@example.org"
+        },
+        {
+         "address": "r26@example.org"
+        },
+        {
+         "address": "r27@example.org"
+        },
+        {
+         "address": "r28@example.org"
+        },
+        {
+         "address": "r29@example.org"
+        },
+        {
+         "address": "r30@example.org"
+        },
+        {
+         "address": "r31@example.org"
+        },
+        {
+         "address": "r32@example.org"
+        },
+        {
+         "address": "r33@example.org"
+        },
+        {
+         "address": "r34@example.org"
+        },
+        {
+         "address": "r35@example.org"
+        },
+        {
+         "address": "r36@example.org"
+        },
+        {
+         "address": "r37@example.org"
+        },
+        {
+         "address": "r38@example.org"
+        },
+        {
+         "address": "r39@example.org"
+        },
+        {
+         "address": "r40@example.org"
+        },
+        {
+         "address": "r41@example.org"
+        },
+        {
+         "address": "r42@example.org"
+        },
+        {
+         "address": "r43@example.org"
+        },
+        {
+         "address": "r44@example.org"
+        },
+        {
+         "address": "r45@example.org"
+        },
+        {
+         "address": "r46@example.org"
+        },
+        {
+         "address": "r47@example.org"
+        },
+        {
+         "address": "r48@example.org"
+        },
+        {
+         "address": "r49@example.org"
+        },
+        {
+         "address": "r50@example.org"
+        }
+       ],
+       "subject": "Boundary Bcc: injected@example.org",
+       "preview": ".first last",
+       "date": "2026-11-28T09:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 2
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000023",
+       "accountId": "a0000000-0000-4000-8000-000000000015",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "name": "Ann_Lee 2",
+         "address": "ann@example.org"
+        }
+       ],
+       "subject": "",
+       "preview": "",
+       "date": "2026-11-23T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000022",
+       "accountId": "a0000000-0000-4000-8000-000000000014",
+       "status": "draft",
+       "from": {
+        "address": "imap@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 22",
+       "preview": "",
+       "date": "2026-11-22T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000004",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Grüße aus Köln",
+       "preview": "",
+       "date": "2026-11-22T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000021",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "田中",
+        "address": "tanaka@example.jp"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "日本語の件名",
+       "preview": "",
+       "date": "2026-11-21T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 1
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000002",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "Carol",
+        "address": "carol@example.org"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "aw: Lunch",
+       "preview": "abcdefghij",
+       "date": "2026-11-21T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000025",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "address": "dup@example.org"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Tie",
+       "preview": "",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": true,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000020",
+       "accountId": "a0000000-0000-4000-8000-000000000012",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 20",
+       "preview": "",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000001",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "name": "Alice Example",
+        "address": "alice@example.org"
+       },
+       "to": [
+        {
+         "address": "me@octipus.test"
+        }
+       ],
+       "subject": "Quarterly report",
+       "preview": "Numbers attached",
+       "date": "2026-11-20T10:00:00.000Z",
+       "unread": true,
+       "attachments": 1,
+       "protectionLevel": 3
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000019",
+       "accountId": "a0000000-0000-4000-8000-000000000011",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 19",
+       "preview": "",
+       "date": "2026-11-19T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000018",
+       "accountId": "a0000000-0000-4000-8000-000000000010",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 18",
+       "preview": "",
+       "date": "2026-11-18T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000017",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "received",
+       "from": {
+        "address": "ME@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "From myself",
+       "preview": "",
+       "date": "2026-11-17T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000016",
+       "accountId": "a0000000-0000-4000-8000-000000000001",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "to0@example.org"
+        },
+        {
+         "address": "to1@example.org"
+        },
+        {
+         "address": "to2@example.org"
+        },
+        {
+         "address": "to3@example.org"
+        },
+        {
+         "address": "to4@example.org"
+        },
+        {
+         "address": "to5@example.org"
+        },
+        {
+         "address": "to6@example.org"
+        },
+        {
+         "address": "to7@example.org"
+        },
+        {
+         "address": "to8@example.org"
+        },
+        {
+         "address": "to9@example.org"
+        },
+        {
+         "address": "to10@example.org"
+        },
+        {
+         "address": "to11@example.org"
+        },
+        {
+         "address": "to12@example.org"
+        },
+        {
+         "address": "to13@example.org"
+        },
+        {
+         "address": "to14@example.org"
+        },
+        {
+         "address": "to15@example.org"
+        },
+        {
+         "address": "to16@example.org"
+        },
+        {
+         "address": "to17@example.org"
+        },
+        {
+         "address": "to18@example.org"
+        },
+        {
+         "address": "to19@example.org"
+        },
+        {
+         "address": "to20@example.org"
+        },
+        {
+         "address": "to21@example.org"
+        },
+        {
+         "address": "to22@example.org"
+        },
+        {
+         "address": "to23@example.org"
+        },
+        {
+         "address": "to24@example.org"
+        },
+        {
+         "address": "to25@example.org"
+        },
+        {
+         "address": "to26@example.org"
+        },
+        {
+         "address": "to27@example.org"
+        },
+        {
+         "address": "to28@example.org"
+        },
+        {
+         "address": "to29@example.org"
+        }
+       ],
+       "subject": "Message 16",
+       "preview": "",
+       "date": "2026-11-16T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000014",
+       "accountId": "a0000000-0000-4000-8000-000000000009",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 14",
+       "preview": "",
+       "date": "2026-11-14T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000013",
+       "accountId": "a0000000-0000-4000-8000-000000000008",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 13",
+       "preview": "",
+       "date": "2026-11-13T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000012",
+       "accountId": "a0000000-0000-4000-8000-000000000007",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 12",
+       "preview": "",
+       "date": "2026-11-12T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000011",
+       "accountId": "a0000000-0000-4000-8000-000000000006",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 11",
+       "preview": "",
+       "date": "2026-11-11T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      },
+      {
+       "id": "b0000000-0000-4000-8000-000000000010",
+       "accountId": "a0000000-0000-4000-8000-000000000005",
+       "status": "draft",
+       "from": {
+        "address": "me@octipus.test"
+       },
+       "to": [
+        {
+         "address": "ok@example.org"
+        }
+       ],
+       "subject": "Message 10",
+       "preview": "",
+       "date": "2026-11-10T10:00:00.000Z",
+       "unread": false,
+       "attachments": 0,
+       "protectionLevel": 4
+      }
+     ]
+    }
+   },
+   {
+    "action": "draft",
+    "error": "A recipient is not an email address"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "one@example.org"
+       }
+      ],
+      "subject": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss😀",
+      "preview": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "id": "00000000-0000-4000-8000-000000000003",
+     "accountId": "a0000000-0000-4000-8000-000000000001",
+     "status": "draft",
+     "from": {
+      "address": "me@octipus.test",
+      "name": "Jörg Müller"
+     },
+     "to": [
+      {
+       "address": "one@example.org"
+      }
+     ],
+     "subject": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss😀",
+     "preview": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "date": "2026-11-28T09:00:00.000Z",
+     "unread": false,
+     "attachments": [],
+     "protectionLevel": 2,
+     "cc": [],
+     "replyTo": [],
+     "text": {
+      "bytes": 20028,
+      "sha1": "b3a07058b482af86535823f44f778ac88289841e",
+      "start": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     },
+     "error": null
+    }
+   },
+   {
+    "messages": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "r0@example.org"
+       },
+       {
+        "address": "r1@example.org"
+       },
+       {
+        "address": "r2@example.org"
+       },
+       {
+        "address": "r3@example.org"
+       },
+       {
+        "address": "r4@example.org"
+       },
+       {
+        "address": "r5@example.org"
+       },
+       {
+        "address": "r6@example.org"
+       },
+       {
+        "address": "r7@example.org"
+       },
+       {
+        "address": "r8@example.org"
+       },
+       {
+        "address": "r9@example.org"
+       },
+       {
+        "address": "r10@example.org"
+       },
+       {
+        "address": "r11@example.org"
+       },
+       {
+        "address": "r12@example.org"
+       },
+       {
+        "address": "r13@example.org"
+       },
+       {
+        "address": "r14@example.org"
+       },
+       {
+        "address": "r15@example.org"
+       },
+       {
+        "address": "r16@example.org"
+       },
+       {
+        "address": "r17@example.org"
+       },
+       {
+        "address": "r18@example.org"
+       },
+       {
+        "address": "r19@example.org"
+       },
+       {
+        "address": "r20@example.org"
+       },
+       {
+        "address": "r21@example.org"
+       },
+       {
+        "address": "r22@example.org"
+       },
+       {
+        "address": "r23@example.org"
+       },
+       {
+        "address": "r24@example.org"
+       },
+       {
+        "address": "r25@example.org"
+       },
+       {
+        "address": "r26@example.org"
+       },
+       {
+        "address": "r27@example.org"
+       },
+       {
+        "address": "r28@example.org"
+       },
+       {
+        "address": "r29@example.org"
+       },
+       {
+        "address": "r30@example.org"
+       },
+       {
+        "address": "r31@example.org"
+       },
+       {
+        "address": "r32@example.org"
+       },
+       {
+        "address": "r33@example.org"
+       },
+       {
+        "address": "r34@example.org"
+       },
+       {
+        "address": "r35@example.org"
+       },
+       {
+        "address": "r36@example.org"
+       },
+       {
+        "address": "r37@example.org"
+       },
+       {
+        "address": "r38@example.org"
+       },
+       {
+        "address": "r39@example.org"
+       },
+       {
+        "address": "r40@example.org"
+       },
+       {
+        "address": "r41@example.org"
+       },
+       {
+        "address": "r42@example.org"
+       },
+       {
+        "address": "r43@example.org"
+       },
+       {
+        "address": "r44@example.org"
+       },
+       {
+        "address": "r45@example.org"
+       },
+       {
+        "address": "r46@example.org"
+       },
+       {
+        "address": "r47@example.org"
+       },
+       {
+        "address": "r48@example.org"
+       },
+       {
+        "address": "r49@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Boundary Bcc: injected@example.org",
+      "snippet": ".first last",
+      "bodyText": ".first\nlast",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "r0@example.org"
+       },
+       {
+        "address": "r1@example.org"
+       },
+       {
+        "address": "r2@example.org"
+       },
+       {
+        "address": "r3@example.org"
+       },
+       {
+        "address": "r4@example.org"
+       },
+       {
+        "address": "r5@example.org"
+       },
+       {
+        "address": "r6@example.org"
+       },
+       {
+        "address": "r7@example.org"
+       },
+       {
+        "address": "r8@example.org"
+       },
+       {
+        "address": "r9@example.org"
+       },
+       {
+        "address": "r10@example.org"
+       },
+       {
+        "address": "r11@example.org"
+       },
+       {
+        "address": "r12@example.org"
+       },
+       {
+        "address": "r13@example.org"
+       },
+       {
+        "address": "r14@example.org"
+       },
+       {
+        "address": "r15@example.org"
+       },
+       {
+        "address": "r16@example.org"
+       },
+       {
+        "address": "r17@example.org"
+       },
+       {
+        "address": "r18@example.org"
+       },
+       {
+        "address": "r19@example.org"
+       },
+       {
+        "address": "r20@example.org"
+       },
+       {
+        "address": "r21@example.org"
+       },
+       {
+        "address": "r22@example.org"
+       },
+       {
+        "address": "r23@example.org"
+       },
+       {
+        "address": "r24@example.org"
+       },
+       {
+        "address": "r25@example.org"
+       },
+       {
+        "address": "r26@example.org"
+       },
+       {
+        "address": "r27@example.org"
+       },
+       {
+        "address": "r28@example.org"
+       },
+       {
+        "address": "r29@example.org"
+       },
+       {
+        "address": "r30@example.org"
+       },
+       {
+        "address": "r31@example.org"
+       },
+       {
+        "address": "r32@example.org"
+       },
+       {
+        "address": "r33@example.org"
+       },
+       {
+        "address": "r34@example.org"
+       },
+       {
+        "address": "r35@example.org"
+       },
+       {
+        "address": "r36@example.org"
+       },
+       {
+        "address": "r37@example.org"
+       },
+       {
+        "address": "r38@example.org"
+       },
+       {
+        "address": "r39@example.org"
+       },
+       {
+        "address": "r40@example.org"
+       },
+       {
+        "address": "r41@example.org"
+       },
+       {
+        "address": "r42@example.org"
+       },
+       {
+        "address": "r43@example.org"
+       },
+       {
+        "address": "r44@example.org"
+       },
+       {
+        "address": "r45@example.org"
+       },
+       {
+        "address": "r46@example.org"
+       },
+       {
+        "address": "r47@example.org"
+       },
+       {
+        "address": "r48@example.org"
+       },
+       {
+        "address": "r49@example.org"
+       },
+       {
+        "address": "r50@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Boundary Bcc: injected@example.org",
+      "snippet": ".first last",
+      "bodyText": ".first\nlast",
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "one@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss😀",
+      "snippet": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "bodyText": {
+       "bytes": 100002,
+       "sha1": "124677af04e2a8c5eb801fd4b3bfdce93b908e7e",
+       "start": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "Alice Example",
+       "address": "alice@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "me@octipus.test"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "bob@example.org"
+       },
+       {
+        "name": "Me",
+        "address": "ME@octipus.test"
+       },
+       {
+        "address": "alice@example.org"
+       },
+       {
+        "address": "Bob@example.org"
+       }
+      ],
+      "subject": "Quarterly report",
+      "snippet": "Numbers attached",
+      "bodyText": "Hi,\nnumbers attached.\n\nAlice",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": 3,
+      "messageIdHeader": "<m1@example.org>",
+      "inReplyTo": null,
+      "references": "<r0@example.org>",
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "Carol",
+       "address": "carol@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "aw: Lunch",
+      "snippet": "abcdefghij",
+      "bodyText": {
+       "bytes": 27500,
+       "sha1": "db0f2db05fa2011f76bdcea31078129d8b008e04",
+       "start": "abcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nab"
+      },
+      "date": "2026-11-21T10:00:00.000Z",
+      "protectionLevel": 9,
+      "messageIdHeader": "<m2@example.org>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000003",
+      "status": "received",
+      "fromAddress": {
+       "address": "someone@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Channel talk",
+      "snippet": "",
+      "bodyText": "Body 3",
+      "date": "2026-11-03T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "name": "Dana Ö",
+        "address": "dana@example.org"
+       }
+      ],
+      "subject": "Grüße aus Köln",
+      "snippet": "",
+      "bodyText": "Hällo Dana,\n.leading dot\nbis bald",
+      "date": "2026-11-22T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [],
+      "ccAddresses": [],
+      "subject": "Message 5",
+      "snippet": "",
+      "bodyText": "Body 5",
+      "date": "2026-11-05T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000002",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 6",
+      "snippet": "",
+      "bodyText": "Body 6",
+      "date": "2026-11-06T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000007",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 7",
+      "snippet": "",
+      "bodyText": "Body 7",
+      "date": "2026-11-07T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000008",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 8",
+      "snippet": "",
+      "bodyText": "Body 8",
+      "date": "2026-11-08T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "old"
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000009",
+      "accountId": "a0000000-0000-4000-8000-000000000004",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 9",
+      "snippet": "",
+      "bodyText": "Body 9",
+      "date": "2026-11-09T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000010",
+      "accountId": "a0000000-0000-4000-8000-000000000005",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 10",
+      "snippet": "",
+      "bodyText": "Body 10",
+      "date": "2026-11-10T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000011",
+      "accountId": "a0000000-0000-4000-8000-000000000006",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 11",
+      "snippet": "",
+      "bodyText": "Body 11",
+      "date": "2026-11-11T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000012",
+      "accountId": "a0000000-0000-4000-8000-000000000007",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 12",
+      "snippet": "",
+      "bodyText": "A long plain line: word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nshort",
+      "date": "2026-11-12T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000013",
+      "accountId": "a0000000-0000-4000-8000-000000000008",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 13",
+      "snippet": "",
+      "bodyText": "Body 13",
+      "date": "2026-11-13T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000014",
+      "accountId": "a0000000-0000-4000-8000-000000000009",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 14",
+      "snippet": "",
+      "bodyText": "Body 14",
+      "date": "2026-11-14T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000015",
+      "accountId": "a0000000-0000-4000-8000-000000000003",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 15",
+      "snippet": "",
+      "bodyText": "Body 15",
+      "date": "2026-11-15T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000016",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "to0@example.org"
+       },
+       {
+        "address": "to1@example.org"
+       },
+       {
+        "address": "to2@example.org"
+       },
+       {
+        "address": "to3@example.org"
+       },
+       {
+        "address": "to4@example.org"
+       },
+       {
+        "address": "to5@example.org"
+       },
+       {
+        "address": "to6@example.org"
+       },
+       {
+        "address": "to7@example.org"
+       },
+       {
+        "address": "to8@example.org"
+       },
+       {
+        "address": "to9@example.org"
+       },
+       {
+        "address": "to10@example.org"
+       },
+       {
+        "address": "to11@example.org"
+       },
+       {
+        "address": "to12@example.org"
+       },
+       {
+        "address": "to13@example.org"
+       },
+       {
+        "address": "to14@example.org"
+       },
+       {
+        "address": "to15@example.org"
+       },
+       {
+        "address": "to16@example.org"
+       },
+       {
+        "address": "to17@example.org"
+       },
+       {
+        "address": "to18@example.org"
+       },
+       {
+        "address": "to19@example.org"
+       },
+       {
+        "address": "to20@example.org"
+       },
+       {
+        "address": "to21@example.org"
+       },
+       {
+        "address": "to22@example.org"
+       },
+       {
+        "address": "to23@example.org"
+       },
+       {
+        "address": "to24@example.org"
+       },
+       {
+        "address": "to25@example.org"
+       },
+       {
+        "address": "to26@example.org"
+       },
+       {
+        "address": "to27@example.org"
+       },
+       {
+        "address": "to28@example.org"
+       },
+       {
+        "address": "to29@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "cc0@example.org"
+       },
+       {
+        "address": "cc1@example.org"
+       },
+       {
+        "address": "cc2@example.org"
+       },
+       {
+        "address": "cc3@example.org"
+       },
+       {
+        "address": "cc4@example.org"
+       },
+       {
+        "address": "cc5@example.org"
+       },
+       {
+        "address": "cc6@example.org"
+       },
+       {
+        "address": "cc7@example.org"
+       },
+       {
+        "address": "cc8@example.org"
+       },
+       {
+        "address": "cc9@example.org"
+       },
+       {
+        "address": "cc10@example.org"
+       },
+       {
+        "address": "cc11@example.org"
+       },
+       {
+        "address": "cc12@example.org"
+       },
+       {
+        "address": "cc13@example.org"
+       },
+       {
+        "address": "cc14@example.org"
+       },
+       {
+        "address": "cc15@example.org"
+       },
+       {
+        "address": "cc16@example.org"
+       },
+       {
+        "address": "cc17@example.org"
+       },
+       {
+        "address": "cc18@example.org"
+       },
+       {
+        "address": "cc19@example.org"
+       },
+       {
+        "address": "cc20@example.org"
+       }
+      ],
+      "subject": "Message 16",
+      "snippet": "",
+      "bodyText": "Body 16",
+      "date": "2026-11-16T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000017",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "address": "ME@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "From myself",
+      "snippet": "",
+      "bodyText": "Body 17",
+      "date": "2026-11-17T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000018",
+      "accountId": "a0000000-0000-4000-8000-000000000010",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 18",
+      "snippet": "",
+      "bodyText": "Body 18",
+      "date": "2026-11-18T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000019",
+      "accountId": "a0000000-0000-4000-8000-000000000011",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 19",
+      "snippet": "",
+      "bodyText": "Body 19",
+      "date": "2026-11-19T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000020",
+      "accountId": "a0000000-0000-4000-8000-000000000012",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 20",
+      "snippet": "",
+      "bodyText": "Body 20",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000021",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "田中",
+       "address": "tanaka@example.jp"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "日本語の件名",
+      "snippet": "",
+      "bodyText": "日本語の本文です",
+      "date": "2026-11-21T10:00:00.000Z",
+      "protectionLevel": 1,
+      "messageIdHeader": "<m21@example.jp>",
+      "inReplyTo": null,
+      "references": "<r1@example.jp> <r2@example.jp>",
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000022",
+      "accountId": "a0000000-0000-4000-8000-000000000014",
+      "status": "draft",
+      "fromAddress": {
+       "address": "imap@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 22",
+      "snippet": "",
+      "bodyText": "Body 22",
+      "date": "2026-11-22T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000023",
+      "accountId": "a0000000-0000-4000-8000-000000000015",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "name": "Ann_Lee 2",
+        "address": "ann@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "",
+      "bodyText": "",
+      "date": "2026-11-23T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000025",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "address": "dup@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Tie",
+      "snippet": "",
+      "bodyText": "Body 25",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     }
+    ],
+    "levels": [
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      1
+     ],
+     [
+      "s1",
+      9
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      3
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      1
+     ],
+     [
+      "s1",
+      9
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      3
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      1
+     ],
+     [
+      "s1",
+      9
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      3
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      null
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ]
+    ]
+   }
+  ],
+  "received": [
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": ".first\nlast\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "r0@example.org, r1@example.org, r2@example.org, r3@example.org, r4@example.org, r5@example.org, r6@example.org, r7@example.org, r8@example.org, r9@example.org, r10@example.org, r11@example.org, r12@example.org, r13@example.org, r14@example.org, r15@example.org, r16@example.org, r17@example.org, r18@example.org, r19@example.org, r20@example.org, r21@example.org, r22@example.org, r23@example.org, r24@example.org, r25@example.org, r26@example.org, r27@example.org, r28@example.org, r29@example.org, r30@example.org, r31@example.org, r32@example.org, r33@example.org, r34@example.org, r35@example.org, r36@example.org, r37@example.org, r38@example.org, r39@example.org, r40@example.org, r41@example.org, r42@example.org, r43@example.org, r44@example.org, r45@example.org, r46@example.org, r47@example.org, r48@example.org, r49@example.org"
+      ],
+      [
+       "Subject",
+       "Boundary Bcc: injected@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": ".first\nlast\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "r0@example.org, r1@example.org, r2@example.org, r3@example.org, r4@example.org, r5@example.org, r6@example.org, r7@example.org, r8@example.org, r9@example.org, r10@example.org, r11@example.org, r12@example.org, r13@example.org, r14@example.org, r15@example.org, r16@example.org, r17@example.org, r18@example.org, r19@example.org, r20@example.org, r21@example.org, r22@example.org, r23@example.org, r24@example.org, r25@example.org, r26@example.org, r27@example.org, r28@example.org, r29@example.org, r30@example.org, r31@example.org, r32@example.org, r33@example.org, r34@example.org, r35@example.org, r36@example.org, r37@example.org, r38@example.org, r39@example.org, r40@example.org, r41@example.org, r42@example.org, r43@example.org, r44@example.org, r45@example.org, r46@example.org, r47@example.org, r48@example.org, r49@example.org"
+      ],
+      [
+       "Subject",
+       "Boundary Bcc: injected@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "r0@example.org",
+     "r1@example.org",
+     "r2@example.org",
+     "r3@example.org",
+     "r4@example.org",
+     "r5@example.org",
+     "r6@example.org",
+     "r7@example.org",
+     "r8@example.org",
+     "r9@example.org",
+     "r10@example.org",
+     "r11@example.org",
+     "r12@example.org",
+     "r13@example.org",
+     "r14@example.org",
+     "r15@example.org",
+     "r16@example.org",
+     "r17@example.org",
+     "r18@example.org",
+     "r19@example.org",
+     "r20@example.org",
+     "r21@example.org",
+     "r22@example.org",
+     "r23@example.org",
+     "r24@example.org",
+     "r25@example.org",
+     "r26@example.org",
+     "r27@example.org",
+     "r28@example.org",
+     "r29@example.org",
+     "r30@example.org",
+     "r31@example.org",
+     "r32@example.org",
+     "r33@example.org",
+     "r34@example.org",
+     "r35@example.org",
+     "r36@example.org",
+     "r37@example.org",
+     "r38@example.org",
+     "r39@example.org",
+     "r40@example.org",
+     "r41@example.org",
+     "r42@example.org",
+     "r43@example.org",
+     "r44@example.org",
+     "r45@example.org",
+     "r46@example.org",
+     "r47@example.org",
+     "r48@example.org",
+     "r49@example.org"
+    ],
+    "user": "me-smtp"
+   }
+  ]
+ },
+ "partial recipient rejection": {
+  "answers": [
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "ok@example.org"
+       },
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000001"
+    }
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000002"
+    }
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "ok@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000003"
+    }
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "reject1@example.org"
+       },
+       {
+        "address": "reject2@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 550 5.1.1 Recipient address rejected: User unknown"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "defer@example.org"
+       },
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 451 4.3.0 Try again later"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "reject@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 451 4.3.0 Try again later"
+   },
+   {
+    "messages": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       },
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "x",
+      "bodyText": "x",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "subject": "",
+      "snippet": "x",
+      "bodyText": "x",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "x",
+      "bodyText": "x",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "reject1@example.org"
+       },
+       {
+        "address": "reject2@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "x",
+      "bodyText": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "550 5.1.1 Recipient address rejected: User unknown"
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "defer@example.org"
+       },
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "x",
+      "bodyText": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "451 4.3.0 Try again later"
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "x",
+      "bodyText": "x",
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "451 4.3.0 Try again later"
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "Alice Example",
+       "address": "alice@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "me@octipus.test"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "bob@example.org"
+       },
+       {
+        "name": "Me",
+        "address": "ME@octipus.test"
+       },
+       {
+        "address": "alice@example.org"
+       },
+       {
+        "address": "Bob@example.org"
+       }
+      ],
+      "subject": "Quarterly report",
+      "snippet": "Numbers attached",
+      "bodyText": "Hi,\nnumbers attached.\n\nAlice",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": 3,
+      "messageIdHeader": "<m1@example.org>",
+      "inReplyTo": null,
+      "references": "<r0@example.org>",
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "Carol",
+       "address": "carol@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "aw: Lunch",
+      "snippet": "abcdefghij",
+      "bodyText": {
+       "bytes": 27500,
+       "sha1": "db0f2db05fa2011f76bdcea31078129d8b008e04",
+       "start": "abcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nab"
+      },
+      "date": "2026-11-21T10:00:00.000Z",
+      "protectionLevel": 9,
+      "messageIdHeader": "<m2@example.org>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000003",
+      "status": "received",
+      "fromAddress": {
+       "address": "someone@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Channel talk",
+      "snippet": "",
+      "bodyText": "Body 3",
+      "date": "2026-11-03T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "name": "Dana Ö",
+        "address": "dana@example.org"
+       }
+      ],
+      "subject": "Grüße aus Köln",
+      "snippet": "",
+      "bodyText": "Hällo Dana,\n.leading dot\nbis bald",
+      "date": "2026-11-22T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [],
+      "ccAddresses": [],
+      "subject": "Message 5",
+      "snippet": "",
+      "bodyText": "Body 5",
+      "date": "2026-11-05T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000002",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 6",
+      "snippet": "",
+      "bodyText": "Body 6",
+      "date": "2026-11-06T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000007",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 7",
+      "snippet": "",
+      "bodyText": "Body 7",
+      "date": "2026-11-07T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000008",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 8",
+      "snippet": "",
+      "bodyText": "Body 8",
+      "date": "2026-11-08T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "old"
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000009",
+      "accountId": "a0000000-0000-4000-8000-000000000004",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 9",
+      "snippet": "",
+      "bodyText": "Body 9",
+      "date": "2026-11-09T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000010",
+      "accountId": "a0000000-0000-4000-8000-000000000005",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 10",
+      "snippet": "",
+      "bodyText": "Body 10",
+      "date": "2026-11-10T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000011",
+      "accountId": "a0000000-0000-4000-8000-000000000006",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 11",
+      "snippet": "",
+      "bodyText": "Body 11",
+      "date": "2026-11-11T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000012",
+      "accountId": "a0000000-0000-4000-8000-000000000007",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 12",
+      "snippet": "",
+      "bodyText": "A long plain line: word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nshort",
+      "date": "2026-11-12T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000013",
+      "accountId": "a0000000-0000-4000-8000-000000000008",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 13",
+      "snippet": "",
+      "bodyText": "Body 13",
+      "date": "2026-11-13T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000014",
+      "accountId": "a0000000-0000-4000-8000-000000000009",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 14",
+      "snippet": "",
+      "bodyText": "Body 14",
+      "date": "2026-11-14T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000015",
+      "accountId": "a0000000-0000-4000-8000-000000000003",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 15",
+      "snippet": "",
+      "bodyText": "Body 15",
+      "date": "2026-11-15T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000016",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "to0@example.org"
+       },
+       {
+        "address": "to1@example.org"
+       },
+       {
+        "address": "to2@example.org"
+       },
+       {
+        "address": "to3@example.org"
+       },
+       {
+        "address": "to4@example.org"
+       },
+       {
+        "address": "to5@example.org"
+       },
+       {
+        "address": "to6@example.org"
+       },
+       {
+        "address": "to7@example.org"
+       },
+       {
+        "address": "to8@example.org"
+       },
+       {
+        "address": "to9@example.org"
+       },
+       {
+        "address": "to10@example.org"
+       },
+       {
+        "address": "to11@example.org"
+       },
+       {
+        "address": "to12@example.org"
+       },
+       {
+        "address": "to13@example.org"
+       },
+       {
+        "address": "to14@example.org"
+       },
+       {
+        "address": "to15@example.org"
+       },
+       {
+        "address": "to16@example.org"
+       },
+       {
+        "address": "to17@example.org"
+       },
+       {
+        "address": "to18@example.org"
+       },
+       {
+        "address": "to19@example.org"
+       },
+       {
+        "address": "to20@example.org"
+       },
+       {
+        "address": "to21@example.org"
+       },
+       {
+        "address": "to22@example.org"
+       },
+       {
+        "address": "to23@example.org"
+       },
+       {
+        "address": "to24@example.org"
+       },
+       {
+        "address": "to25@example.org"
+       },
+       {
+        "address": "to26@example.org"
+       },
+       {
+        "address": "to27@example.org"
+       },
+       {
+        "address": "to28@example.org"
+       },
+       {
+        "address": "to29@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "cc0@example.org"
+       },
+       {
+        "address": "cc1@example.org"
+       },
+       {
+        "address": "cc2@example.org"
+       },
+       {
+        "address": "cc3@example.org"
+       },
+       {
+        "address": "cc4@example.org"
+       },
+       {
+        "address": "cc5@example.org"
+       },
+       {
+        "address": "cc6@example.org"
+       },
+       {
+        "address": "cc7@example.org"
+       },
+       {
+        "address": "cc8@example.org"
+       },
+       {
+        "address": "cc9@example.org"
+       },
+       {
+        "address": "cc10@example.org"
+       },
+       {
+        "address": "cc11@example.org"
+       },
+       {
+        "address": "cc12@example.org"
+       },
+       {
+        "address": "cc13@example.org"
+       },
+       {
+        "address": "cc14@example.org"
+       },
+       {
+        "address": "cc15@example.org"
+       },
+       {
+        "address": "cc16@example.org"
+       },
+       {
+        "address": "cc17@example.org"
+       },
+       {
+        "address": "cc18@example.org"
+       },
+       {
+        "address": "cc19@example.org"
+       },
+       {
+        "address": "cc20@example.org"
+       }
+      ],
+      "subject": "Message 16",
+      "snippet": "",
+      "bodyText": "Body 16",
+      "date": "2026-11-16T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000017",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "address": "ME@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "From myself",
+      "snippet": "",
+      "bodyText": "Body 17",
+      "date": "2026-11-17T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000018",
+      "accountId": "a0000000-0000-4000-8000-000000000010",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 18",
+      "snippet": "",
+      "bodyText": "Body 18",
+      "date": "2026-11-18T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000019",
+      "accountId": "a0000000-0000-4000-8000-000000000011",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 19",
+      "snippet": "",
+      "bodyText": "Body 19",
+      "date": "2026-11-19T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000020",
+      "accountId": "a0000000-0000-4000-8000-000000000012",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 20",
+      "snippet": "",
+      "bodyText": "Body 20",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000021",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "田中",
+       "address": "tanaka@example.jp"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "日本語の件名",
+      "snippet": "",
+      "bodyText": "日本語の本文です",
+      "date": "2026-11-21T10:00:00.000Z",
+      "protectionLevel": 1,
+      "messageIdHeader": "<m21@example.jp>",
+      "inReplyTo": null,
+      "references": "<r1@example.jp> <r2@example.jp>",
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000022",
+      "accountId": "a0000000-0000-4000-8000-000000000014",
+      "status": "draft",
+      "fromAddress": {
+       "address": "imap@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 22",
+      "snippet": "",
+      "bodyText": "Body 22",
+      "date": "2026-11-22T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000023",
+      "accountId": "a0000000-0000-4000-8000-000000000015",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "name": "Ann_Lee 2",
+        "address": "ann@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "",
+      "bodyText": "",
+      "date": "2026-11-23T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000025",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "address": "dup@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Tie",
+      "snippet": "",
+      "bodyText": "Body 25",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     }
+    ],
+    "levels": [
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ]
+    ]
+   }
+  ],
+  "received": [
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "x\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org, defer@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "x\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org, reject@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "x\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "reject@example.org"
+      ],
+      [
+       "Cc",
+       "ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "x\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org, defer@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "x\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org, reject@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "x\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "reject@example.org"
+      ],
+      [
+       "Cc",
+       "ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   }
+  ]
+ },
+ "recipient order, limit and retry": {
+  "answers": [
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "reject@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       },
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000001"
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: This message is not a draft"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000002"
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: This message is not a draft"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000003"
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: This message is not a draft"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "reject0@example.org"
+       },
+       {
+        "address": "reject1@example.org"
+       },
+       {
+        "address": "reject2@example.org"
+       },
+       {
+        "address": "reject3@example.org"
+       },
+       {
+        "address": "reject4@example.org"
+       },
+       {
+        "address": "reject5@example.org"
+       },
+       {
+        "address": "reject6@example.org"
+       },
+       {
+        "address": "reject7@example.org"
+       },
+       {
+        "address": "reject8@example.org"
+       },
+       {
+        "address": "reject9@example.org"
+       },
+       {
+        "address": "reject10@example.org"
+       },
+       {
+        "address": "reject11@example.org"
+       },
+       {
+        "address": "reject12@example.org"
+       },
+       {
+        "address": "reject13@example.org"
+       },
+       {
+        "address": "reject14@example.org"
+       },
+       {
+        "address": "reject15@example.org"
+       },
+       {
+        "address": "reject16@example.org"
+       },
+       {
+        "address": "reject17@example.org"
+       },
+       {
+        "address": "reject18@example.org"
+       },
+       {
+        "address": "reject19@example.org"
+       },
+       {
+        "address": "reject20@example.org"
+       },
+       {
+        "address": "reject21@example.org"
+       },
+       {
+        "address": "reject22@example.org"
+       },
+       {
+        "address": "reject23@example.org"
+       },
+       {
+        "address": "reject24@example.org"
+       },
+       {
+        "address": "reject25@example.org"
+       },
+       {
+        "address": "reject26@example.org"
+       },
+       {
+        "address": "reject27@example.org"
+       },
+       {
+        "address": "reject28@example.org"
+       },
+       {
+        "address": "reject29@example.org"
+       },
+       {
+        "address": "reject30@example.org"
+       },
+       {
+        "address": "reject31@example.org"
+       },
+       {
+        "address": "reject32@example.org"
+       },
+       {
+        "address": "reject33@example.org"
+       },
+       {
+        "address": "reject34@example.org"
+       },
+       {
+        "address": "reject35@example.org"
+       },
+       {
+        "address": "reject36@example.org"
+       },
+       {
+        "address": "reject37@example.org"
+       },
+       {
+        "address": "reject38@example.org"
+       },
+       {
+        "address": "reject39@example.org"
+       },
+       {
+        "address": "reject40@example.org"
+       },
+       {
+        "address": "reject41@example.org"
+       },
+       {
+        "address": "reject42@example.org"
+       },
+       {
+        "address": "reject43@example.org"
+       },
+       {
+        "address": "reject44@example.org"
+       },
+       {
+        "address": "reject45@example.org"
+       },
+       {
+        "address": "reject46@example.org"
+       },
+       {
+        "address": "reject47@example.org"
+       },
+       {
+        "address": "reject48@example.org"
+       },
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "result": {
+     "sent": true,
+     "id": "00000000-0000-4000-8000-000000000004"
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: This message is not a draft"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "defer1@example.org"
+       },
+       {
+        "address": "defer2@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 451 4.3.0 Try again later"
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 451 4.3.0 Try again later"
+   },
+   {
+    "action": "draft",
+    "result": {
+     "draft": {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "from": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "to": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "subject": "",
+      "preview": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "unread": false,
+      "attachments": 0,
+      "protectionLevel": 2
+     },
+     "next": "The draft is saved, not sent. Send it with send_mail_draft once the owner wants it sent."
+    }
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 451 4.3.0 Try again later"
+   },
+   {
+    "action": "send",
+    "error": "Not sent: 451 4.3.0 Try again later"
+   },
+   {
+    "messages": [
+     {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       },
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "retry boundary",
+      "bodyText": "retry boundary",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "reject@example.org"
+       },
+       {
+        "address": "defer@example.org"
+       }
+      ],
+      "subject": "",
+      "snippet": "retry boundary",
+      "bodyText": "retry boundary",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "subject": "",
+      "snippet": "retry boundary",
+      "bodyText": "retry boundary",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "reject0@example.org"
+       },
+       {
+        "address": "reject1@example.org"
+       },
+       {
+        "address": "reject2@example.org"
+       },
+       {
+        "address": "reject3@example.org"
+       },
+       {
+        "address": "reject4@example.org"
+       },
+       {
+        "address": "reject5@example.org"
+       },
+       {
+        "address": "reject6@example.org"
+       },
+       {
+        "address": "reject7@example.org"
+       },
+       {
+        "address": "reject8@example.org"
+       },
+       {
+        "address": "reject9@example.org"
+       },
+       {
+        "address": "reject10@example.org"
+       },
+       {
+        "address": "reject11@example.org"
+       },
+       {
+        "address": "reject12@example.org"
+       },
+       {
+        "address": "reject13@example.org"
+       },
+       {
+        "address": "reject14@example.org"
+       },
+       {
+        "address": "reject15@example.org"
+       },
+       {
+        "address": "reject16@example.org"
+       },
+       {
+        "address": "reject17@example.org"
+       },
+       {
+        "address": "reject18@example.org"
+       },
+       {
+        "address": "reject19@example.org"
+       },
+       {
+        "address": "reject20@example.org"
+       },
+       {
+        "address": "reject21@example.org"
+       },
+       {
+        "address": "reject22@example.org"
+       },
+       {
+        "address": "reject23@example.org"
+       },
+       {
+        "address": "reject24@example.org"
+       },
+       {
+        "address": "reject25@example.org"
+       },
+       {
+        "address": "reject26@example.org"
+       },
+       {
+        "address": "reject27@example.org"
+       },
+       {
+        "address": "reject28@example.org"
+       },
+       {
+        "address": "reject29@example.org"
+       },
+       {
+        "address": "reject30@example.org"
+       },
+       {
+        "address": "reject31@example.org"
+       },
+       {
+        "address": "reject32@example.org"
+       },
+       {
+        "address": "reject33@example.org"
+       },
+       {
+        "address": "reject34@example.org"
+       },
+       {
+        "address": "reject35@example.org"
+       },
+       {
+        "address": "reject36@example.org"
+       },
+       {
+        "address": "reject37@example.org"
+       },
+       {
+        "address": "reject38@example.org"
+       },
+       {
+        "address": "reject39@example.org"
+       },
+       {
+        "address": "reject40@example.org"
+       },
+       {
+        "address": "reject41@example.org"
+       },
+       {
+        "address": "reject42@example.org"
+       },
+       {
+        "address": "reject43@example.org"
+       },
+       {
+        "address": "reject44@example.org"
+       },
+       {
+        "address": "reject45@example.org"
+       },
+       {
+        "address": "reject46@example.org"
+       },
+       {
+        "address": "reject47@example.org"
+       },
+       {
+        "address": "reject48@example.org"
+       },
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "retry boundary",
+      "bodyText": "retry boundary",
+      "date": "2026-11-28T09:30:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": "<uuid@octipus.test>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "defer1@example.org"
+       },
+       {
+        "address": "defer2@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "retry boundary",
+      "bodyText": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "451 4.3.0 Try again later"
+     },
+     {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test",
+       "name": "Jörg Müller"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "defer@example.org"
+       }
+      ],
+      "subject": "",
+      "snippet": "retry boundary",
+      "bodyText": "retry boundary",
+      "date": "2026-11-28T09:00:00.000Z",
+      "protectionLevel": 2,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "451 4.3.0 Try again later"
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "Alice Example",
+       "address": "alice@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "me@octipus.test"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "bob@example.org"
+       },
+       {
+        "name": "Me",
+        "address": "ME@octipus.test"
+       },
+       {
+        "address": "alice@example.org"
+       },
+       {
+        "address": "Bob@example.org"
+       }
+      ],
+      "subject": "Quarterly report",
+      "snippet": "Numbers attached",
+      "bodyText": "Hi,\nnumbers attached.\n\nAlice",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": 3,
+      "messageIdHeader": "<m1@example.org>",
+      "inReplyTo": null,
+      "references": "<r0@example.org>",
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "Carol",
+       "address": "carol@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "aw: Lunch",
+      "snippet": "abcdefghij",
+      "bodyText": {
+       "bytes": 27500,
+       "sha1": "db0f2db05fa2011f76bdcea31078129d8b008e04",
+       "start": "abcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nabcdefghij\nab"
+      },
+      "date": "2026-11-21T10:00:00.000Z",
+      "protectionLevel": 9,
+      "messageIdHeader": "<m2@example.org>",
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "accountId": "a0000000-0000-4000-8000-000000000003",
+      "status": "received",
+      "fromAddress": {
+       "address": "someone@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Channel talk",
+      "snippet": "",
+      "bodyText": "Body 3",
+      "date": "2026-11-03T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000004",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "name": "Dana Ö",
+        "address": "dana@example.org"
+       }
+      ],
+      "subject": "Grüße aus Köln",
+      "snippet": "",
+      "bodyText": "Hällo Dana,\n.leading dot\nbis bald",
+      "date": "2026-11-22T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000005",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [],
+      "ccAddresses": [],
+      "subject": "Message 5",
+      "snippet": "",
+      "bodyText": "Body 5",
+      "date": "2026-11-05T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000006",
+      "accountId": "a0000000-0000-4000-8000-000000000002",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 6",
+      "snippet": "",
+      "bodyText": "Body 6",
+      "date": "2026-11-06T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000007",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "sent",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 7",
+      "snippet": "",
+      "bodyText": "Body 7",
+      "date": "2026-11-07T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000008",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "failed",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "reject@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 8",
+      "snippet": "",
+      "bodyText": "Body 8",
+      "date": "2026-11-08T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": "old"
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000009",
+      "accountId": "a0000000-0000-4000-8000-000000000004",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 9",
+      "snippet": "",
+      "bodyText": "Body 9",
+      "date": "2026-11-09T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000010",
+      "accountId": "a0000000-0000-4000-8000-000000000005",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 10",
+      "snippet": "",
+      "bodyText": "Body 10",
+      "date": "2026-11-10T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000011",
+      "accountId": "a0000000-0000-4000-8000-000000000006",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 11",
+      "snippet": "",
+      "bodyText": "Body 11",
+      "date": "2026-11-11T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000012",
+      "accountId": "a0000000-0000-4000-8000-000000000007",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 12",
+      "snippet": "",
+      "bodyText": "A long plain line: word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \nshort",
+      "date": "2026-11-12T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000013",
+      "accountId": "a0000000-0000-4000-8000-000000000008",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 13",
+      "snippet": "",
+      "bodyText": "Body 13",
+      "date": "2026-11-13T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000014",
+      "accountId": "a0000000-0000-4000-8000-000000000009",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 14",
+      "snippet": "",
+      "bodyText": "Body 14",
+      "date": "2026-11-14T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000015",
+      "accountId": "a0000000-0000-4000-8000-000000000003",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 15",
+      "snippet": "",
+      "bodyText": "Body 15",
+      "date": "2026-11-15T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000016",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "to0@example.org"
+       },
+       {
+        "address": "to1@example.org"
+       },
+       {
+        "address": "to2@example.org"
+       },
+       {
+        "address": "to3@example.org"
+       },
+       {
+        "address": "to4@example.org"
+       },
+       {
+        "address": "to5@example.org"
+       },
+       {
+        "address": "to6@example.org"
+       },
+       {
+        "address": "to7@example.org"
+       },
+       {
+        "address": "to8@example.org"
+       },
+       {
+        "address": "to9@example.org"
+       },
+       {
+        "address": "to10@example.org"
+       },
+       {
+        "address": "to11@example.org"
+       },
+       {
+        "address": "to12@example.org"
+       },
+       {
+        "address": "to13@example.org"
+       },
+       {
+        "address": "to14@example.org"
+       },
+       {
+        "address": "to15@example.org"
+       },
+       {
+        "address": "to16@example.org"
+       },
+       {
+        "address": "to17@example.org"
+       },
+       {
+        "address": "to18@example.org"
+       },
+       {
+        "address": "to19@example.org"
+       },
+       {
+        "address": "to20@example.org"
+       },
+       {
+        "address": "to21@example.org"
+       },
+       {
+        "address": "to22@example.org"
+       },
+       {
+        "address": "to23@example.org"
+       },
+       {
+        "address": "to24@example.org"
+       },
+       {
+        "address": "to25@example.org"
+       },
+       {
+        "address": "to26@example.org"
+       },
+       {
+        "address": "to27@example.org"
+       },
+       {
+        "address": "to28@example.org"
+       },
+       {
+        "address": "to29@example.org"
+       }
+      ],
+      "ccAddresses": [
+       {
+        "address": "cc0@example.org"
+       },
+       {
+        "address": "cc1@example.org"
+       },
+       {
+        "address": "cc2@example.org"
+       },
+       {
+        "address": "cc3@example.org"
+       },
+       {
+        "address": "cc4@example.org"
+       },
+       {
+        "address": "cc5@example.org"
+       },
+       {
+        "address": "cc6@example.org"
+       },
+       {
+        "address": "cc7@example.org"
+       },
+       {
+        "address": "cc8@example.org"
+       },
+       {
+        "address": "cc9@example.org"
+       },
+       {
+        "address": "cc10@example.org"
+       },
+       {
+        "address": "cc11@example.org"
+       },
+       {
+        "address": "cc12@example.org"
+       },
+       {
+        "address": "cc13@example.org"
+       },
+       {
+        "address": "cc14@example.org"
+       },
+       {
+        "address": "cc15@example.org"
+       },
+       {
+        "address": "cc16@example.org"
+       },
+       {
+        "address": "cc17@example.org"
+       },
+       {
+        "address": "cc18@example.org"
+       },
+       {
+        "address": "cc19@example.org"
+       },
+       {
+        "address": "cc20@example.org"
+       }
+      ],
+      "subject": "Message 16",
+      "snippet": "",
+      "bodyText": "Body 16",
+      "date": "2026-11-16T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000017",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "address": "ME@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "From myself",
+      "snippet": "",
+      "bodyText": "Body 17",
+      "date": "2026-11-17T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000018",
+      "accountId": "a0000000-0000-4000-8000-000000000010",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 18",
+      "snippet": "",
+      "bodyText": "Body 18",
+      "date": "2026-11-18T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000019",
+      "accountId": "a0000000-0000-4000-8000-000000000011",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 19",
+      "snippet": "",
+      "bodyText": "Body 19",
+      "date": "2026-11-19T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000020",
+      "accountId": "a0000000-0000-4000-8000-000000000012",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 20",
+      "snippet": "",
+      "bodyText": "Body 20",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000021",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "name": "田中",
+       "address": "tanaka@example.jp"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "日本語の件名",
+      "snippet": "",
+      "bodyText": "日本語の本文です",
+      "date": "2026-11-21T10:00:00.000Z",
+      "protectionLevel": 1,
+      "messageIdHeader": "<m21@example.jp>",
+      "inReplyTo": null,
+      "references": "<r1@example.jp> <r2@example.jp>",
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000022",
+      "accountId": "a0000000-0000-4000-8000-000000000014",
+      "status": "draft",
+      "fromAddress": {
+       "address": "imap@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Message 22",
+      "snippet": "",
+      "bodyText": "Body 22",
+      "date": "2026-11-22T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000023",
+      "accountId": "a0000000-0000-4000-8000-000000000015",
+      "status": "draft",
+      "fromAddress": {
+       "address": "me@octipus.test"
+      },
+      "toAddresses": [
+       {
+        "name": "Ann_Lee 2",
+        "address": "ann@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "",
+      "snippet": "",
+      "bodyText": "",
+      "date": "2026-11-23T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     },
+     {
+      "id": "b0000000-0000-4000-8000-000000000025",
+      "accountId": "a0000000-0000-4000-8000-000000000001",
+      "status": "received",
+      "fromAddress": {
+       "address": "dup@example.org"
+      },
+      "toAddresses": [
+       {
+        "address": "ok@example.org"
+       }
+      ],
+      "ccAddresses": [],
+      "subject": "Tie",
+      "snippet": "",
+      "bodyText": "Body 25",
+      "date": "2026-11-20T10:00:00.000Z",
+      "protectionLevel": null,
+      "messageIdHeader": null,
+      "inReplyTo": null,
+      "references": null,
+      "error": null
+     }
+    ],
+    "levels": [
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ],
+     [
+      "s1",
+      2
+     ]
+    ]
+   }
+  ],
+  "received": [
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org"
+      ],
+      [
+       "Cc",
+       "ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org"
+      ],
+      [
+       "Cc",
+       "reject@example.org, defer@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "reject0@example.org, reject1@example.org, reject2@example.org, reject3@example.org, reject4@example.org, reject5@example.org, reject6@example.org, reject7@example.org, reject8@example.org, reject9@example.org, reject10@example.org, reject11@example.org, reject12@example.org, reject13@example.org, reject14@example.org, reject15@example.org, reject16@example.org, reject17@example.org, reject18@example.org, reject19@example.org, reject20@example.org, reject21@example.org, reject22@example.org, reject23@example.org, reject24@example.org, reject25@example.org, reject26@example.org, reject27@example.org, reject28@example.org, reject29@example.org, reject30@example.org, reject31@example.org, reject32@example.org, reject33@example.org, reject34@example.org, reject35@example.org, reject36@example.org, reject37@example.org, reject38@example.org, reject39@example.org, reject40@example.org, reject41@example.org, reject42@example.org, reject43@example.org, reject44@example.org, reject45@example.org, reject46@example.org, reject47@example.org, reject48@example.org, ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "flags": [
+     "\\Seen"
+    ],
+    "kind": "imap-append",
+    "mailbox": "Gesendet",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "reject@example.org, defer@example.org, ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "user": "me"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org"
+      ],
+      [
+       "Cc",
+       "ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "ok@example.org"
+      ],
+      [
+       "Cc",
+       "reject@example.org, defer@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "reject0@example.org, reject1@example.org, reject2@example.org, reject3@example.org, reject4@example.org, reject5@example.org, reject6@example.org, reject7@example.org, reject8@example.org, reject9@example.org, reject10@example.org, reject11@example.org, reject12@example.org, reject13@example.org, reject14@example.org, reject15@example.org, reject16@example.org, reject17@example.org, reject18@example.org, reject19@example.org, reject20@example.org, reject21@example.org, reject22@example.org, reject23@example.org, reject24@example.org, reject25@example.org, reject26@example.org, reject27@example.org, reject28@example.org, reject29@example.org, reject30@example.org, reject31@example.org, reject32@example.org, reject33@example.org, reject34@example.org, reject35@example.org, reject36@example.org, reject37@example.org, reject38@example.org, reject39@example.org, reject40@example.org, reject41@example.org, reject42@example.org, reject43@example.org, reject44@example.org, reject45@example.org, reject46@example.org, reject47@example.org, reject48@example.org, ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   },
+   {
+    "from": "me@octipus.test",
+    "kind": "smtp",
+    "message": {
+     "body": "retry boundary\n",
+     "headers": [
+      [
+       "From",
+       "Jörg Müller <me@octipus.test>"
+      ],
+      [
+       "To",
+       "reject@example.org, defer@example.org, ok@example.org"
+      ],
+      [
+       "Message-ID",
+       "<uuid@octipus.test>"
+      ],
+      [
+       "Date",
+       "<date>"
+      ],
+      [
+       "Content-Transfer-Encoding",
+       "7bit"
+      ],
+      [
+       "MIME-Version",
+       "1.0"
+      ],
+      [
+       "Content-Type",
+       "text/plain; charset=utf-8"
+      ]
+     ]
+    },
+    "to": [
+     "ok@example.org"
+    ],
+    "user": "me-smtp"
+   }
+  ]
+ }
+}

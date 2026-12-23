@@ -1,0 +1,834 @@
+{
+ "muse allowance": [
+  {
+   "name": "muse-boundary-below",
+   "turns": [
+    {
+     "error": {
+      "name": "Error",
+      "message": "Muse Code run failed: turn failed",
+      "diagnostics": {
+       "exitCode": 0,
+       "signal": null,
+       "stderr": "",
+       "credentialSource": "operator_cli",
+       "credentialOwnerId": null,
+       "quotaProvider": "muse-code"
+      }
+     }
+    }
+   ],
+   "events": [
+    {
+     "type": "thought",
+     "data": {
+      "model": "cli/muse",
+      "tool": "Muse Code",
+      "status": "spawning"
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Muse Code run failed: turn failed"
+     }
+    }
+   ],
+   "log": {
+    "dumps": [
+     {
+      "name": "<TS>_agent-muse-boundary-below_Muse-Code.md",
+      "body": "# Agent agent-muse-boundary-below\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-boundary-below/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-boundary-below/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+     }
+    ],
+    "metadata": [
+     {
+      "cliRun": {
+       "adapter": "Muse Code",
+       "resumed": false
+      }
+     }
+    ],
+    "usage": [
+     {
+      "record": {
+       "model": "cli/muse",
+       "usage": {
+        "inputTokens": 171,
+        "outputTokens": 0,
+        "totalTokens": 171,
+        "available": true,
+        "estimated": true
+       },
+       "modelConfigName": "cli-row"
+      },
+      "incomplete": true
+     }
+    ]
+   },
+   "cliSessions": null,
+   "state": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "go"
+     }
+    ],
+    "steeringQueue": [],
+    "iteration": 0,
+    "maxIterations": 10,
+    "totalTokens": 171,
+    "billableTokens": 171,
+    "aborted": false,
+    "budgetExceeded": false,
+    "abortReason": null,
+    "runError": "Muse Code run failed: turn failed",
+    "metadata": {
+     "cliRun": {
+      "adapter": "Muse Code",
+      "resumed": false
+     },
+     "cliContext": null
+    },
+    "diagnostics": {
+     "providerStartedAt": "<TS>",
+     "credentialSource": "operator_cli",
+     "credentialOwnerId": null,
+     "quotaProvider": "muse-code",
+     "exitCode": 0,
+     "signal": null
+    }
+   },
+   "counters": {
+    "toolCalls": 0,
+    "filesChanged": 0,
+    "commandsRun": 0,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 0,
+    "permissionDenials": 0,
+    "toolErrors": 0,
+    "byName": {}
+   },
+   "tmpLeft": [],
+   "spawns": [
+    {
+     "argv": [
+      "serve",
+      "--disable-request-user-input",
+      "-c",
+      "run.reminder_roster=[]"
+     ],
+     "cwd": "<ROOT>/muse-boundary-below/work",
+     "env": [
+      "HOME=<ROOT>/home",
+      "OCTIPUS_AGENT_KEY=cap-key",
+      "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+      "PATH=<ROOT>/muse-boundary-below/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+      "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+      "npm_config_store_dir=/tmp/octipus-pnpm-store"
+     ],
+     "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-boundary-below/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+     "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "muse-boundary-exact",
+   "turns": [
+    {
+     "error": {
+      "name": "ClassifiedError",
+      "message": "Quota exhausted for Muse Code: \nMuse Code run failed: turn failed",
+      "resetsAt": "2030-12-01T00:00:00.000Z",
+      "diagnostics": {
+       "exitCode": 0,
+       "signal": null,
+       "stderr": "",
+       "credentialSource": "operator_cli",
+       "credentialOwnerId": null,
+       "quotaProvider": "muse-code"
+      }
+     }
+    }
+   ],
+   "events": [
+    {
+     "type": "thought",
+     "data": {
+      "model": "cli/muse",
+      "tool": "Muse Code",
+      "status": "spawning"
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Muse Code run failed: turn failed"
+     }
+    }
+   ],
+   "log": {
+    "dumps": [
+     {
+      "name": "<TS>_agent-muse-boundary-exact_Muse-Code.md",
+      "body": "# Agent agent-muse-boundary-exact\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-boundary-exact/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-boundary-exact/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+     }
+    ],
+    "metadata": [
+     {
+      "cliRun": {
+       "adapter": "Muse Code",
+       "resumed": false
+      }
+     }
+    ],
+    "quota": [
+     {
+      "key": "muse-code",
+      "resetsAt": "2030-12-01T00:00:00.000Z"
+     }
+    ],
+    "usage": [
+     {
+      "record": {
+       "model": "cli/muse",
+       "usage": {
+        "inputTokens": 171,
+        "outputTokens": 0,
+        "totalTokens": 171,
+        "available": true,
+        "estimated": true
+       },
+       "modelConfigName": "cli-row"
+      },
+      "incomplete": true
+     }
+    ]
+   },
+   "cliSessions": null,
+   "state": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "go"
+     }
+    ],
+    "steeringQueue": [],
+    "iteration": 0,
+    "maxIterations": 10,
+    "totalTokens": 171,
+    "billableTokens": 171,
+    "aborted": false,
+    "budgetExceeded": false,
+    "abortReason": null,
+    "runError": "Muse Code run failed: turn failed",
+    "metadata": {
+     "cliRun": {
+      "adapter": "Muse Code",
+      "resumed": false
+     },
+     "cliContext": null
+    },
+    "diagnostics": {
+     "providerStartedAt": "<TS>",
+     "credentialSource": "operator_cli",
+     "credentialOwnerId": null,
+     "quotaProvider": "muse-code",
+     "exitCode": 0,
+     "signal": null
+    }
+   },
+   "counters": {
+    "toolCalls": 0,
+    "filesChanged": 0,
+    "commandsRun": 0,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 0,
+    "permissionDenials": 0,
+    "toolErrors": 0,
+    "byName": {}
+   },
+   "tmpLeft": [],
+   "spawns": [
+    {
+     "argv": [
+      "serve",
+      "--disable-request-user-input",
+      "-c",
+      "run.reminder_roster=[]"
+     ],
+     "cwd": "<ROOT>/muse-boundary-exact/work",
+     "env": [
+      "HOME=<ROOT>/home",
+      "OCTIPUS_AGENT_KEY=cap-key",
+      "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+      "PATH=<ROOT>/muse-boundary-exact/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+      "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+      "npm_config_store_dir=/tmp/octipus-pnpm-store"
+     ],
+     "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-boundary-exact/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+     "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "muse-boundary-above",
+   "turns": [
+    {
+     "error": {
+      "name": "ClassifiedError",
+      "message": "Quota exhausted for Muse Code: \nMuse Code run failed: turn failed",
+      "resetsAt": "2030-12-01T00:00:00.000Z",
+      "diagnostics": {
+       "exitCode": 0,
+       "signal": null,
+       "stderr": "",
+       "credentialSource": "operator_cli",
+       "credentialOwnerId": null,
+       "quotaProvider": "muse-code"
+      }
+     }
+    }
+   ],
+   "events": [
+    {
+     "type": "thought",
+     "data": {
+      "model": "cli/muse",
+      "tool": "Muse Code",
+      "status": "spawning"
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Muse Code run failed: turn failed"
+     }
+    }
+   ],
+   "log": {
+    "dumps": [
+     {
+      "name": "<TS>_agent-muse-boundary-above_Muse-Code.md",
+      "body": "# Agent agent-muse-boundary-above\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-boundary-above/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-boundary-above/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+     }
+    ],
+    "metadata": [
+     {
+      "cliRun": {
+       "adapter": "Muse Code",
+       "resumed": false
+      }
+     }
+    ],
+    "quota": [
+     {
+      "key": "muse-code",
+      "resetsAt": "2030-12-01T00:00:00.000Z"
+     }
+    ],
+    "usage": [
+     {
+      "record": {
+       "model": "cli/muse",
+       "usage": {
+        "inputTokens": 171,
+        "outputTokens": 0,
+        "totalTokens": 171,
+        "available": true,
+        "estimated": true
+       },
+       "modelConfigName": "cli-row"
+      },
+      "incomplete": true
+     }
+    ]
+   },
+   "cliSessions": null,
+   "state": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "go"
+     }
+    ],
+    "steeringQueue": [],
+    "iteration": 0,
+    "maxIterations": 10,
+    "totalTokens": 171,
+    "billableTokens": 171,
+    "aborted": false,
+    "budgetExceeded": false,
+    "abortReason": null,
+    "runError": "Muse Code run failed: turn failed",
+    "metadata": {
+     "cliRun": {
+      "adapter": "Muse Code",
+      "resumed": false
+     },
+     "cliContext": null
+    },
+    "diagnostics": {
+     "providerStartedAt": "<TS>",
+     "credentialSource": "operator_cli",
+     "credentialOwnerId": null,
+     "quotaProvider": "muse-code",
+     "exitCode": 0,
+     "signal": null
+    }
+   },
+   "counters": {
+    "toolCalls": 0,
+    "filesChanged": 0,
+    "commandsRun": 0,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 0,
+    "permissionDenials": 0,
+    "toolErrors": 0,
+    "byName": {}
+   },
+   "tmpLeft": [],
+   "spawns": [
+    {
+     "argv": [
+      "serve",
+      "--disable-request-user-input",
+      "-c",
+      "run.reminder_roster=[]"
+     ],
+     "cwd": "<ROOT>/muse-boundary-above/work",
+     "env": [
+      "HOME=<ROOT>/home",
+      "OCTIPUS_AGENT_KEY=cap-key",
+      "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+      "PATH=<ROOT>/muse-boundary-above/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+      "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+      "npm_config_store_dir=/tmp/octipus-pnpm-store"
+     ],
+     "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-boundary-above/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+     "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "muse-boundary-negative",
+   "turns": [
+    {
+     "error": {
+      "name": "Error",
+      "message": "Muse Code run failed: turn failed",
+      "diagnostics": {
+       "exitCode": 0,
+       "signal": null,
+       "stderr": "",
+       "credentialSource": "operator_cli",
+       "credentialOwnerId": null,
+       "quotaProvider": "muse-code"
+      }
+     }
+    }
+   ],
+   "events": [
+    {
+     "type": "thought",
+     "data": {
+      "model": "cli/muse",
+      "tool": "Muse Code",
+      "status": "spawning"
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Muse Code run failed: turn failed"
+     }
+    }
+   ],
+   "log": {
+    "dumps": [
+     {
+      "name": "<TS>_agent-muse-boundary-negative_Muse-Code.md",
+      "body": "# Agent agent-muse-boundary-negative\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-boundary-negative/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-boundary-negative/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+     }
+    ],
+    "metadata": [
+     {
+      "cliRun": {
+       "adapter": "Muse Code",
+       "resumed": false
+      }
+     }
+    ],
+    "usage": [
+     {
+      "record": {
+       "model": "cli/muse",
+       "usage": {
+        "inputTokens": 171,
+        "outputTokens": 0,
+        "totalTokens": 171,
+        "available": true,
+        "estimated": true
+       },
+       "modelConfigName": "cli-row"
+      },
+      "incomplete": true
+     }
+    ]
+   },
+   "cliSessions": null,
+   "state": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "go"
+     }
+    ],
+    "steeringQueue": [],
+    "iteration": 0,
+    "maxIterations": 10,
+    "totalTokens": 171,
+    "billableTokens": 171,
+    "aborted": false,
+    "budgetExceeded": false,
+    "abortReason": null,
+    "runError": "Muse Code run failed: turn failed",
+    "metadata": {
+     "cliRun": {
+      "adapter": "Muse Code",
+      "resumed": false
+     },
+     "cliContext": null
+    },
+    "diagnostics": {
+     "providerStartedAt": "<TS>",
+     "credentialSource": "operator_cli",
+     "credentialOwnerId": null,
+     "quotaProvider": "muse-code",
+     "exitCode": 0,
+     "signal": null
+    }
+   },
+   "counters": {
+    "toolCalls": 0,
+    "filesChanged": 0,
+    "commandsRun": 0,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 0,
+    "permissionDenials": 0,
+    "toolErrors": 0,
+    "byName": {}
+   },
+   "tmpLeft": [],
+   "spawns": [
+    {
+     "argv": [
+      "serve",
+      "--disable-request-user-input",
+      "-c",
+      "run.reminder_roster=[]"
+     ],
+     "cwd": "<ROOT>/muse-boundary-negative/work",
+     "env": [
+      "HOME=<ROOT>/home",
+      "OCTIPUS_AGENT_KEY=cap-key",
+      "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+      "PATH=<ROOT>/muse-boundary-negative/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+      "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+      "npm_config_store_dir=/tmp/octipus-pnpm-store"
+     ],
+     "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-boundary-negative/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+     "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "muse-boundary-null",
+   "turns": [
+    {
+     "error": {
+      "name": "Error",
+      "message": "Muse Code run failed: turn failed",
+      "diagnostics": {
+       "exitCode": 0,
+       "signal": null,
+       "stderr": "",
+       "credentialSource": "operator_cli",
+       "credentialOwnerId": null,
+       "quotaProvider": "muse-code"
+      }
+     }
+    }
+   ],
+   "events": [
+    {
+     "type": "thought",
+     "data": {
+      "model": "cli/muse",
+      "tool": "Muse Code",
+      "status": "spawning"
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Muse Code run failed: turn failed"
+     }
+    }
+   ],
+   "log": {
+    "dumps": [
+     {
+      "name": "<TS>_agent-muse-boundary-null_Muse-Code.md",
+      "body": "# Agent agent-muse-boundary-null\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-boundary-null/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-boundary-null/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+     }
+    ],
+    "metadata": [
+     {
+      "cliRun": {
+       "adapter": "Muse Code",
+       "resumed": false
+      }
+     }
+    ],
+    "usage": [
+     {
+      "record": {
+       "model": "cli/muse",
+       "usage": {
+        "inputTokens": 171,
+        "outputTokens": 0,
+        "totalTokens": 171,
+        "available": true,
+        "estimated": true
+       },
+       "modelConfigName": "cli-row"
+      },
+      "incomplete": true
+     }
+    ]
+   },
+   "cliSessions": null,
+   "state": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "go"
+     }
+    ],
+    "steeringQueue": [],
+    "iteration": 0,
+    "maxIterations": 10,
+    "totalTokens": 171,
+    "billableTokens": 171,
+    "aborted": false,
+    "budgetExceeded": false,
+    "abortReason": null,
+    "runError": "Muse Code run failed: turn failed",
+    "metadata": {
+     "cliRun": {
+      "adapter": "Muse Code",
+      "resumed": false
+     },
+     "cliContext": null
+    },
+    "diagnostics": {
+     "providerStartedAt": "<TS>",
+     "credentialSource": "operator_cli",
+     "credentialOwnerId": null,
+     "quotaProvider": "muse-code",
+     "exitCode": 0,
+     "signal": null
+    }
+   },
+   "counters": {
+    "toolCalls": 0,
+    "filesChanged": 0,
+    "commandsRun": 0,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 0,
+    "permissionDenials": 0,
+    "toolErrors": 0,
+    "byName": {}
+   },
+   "tmpLeft": [],
+   "spawns": [
+    {
+     "argv": [
+      "serve",
+      "--disable-request-user-input",
+      "-c",
+      "run.reminder_roster=[]"
+     ],
+     "cwd": "<ROOT>/muse-boundary-null/work",
+     "env": [
+      "HOME=<ROOT>/home",
+      "OCTIPUS_AGENT_KEY=cap-key",
+      "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+      "PATH=<ROOT>/muse-boundary-null/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+      "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+      "npm_config_store_dir=/tmp/octipus-pnpm-store"
+     ],
+     "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-boundary-null/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+     "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+    }
+   ]
+  },
+  {
+   "name": "muse-boundary-string",
+   "turns": [
+    {
+     "error": {
+      "name": "Error",
+      "message": "Muse Code run failed: turn failed",
+      "diagnostics": {
+       "exitCode": 0,
+       "signal": null,
+       "stderr": "",
+       "credentialSource": "operator_cli",
+       "credentialOwnerId": null,
+       "quotaProvider": "muse-code"
+      }
+     }
+    }
+   ],
+   "events": [
+    {
+     "type": "thought",
+     "data": {
+      "model": "cli/muse",
+      "tool": "Muse Code",
+      "status": "spawning"
+     }
+    },
+    {
+     "type": "error",
+     "data": {
+      "error": "Muse Code run failed: turn failed"
+     }
+    }
+   ],
+   "log": {
+    "dumps": [
+     {
+      "name": "<TS>_agent-muse-boundary-string_Muse-Code.md",
+      "body": "# Agent agent-muse-boundary-string\ntool: Muse Code\nmodel: cli/muse\ncwd: <ROOT>/muse-boundary-string/work\n\n## System Prompt\nYou are a test agent.\n\n## User Prompt\ngo\n\n## stdinPrompt\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n\n\n## CLI args\n```\n<ROOT>/muse-boundary-string/bin/muse serve --disable-request-user-input -c run.reminder_roster=[]\n```"
+     }
+    ],
+    "metadata": [
+     {
+      "cliRun": {
+       "adapter": "Muse Code",
+       "resumed": false
+      }
+     }
+    ],
+    "usage": [
+     {
+      "record": {
+       "model": "cli/muse",
+       "usage": {
+        "inputTokens": 171,
+        "outputTokens": 0,
+        "totalTokens": 171,
+        "available": true,
+        "estimated": true
+       },
+       "modelConfigName": "cli-row"
+      },
+      "incomplete": true
+     }
+    ]
+   },
+   "cliSessions": null,
+   "state": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "go"
+     }
+    ],
+    "steeringQueue": [],
+    "iteration": 0,
+    "maxIterations": 10,
+    "totalTokens": 171,
+    "billableTokens": 171,
+    "aborted": false,
+    "budgetExceeded": false,
+    "abortReason": null,
+    "runError": "Muse Code run failed: turn failed",
+    "metadata": {
+     "cliRun": {
+      "adapter": "Muse Code",
+      "resumed": false
+     },
+     "cliContext": null
+    },
+    "diagnostics": {
+     "providerStartedAt": "<TS>",
+     "credentialSource": "operator_cli",
+     "credentialOwnerId": null,
+     "quotaProvider": "muse-code",
+     "exitCode": 0,
+     "signal": null
+    }
+   },
+   "counters": {
+    "toolCalls": 0,
+    "filesChanged": 0,
+    "commandsRun": 0,
+    "approvalsRequired": 0,
+    "approvalsDenied": 0,
+    "autoApproved": 0,
+    "permissionDenials": 0,
+    "toolErrors": 0,
+    "byName": {}
+   },
+   "tmpLeft": [],
+   "spawns": [
+    {
+     "argv": [
+      "serve",
+      "--disable-request-user-input",
+      "-c",
+      "run.reminder_roster=[]"
+     ],
+     "cwd": "<ROOT>/muse-boundary-string/work",
+     "env": [
+      "HOME=<ROOT>/home",
+      "OCTIPUS_AGENT_KEY=cap-key",
+      "OCTIPUS_AGENT_URL=http://127.0.0.1:4555",
+      "PATH=<ROOT>/muse-boundary-string/bin:<ROOT>/runtime/bin:/usr/bin:/bin:<ROOT>/home/.local/bin:<ROOT>/home/.npm-global/bin:<ROOT>/home/.local/go/bin:<ROOT>/home/go/bin",
+      "TEMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMP=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "TMPDIR=<ROOT>/tmp/octipus-owned-temp-<UID>/<RUN1>/files",
+      "XDG_CONFIG_HOME=<ROOT>/tmp/octipus-cli/<SCRATCH1>",
+      "npm_config_store_dir=/tmp/octipus-pnpm-store"
+     ],
+     "stdin": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"octipus\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/start\",\"params\":{\"commandId\":\"<UUID1>\",\"sessionId\":\"<UUID2>\",\"workspaceRoots\":[\"<ROOT>/tmp/octipus-cli/muse-ws/<MUSE_WS1>\"],\"approvalMode\":\"allowAll\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"commandId\":\"<UUID3>\",\"sessionId\":\"<UUID2>\",\"input\":[{\"type\":\"text\",\"text\":\"You are a test agent.\\n\\n---\\n\\nMuse Code's own workspace root is an empty placeholder. This run's files are in <ROOT>/muse-boundary-string/work; reach them only through the Octipus tools.\\n\\n---\\n\\ngo\"}]}}\n",
+     "museSettings": "{\n  \"schema_version\": 1,\n  \"run\": {\n    \"toolset\": [\n      \"mcp__octipus__notes\",\n      \"mcp__octipus__web_search\"\n    ],\n    \"subagent_delegation_mode\": \"off\"\n  },\n  \"context\": {\n    \"foreign_personal_rules\": false,\n    \"foreign_personal_skills\": false\n  },\n  \"local_session_messaging\": {\n    \"enabled\": false\n  },\n  \"mcpServers\": {\n    \"octipus\": {\n      \"command\": \"<NODE>\",\n      \"args\": [\n        \"<ENTRY>\"\n      ],\n      \"required\": true,\n      \"env\": {\n        \"OCTIPUS_AGENT_URL\": \"${OCTIPUS_AGENT_URL}\",\n        \"OCTIPUS_AGENT_KEY\": \"${OCTIPUS_AGENT_KEY}\"\n      },\n      \"tool_timeout_sec\": 7200\n    }\n  },\n  \"skills\": {\n    \"activation\": {\n      \"user\": {\n        \"/s/a\": \"off\"\n      }\n    }\n  }\n}"
+    }
+   ]
+  }
+ ]
+}

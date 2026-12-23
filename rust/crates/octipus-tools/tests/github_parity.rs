@@ -1,15 +1,14 @@
-//! GitHub tool parity: the same calls run through Node's handlers
-//! (tests/github-peer.ts, src/tools/github/index.ts) and through this crate
-//! against one fake `gh` (a script first on PATH that answers by rules and
-//! logs every argv with the environment variables gh's runner sets or must
-//! drop). Answers and the logged gh runs must be equal. `fixtures/github.json`
-//! is Node's side, recorded from the pinned reference. The tests that still
-//! run Node need the repository's `node_modules` and `python3` (the fake).
+//! GitHub tool parity: calls recorded from Node's handlers
+//! (src/tools/github/index.ts) run through this crate against one fake `gh` (a
+//! script first on PATH that answers by rules and logs every argv with the
+//! environment variables gh's runner sets or must drop). Answers and the logged
+//! gh runs must be equal. `fixtures/github.json` is Node's side, recorded from
+//! the pinned reference. Needs `python3` (the fake).
 //!
 //! Both sides run in a child process with the same isolated environment: the
-//! fake's PATH, a HOME whose gh `hosts.yml` names one host (`ghe.example`,
-//! gh's default host for `owner/name`), a GitHub token gh must keep, and a
-//! secret and git configuration it must not see.
+//! fake's PATH, a HOME whose gh `hosts.yml` names one host (`ghe.example`, gh's
+//! default host for `owner/name`), a GitHub token gh must keep, and a secret
+//! and git configuration it must not see.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,9 +16,8 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -427,41 +425,6 @@ impl World {
     }
 }
 
-/// Node's side and the gh runs it made.
-fn node(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
-    let root = node_reference();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    isolated(&mut cmd, &world.d);
-    let out = cmd
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/github-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "github peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    (
-        serde_json::from_str(stdout.lines().last().unwrap()).unwrap(),
-        world.take_log(),
-    )
-}
-
 /// Exact-host rules, then the default: the policies the ops use, judged by
 /// name as Node does when a host does not resolve.
 struct TestPolicy(Value);
@@ -649,13 +612,21 @@ fn rust_matches_the_recorded_fixture() {
 }
 
 /// Compare new boundary scenarios without changing the original recording.
-fn compare_boundary_ops(ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
+fn compare_boundary_ops(name: &str, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
     let world = World::new();
-    let (node_answers, node_log) = node(&world, ops);
+    let expected = saved::saved("github", name);
     let (rust_answers, rust_log) = rust(&world, ops);
-    assert_eq!(node_answers.len(), ops.len());
-    assert_eq!(rust_answers, node_answers, "boundary answers differ");
-    assert_eq!(rust_log, node_log, "boundary gh argv/environment differ");
+    assert_eq!(rust_answers.len(), ops.len());
+    assert_eq!(
+        json!(rust_answers),
+        expected["answers"],
+        "boundary answers differ"
+    );
+    assert_eq!(
+        json!(rust_log),
+        expected["gh"],
+        "boundary gh argv/environment differ"
+    );
     (rust_answers, rust_log)
 }
 
@@ -684,7 +655,7 @@ fn invalid_boundaries_match_node_without_spawning_gh() {
         json!({ "tool": "workflow_run", "args": { "repo": "o/r", "workflow": "a".repeat(201) } }),
         json!({ "tool": "get_file", "args": { "repo": "o/r", "path": "a\u{0}b" } }),
     ]);
-    let (answers, log) = compare_boundary_ops(&ops);
+    let (answers, log) = compare_boundary_ops("invalid boundaries", &ops);
     assert!(log.is_empty(), "rejected input spawned gh: {log:?}");
     for answer in answers {
         assert!(
@@ -751,7 +722,7 @@ fn valid_boundaries_and_unicode_match_node_as_literal_argv() {
         json!({ "tool": "issue_create", "args": { "repo": "o/r", "title": title, "body": body } }),
         json!({ "tool": "pr_comment", "args": { "repo": "o/r", "number": 5, "body": body } }),
     ];
-    let (answers, log) = compare_boundary_ops(&ops);
+    let (answers, log) = compare_boundary_ops("valid boundaries and unicode", &ops);
     assert!(
         answers.iter().all(|a| a.get("result").is_some()),
         "{answers:?}"
@@ -778,7 +749,7 @@ fn pr_checks_non_array_json_matches_node() {
     let ops: Vec<Value> = (10..=13)
         .map(|n| json!({ "tool": "pr_checks", "args": { "repo": "o/r", "number": n } }))
         .collect();
-    let (answers, log) = compare_boundary_ops(&ops);
+    let (answers, log) = compare_boundary_ops("pr checks: not an array", &ops);
     assert_eq!(log.len(), ops.len());
     let error = |i: usize| answers[i]["error"].as_str().unwrap_or_default().to_owned();
     assert!(
@@ -842,12 +813,17 @@ fn pr_checks_json_type_boundaries_match_node() {
         }
     }
     std::fs::write(world.d.join("gh-rules.json"), json!(rules).to_string()).unwrap();
-    let (node_answers, node_log) = node(&world, &ops);
+    let expected = saved::saved("github", "pr checks: JSON types");
     let (answers, log) = rust(&world, &ops);
     assert_eq!(answers.len(), ops.len());
-    assert_eq!(answers, node_answers, "JSON type boundary answers differ");
     assert_eq!(
-        log, node_log,
+        json!(answers),
+        expected["answers"],
+        "JSON type boundary answers differ"
+    );
+    assert_eq!(
+        json!(log),
+        expected["gh"],
         "JSON type boundary gh argv/environment differ"
     );
     assert_eq!(log.len(), ops.len());

@@ -1,0 +1,1673 @@
+{
+ "invalid boundaries": {
+  "answers": [
+   {
+    "action": "read",
+    "notExecuted": "limit must be an integer from 1 to 1000"
+   },
+   {
+    "action": "read",
+    "notExecuted": "limit must be an integer from 1 to 1000"
+   },
+   {
+    "action": "read",
+    "notExecuted": "limit must be an integer from 1 to 1000"
+   },
+   {
+    "action": "read",
+    "error": "Invalid number '-1' — expected a positive integer"
+   },
+   {
+    "action": "read",
+    "error": "Invalid number '9007199254740992' — expected a positive integer"
+   },
+   {
+    "action": "read",
+    "result": {
+     "error": "Missing required parameter: number"
+    }
+   },
+   {
+    "action": "read",
+    "notExecuted": "Invalid base 'a\u0000b'"
+   },
+   {
+    "action": "read",
+    "notExecuted": "Invalid base 'ab'"
+   },
+   {
+    "action": "read",
+    "notExecuted": "Invalid base 'a b'"
+   },
+   {
+    "action": "read",
+    "notExecuted": "Invalid base 'a@{b'"
+   },
+   {
+    "action": "read",
+    "notExecuted": "Invalid base 'a//b'"
+   },
+   {
+    "action": "read",
+    "notExecuted": "Invalid base 'a/.b'"
+   },
+   {
+    "action": "write",
+    "notExecuted": "Invalid org 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+   },
+   {
+    "action": "write",
+    "notExecuted": "Invalid name 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+   },
+   {
+    "action": "manage",
+    "notExecuted": "Invalid workflow 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'"
+   },
+   {
+    "action": "read",
+    "notExecuted": "The path must not start with \"-\" or contain control characters"
+   }
+  ],
+  "gh": []
+ },
+ "pr checks: JSON types": {
+  "answers": [
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {},
+     "checks": ""
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {},
+     "checks": []
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 2
+     },
+     "checks": "🦞é"
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 6
+     },
+     "checks": [
+      {},
+      false,
+      0,
+      "",
+      [],
+      {
+       "bucket": null
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "pass": 2
+     },
+     "checks": [
+      {
+       "bucket": "pass"
+      },
+      {
+       "bucket": "pass"
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {},
+     "checks": ""
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {},
+     "checks": []
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 2
+     },
+     "checks": "🦞é"
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 6
+     },
+     "checks": [
+      {},
+      false,
+      0,
+      "",
+      [],
+      {
+       "bucket": null
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "pass": 2
+     },
+     "checks": [
+      {
+       "bucket": "pass"
+      },
+      {
+       "bucket": "pass"
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {},
+     "checks": ""
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {},
+     "checks": []
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 2
+     },
+     "checks": "🦞é"
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 6
+     },
+     "checks": [
+      {},
+      false,
+      0,
+      "",
+      [],
+      {
+       "bucket": null
+      }
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "pass": 2
+     },
+     "checks": [
+      {
+       "bucket": "pass"
+      },
+      {
+       "bucket": "pass"
+      }
+     ]
+    }
+   }
+  ],
+  "gh": [
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "100",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "101",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "102",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "103",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "104",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "105",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "106",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "107",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "108",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "109",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "110",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "111",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "112",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "113",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "114",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "115",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "116",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "117",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "118",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "119",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "120",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "121",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "122",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "123",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "124",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "125",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "126",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "127",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "128",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "129",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   }
+  ]
+ },
+ "pr checks: not an array": {
+  "answers": [
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "error": "checks is not iterable"
+   },
+   {
+    "action": "read",
+    "result": {
+     "counts": {
+      "unknown": 2
+     },
+     "checks": "p🦞"
+    }
+   },
+   {
+    "action": "read",
+    "error": "Cannot read properties of null (reading 'bucket')"
+   }
+  ],
+  "gh": [
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "10",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "11",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "12",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "checks",
+     "13",
+     "-R",
+     "o/r",
+     "--json",
+     "name,state,bucket,workflow,link,description,startedAt,completedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   }
+  ]
+ },
+ "valid boundaries and unicode": {
+  "answers": [
+   {
+    "action": "read",
+    "result": {
+     "argv": [
+      "repo",
+      "list",
+      "--json",
+      "name,owner,description,visibility,updatedAt,url",
+      "--limit",
+      "1"
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "argv": [
+      "repo",
+      "list",
+      "--json",
+      "name,owner,description,visibility,updatedAt,url",
+      "--limit",
+      "1000"
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "argv": [
+      "repo",
+      "list",
+      "--json",
+      "name,owner,description,visibility,updatedAt,url",
+      "--limit",
+      "1e3"
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "argv": [
+      "issue",
+      "view",
+      "9007199254740991",
+      "-R",
+      "o/r",
+      "--json",
+      "number,title,state,body,author,labels,assignees,comments,createdAt,updatedAt"
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "argv": [
+      "issue",
+      "view",
+      "7",
+      "-R",
+      "o/r",
+      "--json",
+      "number,title,state,body,author,labels,assignees,comments,createdAt,updatedAt"
+     ]
+    }
+   },
+   {
+    "action": "read",
+    "result": {
+     "argv": [
+      "repo",
+      "view",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "--json",
+      "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+     ]
+    }
+   },
+   {
+    "action": "write",
+    "result": {
+     "output": "{\"argv\": [\"repo\", \"fork\", \"o/r\", \"--clone=false\", \"--org\", \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]}"
+    }
+   },
+   {
+    "action": "manage",
+    "result": {
+     "output": "{\"argv\": [\"workflow\", \"run\", \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"-R\", \"o/r\", \"--ref\", \"main\"]}"
+    }
+   },
+   {
+    "action": "write",
+    "result": {
+     "output": "https://github.com/o/r/issues/1"
+    }
+   },
+   {
+    "action": "write",
+    "result": {
+     "output": "{\"argv\": [\"pr\", \"comment\", \"5\", \"-R\", \"o/r\", \"--body\", \"--help\\n$(touch should-never-run) `literal` 'quoted' \\\\\\n\\u7b2c\\u4e8c\\u884c\"]}"
+    }
+   }
+  ],
+  "gh": [
+   {
+    "argv": [
+     "repo",
+     "list",
+     "--json",
+     "name,owner,description,visibility,updatedAt,url",
+     "--limit",
+     "1"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "repo",
+     "list",
+     "--json",
+     "name,owner,description,visibility,updatedAt,url",
+     "--limit",
+     "1000"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "repo",
+     "list",
+     "--json",
+     "name,owner,description,visibility,updatedAt,url",
+     "--limit",
+     "1e3"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "issue",
+     "view",
+     "9007199254740991",
+     "-R",
+     "o/r",
+     "--json",
+     "number,title,state,body,author,labels,assignees,comments,createdAt,updatedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "issue",
+     "view",
+     "7",
+     "-R",
+     "o/r",
+     "--json",
+     "number,title,state,body,author,labels,assignees,comments,createdAt,updatedAt"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "repo",
+     "view",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "--json",
+     "name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "repo",
+     "fork",
+     "o/r",
+     "--clone=false",
+     "--org",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "workflow",
+     "run",
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "-R",
+     "o/r",
+     "--ref",
+     "main"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "issue",
+     "create",
+     "-R",
+     "o/r",
+     "--title",
+     "Überprüfung 🦞 文",
+     "--body",
+     "--help\n$(touch should-never-run) `literal` 'quoted' \\\n第二行"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   },
+   {
+    "argv": [
+     "pr",
+     "comment",
+     "5",
+     "-R",
+     "o/r",
+     "--body",
+     "--help\n$(touch should-never-run) `literal` 'quoted' \\\n第二行"
+    ],
+    "env": {
+     "GH_TOKEN": "gho_parity",
+     "GIT_PAGER": "cat",
+     "GIT_CONFIG_COUNT": "6",
+     "GIT_CONFIG_KEY_0": "core.hooksPath",
+     "GIT_CONFIG_VALUE_0": "/dev/null",
+     "GIT_CONFIG_KEY_1": "core.fsmonitor",
+     "GIT_CONFIG_VALUE_1": "false",
+     "GIT_CONFIG_KEY_2": "core.pager",
+     "GIT_CONFIG_VALUE_2": "cat",
+     "GIT_CONFIG_KEY_3": "core.editor",
+     "GIT_CONFIG_VALUE_3": "true",
+     "GIT_CONFIG_KEY_4": "sequence.editor",
+     "GIT_CONFIG_VALUE_4": "true",
+     "GIT_CONFIG_KEY_5": "protocol.ext.allow",
+     "GIT_CONFIG_VALUE_5": "never"
+    }
+   }
+  ]
+ }
+}

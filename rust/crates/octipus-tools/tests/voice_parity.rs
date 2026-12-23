@@ -1,10 +1,8 @@
-//! Voice parity: the same calls run through Node's `VoiceCallTool`
-//! (tests/voice-peer.test.ts, under vitest) and through
+//! Voice parity: calls recorded from Node's `VoiceCallTool` run through
 //! `octipus_tools::Voice`, each over the same fake telephony provider, call
 //! manager and settings (`Host` here, its twin in the peer). Answers, the log
 //! of every service call and the call records left behind must be equal.
 //! `fixtures/voice.json` is Node's side, recorded from the pinned reference.
-//! The tests that still run Node need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -12,11 +10,9 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use octipus_models::js;
@@ -424,46 +420,6 @@ impl VoiceHost for Host {
     }
 }
 
-fn node(ops: &[Value]) -> Value {
-    let d = tempfile::tempdir().unwrap();
-    let ops_file = d.path().join("ops.json");
-    let out_file = d.path().join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let root = node_reference();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/voice.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.path())
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("VOICE_OPS", &ops_file)
-        .env("VOICE_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "voice peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap()
-}
-
 fn answer(op: &Value) -> Value {
     let tool = op["tool"].as_str().unwrap();
     let host = Host::new(op["env"].clone());
@@ -598,7 +554,12 @@ fn boundary_inputs_match_node() {
         ops.push(end(args, json!({ "providerError": "must not be reached" })));
     }
     let got = rust(&ops);
-    assert_side(&ops, &node(&ops), &got, "Node boundary cases");
+    assert_side(
+        &ops,
+        &saved::saved("voice", "boundary inputs"),
+        &got,
+        "Node boundary cases",
+    );
     for answer in got.as_array().unwrap().iter().rev().take(4) {
         assert_eq!(answer["log"], json!([]), "guard must precede host access");
         assert!(

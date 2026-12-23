@@ -1,0 +1,483 @@
+{
+ "active monitor cap": {
+  "answers": [
+   {
+    "result": {
+     "id": "<new 1>",
+     "userId": "11111111-1111-4111-8111-111111111111",
+     "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+     "generation": "2020-02-02T00:00:00.000Z",
+     "role": "general",
+     "name": "Watch",
+     "continuation": "Check the result.",
+     "source": {
+      "kind": "event",
+      "type": "agent.completed",
+      "condition": {
+       "path": "",
+       "operator": "changed"
+      }
+     },
+     "status": "armed",
+     "intervalSeconds": 30,
+     "deadline": "<time>",
+     "nextCheckAt": "<time>",
+     "lastCheckedAt": null,
+     "previous": null,
+     "observation": null,
+     "lastError": null,
+     "leaseToken": null,
+     "leaseUntil": null,
+     "createdAt": "<time>",
+     "updatedAt": "<time>"
+    }
+   },
+   {
+    "error": "This session already has 20 active monitors"
+   },
+   {
+    "result": {
+     "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6",
+     "userId": "11111111-1111-4111-8111-111111111111",
+     "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+     "generation": "2020-02-02T00:00:00.000Z",
+     "role": "general",
+     "name": "Elsewhere",
+     "continuation": "go on",
+     "source": {
+      "at": "2099-01-01T00:00:00Z",
+      "kind": "time"
+     },
+     "status": "cancelled",
+     "intervalSeconds": 30,
+     "deadline": "2099-01-02T00:00:00.000Z",
+     "nextCheckAt": "<time>",
+     "lastCheckedAt": null,
+     "previous": null,
+     "observation": null,
+     "lastError": null,
+     "leaseToken": null,
+     "leaseUntil": null,
+     "createdAt": "2020-01-06T00:00:00.000Z",
+     "updatedAt": "<time>"
+    }
+   },
+   {
+    "result": {
+     "id": "<new 2>",
+     "userId": "11111111-1111-4111-8111-111111111111",
+     "sessionId": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+     "generation": "2020-02-02T00:00:00.000Z",
+     "role": "general",
+     "name": "Replacement",
+     "continuation": "Check the result.",
+     "source": {
+      "kind": "event",
+      "type": "agent.completed",
+      "condition": {
+       "path": "",
+       "operator": "changed"
+      }
+     },
+     "status": "armed",
+     "intervalSeconds": 30,
+     "deadline": "<time>",
+     "nextCheckAt": "<time>",
+     "lastCheckedAt": null,
+     "previous": null,
+     "observation": null,
+     "lastError": null,
+     "leaseToken": null,
+     "leaseUntil": null,
+     "createdAt": "<time>",
+     "updatedAt": "<time>"
+    }
+   },
+   {
+    "error": "This session already has 20 active monitors"
+   }
+  ],
+  "meta": {
+   "handlers": [
+    {
+     "name": "create",
+     "description": "Persist a condition that wakes this session to continue later. Use for background jobs, browser pipelines, events, state changes, and deadlines. End the turn after arming; do not sleep or poll in the agent loop. source.kind=browser requires tabId, exact url, selector, condition {path:\"text\",operator:\"in\",value:[\"Succeeded\",\"Failed\",\"Cancelled\"]}. Tool probes require a declared read-only action and a field condition. Event types are gateway event names (e.g. agent.completed); filter by payload identity, optionally add a tool fallback. changed establishes a baseline on the first successful check. Always save a precise continuation and timeout.",
+     "parameters": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "continuation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8000
+       },
+       "source": {
+        "oneOf": [
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "const": "tool"
+           },
+           "name": {
+            "type": "string",
+            "minLength": 1
+           },
+           "args": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+             "type": "string"
+            },
+            "additionalProperties": {}
+           },
+           "condition": {
+            "type": "object",
+            "properties": {
+             "path": {
+              "default": "",
+              "type": "string",
+              "maxLength": 200
+             },
+             "operator": {
+              "type": "string",
+              "enum": [
+               "equals",
+               "in",
+               "contains",
+               "changed"
+              ]
+             },
+             "value": {}
+            },
+            "required": [
+             "operator"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "required": [
+           "kind",
+           "name",
+           "condition"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "const": "browser"
+           },
+           "tabId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+           },
+           "url": {
+            "type": "string",
+            "format": "uri"
+           },
+           "selector": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+           },
+           "condition": {
+            "type": "object",
+            "properties": {
+             "path": {
+              "default": "",
+              "type": "string",
+              "maxLength": 200
+             },
+             "operator": {
+              "type": "string",
+              "enum": [
+               "equals",
+               "in",
+               "contains",
+               "changed"
+              ]
+             },
+             "value": {}
+            },
+            "required": [
+             "operator"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "required": [
+           "kind",
+           "tabId",
+           "url",
+           "selector",
+           "condition"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "const": "time"
+           },
+           "at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+           }
+          },
+          "required": [
+           "kind",
+           "at"
+          ],
+          "additionalProperties": false
+         },
+         {
+          "type": "object",
+          "properties": {
+           "kind": {
+            "type": "string",
+            "const": "event"
+           },
+           "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+           },
+           "condition": {
+            "type": "object",
+            "properties": {
+             "path": {
+              "default": "",
+              "type": "string",
+              "maxLength": 200
+             },
+             "operator": {
+              "type": "string",
+              "enum": [
+               "equals",
+               "in",
+               "contains",
+               "changed"
+              ]
+             },
+             "value": {}
+            },
+            "required": [
+             "operator"
+            ],
+            "additionalProperties": false
+           },
+           "fallback": {
+            "type": "object",
+            "properties": {
+             "kind": {
+              "type": "string",
+              "const": "tool"
+             },
+             "name": {
+              "type": "string",
+              "minLength": 1
+             },
+             "args": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+               "type": "string"
+              },
+              "additionalProperties": {}
+             },
+             "condition": {
+              "type": "object",
+              "properties": {
+               "path": {
+                "default": "",
+                "type": "string",
+                "maxLength": 200
+               },
+               "operator": {
+                "type": "string",
+                "enum": [
+                 "equals",
+                 "in",
+                 "contains",
+                 "changed"
+                ]
+               },
+               "value": {}
+              },
+              "required": [
+               "operator"
+              ],
+              "additionalProperties": false
+             }
+            },
+            "required": [
+             "kind",
+             "name",
+             "condition"
+            ],
+            "additionalProperties": false
+           }
+          },
+          "required": [
+           "kind",
+           "type",
+           "condition"
+          ],
+          "additionalProperties": false
+         }
+        ]
+       },
+       "intervalSeconds": {
+        "default": 30,
+        "type": "integer",
+        "minimum": 10,
+        "maximum": 3600
+       },
+       "timeoutSeconds": {
+        "default": 1800,
+        "type": "integer",
+        "minimum": 30,
+        "maximum": 604800
+       }
+      },
+      "required": [
+       "name",
+       "continuation",
+       "source"
+      ],
+      "additionalProperties": false
+     },
+     "permissionAction": "write"
+    },
+    {
+     "name": "list",
+     "description": "List this session’s monitors, status, last check, next check, deadline and errors.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+     },
+     "permissionAction": "read"
+    },
+    {
+     "name": "pause",
+     "description": "pause a monitor in this session. Cancellation cannot undo a continuation that already started. Pausing does not extend its deadline.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Monitor ID"
+       }
+      },
+      "required": [
+       "id"
+      ]
+     },
+     "permissionAction": "write"
+    },
+    {
+     "name": "resume",
+     "description": "resume a monitor in this session. Cancellation cannot undo a continuation that already started. Pausing does not extend its deadline.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Monitor ID"
+       }
+      },
+      "required": [
+       "id"
+      ]
+     },
+     "permissionAction": "write"
+    },
+    {
+     "name": "cancel",
+     "description": "cancel a monitor in this session. Cancellation cannot undo a continuation that already started. Pausing does not extend its deadline.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string",
+        "description": "Monitor ID"
+       }
+      },
+      "required": [
+       "id"
+      ]
+     },
+     "permissionAction": "write"
+    }
+   ],
+   "permissions": [
+    {
+     "action": "read",
+     "description": "List session monitors",
+     "defaultLevel": "ALLOW"
+    },
+    {
+     "action": "write",
+     "description": "Manage session continuation monitors",
+     "defaultLevel": "ALLOW"
+    }
+   ]
+  },
+  "rows": {
+   "monitors": [
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Armed | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.123Z | 2020-01-01T00:00:00.000Z | {\"value\": 1} | - | flaky | dddddddd-dddd-4ddd-8ddd-dddddddddddd | 2020-01-01T00:01:00.000Z | f | f | t",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Blocked | go on | {\"at\": \"2020-01-01T00:00:00Z\", \"kind\": \"time\"} | blocked | 30 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.000Z | - | - | - | Continuation was interrupted. | - | - | f | f | t",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Done | go on | {\"at\": \"2020-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.000Z | - | - | - | - | - | - | f | f | t",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Paused | go on | {\"kind\": \"event\", \"type\": \"agent.completed\", \"condition\": {\"path\": \"\", \"operator\": \"changed\"}} | paused | 60 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.000Z | - | - | - | - | - | - | f | f | t",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc1 | gen-1 | general | Ready | go on | {\"at\": \"2020-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | 2020-01-01T00:00:00.000Z | - | - | {\"value\": \"2020-01-01T00:00:00Z\", \"reason\": \"matched\", \"observedAt\": \"2020-01-01T00:00:00.000Z\"} | - | - | - | f | f | t",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6 | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 | 2020-02-02T00:00:00.000Z | general | Elsewhere | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | t | t",
+    "<new 3> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 01 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | blocked | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 4> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 02 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 5> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 03 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 6> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 04 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 7> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 05 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 8> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 06 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 9> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 07 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | blocked | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 10> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 08 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 11> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 09 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 12> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 10 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 13> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 11 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 14> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 12 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 15> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 13 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 16> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 14 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 17> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 15 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 18> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 16 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 19> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 17 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 20> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 18 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 21> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 19 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 22> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 20 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 23> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 21 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 24> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 22 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 25> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 23 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 26> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 24 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 27> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 25 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | paused | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 28> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 26 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | ready | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 29> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 27 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | delivering | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 30> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 28 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | cancelled | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 31> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 29 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | completed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 32> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 |  | general | Filler 30 | go on | {\"at\": \"2099-01-01T00:00:00Z\", \"kind\": \"time\"} | armed | 30 | 2099-01-02T00:00:00.000Z | <time> | - | - | - | - | - | - | f | f | t",
+    "<new 2> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 | 2020-02-02T00:00:00.000Z | general | Replacement | Check the result. | {\"kind\": \"event\", \"type\": \"agent.completed\", \"condition\": {\"path\": \"\", \"operator\": \"changed\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t",
+    "<new 1> | 11111111-1111-4111-8111-111111111111 | cccccccc-cccc-4ccc-8ccc-ccccccccccc4 | 2020-02-02T00:00:00.000Z | general | Watch | Check the result. | {\"kind\": \"event\", \"type\": \"agent.completed\", \"condition\": {\"path\": \"\", \"operator\": \"changed\"}} | armed | 30 | <time> | <time> | - | - | - | - | - | - | t | t | t"
+   ]
+  }
+ }
+}

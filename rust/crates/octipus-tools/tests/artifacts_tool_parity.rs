@@ -1,23 +1,22 @@
-//! Artifacts tool parity: the same calls run through Node's handlers
-//! (tests/artifacts-tool-peer.ts, src/tools/artifacts/index.ts) and through
-//! [`octipus_tools::Artifacts`], each against its own copy of one migrated and
-//! seeded database and its own bundles directory. Schemas, descriptions,
-//! permissions, answers and the resulting artifact rows (artifacts, versions,
-//! sources, transforms, widgets, exports, agent refresh) and carried bundles
-//! must be equal, with fresh times masked and new ids numbered by first
-//! appearance across answers and rows together. `fixtures/artifacts_tool.json`
-//! is Node's result, recorded from the pinned reference.
+//! Artifacts tool parity: calls recorded from Node's handlers
+//! (src/tools/artifacts/index.ts) run through [`octipus_tools::Artifacts`],
+//! each against its own copy of one migrated and seeded database and its own
+//! bundles directory. Schemas, descriptions, permissions, answers and the
+//! resulting artifact rows (artifacts, versions, sources, transforms, widgets,
+//! exports, agent refresh) and carried bundles must be equal, with fresh times
+//! masked and new ids numbered by first appearance across answers and rows
+//! together. `fixtures/artifacts_tool.json` is Node's result, recorded from the
+//! pinned reference.
 //!
-//! The Rust side runs with a test [`ArtifactsHost`]: the toolbox families
-//! of the ids the ops use, the space roles Node's `can` table gives, a bundle
-//! build that succeeds (Node's esbuild builds the same scripts), and no
-//! plugin servers. Its event calls are checked in `host_sees_the_side_effects`.
+//! The Rust side runs with a test [`ArtifactsHost`]: the toolbox families of
+//! the ids the ops use, the space roles Node's `can` table gives, a bundle
+//! build that succeeds (Node's esbuild builds the same scripts), and no plugin
+//! servers. Its event calls are checked in `host_sees_the_side_effects`.
 //!
 //! The deliberate fixes (known issue #10: no SQL in errors, a non-uuid source
 //! id is `source not found`) are checked by `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -27,9 +26,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use octipus_artifacts::repository::Artifact;
@@ -535,44 +535,6 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-fn node(url: &str, root: &Path, ops: &[Value]) -> Value {
-    let repo = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(repo.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(repo.join("scripts/md-loader.mjs"))
-        .arg(repo.join("rust/crates/octipus-tools/tests/artifacts-tool-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&repo)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", std::env::temp_dir())
-        .env("TSX_TSCONFIG_PATH", repo.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("PUBLIC_URL", format!("{PUBLIC_URL}/"))
-        .env("ARTIFACT_BUNDLES_DIR", root)
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "artifacts tool peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 /// The test host: Node's `can` table for the space role, the toolbox
 /// families of the ids the ops use, a successful build, no plugin servers.
 #[derive(Clone, Default)]
@@ -737,30 +699,23 @@ fn rust_schemas() -> Value {
     json!({ "schemas": schemas, "permissions": permissions })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 /// `bundles` is a set of carried paths, not an ordered list. `bundles()`
@@ -859,7 +814,7 @@ fn recorded() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = seed_bundles();
     let got = snapshot(
@@ -885,7 +840,7 @@ async fn rust_matches_the_recorded_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = seed_bundles();
     let before = rows(&db).await;
@@ -903,7 +858,7 @@ async fn rust_fixes_node_defects() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn host_sees_the_side_effects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = seed_bundles();
     let host = Host::default();
@@ -972,7 +927,7 @@ async fn host_sees_the_side_effects() {
 async fn refresh_failure_does_not_cancel_siblings() {
     const S3: &str = "c3000000-0000-4000-8000-000000000003";
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     sqlx::query(
         "INSERT INTO artifact_data_sources (id, artifact_id, name, kind, config_json, refresh_seconds, principal_id) \
@@ -1073,9 +1028,9 @@ fn fixture_is_not_degenerate() {
 /// Boundary values and null/empty updates must preserve Node's answers,
 /// persisted values and carried scripts, not merely return success.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn boundaries_match_node_without_rerecording() {
+async fn boundaries_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let calls = vec![
         p(
             "create_live_artifact",
@@ -1120,15 +1075,7 @@ async fn boundaries_match_node_without_rerecording() {
             json!({"artifact_id": A1, "export_id": "é", "tool_id": "art_export_csv"}),
         ),
     ];
-    let node_root = seed_bundles();
-    let from_node = node(&node_url, node_root.path(), &calls);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let node_answers = serde_json::from_value(from_node["answers"].clone()).unwrap();
-    let node_snapshot = snapshot(
-        node_answers,
-        rows(&node_db).await,
-        bundles(node_root.path()),
-    );
+    let expected = saved::saved("artifacts-tool", "boundaries");
     let root = seed_bundles();
     let db = PgPool::connect(&rust_url).await.unwrap();
     let answers = rust(&db, root.path(), &calls).await;
@@ -1166,10 +1113,7 @@ async fn boundaries_match_node_without_rerecording() {
         300
     );
     assert_eq!(state["refresh"][0]["instruction"], "🦀".repeat(2000));
-    assert_eq!(
-        snapshot(answers, state, bundles(root.path())),
-        node_snapshot
-    );
+    assert_eq!(snapshot(answers, state, bundles(root.path())), expected);
 }
 
 /// Every mutator must reject invisible rows and read-only space members
@@ -1177,7 +1121,7 @@ async fn boundaries_match_node_without_rerecording() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_mutators_preserve_isolation_and_refuse_viewers() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = seed_bundles();
     let before = rows(&db).await;
@@ -1253,7 +1197,7 @@ async fn all_mutators_preserve_isolation_and_refuse_viewers() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_slug_claims_and_read_benchmark() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = seed_bundles();
     let host = Host::default();

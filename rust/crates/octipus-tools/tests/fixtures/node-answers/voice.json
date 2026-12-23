@@ -1,0 +1,1345 @@
+{
+ "boundary inputs": [
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 299999
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 300000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 300000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 0
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 30000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": null
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": null
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 16000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 300000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": false,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": false,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 0,
+    "summary": "Call to +491 was not answered (ended)."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": null
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": null,
+     "endedAt": 1001,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": true,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": true,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 3,
+    "summary": "Call answered but recipient hung up without responding. Message was delivered."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": 1200,
+     "endedAt": 4000,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": []
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": true,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": true,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 3,
+    "summary": "Call answered but recipient hung up without responding. Message was delivered."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": 1200,
+     "endedAt": 4000,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": null
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": true,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": true,
+    "recipientResponded": false,
+    "recipientResponse": null,
+    "conversationHistory": null,
+    "durationSeconds": 3,
+    "summary": "Call answered but recipient hung up without responding. Message was delivered."
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": 1200,
+     "endedAt": 4000,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": false
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "success": true,
+    "callId": "c1",
+    "to": "+491",
+    "status": "ended",
+    "answered": true,
+    "recipientResponded": true,
+    "recipientResponse": "Grüße 🦀 second reply",
+    "conversationHistory": [
+     {
+      "role": "user",
+      "content": "Grüße 🦀"
+     },
+     {
+      "role": "assistant",
+      "content": "must not enter recipient summary"
+     },
+     {
+      "role": "user",
+      "content": "second reply"
+     },
+     {
+      "role": "system",
+      "content": "must not enter recipient summary"
+     }
+    ],
+    "durationSeconds": 3,
+    "summary": "Call answered. Recipient said: \"Grüße 🦀 second reply\""
+   },
+   "log": [
+    {
+     "op": "provider"
+    },
+    {
+     "op": "setting",
+     "key": "voice.publicUrl"
+    },
+    {
+     "op": "initiate",
+     "to": "+491",
+     "message": "hi",
+     "mode": "notify",
+     "webhookUrl": "https://octi.example/api/voice/webhook/twilio",
+     "keys": [
+      "to",
+      "message",
+      "mode",
+      "webhookUrl"
+     ]
+    },
+    {
+     "op": "create",
+     "session": {
+      "id": "c1",
+      "providerCallId": "PC-c1",
+      "status": "initiated",
+      "startedAt": 1000,
+      "answeredAt": null,
+      "endedAt": null,
+      "metadata": {
+       "pendingMessage": "hi",
+       "conversationHistory": []
+      }
+     }
+    },
+    {
+     "op": "wait",
+     "id": "c1",
+     "timeoutMs": 120000
+    },
+    {
+     "op": "get",
+     "id": "c1"
+    }
+   ],
+   "calls": [
+    {
+     "id": "c1",
+     "providerCallId": "PC-c1",
+     "status": "ended",
+     "startedAt": 1000,
+     "answeredAt": 1200,
+     "endedAt": 4000,
+     "metadata": {
+      "pendingMessage": "hi",
+      "conversationHistory": [
+       {
+        "role": "user",
+        "content": "Grüße 🦀"
+       },
+       {
+        "role": "assistant",
+        "content": "must not enter recipient summary"
+       },
+       {
+        "role": "user",
+        "content": "second reply"
+       },
+       {
+        "role": "system",
+        "content": "must not enter recipient summary"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "error": "Missing required parameters: to, message"
+   },
+   "log": [],
+   "calls": []
+  },
+  {
+   "action": "initiate_call",
+   "result": {
+    "error": "Missing required parameters: to, message"
+   },
+   "log": [],
+   "calls": []
+  },
+  {
+   "action": "end_call",
+   "result": {
+    "error": "Missing required parameter: call_id"
+   },
+   "log": [],
+   "calls": []
+  },
+  {
+   "action": "end_call",
+   "result": {
+    "error": "Missing required parameter: call_id"
+   },
+   "log": [],
+   "calls": []
+  }
+ ]
+}

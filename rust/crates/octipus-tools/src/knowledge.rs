@@ -2469,42 +2469,21 @@ mod tests {
             "x{y}.md".into(),
             format!("{abs}/b/*/*.txt"),
         ];
-        // The frozen Node reference (conformance/scripts/node-reference.sh).
-        let repo = std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
-            || {
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../conformance/node-reference")
-            },
-            PathBuf::from,
-        );
-        let out = std::process::Command::new(repo.join("node_modules/.bin/tsx"))
-            .current_dir(&repo)
-            .env("GLOB_CWD", &root)
-            .env("GLOB_PATTERNS", serde_json::to_string(&patterns).unwrap())
-            .arg("-e")
-            .arg(
-                "import { globFiles } from './src/utils/fs-file.ts';
-                (async () => {
-                  const out = [];
-                  for (const p of JSON.parse(process.env.GLOB_PATTERNS)) {
-                    const hits = [];
-                    for await (const f of globFiles(p, { cwd: process.env.GLOB_CWD })) hits.push(f);
-                    out.push(hits.sort());
-                  }
-                  process.stdout.write(JSON.stringify(out));
-                })();",
-            )
-            .output()
-            .expect("the repository's node_modules (tsx) is required");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let node: Vec<Vec<String>> = serde_json::from_slice(&out.stdout).unwrap();
-        for (pattern, mut node) in patterns.iter().zip(node) {
-            node.sort();
-            assert_eq!(glob_files(&root, pattern), node, "pattern {pattern}");
+        // Node's `globFiles`, recorded from the last commit with the Node
+        // backend (see tests/common/saved.rs).
+        let node: std::collections::BTreeMap<String, Vec<String>> = serde_json::from_str(
+            include_str!("../tests/fixtures/node-answers/knowledge-globs.json"),
+        )
+        .unwrap();
+        assert_eq!(node.len(), patterns.len());
+        let base = tmp.path().to_string_lossy();
+        for pattern in &patterns {
+            let hits: Vec<String> = glob_files(&root, pattern)
+                .iter()
+                .map(|f| f.replace(&*base, "<tmp>"))
+                .collect();
+            let key = pattern.replace(&*base, "<tmp>");
+            assert_eq!(hits, node[&key], "pattern {pattern}");
         }
     }
 

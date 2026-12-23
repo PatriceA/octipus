@@ -1,0 +1,425 @@
+{
+ "boundaries": {
+  "answers": [
+   {
+    "result": {
+     "error": "invalid slug (lowercase/digits/dashes, 1-64 chars)"
+    }
+   },
+   {
+    "result": {
+     "error": "refresh_instruction is longer than 4000 characters"
+    }
+   },
+   {
+    "result": {
+     "id": "<new 1>",
+     "slug": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "visibility": "workspace",
+     "embedUrl": "https://octi.test/__artifacts__/a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx/embed",
+     "outerUrl": "https://octi.test/__artifacts__/a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "appUrl": "https://octi.test/artifacts/view?id=<new 1>",
+     "shareUrl": "https://octi.test/artifacts/view?id=<new 1>",
+     "sourceIds": [],
+     "warnings": [
+      "visibility is \"workspace\" — share the in-app appUrl (the outerUrl returns 404 to anonymous viewers). Pass visibility:\"public\" for an anon-shareable link."
+     ],
+     "message": "Artifact \"Boundary\" created"
+    }
+   },
+   {
+    "result": {
+     "error": "refresh_seconds must be a number ≥ 30"
+    }
+   },
+   {
+    "result": {
+     "id": "<new 2>",
+     "name": "minimum",
+     "kind": "http",
+     "toolId": null,
+     "message": "Data source attached"
+    }
+   },
+   {
+    "result": {
+     "id": "<new 3>",
+     "name": "default",
+     "kind": "http",
+     "toolId": null,
+     "message": "Data source attached"
+    }
+   },
+   {
+    "result": {
+     "id": "a1000000-0000-4000-8000-000000000001",
+     "visibility": "workspace",
+     "warnings": [],
+     "message": "Artifact updated"
+    }
+   },
+   {
+    "result": {
+     "artifact": {
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "slug": "report",
+      "title": "Report",
+      "type": "html",
+      "visibility": "workspace",
+      "workspaceId": "aaaaaaaa-0000-4000-8000-000000000001",
+      "currentVersionId": "<new 4>",
+      "embedUrl": "https://octi.test/__artifacts__/a/report/embed",
+      "outerUrl": "https://octi.test/__artifacts__/a/report",
+      "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+      "shareUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+      "createdAt": "2020-01-01T00:00:00.000Z",
+      "updatedAt": "<time>"
+     },
+     "version": {
+      "id": "<new 4>",
+      "html_template": "<button data-octi-h=\"h0\">Go</button> {{data.feed.title}}",
+      "css": "b{color:red}",
+      "change_summary": "null-css",
+      "created_at": "<time>"
+     },
+     "sources": [
+      {
+       "id": "<new 3>",
+       "name": "default",
+       "kind": "http",
+       "tool_id": null,
+       "config": {},
+       "refresh_seconds": 300,
+       "last_status": "pending",
+       "last_error": null,
+       "last_run_at": null
+      },
+      {
+       "id": "c1000000-0000-4000-8000-000000000001",
+       "name": "feed",
+       "kind": "rss",
+       "tool_id": null,
+       "config": {
+        "url": "https://example.invalid/feed"
+       },
+       "refresh_seconds": 600,
+       "last_status": "pending",
+       "last_error": null,
+       "last_run_at": null
+      },
+      {
+       "id": "<new 2>",
+       "name": "minimum",
+       "kind": "http",
+       "tool_id": null,
+       "config": {},
+       "refresh_seconds": 30,
+       "last_status": "pending",
+       "last_error": null,
+       "last_run_at": null
+      }
+     ],
+     "transforms": [],
+     "widgets": [],
+     "exports": []
+    }
+   },
+   {
+    "result": {
+     "id": "a1000000-0000-4000-8000-000000000001",
+     "visibility": "workspace",
+     "warnings": [],
+     "message": "Artifact updated"
+    }
+   },
+   {
+    "result": {
+     "artifact": {
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "slug": "report",
+      "title": "Report",
+      "type": "html",
+      "visibility": "workspace",
+      "workspaceId": "aaaaaaaa-0000-4000-8000-000000000001",
+      "currentVersionId": "<new 5>",
+      "embedUrl": "https://octi.test/__artifacts__/a/report/embed",
+      "outerUrl": "https://octi.test/__artifacts__/a/report",
+      "appUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+      "shareUrl": "https://octi.test/artifacts/view?id=a1000000-0000-4000-8000-000000000001",
+      "createdAt": "2020-01-01T00:00:00.000Z",
+      "updatedAt": "<time>"
+     },
+     "version": {
+      "id": "<new 5>",
+      "html_template": "",
+      "css": "",
+      "change_summary": "empty-body",
+      "created_at": "<time>"
+     },
+     "sources": [
+      {
+       "id": "<new 3>",
+       "name": "default",
+       "kind": "http",
+       "tool_id": null,
+       "config": {},
+       "refresh_seconds": 300,
+       "last_status": "pending",
+       "last_error": null,
+       "last_run_at": null
+      },
+      {
+       "id": "c1000000-0000-4000-8000-000000000001",
+       "name": "feed",
+       "kind": "rss",
+       "tool_id": null,
+       "config": {
+        "url": "https://example.invalid/feed"
+       },
+       "refresh_seconds": 600,
+       "last_status": "pending",
+       "last_error": null,
+       "last_run_at": null
+      },
+      {
+       "id": "<new 2>",
+       "name": "minimum",
+       "kind": "http",
+       "tool_id": null,
+       "config": {},
+       "refresh_seconds": 30,
+       "last_status": "pending",
+       "last_error": null,
+       "last_run_at": null
+      }
+     ],
+     "transforms": [],
+     "widgets": [],
+     "exports": []
+    }
+   },
+   {
+    "result": {
+     "id": "<new 6>",
+     "exportId": "a-Z_09",
+     "downloadUrl": "https://octi.test/__artifacts__/a/report/export/a-Z_09",
+     "message": "Export registered"
+    }
+   },
+   {
+    "result": {
+     "error": "export_id must match [a-zA-Z0-9_-]+"
+    }
+   }
+  ],
+  "rows": {
+   "artifacts": [
+    {
+     "slug": "empty",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "11111111-1111-4111-8111-111111111111",
+     "agent": null,
+     "title": "Empty",
+     "type": "news",
+     "visibility": "signed",
+     "deleted": false,
+     "current": null
+    },
+    {
+     "slug": "gone",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "11111111-1111-4111-8111-111111111111",
+     "agent": null,
+     "title": "Gone",
+     "type": "html",
+     "visibility": "workspace",
+     "deleted": true,
+     "current": null
+    },
+    {
+     "slug": "purge-me",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "11111111-1111-4111-8111-111111111111",
+     "agent": null,
+     "title": "Purge me",
+     "type": "html",
+     "visibility": "public",
+     "deleted": false,
+     "current": "first"
+    },
+    {
+     "slug": "report",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "11111111-1111-4111-8111-111111111111",
+     "agent": null,
+     "title": "Report",
+     "type": "html",
+     "visibility": "workspace",
+     "deleted": false,
+     "current": "empty-body"
+    },
+    {
+     "slug": "secret",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "22222222-2222-4222-8222-222222222222",
+     "agent": null,
+     "title": "Secret",
+     "type": "html",
+     "visibility": "private",
+     "deleted": false,
+     "current": null
+    },
+    {
+     "slug": "taken",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "11111111-1111-4111-8111-111111111111",
+     "agent": null,
+     "title": "Mine",
+     "type": "table",
+     "visibility": "workspace",
+     "deleted": false,
+     "current": null
+    },
+    {
+     "slug": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000001",
+     "by": "11111111-1111-4111-8111-111111111111",
+     "agent": "agent-1",
+     "title": "Boundary",
+     "type": "html",
+     "visibility": "workspace",
+     "deleted": false,
+     "current": null
+    },
+    {
+     "slug": "taken",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000002",
+     "by": "22222222-2222-4222-8222-222222222222",
+     "agent": null,
+     "title": "Elsewhere",
+     "type": "html",
+     "visibility": "public",
+     "deleted": false,
+     "current": null
+    },
+    {
+     "slug": "space-page",
+     "ws": "aaaaaaaa-0000-4000-8000-000000000003",
+     "by": "22222222-2222-4222-8222-222222222222",
+     "agent": null,
+     "title": "Space page",
+     "type": "dashboard",
+     "visibility": "workspace",
+     "deleted": false,
+     "current": null
+    }
+   ],
+   "versions": [
+    {
+     "slug": "purge-me",
+     "html_template": "<p>x</p>",
+     "css": "",
+     "change_summary": "first",
+     "schema_json": "{}",
+     "by": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+     "slug": "report",
+     "html_template": "<button data-octi-h=\"h0\">Go</button> {{data.feed.title}}",
+     "css": "b{color:red}",
+     "change_summary": "first",
+     "schema_json": "{}",
+     "by": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+     "slug": "report",
+     "html_template": "<button data-octi-h=\"h0\">Go</button> {{data.feed.title}}",
+     "css": "b{color:red}",
+     "change_summary": "null-css",
+     "schema_json": "{}",
+     "by": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+     "slug": "report",
+     "html_template": "",
+     "css": "",
+     "change_summary": "empty-body",
+     "schema_json": "{}",
+     "by": "11111111-1111-4111-8111-111111111111"
+    }
+   ],
+   "sources": [
+    {
+     "slug": "report",
+     "id": "<new 3>",
+     "name": "default",
+     "kind": "http",
+     "tool_id": null,
+     "config_json": {},
+     "refresh_seconds": 300,
+     "principal_id": "11111111-1111-4111-8111-111111111111",
+     "last_status": "pending"
+    },
+    {
+     "slug": "report",
+     "id": "c1000000-0000-4000-8000-000000000001",
+     "name": "feed",
+     "kind": "rss",
+     "tool_id": null,
+     "config_json": {
+      "url": "https://example.invalid/feed"
+     },
+     "refresh_seconds": 600,
+     "principal_id": "11111111-1111-4111-8111-111111111111",
+     "last_status": "pending"
+    },
+    {
+     "slug": "report",
+     "id": "<new 2>",
+     "name": "minimum",
+     "kind": "http",
+     "tool_id": null,
+     "config_json": {},
+     "refresh_seconds": 30,
+     "principal_id": "11111111-1111-4111-8111-111111111111",
+     "last_status": "pending"
+    },
+    {
+     "slug": "taken",
+     "id": "c2000000-0000-4000-8000-000000000002",
+     "name": "other",
+     "kind": "http",
+     "tool_id": null,
+     "config_json": {},
+     "refresh_seconds": 300,
+     "principal_id": "11111111-1111-4111-8111-111111111111",
+     "last_status": "pending"
+    }
+   ],
+   "transforms": [],
+   "widgets": [],
+   "exports": [
+    {
+     "slug": "report",
+     "export_id": "a-Z_09",
+     "tool_id": "art_export_csv",
+     "bind_json": {},
+     "params_json": {}
+    }
+   ],
+   "refresh": [
+    {
+     "slug": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "owner": "11111111-1111-4111-8111-111111111111",
+     "instruction": "🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀",
+     "instruction_set_by": "agent"
+    }
+   ]
+  },
+  "bundles": [
+   "a1000000-0000-4000-8000-000000000001/<new 4>",
+   "a1000000-0000-4000-8000-000000000001/f1000000-0000-4000-8000-000000000001",
+   "a8000000-0000-4000-8000-000000000008/f8000000-0000-4000-8000-000000000008"
+  ]
+ }
+}

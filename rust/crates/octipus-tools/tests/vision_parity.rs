@@ -1,19 +1,17 @@
-//! Vision parity: the same calls run through Node's `VisionTool`, media
-//! normalizer, `resolveMedia('see')` and `completeVision`
-//! (tests/vision-peer.test.ts, under vitest) and through
+//! Vision parity: calls recorded from Node's `VisionTool`, media normalizer,
+//! `resolveMedia('see')` and `completeVision` run through
 //! `octipus_tools::Vision` + `octipus_models::{media, vision}`, each against a
-//! fresh fake provider and image server (tests/fake-vision-provider.py) and
-//! the same initial workspace. Answers (results, refusals, errors, usage
-//! records, document-pipeline calls), the requests the fake saw and the files
-//! left in the workspace must be equal. `fixtures/vision.json` is Node's side,
-//! recorded from the pinned reference. The tests that still run Node need the
-//! repository's `node_modules` and `python3`.
+//! fresh fake provider and image server (tests/fake-vision-provider.py) and the
+//! same initial workspace. Answers (results, refusals, errors, usage records,
+//! document-pipeline calls), the requests the fake saw and the files left in
+//! the workspace must be equal. `fixtures/vision.json` is Node's side, recorded
+//! from the pinned reference. Needs `python3`.
 //!
-//! Recorded deviation: sharp and the `image` crate encode the same picture
-//! to different bytes. Model-ready copies are compared by name, mode, type
-//! and pixel size; image data URLs by type and pixel size (the fake logs
-//! them so); the SHA-256 of a crop (which names its cached copy) is
-//! `<crop-sha>`. Every other SHA-256 is the source's and compared as is.
+//! Recorded deviation: sharp and the `image` crate encode the same picture to
+//! different bytes. Model-ready copies are compared by name, mode, type and
+//! pixel size; image data URLs by type and pixel size (the fake logs them so);
+//! the SHA-256 of a crop (which names its cached copy) is `<crop-sha>`. Every
+//! other SHA-256 is the source's and compared as is.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -23,9 +21,8 @@
     clippy::format_collect
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -830,60 +827,6 @@ fn replace_crop_shas(s: &str, known: &HashSet<String>) -> String {
     out
 }
 
-fn node(world: &World, ops: &[Value]) -> (Value, Value, Value) {
-    world.reset();
-    let fake = Fake::start(&world.d, "node");
-    let root = node_reference();
-    let ops_file = world.d.join("ops.json");
-    let out_file = world.d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(bind(ops, &fake.url)).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/vision.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", world.d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", world.d.join("ws"))
-        .env("LITELLM_URL", format!("{}/litellm", fake.url))
-        .env("FAKE_PROVIDER", &fake.url)
-        .env("VISION_OPS", &ops_file)
-        .env("VISION_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "vision peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    let url = fake.url.clone();
-    let requests = Value::Array(fake.requests());
-    drop(fake);
-    let known = World::known_shas();
-    (
-        normalize(answers, world, &url, &known),
-        normalize(requests, world, &url, &known),
-        normalize(world.snapshot(), world, &url, &known),
-    )
-}
-
 type Logs = (Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>);
 
 fn answer(group: &Vision<Host>, op: &Value, logs: &Logs) -> Value {
@@ -1081,8 +1024,7 @@ fn crop_boundaries_and_alias_view_caps_match_node() {
         json!("other"),
     ));
     let world = World::new();
-    let (answers, requests, files) = node(&world, &ops);
-    let expected = json!({ "answers": answers, "requests": requests, "files": files });
+    let expected = saved::saved("vision", "crop boundaries and view caps");
     assert_side(&ops, &expected, rust(&world, &ops), "Node boundary cases");
     let answers = expected["answers"].as_array().unwrap();
     for (i, answer) in answers.iter().enumerate() {
@@ -1141,8 +1083,7 @@ fn mixed_vision_paths_share_the_view_cap_without_blocking_ocr() {
         op["agent"] = json!("mixed-paths");
     }
     let world = World::new();
-    let (answers, requests, files) = node(&world, &ops);
-    let expected = json!({ "answers": answers, "requests": requests, "files": files });
+    let expected = saved::saved("vision", "mixed paths");
     assert_side(&ops, &expected, rust(&world, &ops), "Node mixed paths");
     let answers = expected["answers"].as_array().unwrap();
     for (i, answer) in answers.iter().enumerate().take(3) {

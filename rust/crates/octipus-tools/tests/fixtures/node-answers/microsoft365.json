@@ -1,0 +1,1741 @@
+{
+ "batch order": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-a",
+       "from": "a@x.de",
+       "fromName": "Ann",
+       "to": [
+        "b@y.de"
+       ],
+       "subject": "S m-a",
+       "date": "2026-01-01T00:00:00Z",
+       "snippet": "hi",
+       "isRead": false,
+       "categories": [
+        "red"
+       ]
+      },
+      {
+       "id": "m-fail",
+       "subject": "F",
+       "error": "Failed to fetch email details"
+      },
+      {
+       "id": "undefined",
+       "from": "a@x.de",
+       "fromName": "Ann",
+       "to": [
+        "b@y.de"
+       ],
+       "subject": "S undefined",
+       "date": "2026-01-01T00:00:00Z",
+       "snippet": "hi",
+       "isRead": false,
+       "categories": [
+        "red"
+       ]
+      }
+     ],
+     "totalInBatch": 3,
+     "hasMore": true,
+     "nextSkip": 3,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the mail tools directly for actions. Call mail_process_batch again with nextSkip to process the next batch."
+    }
+   }
+  ],
+  "requests": [
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages/m-a?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages/m-fail?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages/undefined?$select=id,subject,from,toRecipients,receivedDateTime,isRead,bodyPreview,categories",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22mixed%22&$top=3&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   }
+  ]
+ },
+ "pagination and optional fields": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": 0
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": "0x20"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": -1
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": "0"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": -1
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": "0x2-1"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": -2
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "hasMore": true,
+     "nextSkip": "-1"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": 0
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x2false"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": -1
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "false"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "-1"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": ""
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "00x2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x20x2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "-10x2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0 2 "
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x2 2 "
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "-1 2 "
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": " 2 "
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "-1"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": ""
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "02"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "0x22"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "-12"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      }
+     ],
+     "hasMore": true,
+     "nextSkip": "2"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "subject": "S0"
+      },
+      {
+       "id": "m1",
+       "subject": "S1"
+      },
+      {
+       "id": "m2",
+       "subject": "S2"
+      }
+     ],
+     "hasMore": false
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+     "body": null
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "ok": true,
+     "method": "PATCH",
+     "path": "/v1.0/me/contacts/c1",
+     "body": {}
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+     "body": null
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "ok": true,
+     "method": "PATCH",
+     "path": "/v1.0/me/contacts/c1",
+     "body": {}
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+     "body": false
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+     "body": null
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "ok": true,
+     "method": "PATCH",
+     "path": "/v1.0/me/contacts/c1",
+     "body": {}
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+     "body": 0
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+     "body": null
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "ok": true,
+     "method": "PATCH",
+     "path": "/v1.0/me/contacts/c1",
+     "body": {}
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+     "body": null
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/v1.0/me/calendars//events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+     "body": null
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "ok": true,
+     "method": "PATCH",
+     "path": "/v1.0/me/contacts/c1",
+     "body": {
+      "givenName": [],
+      "emailAddresses": [
+       {
+        "address": [],
+        "name": []
+       }
+      ],
+      "businessPhones": [
+       []
+      ]
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+     "body": null
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/v1.0/me/calendars/[object%20Object]/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+     "body": null
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "ok": true,
+     "method": "PATCH",
+     "path": "/v1.0/me/contacts/c1",
+     "body": {
+      "givenName": {},
+      "emailAddresses": [
+       {
+        "address": {},
+        "name": {}
+       }
+      ],
+      "businessPhones": [
+       {}
+      ]
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+     "body": "[object Object]"
+    }
+   }
+  ],
+  "requests": [
+   {
+    "method": "GET",
+    "path": "/v1.0/me/calendars//events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/calendars/[object%20Object]/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/events?$top=20&$select=id,subject,start,end,location,organizer,isAllDay&$orderby=start/dateTime",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=%202%20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=%202%20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=%202%20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=%202%20&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=-1&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=-1&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=-1&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=-1&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0x2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0x2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0x2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=0x2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=2&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=NaN&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=NaN&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=NaN&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=NaN&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=[object%20Object]&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=[object%20Object]&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=[object%20Object]&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=[object%20Object]&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=false&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=false&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=false&$select=id,subject,from,receivedDateTime,isRead,bodyPreview",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/v1.0/me/messages?$search=%22boundary%22&$top=false&$select=id,subject,from,receivedDateTime,isRead,bodyPreview&$skip=0x2",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "PATCH",
+    "path": "/v1.0/me/contacts/c1",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": "{\"givenName\":[],\"emailAddresses\":[{\"address\":[],\"name\":[]}],\"businessPhones\":[[]]}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/v1.0/me/contacts/c1",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": "{\"givenName\":{},\"emailAddresses\":[{\"address\":{},\"name\":{}}],\"businessPhones\":[{}]}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/v1.0/me/contacts/c1",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": "{}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/v1.0/me/contacts/c1",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": "{}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/v1.0/me/contacts/c1",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": "{}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/v1.0/me/contacts/c1",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "application/json",
+    "body": "{}"
+   },
+   {
+    "method": "PUT",
+    "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "text/plain",
+    "body": "0"
+   },
+   {
+    "method": "PUT",
+    "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "text/plain",
+    "body": "[object Object]"
+   },
+   {
+    "method": "PUT",
+    "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "text/plain",
+    "body": "false"
+   },
+   {
+    "method": "PUT",
+    "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "text/plain",
+    "body": null
+   },
+   {
+    "method": "PUT",
+    "path": "/v1.0/me/drive/root:/boundary.txt:/content",
+    "auth": "Bearer tok-microsoft",
+    "ctype": "text/plain",
+    "body": null
+   }
+  ]
+ },
+ "required fields": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: to"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: to"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: comment"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: comment"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: startDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: startDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: endDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: endDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: path"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: path"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "error": "Missing required parameter: givenName"
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "error": "Missing required parameter: givenName"
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   }
+  ],
+  "requests": []
+ }
+}

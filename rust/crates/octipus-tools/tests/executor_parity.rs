@@ -1,29 +1,29 @@
-//! Tool executor parity: the same filesystem calls run through Node's
-//! registered `execute` (tests/executor-peer.ts: `BaseTool` checks and
-//! `executeWithMiddleware`) and through [`octipus_tools::middleware::dispatch`],
-//! each against its own copy of one seeded database and a fresh tree at the
-//! same path. Answers, trees and the rows the calls write (`audit_log`,
-//! `tool_actions`, `run_events`) must be equal.
+//! Tool executor parity: filesystem calls recorded from Node's registered
+//! `execute` (`BaseTool` checks and `executeWithMiddleware`) run through
+//! [`octipus_tools::middleware::dispatch`], each against its own copy of one
+//! seeded database and a fresh tree at the same path. Answers, trees and the
+//! rows the calls write (`audit_log`, `tool_actions`, `run_events`) must be
+//! equal.
 //!
-//! Covered: ALLOW by rule, by stored policy and by a policy condition; ASK
-//! from the manifest (dangerous action), from an expired policy and from a
-//! failed condition, all blocked for an unattended caller; DENY by policy and
-//! by a shared workspace without space scope; the credential boundary; missing
+//! Covered: ALLOW by rule, by stored policy and by a policy condition; ASK from
+//! the manifest (dangerous action), from an expired policy and from a failed
+//! condition, all blocked for an unattended caller; DENY by policy and by a
+//! shared workspace without space scope; the credential boundary; missing
 //! parameters; the recovery journal (completed, not executed, a pending
 //! uncertain action refused, one reviewed automatically); the run log; and the
 //! output spill. `fixtures/executor.json` is Node's result, recorded from the
 //! pinned reference.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_tools::middleware::{Caller, DispatchError, dispatch};
@@ -188,43 +188,6 @@ impl World {
     }
 }
 
-fn node(world: &World, url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/executor-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .env("WORKSPACE_PATH", &world.root)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "executor peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn rust(world: &World, db: &PgPool, ops: &[Value]) -> Vec<Value> {
     let config = world.config();
     let group: Arc<dyn ToolGroup> = Arc::new(Filesystem::new(config.clone()));
@@ -321,36 +284,29 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let side = url.replace("/octipus", &format!("/{name}"));
-        let db = PgPool::connect(&side).await.unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let side = url.replace("/octipus", "/rust_side");
+    let db = PgPool::connect(&side).await.unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let world = World::new();
     world.reset();
     let db = PgPool::connect(&rust_url).await.unwrap();
@@ -405,8 +361,7 @@ fn fixture_is_not_degenerate() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn permission_condition_edges_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = seeded_database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     let world = World::new();
     world.reset();
@@ -453,10 +408,8 @@ async fn permission_condition_edges_match_node() {
             "Unsupported permission condition: unknown",
         ),
     ] {
-        for db in [&node_db, &rust_db] {
-            sqlx::query("INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions) VALUES ('99999999-9999-4999-8999-999999999999', $1::uuid, 'filesystem', 'read', 'ALLOW', $2::jsonb) ON CONFLICT (user_id, skill_id, action) DO UPDATE SET conditions = EXCLUDED.conditions")
-                .bind(U2).bind(json!([condition]).to_string()).execute(db).await.unwrap();
-        }
+        sqlx::query("INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions) VALUES ('99999999-9999-4999-8999-999999999999', $1::uuid, 'filesystem', 'read', 'ALLOW', $2::jsonb) ON CONFLICT (user_id, skill_id, action) DO UPDATE SET conditions = EXCLUDED.conditions")
+            .bind(U2).bind(json!([condition]).to_string()).execute(&rust_db).await.unwrap();
         let check = octipus_tools::permissions::check(
             &rust_db,
             &Rules::defaults(),
@@ -482,9 +435,13 @@ async fn permission_condition_edges_match_node() {
                 "{check:?}"
             );
         }
-        let expected = node(&world, &node_url, &ops);
+        let expected = saved::saved("executor", &format!("condition {condition}"));
         let actual = rust(&world, &rust_db, &ops).await;
-        assert_eq!(actual, expected, "condition {condition}");
+        assert_eq!(
+            saved::stable(&json!(actual), &world.root),
+            expected,
+            "condition {condition}"
+        );
         assert_eq!(actual[0].get("result").is_some(), allowed, "{actual:?}");
         if !allowed {
             assert!(
@@ -493,7 +450,10 @@ async fn permission_condition_edges_match_node() {
             );
         }
     }
-    assert_eq!(rows(&rust_db).await, rows(&node_db).await);
+    assert_eq!(
+        rows(&rust_db).await,
+        saved::saved("executor", "conditions: rows")
+    );
     let actions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM tool_actions WHERE agent_id = 'agent-1'")
             .fetch_one(&rust_db)
@@ -513,8 +473,7 @@ async fn permission_condition_edges_match_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pattern_and_coercion_edges_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = seeded_database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     let world = World::new();
     world.reset();
@@ -567,10 +526,8 @@ async fn pattern_and_coercion_edges_match_node() {
         ),
         (json!({"type": "time_window", "value": null}), "a.txt", None),
     ] {
-        for db in [&node_db, &rust_db] {
-            sqlx::query("INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions) VALUES ('99999999-9999-4999-8999-999999999999', $1::uuid, 'filesystem', 'read', 'ALLOW', $2::jsonb) ON CONFLICT (user_id, skill_id, action) DO UPDATE SET conditions = EXCLUDED.conditions")
-                .bind(U2).bind(json!([condition]).to_string()).execute(db).await.unwrap();
-        }
+        sqlx::query("INSERT INTO skill_permissions (id, user_id, skill_id, action, level, conditions) VALUES ('99999999-9999-4999-8999-999999999999', $1::uuid, 'filesystem', 'read', 'ALLOW', $2::jsonb) ON CONFLICT (user_id, skill_id, action) DO UPDATE SET conditions = EXCLUDED.conditions")
+            .bind(U2).bind(json!([condition]).to_string()).execute(&rust_db).await.unwrap();
         let ops = vec![json!({"ctx": {"userId": U2}, "tool": "read_file", "args": {"path": path}})];
         let check = octipus_tools::permissions::check(
             &rust_db,
@@ -594,14 +551,21 @@ async fn pattern_and_coercion_edges_match_node() {
             allowed,
             "condition {condition} on {path}: {check:?}"
         );
-        let expected = node(&world, &node_url, &ops);
+        let expected = saved::saved("executor", &format!("condition {condition} on {path}"));
         let actual = rust(&world, &rust_db, &ops).await;
-        assert_eq!(actual, expected, "condition {condition} on {path}");
+        assert_eq!(
+            saved::stable(&json!(actual), &world.root),
+            expected,
+            "condition {condition} on {path}"
+        );
         if allowed != Some(true) {
             assert!(actual[0].get("result").is_none(), "{actual:?}");
         }
     }
-    assert_eq!(rows(&rust_db).await, rows(&node_db).await);
+    assert_eq!(
+        rows(&rust_db).await,
+        saved::saved("executor", "patterns and coercion: rows")
+    );
 }
 
 /// The write recheck must not spend a second rate token. A failed condition
@@ -609,24 +573,19 @@ async fn pattern_and_coercion_edges_match_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rate_limit_boundary_and_revalidation_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = seeded_database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    for db in [&node_db, &rust_db] {
-        sqlx::query("UPDATE skill_permissions SET conditions = $1::jsonb WHERE user_id = $2::uuid AND skill_id = 'filesystem' AND action = 'write'")
-            .bind(json!([{"type": "rate_limit", "value": {"maxRequests": 1, "windowMs": 3_600_000}}]).to_string())
-            .bind(U2).execute(db).await.unwrap();
-    }
+    sqlx::query("UPDATE skill_permissions SET conditions = $1::jsonb WHERE user_id = $2::uuid AND skill_id = 'filesystem' AND action = 'write'")
+        .bind(json!([{"type": "rate_limit", "value": {"maxRequests": 1, "windowMs": 3_600_000}}]).to_string())
+        .bind(U2).execute(&rust_db).await.unwrap();
     let world = World::new();
     let ops = vec![
         json!({"ctx": {"userId": U2}, "tool": "write_file", "args": {"path": "rate.txt", "content": "first"}}),
         json!({"ctx": {"userId": U2}, "tool": "write_file", "args": {"path": "rate.txt", "content": "blocked"}}),
     ];
     world.reset();
-    let expected = node(&world, &node_url, &ops);
-    let expected_tree = world.tree();
-    world.reset();
     let actual = rust(&world, &rust_db, &ops).await;
+    let tree = world.tree();
     // TTL is a live countdown; compare the contract and bounds, not which
     // second each independent database happened to be read in.
     let stable = |answers: &[Value]| {
@@ -638,13 +597,19 @@ async fn rate_limit_boundary_and_revalidation_match_node() {
         answers[1]["blocked"] = Value::from(prefix);
         answers
     };
-    assert_eq!(stable(&actual), stable(&expected));
+    let expected = saved::saved("executor", "rate limit");
+    let got = saved::stable(
+        &json!({ "answers": stable(&actual), "tree": tree, "rows": rows(&rust_db).await }),
+        &world.root,
+    );
+    assert_eq!(got["answers"], expected["answers"]);
     assert!(actual[0].get("result").is_some(), "{actual:?}");
     assert!(actual[1].get("blocked").is_some(), "{actual:?}");
-    assert_eq!(world.tree(), expected_tree);
-    assert_eq!(rows(&rust_db).await, rows(&node_db).await);
+    assert_eq!(got["tree"], expected["tree"]);
+    assert_eq!(got["rows"], expected["rows"]);
     let key = format!("ratecount:perm:rl:{U2}:filesystem:write");
-    for db in [&node_db, &rust_db] {
+    {
+        let db = &rust_db;
         let count = octipus_db::kv::get(db, &key).await.unwrap();
         assert_eq!(
             count.as_deref(),
