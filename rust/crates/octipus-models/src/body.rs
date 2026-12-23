@@ -367,16 +367,27 @@ fn call_turn(provider: &str, m: &Message, model: &str, reasoning_model: bool) ->
             o
         }
         // `custom-openai`: empty text stays `""`, string arguments travel as given.
-        "custom-openai" => call_message(
-            m,
-            m.content.clone().into(),
-            |_, c| c.id.clone(),
-            |c| {
-                c.arguments
-                    .as_str()
-                    .map_or_else(|| stringify_args(c), str::to_owned)
-            },
-        ),
+        // A server that reports its model's thinking as `reasoning_content`
+        // (llama.cpp, vLLM) gets it back, as Qwen's chat template expects:
+        // without it the model starts every step of a task from scratch.
+        "custom-openai" => {
+            let mut o = call_message(
+                m,
+                m.content.clone().into(),
+                |_, c| c.id.clone(),
+                |c| {
+                    c.arguments
+                        .as_str()
+                        .map_or_else(|| stringify_args(c), str::to_owned)
+                },
+            );
+            let reasoning = m
+                .reasoning_content
+                .clone()
+                .filter(|r| !r.is_empty() && !is_anthropic_family(model));
+            put(&mut o, "reasoning_content", reasoning);
+            o
+        }
         // The `LiteLLM` proxy forwards `reasoning_content` to `DeepSeek` upstreams.
         "deepseek" | "litellm" => {
             let mut o = call_message(m, content_or_null(m), |_, c| c.id.clone(), stringify_args);
@@ -1467,6 +1478,25 @@ mod tests {
         let id = mistral_tool_id("call_0");
         assert_eq!(id.len(), 9);
         assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn a_custom_server_gets_the_thinking_of_its_tool_calls_back() {
+        let call = crate::ToolCall {
+            id: "c1".into(),
+            name: "read".into(),
+            arguments: json!({}),
+        };
+        let mut m = Message::assistant(String::new(), vec![call]);
+        let plain = call_turn("custom-openai", &m, "m", false);
+        assert!(!plain.contains_key("reasoning_content"));
+        m.reasoning_content = Some("read it first".into());
+        let kept = call_turn("custom-openai", &m, "m", false);
+        assert_eq!(kept["reasoning_content"], "read it first");
+        for (provider, model) in [("openai", "m"), ("custom-openai", "claude-sonnet-5-5")] {
+            let sent = call_turn(provider, &m, model, false);
+            assert!(!sent.contains_key("reasoning_content"), "{provider}");
+        }
     }
 
     #[test]

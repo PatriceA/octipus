@@ -130,6 +130,7 @@ fn composing(url: &str) -> ComposingFactory<Provider> {
                 model_name: Some("custom-openai fake-model".into()),
                 provider: "custom-openai".into(),
                 lite: true,
+                local: false,
                 context_window: Some(128_000),
             })
         },
@@ -1870,6 +1871,7 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
                 model_name: None,
                 provider: "custom-openai".into(),
                 lite: true,
+                local: false,
                 context_window: Some(128_000),
             },
             workspace_root: PathBuf::from("/nonexistent"),

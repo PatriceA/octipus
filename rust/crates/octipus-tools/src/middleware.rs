@@ -1117,6 +1117,15 @@ pub async fn dispatch(
         authorization_source: Some(source.clone()),
         ..ctx.clone()
     };
+    // What was approved is what runs: the folder a shell command starts in can
+    // change while the approval waits (the run's first file creates it).
+    let run_args = if source.starts_with("approval:")
+        && group.profile_args(name, args, ctx) != call.scoped_args
+    {
+        &call.scoped_args
+    } else {
+        args
+    };
     let session = Some(caller.session_id.as_str())
         .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'));
     audit(
@@ -1151,7 +1160,7 @@ pub async fn dispatch(
                         rules: rules.clone(),
                         caller: now,
                     };
-                    run_handler(nest, group, name, args, ctx)
+                    run_handler(nest, group, name, run_args, ctx)
                         .await
                         .map_err(DispatchError::from)
                 }
@@ -1229,7 +1238,7 @@ pub async fn dispatch(
                     rules: rules.clone(),
                     caller: caller.clone(),
                 };
-                let result = run_handler(nest, group, name, args, ctx).await;
+                let result = run_handler(nest, group, name, run_args, ctx).await;
                 let status = match &result {
                     Ok(v)
                         if recovery::uncertain_result(group.id(), v)

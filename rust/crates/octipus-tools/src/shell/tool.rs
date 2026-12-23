@@ -54,6 +54,7 @@ use crate::environment::{
     Backend, Env, ToolHome, environment_exec, environment_shell_options, environment_tool_home,
     exec_in_environment, resolve_environment_cwd, set_all, spawn_in_environment, with_tool_home,
 };
+use crate::filesystem::session_cwd;
 use crate::git::{EgressJudge, EgressTarget};
 use crate::permissions::{Level, Permission};
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
@@ -580,7 +581,8 @@ impl ToolGroup for Shell {
 
 /// `resolveShellCwd(requested, context)` without an execution environment:
 /// inside the workspace root, an allowed extra or the dev-mode project; a
-/// relative one from the project, else the workspace root.
+/// relative one from the project, else the workspace root. Without a project
+/// the session folder comes first once it exists, as for the file tools.
 ///
 /// # Errors
 /// A non-string `cwd` or one outside the workspace (`NotExecuted`), or a
@@ -590,6 +592,13 @@ pub fn resolve_shell_cwd(
     ctx: &ToolContext,
     config: &WorkspaceConfig,
 ) -> Result<String, ToolError> {
+    let in_session = match requested {
+        None | Some(Value::Null | Value::String(_)) => {
+            session_cwd(requested.and_then(Value::as_str), ctx, config).map(Value::String)
+        }
+        Some(_) => None,
+    };
+    let requested = in_session.as_ref().or(requested);
     if let Some(cwd) = resolve_environment_cwd(requested, ctx)? {
         return Ok(cwd);
     }
@@ -950,7 +959,23 @@ impl Shell {
             let _proxy = self.shell_egress(ctx, &mut options)?;
             exec::exec(command, &cwd, &options)?
         };
-        shape(command, requested, timeout, &result, ctx)
+        let mut out = shape(command, requested, timeout, &result, ctx)?;
+        self.name_session_cwd(&mut out, args, ctx, &cwd);
+        Ok(out)
+    }
+
+    /// Tells the model that its command started in the session folder.
+    fn name_session_cwd(
+        &self,
+        out: &mut Value,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+        cwd: &str,
+    ) {
+        let requested = args.get("cwd").and_then(Value::as_str);
+        if session_cwd(requested, ctx, &self.config.workspace).is_some() {
+            out["cwd"] = json!(cwd);
+        }
     }
 
     fn run_background(
@@ -995,6 +1020,7 @@ impl Shell {
         if let (Some(o), Some(r)) = (out.as_object_mut(), rewrite_fields(requested, command)) {
             o.extend(r);
         }
+        self.name_session_cwd(&mut out, args, ctx, &cwd);
         Ok(out)
     }
 }

@@ -140,6 +140,7 @@ fn fake_model(url: &str) -> Result<RootModel<Provider>, String> {
         model_name: Some("custom-openai fake-model".into()),
         provider: "custom-openai".into(),
         lite: true,
+        local: false,
         context_window: Some(128_000),
     })
 }

@@ -128,6 +128,9 @@ It is gated on the **model's capability, not its provider** — non-small +
   set it `false` to force full-schema advertisement everywhere, e.g. for a
   provider that measurably tool-calls worse without the full block.
 
+A model on your own hardware is always shown the main file and shell tools, see
+[Custom providers](CUSTOM-PROVIDERS.md#what-is-different-for-a-model-on-your-own-hardware).
+
 A role opts in by selecting core tools from its allowed tools. The model loads other tool schemas on demand.
 
 ---

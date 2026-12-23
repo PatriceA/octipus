@@ -74,7 +74,10 @@ fn template_leak_error(message: &str, provider: &str) -> ClassifiedError {
 
 /// Providers that stream `reasoning_content` and report it with the finish chunk.
 fn streams_reasoning(provider: &str) -> bool {
-    matches!(provider, "deepseek" | "moonshot" | "zai" | "meta")
+    matches!(
+        provider,
+        "deepseek" | "moonshot" | "zai" | "meta" | "custom-openai"
+    )
 }
 
 // ── whole responses ─────────────────────────────────────────────────────
@@ -139,7 +142,7 @@ fn openai_completion(
     }
     let calls = message["tool_calls"].as_array().filter(|c| !c.is_empty());
     let reasoning_content = match provider {
-        "deepseek" | "mistral" | "litellm" => s(message.get("reasoning_content")),
+        "deepseek" | "mistral" | "litellm" | "custom-openai" => s(message.get("reasoning_content")),
         "moonshot" | "zai" | "meta" => message["reasoning_content"].as_str().map(str::to_owned),
         "ollama" => message["reasoning"]
             .as_str()
@@ -830,7 +833,7 @@ impl OpenAiStream {
                     finish.reasoning_content = Some(self.reasoning.clone());
                 }
             }
-            "moonshot" | "zai" | "meta" => {
+            "moonshot" | "zai" | "meta" | "custom-openai" => {
                 finish.reasoning_content = Some(self.reasoning.clone()).filter(|r| !r.is_empty());
             }
             "gemini" if !self.calls.is_empty() => {

@@ -103,6 +103,8 @@ Status format: `fixed in <commit>` means the Rust fix and its named regression t
 | 91 | The next item does not start after a lane merges while a stale decision is still recorded | open: found 19 Dec 2026 after the known-issues gate; belongs with group F1/F5 of KI-C `ad09077b` if that item takes it, otherwise the final summary lists it |
 | 92 | Fan-out subagents build in separate worktrees with no disk, RAM or concurrency cap | open: found 19 Dec 2026 after the known-issues gate, outside the 66 F1–F8 entries of KI-C `ad09077b`; host-side mitigation in place, the final summary lists it |
 | 93 | A model with a strict chat template gets several system messages and refuses every turn | fixed; tests `a_custom_model_gets_one_system_message_at_the_front` and the declared deviations in `node_parity.rs` |
+| 94 | A local model searches for its file tools and loses its thinking on every step | fixed; tests `a_local_model_is_shown_the_file_and_shell_tools`, `a_custom_server_gets_the_thinking_of_its_tool_calls_back`, `old_thinking.rs`, and the declared deviations in `node_parity.rs` |
+| 95 | Without a project, the shell does not start where the file tools write | fixed; tests in `shell_session_folder.rs` |
 
 ## 1. Pipeline results are lost when the parent turn's wait runs out
 
@@ -974,3 +976,19 @@ Before the cutover Node booted the conformance stack, so its own probe wrote the
 **Cause.** Node and the port send the static prompt as two system messages (install tier first, for prompt caching), and a compaction adds more. A server that applies the model's own template refuses all but one at the front.
 
 **Rust behaviour.** `custom-openai` requests carry one system message at the front, with the texts in their order, except for Claude models, whose cache breakpoints need them apart. `litellm`, Ollama and the hosted providers are unchanged.
+
+## 94. A local model searches for its file tools and loses its thinking on every step
+
+**Symptom.** 22 Dec 2026, a `custom-openai` model at a local address, requests recorded: the prompt tells the model to use the file and shell tools, but the tool list has neither. It must find them through `codemode` or `list_tools` first, and a wrong guess (`filesystem`, `shell__execute`) fails. The `reasoning_content` that llama.cpp returns with a tool call is not in the next request, although Qwen's template expects it.
+
+**Cause.** Both as in Node: with codemode on, every tool a script can call is hidden (`compactCodemodeTools`), and the `custom-openai` client drops the field.
+
+**Rust behaviour.** Models on the user's own hardware (`on_own_hardware`: Ollama, or `custom-openai` at a private address) are shown six file and shell tools, root and child agents alike, so `toolCount` and the tool sizes in `promptComposition` differ from the baseline there. `custom-openai` tool calls carry the thinking the server reported, except for Claude models. Once the request is 70% of the window, all but the newest step's thinking is blanked; that holds for every provider, since the estimate that triggers compaction never counted thinking.
+
+## 95. Without a project, the shell does not start where the file tools write
+
+**Symptom.** 22 Dec 2026: a run without a project writes `calc.py` with `write_file`, then `python3 -c 'import calc'` fails. The model needs extra steps to find its own file.
+
+**Cause.** As in Node: `write_file` puts new files into the session folder (`sessions/<date>-<topic>-<id>/`), and `resolveShellCwd` knows only the project and the workspace root.
+
+**Rust behaviour.** Once the session folder exists, `shell__run` and `shell__run_background` start there, and the result names the folder in `cwd`. A relative `cwd` is looked up in the session folder first, then in the workspace root, as `read_file` does. Runs with a project, pipeline stages (their approved profile names the folders) and SSH environments are unchanged. A command that waited for approval runs in the folder it was approved for, even if the session folder appeared in the meantime.

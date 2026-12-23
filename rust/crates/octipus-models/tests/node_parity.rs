@@ -281,6 +281,20 @@ fn with_one_system_message(node: &Value) -> Value {
     expected
 }
 
+/// Node's request with the thinking of each tool call, as the request holds it
+/// (known issue 94).
+fn with_thinking(mut node: Value, req: &Request) -> Value {
+    let mut calls = req.messages.iter().filter(|m| !m.tool_calls.is_empty());
+    for sent in node["body"]["messages"].as_array_mut().unwrap() {
+        if sent.get("tool_calls").is_some()
+            && let Some(r) = calls.next().unwrap().reasoning_content.clone()
+        {
+            sent["reasoning_content"] = r.into();
+        }
+    }
+    node
+}
+
 // ── scripted HTTP reply ─────────────────────────────────────────────────
 
 /// Answer every request with `status` and `reply`; returns the base URL.
@@ -441,7 +455,8 @@ async fn providers_match_node() {
                 let rust = json!({ "url": prepared.url, "headers": headers_of(&prepared, case), "body": prepared.body });
                 let fixed = case.get("rustDeviation").map(|dev| {
                     assert_eq!(dev["systemMessages"], "merged", "{name}");
-                    with_one_system_message(expected)
+                    assert_eq!(dev["thinking"], "returned", "{name}");
+                    with_thinking(with_one_system_message(expected), &req)
                 });
                 assert_ne!(
                     fixed.as_ref(),
