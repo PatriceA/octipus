@@ -40,8 +40,9 @@ describe.skipIf(process.platform === 'win32')('the chat screen', () => {
     const next = () => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed / 2 ** 31; };
     for (let n = 0; n < 50; n++) tui.resize(30 + Math.floor(next() * 171), 8 + Math.floor(next() * 53));
     tui.resize(cols, rows); await settle(); await tui.waitFor('pinned draft');
+    // The draft can still be the frame before the last resize: wait for the final one.
+    await expect.poll(async () => (await tui.text()).split('\n').at(-1), { timeout: 5_000 }).toContain('● Octipus');
     const screen = (await tui.text()).split('\n');
-    expect(screen.at(-1)).toContain('● Octipus');
     const draft = screen.findIndex(row => row.includes('pinned draft'));
     expect(draft).toBeGreaterThan(screen.findIndex(row => row.includes('History line 199')));
     expect(tui.screen.buffer.active.cursorY).toBe(draft);
