@@ -1185,7 +1185,10 @@ async fn root_setup(
         .await
         .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))
         .ok();
-        Some(if email || monitor_delivery {
+        // A monitor wake is a normal root turn (Node: `handleMessage` on the
+        // `monitor` channel): discovery and codemode reach its tools, e.g.
+        // `monitor__list`. Unattendedness is `with_cli_attended` / the caller's.
+        Some(if email {
             executor.unwrap_or_else(|| Arc::new(|_, _| None))
         } else {
             crate::swarm_host::executor(executor, caller)
