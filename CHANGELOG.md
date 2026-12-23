@@ -2045,6 +2045,7 @@ The curated release notes above are used for the GitHub release.
 
 ### Changed
 
+
 - **Learned skills can be repaired, owner-edited skills are locked.** A
   learning check may propose a patch to a learned skill the session used: one
   passage, matched exactly once, PII-checked, made against a recorded content
@@ -4087,6 +4088,7 @@ test files.
 - Custom Anthropic endpoint discovery, vault secrets with surrounding
   whitespace, and the Voyage model list.
 
+
 ## Earlier — the backlog these releases drew from (2026-05 – 2026-08)
 
 ### The orchestrator hop is gone — one agent loop per turn (2026-08-23)
@@ -4142,6 +4144,7 @@ write filter in the product, meaning the read-only `qa`, `review` and
 `architecture` roles regained file-writing tools after startup — along with
 `coreToolIds`, which disabled lazy tool discovery everywhere. Both are now
 preserved, pinned by a database-backed test.
+
 
 ### Hermes v0.18 adoption — learning loop, verification, Vertex (2026-07-16/17, PRs #237–#245)
 
@@ -5170,6 +5173,8 @@ session 404 status leak, missing `multiuser.orgWorkspaces` registry
 entry, env-var fallback dead in `settings-service.warmCache`, admin
 sidebar nav, impersonation banner placement, and `session.token`
 splicing for `/admin/impersonate/*`.
+
+
 
 ### TUI rewrite on pi-tui
 
