@@ -49,12 +49,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
-- **Import from Claude Code, Codex and Cursor.** The MCP servers page and the
-  setup guide show an administrator which MCP servers and instructions these
-  programs have on the Octipus machine, or in a pasted configuration, and take
-  over the ones ticked. Keys and passwords are not copied, and imported servers
-  stay switched off until you review them. See
-  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
 
 - **A chat continues by itself after a usage limit.** When Claude Code, Codex
   or another CLI model reaches its subscription limit during your chat,
@@ -77,6 +76,13 @@ labels reflect blast radius, not contract guarantees.
   included. `octipus eval --integration --model X` therefore tests X; before, it
   ran the default model whatever X was. The row of a failed tool call carries
   `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
+
+- **Import from Claude Code, Codex and Cursor.** The MCP servers page and the
+  setup guide show an administrator which MCP servers and instructions these
+  programs have on the Octipus machine, or in a pasted configuration, and take
+  over the ones ticked. Keys and passwords are not copied, and imported servers
+  stay switched off until you review them. See
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
 
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,
