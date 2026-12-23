@@ -31,6 +31,7 @@ use super::args::{
     BuildEnv, BuildRequest, CliConnection, CliImage, CliSettings, McpLaunch, Resume, build,
     stable_first, volatile_marker,
 };
+use super::codex_app::STEER_READ;
 use super::codex_context::CodexContextReader;
 use super::parser::{CliOutputParser, CliSignal};
 use super::run::{
@@ -247,6 +248,13 @@ pub fn cli_tool_for(model_id: &str) -> Option<&'static CliTool> {
 }
 
 impl CliTool {
+    /// The CLI prints its whole result at exit (`bufferOutput`): it takes no
+    /// message while it works.
+    #[must_use]
+    pub fn buffers_output(&self) -> bool {
+        self.name == "Mistral Vibe"
+    }
+
     /// `isQuotaError(output)`.
     #[must_use]
     pub fn is_quota_error(&self, output: &str) -> bool {
@@ -988,6 +996,9 @@ struct Shared {
     accepting_steering: bool,
     steering_queue: Vec<Message>,
     live_guidance: Vec<(String, Vec<Message>)>,
+    /// The CLI takes messages into the running turn (Codex over its
+    /// app-server): no interrupt, no waiting for a tool boundary.
+    native_steering: bool,
     accepts_live_guidance: bool,
     live_turn_active: bool,
     live_results_pending: u32,
@@ -1023,6 +1034,10 @@ impl Shared {
             || self.aborted
             || self.steering_queue.is_empty()
         {
+            return;
+        }
+        if self.native_steering {
+            self.submit(io);
             return;
         }
         if self.active_bridge_calls > 0
@@ -1095,6 +1110,13 @@ impl Shared {
         let guidance: Vec<Message> = self.steering_queue.drain(..).collect();
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
+        if self.native_steering {
+            io.steer(uuid.clone(), content.join("\n\n"));
+            let count = guidance.len();
+            self.live_guidance.push((uuid.clone(), guidance));
+            self.emit("thought", json!({ "type": "steering_submitted", "delivery": "Codex turn", "id": uuid, "count": count }));
+            return;
+        }
         // ponytail: Node restores the batch when the pipe write fails; here a
         // failed write ends the run and the close path returns unacknowledged
         // guidance to the queue, which is where restore would put it.
@@ -1166,12 +1188,15 @@ impl Effects {
 }
 
 /// Per-invocation state the hooks own.
+#[allow(clippy::struct_excessive_bools)] // executeCLI's closure state
 struct Invocation {
     shared: Arc<Mutex<Shared>>,
     host: Arc<dyn WorkerHost>,
     setup: Arc<WorkerSetup>,
     tool: &'static CliTool,
     keep_stdin_open: bool,
+    /// Codex over its app-server.
+    codex_app: bool,
     usage: Usage,
     captured_vendor_id: Option<String>,
     vendor_session_started: bool,
@@ -1501,7 +1526,8 @@ impl RunHooks for Invocation {
         {
             let mut sh = self.lock();
             sh.process_running = true;
-            sh.accepts_live_guidance = self.keep_stdin_open;
+            sh.accepts_live_guidance = self.keep_stdin_open || self.codex_app;
+            sh.native_steering = self.codex_app;
             sh.live_tools.clear();
             sh.seen_live_tools.clear();
             sh.live_turn_active = true;
@@ -1512,6 +1538,21 @@ impl RunHooks for Invocation {
     }
 
     fn before_parse(&mut self, event: &Value, io: &mut RunIo) -> Before {
+        if self.codex_app && event["type"] == STEER_READ {
+            let mut sh = self.lock();
+            if let Some(at) = sh
+                .live_guidance
+                .iter()
+                .position(|(u, _)| event["id"] == **u)
+            {
+                let (id, guidance) = sh.live_guidance.remove(at);
+                sh.turn.messages.extend(guidance);
+                sh.emit("thought", json!({ "type": "steering_delivered", "delivery": "Codex read the message", "id": id }));
+            }
+            drop(sh);
+            self.flush();
+            return Before::Skip;
+        }
         if !self.keep_stdin_open {
             return Before::Parse;
         }
@@ -1597,6 +1638,22 @@ impl RunHooks for Invocation {
     }
 
     fn after_parse(&mut self, event: &Value, io: &mut RunIo) {
+        if self.codex_app {
+            let kind = event["type"].as_str();
+            if matches!(kind, Some("turn.completed" | "turn.failed")) {
+                let mut sh = self.lock();
+                if sh.run_error.is_none() && !sh.steering_queue.is_empty() {
+                    sh.submit(io);
+                } else if sh.run_error.is_some() || sh.live_guidance.is_empty() {
+                    sh.accepts_live_guidance = false;
+                    io.end_stdin();
+                }
+                // Otherwise the next turn has started with what was unread.
+                drop(sh);
+                self.flush();
+            }
+            return;
+        }
         if !self.keep_stdin_open {
             return;
         }
@@ -1915,7 +1972,13 @@ impl CliWorker {
     pub fn present_guidance(&self) -> (Vec<Message>, bool) {
         let mut sh = self.lock();
         if sh.accepts_live_guidance {
-            return (sh.steering_queue.clone(), true);
+            // Native steering puts the message into the turn itself.
+            let shown = if sh.native_steering {
+                Vec::new()
+            } else {
+                sh.steering_queue.clone()
+            };
+            return (shown, true);
         }
         let presented: Vec<Message> = sh.steering_queue.drain(..).collect();
         sh.turn.messages.extend(presented.iter().cloned());
@@ -2790,6 +2853,7 @@ impl CliWorker {
             setup: setup.clone(),
             tool,
             keep_stdin_open: built.keep_stdin_open,
+            codex_app: built.codex_app.is_some(),
             usage: Usage::default(),
             captured_vendor_id: None,
             vendor_session_started: false,
@@ -2865,7 +2929,7 @@ impl CliWorker {
             timeout: (setup.timeout_ms > 0).then(|| Duration::from_millis(setup.timeout_ms)),
             active: self.run_link().map(|l| l.active),
             mask: secrets.clone(),
-            buffer_output: tool.name == "Mistral Vibe",
+            buffer_output: tool.buffers_output(),
         };
         let mut parser =
             CliOutputParser::new(cwd.clone()).with_bridged_tools(|n| matches(&BRIDGED_TOOL, n));

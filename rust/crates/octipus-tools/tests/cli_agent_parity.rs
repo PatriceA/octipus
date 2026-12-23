@@ -549,7 +549,8 @@ async fn rust_scenario(root: &Path, bin: &Path, s: &Value) -> Value {
         .get("resume")
         .map(|r| serde_json::from_value(r.clone()).unwrap());
     let system_messages: Vec<String> = serde_json::from_value(s["systemMessages"].clone()).unwrap();
-    let no_var = |_: &str| None;
+    // Node ran `codex exec`; its recordings are compared with that.
+    let no_var = |k: &str| (k == "OCTIPUS_CODEX_TRANSPORT").then(|| "exec".to_owned());
     let env = BuildEnv {
         tmp_dir: tmp.clone(),
         home: home.clone(),

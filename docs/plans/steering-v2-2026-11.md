@@ -131,6 +131,12 @@ Change: each adapter declares:
 Replaces the adapter-name checks (`"Mistral Vibe"` at `worker.rs:2817`,
 `agent_run.rs:497,540`) and `accepts_mid_turn_steering`.
 
+Status, 2026-12-23: only the first flag has a use so far. Codex steers natively
+(`Shared::native_steering`), Claude interrupts, the others wait for a tool
+response; a CLI that prints everything at its end takes nothing mid-turn
+(`CliTool::buffers_output`, now in one place). Add a further flag with the item
+that reads it.
+
 Effort: low.
 
 ## S3. Codex through the app-server (fixes G1), decided 2026-11-25
@@ -141,7 +147,7 @@ still use `codex exec --json` (`cli_agent/args.rs:769-773`). A Codex SDK is
 not an option: the TypeScript one spawns `codex exec`, and the backend is Rust.
 
 Steps:
-1. Spike against the Codex version Octipus pins:
+1. Spike against a current Codex version:
    - record `thread/start`, `turn/start`, `turn/steer` (`expectedTurnId`),
      `turn/interrupt`, approvals and event shapes;
    - save the runs as replay fixtures.
@@ -192,8 +198,28 @@ So the receipt decides S1's three results for Codex: receipt means steered, an
 error or an end without a receipt means refused, and `Indeterminate` is left for
 a process that dies in between.
 
-Still open for step 2: a real account and model, MCP tool approvals, and older
-Codex versions without these methods (check at start, then fall back to `exec`).
+### Steps 2, 3 and 6, built on 2026-12-23
+
+`cli_agent/codex_app.rs` is the client. It turns the server's notifications into
+the events of `codex exec --json`, so parser, usage and budgets are unchanged.
+
+- **All managed Codex runs** use it, children too. `OCTIPUS_CODEX_TRANSPORT=exec`
+  goes back (step 4).
+- **The shell guard needs `bypass_hook_trust` in the thread's config.** The
+  app-server accepts `--dangerously-bypass-hook-trust` and ignores it; the guard
+  would be off without a word.
+- **Late messages:** a refused or unread message starts the next turn in the same
+  process. A Codex version that sends no receipts gets it a second time at most.
+- **Approvals:** `approvalPolicy: never` as with `exec`. Octipus's tools ask
+  through the bridge; Codex's own requests are declined.
+- **Model and effort** are fixed when the thread opens; a steer carries text only.
+- **`/stop`** ends the process as before; `turn/interrupt` is not used.
+
+Open:
+- the acceptance workflows with a real account, then step 4 (remove `exec`);
+- step 5, limits and login. A spent limit already arrives with an error code
+  (`usageLimitExceeded`), without a reset time;
+- Codex's own approval requests in the Octipus approval dialog.
 
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 

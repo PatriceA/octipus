@@ -81,6 +81,11 @@ labels reflect blast radius, not contract guarantees.
   empty before. Each step has the model or tool, tokens, duration and outcome,
   no content.
 
+- **Messages reach Codex while it works.** A message you send during a Codex turn
+  goes into that turn; before, it waited for the next Octipus tool call or a
+  second run. The activity shows when Codex has read it. See
+  [CLI agents](docs/CLI-AGENTS.md#plans-feedback-and-delegation).
+
 - **Full traces of agent runs, off by default.** When an admin turns on
   `trajectories.fullTrace` and the owner of a personal workspace opts in
   (`PATCH /api/me/workspaces/:id` with `{"fullTrace": true}`), each agent run

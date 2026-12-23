@@ -136,7 +136,7 @@ it a second time. A turn that is writing its last answer takes no more messages:
 `auto` queues them. A steered message is also published as `chat.message`
 with `injected: true`.
 
-A buffered CLI root (`bufferOutput`: Mistral Vibe, Antigravity) reads guidance
+A buffered CLI root (`bufferOutput`: Mistral Vibe) reads guidance
 only with a later Octipus tool response and otherwise reports it unhandled at
 the end of its turn, so it does not take input mid-turn: `auto` queues the
 message as the next turn, `steer` is refused. The worker says so
