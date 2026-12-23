@@ -49,6 +49,18 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
+
+- **A chat continues by itself after a usage limit.** When Claude Code, Codex
+  or another CLI model reaches its subscription limit during your chat,
+  Octipus waits for the reset and then continues the request. The chat shows
+  the time, and you can cancel the wait. See
+  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
+
 - **Report a problem from the app.** The account menu drafts a GitHub issue with
   the version, default model, recent errors and failed runs. Keys, addresses
   and ids are removed, you read and edit the text, and you submit it on GitHub
@@ -58,12 +70,6 @@ labels reflect blast radius, not contract guarantees.
 - **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
   the Pipelines and Goals pages and in
   [Which way to get work done](docs/WAYS-TO-WORK.md).
-
-- **A chat continues by itself after a usage limit.** When Claude Code, Codex
-  or another CLI model reaches its subscription limit during your chat,
-  Octipus waits for the reset and then continues the request. The chat shows
-  the time, and you can cancel the wait. See
-  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
 
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
