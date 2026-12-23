@@ -245,7 +245,7 @@ async fn compact_cli(
     let adapter = key.split("@@").next().unwrap_or_default();
     let owner_agent = latest.unwrap_or_default();
     let model_id: Option<String> = sqlx::query_scalar(
-        "SELECT model FROM agents WHERE id = $1::uuid AND session_id = $2::uuid AND user_id = $3",
+        "SELECT model FROM agents WHERE id = $1 AND session_id = $2::uuid AND user_id = $3",
     )
     .bind(&owner_agent)
     .bind(session_id)

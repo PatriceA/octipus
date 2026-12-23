@@ -269,7 +269,13 @@ async fn a_cli_root_starts_in_the_sessions_project_folder() {
     std::fs::write(
         &claude,
         r#"#!/bin/sh
-read -r _input
+read -r input
+if [ "${input#/compact}" != "$input" ]; then
+  echo "$(pwd -P) compact $3" >> "$0.log"
+  echo "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"session_id\":\"$3\"}"
+  echo '{"type":"result","is_error":false,"usage":{"input_tokens":1,"output_tokens":1}}'
+  exit 0
+fi
 echo made > from-cli.txt
 echo "$(pwd -P) $*" | tr '\n' ' ' >> "$0.log"
 echo >> "$0.log"
@@ -291,7 +297,13 @@ echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v",
         "UPDATE model_config SET provider = 'cli', model_id = 'cli/claude', endpoint = NULL WHERE name = 'chat-model'",
     )
     .await;
-    let app = router(state(&pool));
+    // `/compact` is served by the gateway's commands.
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
+            .with_native(Native::new(pool.clone(), env())),
+    ));
     let started = || {
         std::fs::read_to_string(bin.path().join("claude.log"))
             .unwrap_or_default()
@@ -325,6 +337,15 @@ echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v",
     assert!(
         again.starts_with(&format!("{} ", f.repo().display())) && again.contains("--resume"),
         "{again}"
+    );
+
+    // The vendor files its conversation by folder: it is compacted there.
+    let (status, body) = chat(&app, "/compact").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let compacted = started().last().cloned().unwrap();
+    assert!(
+        compacted.starts_with(&format!("{} compact ", f.repo().display())),
+        "{compacted} {body}"
     );
 
     let runs = started().len();

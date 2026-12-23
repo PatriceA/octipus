@@ -132,6 +132,9 @@ labels reflect blast radius, not contract guarantees.
 
 - **Trajectory records hide vault values.** The user's message, the final answer
   and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for
+- `/compact` works in a chat that runs on a vendor CLI. It always failed with a
+  database error.
+
   personal data, so an answer that repeated a password was stored with it. Lines
   written before are not changed; delete old files if that can have happened
   ([Trajectories](docs/OBSERVABILITY.md#trajectories)).
