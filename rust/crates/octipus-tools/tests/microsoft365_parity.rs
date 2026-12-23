@@ -1,11 +1,9 @@
-//! Microsoft 365 parity: the same calls run through Node's `Microsoft365Tool`
-//! handlers (tests/microsoft365-peer.test.ts, under vitest) and through
-//! `octipus_tools::Microsoft365`, each against a fresh fake Graph
+//! Microsoft 365 parity: calls recorded from Node's `Microsoft365Tool` handlers
+//! run through `octipus_tools::Microsoft365`, each against a fresh fake Graph
 //! (tests/fake-graph.py). Answers (results, errors, the manifest) and the
 //! requests Graph saw (method, path, Authorization, Content-Type, body text)
 //! must be equal. `fixtures/microsoft365.json` is Node's side, recorded from
-//! the pinned reference. The tests that still run Node need the repository's
-//! `node_modules` and `python3`.
+//! the pinned reference. Needs `python3`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -14,9 +12,8 @@
     clippy::zombie_processes
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -312,53 +309,6 @@ fn normalize(v: Value, fake: &str) -> Value {
     }
 }
 
-fn node(d: &Path, ops: &[Value]) -> (Value, Value) {
-    let fake = Fake::start(d, "node");
-    let root = node_reference();
-    let ops_file = d.join("ops.json");
-    let out_file = d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/microsoft365.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", d.join("ws"))
-        .env("FAKE_GRAPH", &fake.url)
-        .env("M365_OPS", &ops_file)
-        .env("M365_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "microsoft365 peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    let url = fake.url.clone();
-    let requests = fake.requests();
-    drop(fake);
-    (normalize(answers, &url), normalize(requests, &url))
-}
-
 fn manifest(group: &Microsoft365<Tokens>) -> Value {
     let permissions: Vec<Value> = group
         .permissions()
@@ -536,8 +486,9 @@ fn required_fields_missing_or_null_match_node() {
         }
     }
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
-    assert_eq!(requests, json!([]));
+    let want = saved::saved("microsoft365", "required fields");
+    let (answers, requests) = (&want["answers"], &want["requests"]);
+    assert_eq!(*requests, json!([]));
     for (case, answer) in cases.iter().zip(answers.as_array().unwrap()) {
         assert!(
             answer["result"]["error"]
@@ -549,7 +500,7 @@ fn required_fields_missing_or_null_match_node() {
     }
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node required-field boundaries",
     );
@@ -598,10 +549,10 @@ fn pagination_and_optional_fields_match_node() {
         ));
     }
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
+    let want = saved::saved("microsoft365", "pagination and optional fields");
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node pagination and optional fields",
     );
@@ -620,9 +571,8 @@ fn batch_order_and_request_budget() {
         json!({"query": "mixed", "batch_size": 3, "skip": 0}),
     )];
     let d = tempfile::tempdir().unwrap();
-    let start = std::time::Instant::now();
-    let (answers, requests) = node(d.path(), &cases);
-    let node_elapsed = start.elapsed();
+    let want = saved::saved("microsoft365", "batch order");
+    let (answers, requests) = (&want["answers"], &want["requests"]);
     let start = std::time::Instant::now();
     let got = rust(d.path(), &cases);
     let rust_elapsed = start.elapsed();
@@ -632,14 +582,9 @@ fn batch_order_and_request_budget() {
         answers[0]["result"]["emails"][1]["error"],
         "Failed to fetch email details"
     );
-    assert_side(
-        &cases,
-        &json!({"answers": answers, "requests": requests}),
-        got,
-        "Node batch request budget",
-    );
-    for side in ["node", "rust"] {
-        let log = std::fs::read_to_string(d.path().join(format!("{side}-requests.jsonl"))).unwrap();
+    assert_side(&cases, &want, got, "Node batch request budget");
+    {
+        let log = std::fs::read_to_string(d.path().join("rust-requests.jsonl")).unwrap();
         let ordered: Vec<Value> = log
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -658,7 +603,7 @@ fn batch_order_and_request_budget() {
         }));
     }
     eprintln!(
-        "batch benchmark (includes harness startup): Node={node_elapsed:?}, Rust={rust_elapsed:?}; 1 list + 3 details each"
+        "batch benchmark (includes harness startup): {rust_elapsed:?}; 1 list + 3 details each"
     );
 }
 

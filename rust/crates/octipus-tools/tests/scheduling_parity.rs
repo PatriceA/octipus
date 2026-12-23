@@ -1,18 +1,17 @@
-//! Scheduling tool parity: the same calls run through Node's handlers
-//! (tests/scheduling-peer.ts, src/tools/scheduling/index.ts over
-//! `HookManager`) and through [`octipus_tools::Scheduling`], each against its
-//! own copy of one migrated and seeded database. Answers and the resulting
-//! `hooks` rows must be equal, with fresh times masked and new ids numbered by
-//! first appearance across answers and rows together. Seeded times (2020) and
-//! the stored one-shot time (2099) are kept, so the millisecond cut and the
-//! `scheduledAt` branch are checked. `fixtures/scheduling.json` is Node's
-//! result, recorded from the pinned reference.
+//! Scheduling tool parity: calls recorded from Node's handlers
+//! (src/tools/scheduling/index.ts over `HookManager`) run through
+//! [`octipus_tools::Scheduling`], each against its own copy of one migrated and
+//! seeded database. Answers and the resulting `hooks` rows must be equal, with
+//! fresh times masked and new ids numbered by first appearance across answers
+//! and rows together. Seeded times (2020) and the stored one-shot time (2099)
+//! are kept, so the millisecond cut and the `scheduledAt` branch are checked.
+//! `fixtures/scheduling.json` is Node's result, recorded from the pinned
+//! reference.
 //!
 //! The deliberate fix (known issue #10, no SQL in errors) is checked by
 //! `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,9 +21,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_tools::{Scheduling, ToolContext, ToolGroup, call};
@@ -246,47 +246,6 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
     mask(&json!({ "answers": answers, "rows": rows }))
 }
 
-fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    cmd.arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/scheduling-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url);
-    // The same local clock as this process (cron runs on wall-clock time):
-    // the host zone, unless TZ names another.
-    if let Some(tz) = std::env::var_os("TZ") {
-        cmd.env("TZ", tz);
-    }
-    let out = cmd
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "scheduling peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
     let group: Arc<dyn ToolGroup> = Arc::new(Scheduling::new(db.clone()));
     let mut answers = Vec::new();
@@ -330,30 +289,23 @@ async fn rows(db: &PgPool) -> Value {
     json!({ "hooks": rows })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 fn recorded() -> Value {
@@ -398,7 +350,7 @@ fn assert_semantics(doc: &Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
     assert_eq!(got, recorded());
@@ -408,7 +360,7 @@ async fn rust_matches_the_recorded_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
@@ -461,11 +413,10 @@ fn fixture_is_not_degenerate() {
 }
 
 /// Refusals must leave every column untouched, including `updated_at`.
-/// Compare Node's answers too: a masked final snapshot alone can hide writes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refused_updates_are_atomic_and_owner_scoped() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let calls = vec![
         op(
             U2,
@@ -496,40 +447,25 @@ async fn refused_updates_are_atomic_and_owner_scoped() {
         json!({"result": {"error": "Hook not found"}}),
         json!({"result": {"error": "Hook not found"}}),
     ];
-    for (url, is_node) in [(&node_url, true), (&rust_url, false)] {
-        let db = PgPool::connect(url).await.unwrap();
-        let sql = "SELECT jsonb_agg(to_jsonb(h) ORDER BY id)::text FROM hooks h";
-        let before: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
-        let answers = if is_node {
-            node(url, &calls)
-        } else {
-            rust(&db, &calls).await
-        };
-        assert_eq!(answers, expected, "Node peer: {is_node}");
-        let after: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
-        assert_eq!(after, before, "refusal mutated a row; Node peer: {is_node}");
-    }
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    let sql = "SELECT jsonb_agg(to_jsonb(h) ORDER BY id)::text FROM hooks h";
+    let before: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
+    assert_eq!(rust(&db, &calls).await, expected);
+    let after: String = sqlx::query_scalar(sql).fetch_one(&db).await.unwrap();
+    assert_eq!(after, before, "refusal mutated a row");
 }
 
-/// Diagnostic timings only; isolated databases and equal answers/state.
-/// Includes Node peer startup, so this is not an API latency benchmark.
+/// Diagnostic timings only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "explicit Node/Rust scheduling read benchmark"]
+#[ignore = "explicit scheduling read benchmark"]
 async fn benchmark_hook_reads() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let calls: Vec<_> = (0..30).map(|_| op(U1, "list_hooks", json!({}))).collect();
-    let start = std::time::Instant::now();
-    let node_answers = node(&node_url, &calls);
-    let node_elapsed = start.elapsed();
     let db = PgPool::connect(&rust_url).await.unwrap();
     let start = std::time::Instant::now();
     let rust_answers = rust(&db, &calls).await;
     let rust_elapsed = start.elapsed();
-    assert_eq!(rust_answers, node_answers);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    assert_eq!(rows(&db).await, rows(&node_db).await);
-    eprintln!(
-        "30 hook reads including Node peer startup: Node {node_elapsed:?}; Rust {rust_elapsed:?}"
-    );
+    assert!(rust_answers.iter().all(|a| *a == rust_answers[0]));
+    eprintln!("30 hook reads: {rust_elapsed:?}");
 }

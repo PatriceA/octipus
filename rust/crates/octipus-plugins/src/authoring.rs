@@ -220,17 +220,42 @@ pub fn build_entry(dir: &Path, target_dir: &Path) -> Result<PathBuf, PluginError
 /// # Errors
 /// Validation problems, a failed build or an unreadable tree.
 pub fn pack_dir(dir: &Path, target_dir: &Path) -> Result<pack::Packed, PluginError> {
+    pack_with(dir, Some(target_dir))
+}
+
+/// Pack the package in `dir` as it is, without building: a wasm package ships
+/// the entry it has. What a store packs after `build --check` proved the
+/// shipped component is the source's build, so no submission build script runs.
+///
+/// # Errors
+/// Validation problems, a missing wasm entry or an unreadable tree.
+pub fn pack_prebuilt(dir: &Path) -> Result<pack::Packed, PluginError> {
+    pack_with(dir, None)
+}
+
+fn pack_with(dir: &Path, target_dir: Option<&Path>) -> Result<pack::Packed, PluginError> {
     let problems = validate(dir);
     if !problems.is_empty() {
         return Err(PluginError::Manifest(problems.join("; ")));
     }
     let manifest = read_manifest(dir)?;
+    let wasm = manifest.get("runtime").and_then(Value::as_str) == Some("wasm");
     // Build first: a first build writes Cargo.lock, which belongs in the package.
-    let built = if manifest.get("runtime").and_then(Value::as_str) == Some("wasm") && is_crate(dir)
-    {
-        Some(build_entry(dir, target_dir)?)
-    } else {
-        None
+    let built = match target_dir {
+        Some(t) if wasm && is_crate(dir) => Some(build_entry(dir, t)?),
+        Some(_) => None,
+        None => {
+            let entry = manifest
+                .get("entry")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if wasm && !dir.join(entry).is_file() {
+                return Err(PluginError::Manifest(format!(
+                    "--prebuilt: the entry {entry} is not in the package"
+                )));
+            }
+            None
+        }
     };
     let name = manifest
         .get("name")

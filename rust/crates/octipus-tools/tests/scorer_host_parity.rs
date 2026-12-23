@@ -1,25 +1,23 @@
 //! Scorer host parity: `parseScorers`, `commandScorerShapeError`,
-//! `requoteSplitPath`, `scorerEnvironmentError` and the gate's
-//! `file_exists` / `command_exit_zero` checks answered by Node's real
-//! scorer module (tests/scorer-host-peer.ts, with the real permission check,
-//! flow guard and approval route) and by [`octipus_tools::scorers`] over the
-//! same seeded database and the same tree; the answers must be equal.
+//! `requoteSplitPath`, `scorerEnvironmentError` and the gate's `file_exists` /
+//! `command_exit_zero` checks answered by Node's real scorer module (the real
+//! permission check, flow guard and approval route) and by
+//! [`octipus_tools::scorers`] over the same seeded database and the same tree;
+//! the answers must be equal.
 //!
 //! Covered: every `parseScorers` refusal and normalisation, command shapes
 //! (shell strings behind wrappers, builtins, metacharacters), the path
-//! re-quote, directory switches before and after the spawn, `file_exists`
-//! in the workspace, the project, outside and without a workspace, and
+//! re-quote, directory switches before and after the spawn, `file_exists` in
+//! the workspace, the project, outside and without a workspace, and
 //! `command_exit_zero` passing, failing with output, timing out, cancelled
-//! before and during the run, refused by capability, shape, policy,
-//! permission (ASK, DENY, no user) and the flow guard (a stored secret, a
-//! group thread holding private data and outsider text, an e-mail run that
-//! read private data, a taint the child's own turn gained after an earlier
-//! gate passed), a missing binary, a missing workspace, a spent gate budget
-//! and `any_of`.
+//! before and during the run, refused by capability, shape, policy, permission
+//! (ASK, DENY, no user) and the flow guard (a stored secret, a group thread
+//! holding private data and outsider text, an e-mail run that read private
+//! data, a taint the child's own turn gained after an earlier gate passed), a
+//! missing binary, a missing workspace, a spent gate budget and `any_of`.
 //!
-//! `fixtures/scorer-host.json` is Node's answer (`RECORD_SCORER_HOST_FIXTURE=1`)
-//! so the check outlives src/. Needs Docker (label `octipus-rust-test=1`,
-//! removed on drop); the live comparison also needs `node_modules`.
+//! `fixtures/scorer-host.json` is Node's answer, recorded from the pinned
+//! reference. Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -31,7 +29,6 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -374,59 +371,6 @@ fn unbind(answers: Vec<Value>, world: &Path) -> Vec<Value> {
     serde_json::from_str(&out).unwrap()
 }
 
-fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("ops.json");
-    std::fs::write(&file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    cmd.arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/scorer-host-peer.ts"))
-        .arg(&file)
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url);
-    // Both sides create the personal build caches under the same home, and
-    // their commands speak the same locale.
-    for name in [
-        "HOME",
-        "XDG_CACHE_HOME",
-        "PLAYWRIGHT_BROWSERS_PATH",
-        "LANG",
-        "LC_ALL",
-        "LC_MESSAGES",
-        "LANGUAGE",
-    ] {
-        if let Some(v) = std::env::var_os(name) {
-            cmd.env(name, v);
-        }
-    }
-    let out = cmd
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "scorer host peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn settings() -> ScorerSettings {
     ScorerSettings {
         shell: ShellConfig {
@@ -565,39 +509,15 @@ fn parsed(r: Result<Vec<Scorer>, String>) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
+async fn rust_matches_the_recorded_fixture() {
+    let (_pg, _, pool) = common::start_pg().await;
     sqlx::raw_sql(SEED).execute(&pool).await.unwrap();
     let (_parent, world) = world();
     let ops = bind(&ops(), &world);
     let ours = unbind(rust(&pool, &ops).await, &world);
     assert_eq!(ours.len(), ops.len());
-    let have_node = common::node_reference()
-        .join("node_modules/.bin/tsx")
-        .exists();
-    let recording = std::env::var_os("RECORD_SCORER_HOST_FIXTURE").is_some();
-    if !recording {
-        // The recorded answers hold once src/ is gone.
-        let recorded: Vec<Value> =
-            serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap();
-        assert_eq!(
-            ours, recorded,
-            "Rust differs from the recorded Node answers"
-        );
-    }
-    let expected: Vec<Value> = if have_node {
-        let theirs = unbind(node(&url, &ops), &world);
-        if recording {
-            std::fs::write(
-                fixture(),
-                serde_json::to_string_pretty(&theirs).unwrap() + "\n",
-            )
-            .unwrap();
-        }
-        theirs
-    } else {
-        serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap()
-    };
+    let expected: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap();
     let generic = unbind(ops.clone(), &world);
     for (i, (a, b)) in ours.iter().zip(&expected).enumerate() {
         assert_eq!(a, b, "op {i} differs from Node: {}", generic[i]);

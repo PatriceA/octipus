@@ -1,18 +1,16 @@
-//! Documents tool parity on the database: the same calls run through Node's
-//! handlers (tests/documents-db-peer.test.ts over the real scoped repository,
-//! `readLevel` / `readKnowledge` and `saveExportedDocument`) and through
-//! [`octipus_tools::Documents`] over [`PgDocuments`], each against its own
-//! copy of one migrated and seeded database and its own documents root.
-//! Answers, the `documents` rows (new ids numbered by insertion, fresh times
-//! and the storage root masked), the exported files' bytes and the sessions'
-//! `protection_level` must be equal.
+//! Documents tool parity on the database: calls recorded from Node's handlers
+//! (the real scoped repository, `readLevel` / `readKnowledge` and
+//! `saveExportedDocument`) run through [`octipus_tools::Documents`] over
+//! [`PgDocuments`], each against its own copy of one migrated and seeded
+//! database and its own documents root. Answers, the `documents` rows (new ids
+//! numbered by insertion, fresh times and the storage root masked), the
+//! exported files' bytes and the sessions' `protection_level` must be equal.
 //!
 //! The knowledge search and the renderers are the same stand-ins on both sides
 //! (item 4c makes them native). `fixtures/documents-db.json` is Node's result,
 //! recorded from the pinned reference.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,9 +20,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_tools::documents::{DocumentsHost, KnowledgeHit, PgDocuments, RenderError};
@@ -398,56 +397,6 @@ impl octipus_tools::documents::DocumentsHost for Shared {
     }
 }
 
-fn node(url: &str, root: &Path, protection_on: bool, ops: &[Value]) -> Vec<Value> {
-    let repo = common::node_reference();
-    let d = tempfile::tempdir().unwrap();
-    let (ops_file, searches_file, out_file) = (
-        d.path().join("ops.json"),
-        d.path().join("searches.json"),
-        d.path().join("out.json"),
-    );
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    std::fs::write(&searches_file, searches().to_string()).unwrap();
-    let out = Command::new(repo.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/documents-db.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&repo)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.path().join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", d.path().join("ws"))
-        .env("DOCUMENTS_PATH", root)
-        .env("DATABASE_URL", url)
-        .env("STORAGE_MODE", "external")
-        .env("DOCS_OPS", &ops_file)
-        .env("DOCS_SEARCHES", &searches_file)
-        .env("DOCS_OUT", &out_file)
-        .env("DOCS_PROTECTION", if protection_on { "on" } else { "off" })
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "documents db peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(&std::fs::read_to_string(out_file).unwrap()).unwrap()
-}
-
 /// Answers and rows with new ids numbered by insertion order, fresh times
 /// masked and the storage root replaced; each new row carries its file.
 async fn snapshot(db: &PgPool, root: &Path, answers: Vec<Value>) -> Value {
@@ -498,30 +447,23 @@ async fn snapshot(db: &PgPool, root: &Path, answers: Vec<Value>) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 fn recorded() -> Value {
@@ -585,17 +527,14 @@ fn assert_semantics(doc: &Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn protection_off_hides_levels_but_still_raises_them() {
     let (_pg, url, pool) = start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let ops = vec![
         op(U1, S1, None, "list_documents", json!({ "limit": 1 })),
         op(U1, S2, None, "get_document", json!({ "id": D1 })),
     ];
-    let node_root = tempfile::tempdir().unwrap();
-    let node_answers = node(&node_url, node_root.path(), false, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(&node_db, node_root.path(), node_answers).await;
-    let rust_got = rust_side(&rust_url, false, &ops).await;
-    assert_eq!(rust_got, got);
+    let want = saved::saved("documents-db", "protection off");
+    let got = rust_side(&rust_url, false, &ops).await;
+    assert_eq!(got, want);
     assert!(!got.to_string().contains("protectionLevel"), "{got}");
     assert!(
         got["sessions"][1].as_str().unwrap().ends_with(" 2"),
@@ -607,7 +546,7 @@ async fn protection_off_hides_levels_but_still_raises_them() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_rows() {
     let (_pg, url, pool) = start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let got = rust_side(&rust_url, true, &ops()).await;
     assert_eq!(got, recorded());
     assert_semantics(&got);
@@ -619,7 +558,7 @@ async fn rust_matches_the_recorded_rows() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failures_send_no_sql_and_space_turns_are_refused() {
     let (_pg, url, pool) = start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = tempfile::tempdir().unwrap();
     let answers = rust(
@@ -665,9 +604,9 @@ async fn failures_send_no_sql_and_space_turns_are_refused() {
 /// Falsy limits use the handler default; filename sanitization must preserve
 /// exactly 120 UTF-16 units without letting a title choose the storage path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn limit_and_export_boundaries_match_live_node_rows() {
+async fn limit_and_export_boundaries_match_node_rows() {
     let (_pg, url, pool) = start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let mut ops = Vec::new();
     for limit in [json!(0), Value::Null, json!(false), json!(""), json!(1)] {
         ops.push(op(
@@ -688,11 +627,9 @@ async fn limit_and_export_boundaries_match_live_node_rows() {
             json!({ "title": title, "markdown": "body ✓", "summary": "" }),
         ));
     }
-    let node_root = tempfile::tempdir().unwrap();
-    let answers = node(&node_url, node_root.path(), true, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(&node_db, node_root.path(), answers).await;
-    assert_eq!(rust_side(&rust_url, true, &ops).await, got);
+    let want = saved::saved("documents-db", "limits and exports");
+    let got = rust_side(&rust_url, true, &ops).await;
+    assert_eq!(got, want);
 
     let answers = got["answers"].as_array().unwrap();
     for answer in &answers[1..4] {
@@ -729,7 +666,7 @@ async fn limit_and_export_boundaries_match_live_node_rows() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_levels_converge_without_touching_other_sessions() {
     let (_pg, url, pool) = start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = tempfile::tempdir().unwrap();
     let host = Arc::new(host(&db, root.path(), true));
@@ -777,7 +714,7 @@ async fn concurrent_levels_converge_without_touching_other_sessions() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cache_eviction_preserves_persisted_protection() {
     let (_pg, url, pool) = start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let root = tempfile::tempdir().unwrap();
     let host = host(&db, root.path(), true);

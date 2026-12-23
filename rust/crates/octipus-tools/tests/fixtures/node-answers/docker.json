@@ -1,0 +1,3820 @@
+{
+ "policy matrix": {
+  "answers": [
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose host privileges, shared namespaces and custom container names are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose volumes must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose volumes must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose volumes must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose volumes must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose networks must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose networks must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose networks must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose networks must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secrets must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secrets must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secrets must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secrets must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose configs must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose configs must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose configs must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose configs must be project-owned; external or custom resources are unsupported"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose secret/config files and host environment sources are unsupported; use image-contained configuration"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose build host privileges, SSH forwarding, secrets and additional contexts require a separately configured build runtime"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose build host privileges, SSH forwarding, secrets and additional contexts require a separately configured build runtime"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose build host privileges, SSH forwarding, secrets and additional contexts require a separately configured build runtime"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose build host privileges, SSH forwarding, secrets and additional contexts require a separately configured build runtime"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose build host privileges, SSH forwarding, secrets and additional contexts require a separately configured build runtime"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose build host privileges, SSH forwarding, secrets and additional contexts require a separately configured build runtime"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose published port (dynamic) requires explicit approvedPorts consent"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose published port  requires explicit approvedPorts consent"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose published port 80-81 requires explicit approvedPorts consent"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose published port 80/tcp requires explicit approvedPorts consent"
+   },
+   {
+    "action": "compose",
+    "notExecuted": "Compose published port -1 requires explicit approvedPorts consent"
+   }
+  ],
+  "docker": [
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy0",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy0",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy0",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy0",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy1",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy1",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy1",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy1",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy2",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy2",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy2",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy2",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy3",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy3",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy3",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy3",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy4",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy4",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy4",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy4",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy5",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy5",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy5",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy5",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy6",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy6",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy6",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy6",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy7",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy7",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy7",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy7",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy8",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy8",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy8",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy8",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy9",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy9",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy9",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy9",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy10",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy10",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy10",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy10",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy11",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy11",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy11",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy11",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy12",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy12",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy12",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy12",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy13",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy13",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy13",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy13",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy14",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy14",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy14",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy14",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy15",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy15",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy15",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy15",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy16",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy16",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy16",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy16",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy17",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy17",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy17",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy17",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy18",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy18",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy18",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy18",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy19",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy19",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy19",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy19",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy20",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy20",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy20",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy20",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy21",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy21",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy21",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy21",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy22",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy22",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy22",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy22",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy23",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy23",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy23",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy23",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy24",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy24",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy24",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy24",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy25",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy25",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy25",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy25",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy26",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy26",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy26",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy26",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy27",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy27",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy27",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy27",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy28",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy28",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy28",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy28",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy29",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy29",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy29",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy29",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy30",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy30",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy30",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy30",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy31",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy31",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy31",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy31",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy32",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy32",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy32",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy32",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy33",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy33",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy33",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy33",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy34",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy34",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy34",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy34",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy35",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy35",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy35",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy35",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy36",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy36",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy36",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy36",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy37",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy37",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy37",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy37",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy38",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy38",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy38",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy38",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy39",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy39",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy39",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy39",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy40",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy40",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy40",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy40",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy41",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy41",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy41",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy41",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy42",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy42",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy42",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy42",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy43",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy43",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy43",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy43",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy44",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy44",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy44",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy44",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy45",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy45",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy45",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy45",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy46",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy46",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy46",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy46",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy47",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy47",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy47",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy47",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy48",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy48",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy48",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy48",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy49",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy49",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy49",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy49",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy50",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy50",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy50",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy50",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy51",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy51",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy51",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy51",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy52",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy52",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy52",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy52",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy53",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy53",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy53",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy53",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy54",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy54",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy54",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy54",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "ps",
+     "-a",
+     "--filter",
+     "label=com.docker.compose.project=policy55",
+     "--format",
+     "{{.ID}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "volume",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy55",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "network",
+     "ls",
+     "--filter",
+     "label=com.docker.compose.project=policy55",
+     "--format",
+     "{{.Name}}"
+    ],
+    "cwd": "<world>/repos/good"
+   },
+   {
+    "argv": [
+     "--host",
+     "unix:///var/run/docker.sock",
+     "compose",
+     "--env-file",
+     "/dev/null",
+     "--project-directory",
+     "<world>/repos/good",
+     "-f",
+     "<snapshot>/source.yaml",
+     "-p",
+     "policy55",
+     "config",
+     "--format",
+     "json"
+    ],
+    "files": {
+     "<snapshot>/source.yaml": {
+      "text": "services:\n  web:\n    image: nginx\n    ports: ['4300:80']\n",
+      "mode": "0o600"
+     }
+    },
+    "cwd": "<world>/repos/good"
+   }
+  ],
+  "rows": [
+   "<daemon>:scoped | <world>/repos/good | 11111111-1111-4111-8111-111111111111 | 33333333-3333-4333-8333-333333333333",
+   "<daemon>:taken | /elsewhere | 11111111-1111-4111-8111-111111111111 | -"
+  ]
+ }
+}

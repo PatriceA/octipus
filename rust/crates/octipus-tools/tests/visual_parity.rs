@@ -1,22 +1,20 @@
-//! Visual parity: the same calls run through Node's `VisualTool`
-//! (`VisualAnalyzer`, `ScreenshotCapture` on Playwright, the egress proxy,
-//! the browser bridge and `resolveMedia('see')`; tests/visual-peer.test.ts
-//! under vitest) and through `octipus_tools::Visual` (the `browser` group's
-//! Chromium, the native egress proxy, `BrowserBridge`, `resolve_see`), each
-//! against a fresh fixture server (tests/browser-fixture.py) and the same
-//! Chromium binary. The fake vision provider is the completion both sides
-//! ask: it records every request and answers the op's scripted replies. A
-//! fake extension answers on the bridge after `#connect`.
+//! Visual parity: calls recorded from Node's `VisualTool` (`VisualAnalyzer`,
+//! `ScreenshotCapture` on Playwright, the egress proxy, the browser bridge and
+//! `resolveMedia('see')`) run through `octipus_tools::Visual` (the `browser`
+//! group's Chromium, the native egress proxy, `BrowserBridge`, `resolve_see`),
+//! each against a fresh fixture server (tests/browser-fixture.py) and the same
+//! Chromium binary. The fake vision provider is the completion both sides ask:
+//! it records every request and answers the op's scripted replies. A fake
+//! extension answers on the bridge after `#connect`.
 //!
 //! Compared: results and errors, the completion requests (model, messages,
 //! temperature), the extension's commands, and the requests that reached the
 //! fixture (`#log`). Normalized on both sides: the fixture port (`{P}`), each
-//! image data URL to its type, pixel size and dominant RGB colour (two
-//! launches render to different bytes), and errors to their first line
-//! (Playwright appends a call log). `fixtures/visual.json` is Node's side,
-//! recorded from the pinned reference. The tests need a Chromium
-//! (`OCTIPUS_TEST_CHROMIUM`, else the newest in Playwright's cache) and
-//! `python3`; the tests that still run Node the repository's `node_modules`.
+//! image data URL to its type, pixel size and dominant RGB colour (two launches
+//! render to different bytes), and errors to their first line (Playwright
+//! appends a call log). `fixtures/visual.json` is Node's side, recorded from
+//! the pinned reference. The tests need a Chromium (`OCTIPUS_TEST_CHROMIUM`,
+//! else the newest in Playwright's cache) and `python3`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -25,9 +23,8 @@
     clippy::format_push_string
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader};
 use std::net::IpAddr;
@@ -495,50 +492,6 @@ fn normalize(v: &Value, port: u16) -> Value {
     }
 }
 
-fn node(ops: &[Value], dir: &Path) -> Value {
-    let fixture = Fixture::start();
-    let root = node_reference();
-    let ops_file = dir.join("ops.json");
-    let out_file = dir.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/visual.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir.join("home"))
-        .env("TMPDIR", std::env::temp_dir())
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", dir.join("ws-node"))
-        .env("CHROMIUM", chromium())
-        .env("FIXTURE_PORT", fixture.port.to_string())
-        .env("VISUAL_OPS", &ops_file)
-        .env("VISUAL_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "visual peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    normalize(&raw, fixture.port)
-}
-
 /// Registers a fake extension on `bridge` (the Node peer's rules).
 fn connect(bridge: &Arc<BrowserBridge>, host: &Host, rt: &tokio::runtime::Runtime) {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
@@ -770,7 +723,7 @@ fn preflight_refusals_never_navigate_or_call_the_provider() {
         op("analyze_page", json!({ "url": public })),
         json!({ "tool": "#log" }),
     ]);
-    let want = node(&ops, dir.path());
+    let want = saved::saved("visual", "preflight refusals");
     let got = rust(&ops, dir.path());
     assert_same(&ops, &want, &got);
     let answers = got.as_array().unwrap();
@@ -830,13 +783,11 @@ fn compare_refusal_precedence_matches_node_without_side_effects() {
         ops.push(op("compare_pages", json!({ "urlA": a, "urlB": b })));
     }
     ops.push(json!({ "tool": "#log" }));
-    let start = std::time::Instant::now();
-    let want = node(&ops, dir.path());
-    let node_time = start.elapsed();
+    let want = saved::saved("visual", "compare refusal precedence");
     let start = std::time::Instant::now();
     let got = rust(&ops, dir.path());
     eprintln!(
-        "visual refusal benchmark (5 isolated preflights): node={node_time:?}, rust={:?}",
+        "visual refusal benchmark (5 isolated preflights): {:?}",
         start.elapsed()
     );
     assert_same(&ops, &want, &got);
@@ -887,13 +838,11 @@ fn extension_provider_boundaries_match_node() {
         ));
     }
     ops.push(json!({ "tool": "#log" }));
-    let start = std::time::Instant::now();
-    let want = node(&ops, dir.path());
-    let node_time = start.elapsed();
+    let want = saved::saved("visual", "extension provider boundaries");
     let start = std::time::Instant::now();
     let got = rust(&ops, dir.path());
     eprintln!(
-        "visual compare boundary benchmark (5 calls, 10 captures): node={node_time:?}, rust={:?}",
+        "visual compare boundary benchmark (5 calls, 10 captures): {:?}",
         start.elapsed()
     );
     assert_same(&ops, &want, &got);
@@ -968,13 +917,11 @@ fn network_idle_redirects_and_failed_fetches_match_node() {
         ),
         json!({ "tool": "#log" }),
     ];
-    let start = std::time::Instant::now();
-    let want = node(&ops, dir.path());
-    let node_time = start.elapsed();
+    let want = saved::saved("visual", "network idle");
     let start = std::time::Instant::now();
     let got = rust(&ops, dir.path());
     eprintln!(
-        "visual network-idle benchmark (3 calls, 4 captures): node={node_time:?}, rust={:?}",
+        "visual network-idle benchmark (3 calls, 4 captures): {:?}",
         start.elapsed()
     );
     assert_same(&ops, &want, &got);

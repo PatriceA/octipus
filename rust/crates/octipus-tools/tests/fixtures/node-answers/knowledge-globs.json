@@ -1,0 +1,104 @@
+{
+ "**/*.md": [
+  "<tmp>/ws/a/x.md",
+  "<tmp>/ws/b/c/w1.md",
+  "<tmp>/ws/b/c/w[1].md",
+  "<tmp>/ws/b/c/wx.md",
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/r.md"
+ ],
+ "*.md": [
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/r.md"
+ ],
+ "**/*.{md,txt}": [
+  "<tmp>/ws/a/x.md",
+  "<tmp>/ws/b/c/w1.md",
+  "<tmp>/ws/b/c/w[1].md",
+  "<tmp>/ws/b/c/wx.md",
+  "<tmp>/ws/b/c/z.txt",
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/d.md/inner.txt",
+  "<tmp>/ws/r.md"
+ ],
+ "{*,r}.md": [
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/r.md"
+ ],
+ "b/c/w[0-9].md": [
+  "<tmp>/ws/b/c/w1.md"
+ ],
+ "b/c/w[!0-9].md": [
+  "<tmp>/ws/b/c/wx.md"
+ ],
+ "b/c/w\\[1\\].md": [],
+ "b\\c\\w1.md": [
+  "<tmp>/ws/b/c/w1.md"
+ ],
+ "b/c/w[1.md": [],
+ "b/**": [
+  "<tmp>/ws/b",
+  "<tmp>/ws/b/c",
+  "<tmp>/ws/b/c/Q.MD",
+  "<tmp>/ws/b/c/w1.md",
+  "<tmp>/ws/b/c/w[1].md",
+  "<tmp>/ws/b/c/wx.md",
+  "<tmp>/ws/b/c/z.txt"
+ ],
+ "**/*.MD": [
+  "<tmp>/ws/b/c/Q.MD"
+ ],
+ "a/**/*.md": [
+  "<tmp>/ws/a/x.md"
+ ],
+ "**/.*.md": [
+  "<tmp>/ws/.top.md",
+  "<tmp>/ws/a/.h.md"
+ ],
+ ".*/*.md": [
+  "<tmp>/ws/.dot/v.md"
+ ],
+ "**": [
+  "<tmp>/ws",
+  "<tmp>/ws/a",
+  "<tmp>/ws/a/lnk",
+  "<tmp>/ws/a/x.md",
+  "<tmp>/ws/b",
+  "<tmp>/ws/b/c",
+  "<tmp>/ws/b/c/Q.MD",
+  "<tmp>/ws/b/c/w1.md",
+  "<tmp>/ws/b/c/w[1].md",
+  "<tmp>/ws/b/c/wx.md",
+  "<tmp>/ws/b/c/z.txt",
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/d.md/inner.txt",
+  "<tmp>/ws/r.md"
+ ],
+ "../*/**/*.md": [
+  "<tmp>/side/deep/s.md",
+  "<tmp>/ws/a/x.md",
+  "<tmp>/ws/b/c/w1.md",
+  "<tmp>/ws/b/c/w[1].md",
+  "<tmp>/ws/b/c/wx.md",
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/r.md"
+ ],
+ "./b/../*.md": [
+  "<tmp>/ws/d.md",
+  "<tmp>/ws/r.md"
+ ],
+ "nope/*.md": [],
+ "a/lnk/*/*.txt": [
+  "<tmp>/ws/a/lnk/c/z.txt"
+ ],
+ "{a,b/{c,x}}/*.md": [
+  "<tmp>/ws/a/x.md",
+  "<tmp>/ws/b/c/w1.md",
+  "<tmp>/ws/b/c/w[1].md",
+  "<tmp>/ws/b/c/wx.md"
+ ],
+ "x{y}.md": [],
+ "<tmp>/ws/b/*/*.txt": [
+  "<tmp>/ws/b/c/z.txt"
+ ]
+}

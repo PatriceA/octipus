@@ -1,18 +1,15 @@
-//! Filesystem tool parity: the same calls run through Node's handlers
-//! (tests/filesystem-peer.ts, src/tools/filesystem/index.ts) and through this
-//! crate, each on a fresh copy of one fixture tree at the same path, must give
-//! equal answers and leave equal trees. `fixtures/filesystem.json` is Node's
-//! answer, recorded from the pinned reference. The tests that still run Node
-//! need the repository's `node_modules`.
+//! Filesystem tool parity: calls recorded from Node's handlers
+//! (src/tools/filesystem/index.ts) run through this crate, each on a fresh copy
+//! of one fixture tree at the same path, must give equal answers and leave
+//! equal trees. `fixtures/filesystem.json` is Node's answer, recorded from the
+//! pinned reference.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::collections::BTreeMap;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 use octipus_tools::{Filesystem, ToolContext, ToolError, WorkspaceConfig, call};
@@ -639,42 +636,6 @@ fn ops() -> Vec<Value> {
     ]
 }
 
-fn node(world: &World, ops: &[Value]) -> Vec<Value> {
-    let root = node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let ops = Value::Array(ops.iter().map(|o| world.subst(o)).collect());
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/filesystem-peer.ts"))
-        .arg(ops.to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("WORKSPACE_PATH", &world.root)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "filesystem peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn rust(world: &World, ops: &[Value]) -> Vec<Value> {
     let group = Filesystem::new(WorkspaceConfig {
         root_path: world.root.clone(),
@@ -846,16 +807,20 @@ fn edge_cases_match_node_without_changing_the_baseline() {
         op("read_file", json!({"path": "a.txt"})),
     ];
     let world = World::new();
-    let (node_answers, node_tree) = run(&world, node, &ops);
+    let want = saved::saved("filesystem", "edge cases");
     let (rust_answers, rust_tree) = run(&world, rust, &ops);
     assert_eq!(rust_answers.len(), ops.len());
+    let got = saved::stable(
+        &json!({ "answers": rust_answers, "tree": rust_tree }),
+        &world.root,
+    );
     for (i, op) in ops.iter().enumerate() {
-        assert_eq!(rust_answers[i], node_answers[i], "edge op {i}: {op}");
+        assert_eq!(got["answers"][i], want["answers"][i], "edge op {i}: {op}");
     }
-    assert_eq!(rust_tree, node_tree);
+    assert_eq!(got["tree"], want["tree"]);
 }
 
-/// Check the safety boundary and legacy JS character classes against live Node
+/// Check the safety boundary and legacy JS character classes against Node
 /// without changing the recorded fixture. Each run owns a fresh filesystem.
 #[test]
 fn regexp_boundaries_match_node() {
@@ -908,14 +873,17 @@ fn regexp_boundaries_match_node() {
         ));
     }
     let world = World::new();
-    let (node_answers, node_tree) = run(&world, node, &ops);
+    let want = saved::saved("filesystem", "regular expressions");
     let (rust_answers, rust_tree) = run(&world, rust, &ops);
-    assert_eq!(node_answers.len(), ops.len());
     assert_eq!(rust_answers.len(), ops.len());
+    let got = saved::stable(
+        &json!({ "answers": rust_answers, "tree": rust_tree }),
+        &world.root,
+    );
     for (i, op) in ops.iter().enumerate() {
-        assert_eq!(rust_answers[i], node_answers[i], "regex op {i}: {op}");
+        assert_eq!(got["answers"][i], want["answers"][i], "regex op {i}: {op}");
     }
-    assert_eq!(rust_tree, node_tree);
+    assert_eq!(got["tree"], want["tree"]);
 }
 
 /// Node hangs on catastrophic backtracking; Rust stops at the step budget

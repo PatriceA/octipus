@@ -1,0 +1,455 @@
+{
+ "audit rows": {
+  "messages": [
+   "Network access to denied.example:443 (https) is denied by the operator's egress policy for tool git as role coding — global rule 1 (deny denied.example): no. Do not retry this host; use an allowed source or ask the user.",
+   "Network access to git://x.example/r:0 (ssh) is denied by the operator's egress policy for tool git as role coding — a git transport the egress policy cannot judge. Do not retry this host; use an allowed source or ask the user.",
+   "Network access to resolves.example:2222 (ssh) is denied by the operator's egress policy for tool git as role coding — global rule 1 (deny 203.0.113.0/24). Do not retry this host; use an allowed source or ask the user.",
+   "Network access to 203.0.113.9:443 (https) is denied by the operator's egress policy for tool git — global rule 1 (deny 203.0.113.0/24). Do not retry this host; use an allowed source or ask the user.",
+   "Network access to chain.example:443 (https) is denied by the operator's egress policy for tool git as role coding — role general rule 1 (deny chain.example). Do not retry this host; use an allowed source or ask the user."
+  ],
+  "rows": [
+   {
+    "userId": "system",
+    "action": "permission_denied",
+    "resourceType": "egress",
+    "resourceId": "203.0.113.9:443",
+    "sessionId": null,
+    "details": {
+     "host": "203.0.113.9",
+     "path": "git",
+     "port": 443,
+     "role": null,
+     "rule": "global rule 1 (deny 203.0.113.0/24)",
+     "tool": "git",
+     "scheme": "https"
+    }
+   },
+   {
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "action": "permission_denied",
+    "resourceType": "egress",
+    "resourceId": "chain.example:443",
+    "sessionId": "22222222-2222-4222-8222-222222222222",
+    "details": {
+     "host": "chain.example",
+     "path": "git",
+     "port": 443,
+     "role": "coding",
+     "rule": "role general rule 1 (deny chain.example)",
+     "tool": "git",
+     "scheme": "https"
+    }
+   },
+   {
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "action": "permission_denied",
+    "resourceType": "egress",
+    "resourceId": "denied.example:443",
+    "sessionId": "22222222-2222-4222-8222-222222222222",
+    "details": {
+     "host": "denied.example",
+     "path": "git",
+     "port": 443,
+     "role": "coding",
+     "rule": "global rule 1 (deny denied.example): no",
+     "tool": "git",
+     "scheme": "https"
+    }
+   },
+   {
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "action": "permission_denied",
+    "resourceType": "egress",
+    "resourceId": "git://x.example/r:0",
+    "sessionId": "22222222-2222-4222-8222-222222222222",
+    "details": {
+     "host": "git://x.example/r",
+     "path": "git",
+     "port": 0,
+     "role": "coding",
+     "rule": "a git transport the egress policy cannot judge",
+     "tool": "git",
+     "scheme": "ssh"
+    }
+   },
+   {
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "action": "permission_denied",
+    "resourceType": "egress",
+    "resourceId": "resolves.example:2222",
+    "sessionId": "22222222-2222-4222-8222-222222222222",
+    "details": {
+     "host": "resolves.example",
+     "path": "git",
+     "port": 2222,
+     "role": "coding",
+     "rule": "global rule 1 (deny 203.0.113.0/24)",
+     "tool": "git",
+     "scheme": "ssh"
+    }
+   }
+  ]
+ },
+ "empty session refusal": [
+  "Network access to denied.example:443 (https) is denied by the operator's egress policy for tool git — global rule 1 (deny denied.example). Do not retry this host; use an allowed source or ask the user."
+ ],
+ "unicode hosts": {
+  "decisions": [
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "default (allow)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex﻿ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "global rule 1 (deny example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex﻿ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "example.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex ample.com",
+    "rule": "malformed host or port"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": true,
+    "host": "example.com",
+    "rule": "global rule 1 (allow example.com)"
+   },
+   {
+    "port": 443,
+    "scheme": "https",
+    "allowed": false,
+    "host": "ex﻿ample.com",
+    "rule": "malformed host or port"
+   }
+  ],
+  "hosts": [
+   null,
+   null,
+   "example.com",
+   null,
+   "example.com",
+   null,
+   "example.com",
+   "example.com",
+   "example.com",
+   "example.com",
+   "example.com",
+   null,
+   "example.com",
+   null,
+   "example.com",
+   null
+  ],
+  "addresses": []
+ }
+}

@@ -1,0 +1,596 @@
+{
+ "boundary cases": {
+  "answers": [
+   {
+    "action": "generate",
+    "notExecuted": "'dog-2.png' already exists; generate_image writes new files only.",
+    "usage": [],
+    "media": []
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "four-refs.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 1,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.042,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/four-refs.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "four-refs.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "notExecuted": "At most 4 reference images.",
+    "usage": [],
+    "media": []
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "unicode-limit.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 1,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.042,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/unicode-limit.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "unicode-limit.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "notExecuted": "prompt is 4001 characters; at most 4000.",
+    "usage": [],
+    "media": []
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "trim-limit.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 1,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.042,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/trim-limit.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "trim-limit.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "zero.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 1,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.042,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/zero.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "zero.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "negative.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 1,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.042,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/negative.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "negative.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "fraction.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      },
+      {
+       "path": "fraction-2.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 2,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.084,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/fraction.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "fraction.png"
+     },
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/fraction-2.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "fraction-2.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "string-fraction.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      },
+      {
+       "path": "string-fraction-2.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 2,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.084,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/string-fraction.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "string-fraction.png"
+     },
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/string-fraction-2.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "string-fraction-2.png"
+     }
+    ]
+   },
+   {
+    "action": "generate",
+    "result": {
+     "images": [
+      {
+       "path": "null.png",
+       "mimeType": "image/png",
+       "width": 30,
+       "height": 20
+      }
+     ],
+     "model": "gpt",
+     "note": "Saved and shown to the person with your answer. To check an image yourself, call vision__view_image with its path."
+    },
+    "usage": [
+     {
+      "model": "gpt-image-1",
+      "modelConfigName": "gpt",
+      "requestType": "image_generation",
+      "provider": "openai",
+      "userId": "11111111-2222-3333-4444-555555555555",
+      "sessionId": "s1",
+      "agentId": "agent-1",
+      "accountingMetadata": {
+       "images": 1,
+       "imageCostSource": "list price"
+      },
+      "reportedCost": 0.042,
+      "failed": false
+     }
+    ],
+    "media": [
+     {
+      "kind": "image",
+      "path": "<root>/ws/users/11111111-2222-3333-4444-555555555555/workspaces/default/files/null.png",
+      "mimeType": "image/png",
+      "deliver": "attach",
+      "filename": "null.png"
+     }
+    ]
+   }
+  ],
+  "requests": [
+   {
+    "method": "POST",
+    "path": "/v1/images/edits",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "form": [
+     {
+      "name": "model",
+      "value": "gpt-image-1"
+     },
+     {
+      "name": "prompt",
+      "value": "cat"
+     },
+     {
+      "name": "n",
+      "value": "1"
+     },
+     {
+      "name": "size",
+      "value": "1024x1024"
+     },
+     {
+      "name": "image[]",
+      "filename": "reference-0.png",
+      "type": "image/png",
+      "size": 118,
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+     },
+     {
+      "name": "image[]",
+      "filename": "reference-1.jpeg",
+      "type": "image/jpeg",
+      "size": 269,
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+     },
+     {
+      "name": "image[]",
+      "filename": "reference-2.png",
+      "type": "image/png",
+      "size": 118,
+      "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+     },
+     {
+      "name": "image[]",
+      "filename": "reference-3.jpeg",
+      "type": "image/jpeg",
+      "size": 269,
+      "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+     }
+    ]
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+     "n": 1,
+     "size": "1024x1024"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "n": 1,
+     "size": "1024x1024"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "cat",
+     "n": 1,
+     "size": "1024x1024"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "cat",
+     "n": 1,
+     "size": "1024x1024"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "cat",
+     "n": 2,
+     "size": "1024x1024"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "cat",
+     "n": 2,
+     "size": "1024x1024"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/images/generations",
+    "headers": {
+     "authorization": "Bearer sk-row"
+    },
+    "json": {
+     "model": "gpt-image-1",
+     "prompt": "cat",
+     "n": 1,
+     "size": "1024x1024"
+    }
+   }
+  ],
+  "files": [
+   {
+    "path": "dog-2.png",
+    "mode": "644",
+    "sha256": "99341d56cc28805370b9f449c044a4cf00a1e7eb003362116c814fd96899c55c"
+   },
+   {
+    "path": "four-refs.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "fraction-2.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "fraction.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "negative.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "notimage.txt",
+    "mode": "644",
+    "sha256": "c9ecf5e54c7b3f2640ecca21f96d4c3625a2b7935104f41c5ede29935a9e52c9"
+   },
+   {
+    "path": "null.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "ref.jpg",
+    "mode": "644",
+    "sha256": "969c755d5b547aa4e908445465f20d4e36a4f8beb7533a5812db6394b3de766c"
+   },
+   {
+    "path": "ref.png",
+    "mode": "644",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "string-fraction-2.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "string-fraction.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "trim-limit.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "unicode-limit.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   },
+   {
+    "path": "zero.png",
+    "mode": "600",
+    "sha256": "0242e7db100c334e847ac54a3a2e7ab4ea68bb19529e67667f6f68d6e7b7cdf8"
+   }
+  ]
+ }
+}

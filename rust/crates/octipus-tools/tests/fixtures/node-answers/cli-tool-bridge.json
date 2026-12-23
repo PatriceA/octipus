@@ -1,0 +1,206 @@
+{
+ "nested-fingerprint-and-tool-scope": {
+  "responses": [
+   {
+    "id": "first",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"write\",\"args\":{\"obj\":{\"z\":1,\"a\":2},\"arr\":[1,2]}}"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "replay",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+       },
+       {
+        "type": "text",
+        "text": "{\"name\":\"write\",\"args\":{\"obj\":{\"z\":1,\"a\":2},\"arr\":[1,2]}}"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "conflict",
+    "response": {
+     "status": 400,
+     "body": {
+      "error": "clientRequestId \"same\" was already used for a different write call in this run. Use a new clientRequestId for new work.",
+      "code": "CLIENT_REQUEST_ID_REUSED",
+      "executed": false
+     }
+    }
+   },
+   {
+    "id": "other",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"other\",\"args\":{}}"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "again",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"write\",\"args\":{}}"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "executes": [
+   {
+    "args": {
+     "obj": {
+      "z": 1,
+      "a": 2
+     },
+     "arr": [
+      1,
+      2
+     ]
+    },
+    "name": "write"
+   },
+   {
+    "args": {},
+    "name": "other"
+   },
+   {
+    "args": {},
+    "name": "write"
+   }
+  ],
+  "abandoned": [],
+  "undelivered": [],
+  "delivered": 5
+ },
+ "raw-validation-key-order": {
+  "responses": [
+   {
+    "id": "invalid",
+    "response": {
+     "status": 400,
+     "body": {
+      "error": "Invalid tool call: Unrecognized keys: \"z\", \"a\""
+     }
+    }
+   },
+   {
+    "id": "null-args",
+    "response": {
+     "status": 400,
+     "body": {
+      "error": "Invalid tool call: Invalid input: expected record, received null"
+     }
+    }
+   },
+   {
+    "id": "valid",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "{\"name\":\"ok\",\"args\":{}}"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "executes": [
+   {
+    "args": {},
+    "name": "ok"
+   }
+  ],
+  "abandoned": [],
+  "undelivered": [],
+  "delivered": 3
+ },
+ "throwing-call-does-not-poison-key": {
+  "responses": [
+   {
+    "id": "first",
+    "response": {
+     "status": 500,
+     "body": {
+      "error": "Tool call failed"
+     }
+    }
+   },
+   {
+    "id": "retry",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "recovered"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "id": "replay",
+    "response": {
+     "status": 200,
+     "body": {
+      "content": [
+       {
+        "type": "text",
+        "text": "Result of the earlier call with this clientRequestId; the tool was not run again."
+       },
+       {
+        "type": "text",
+        "text": "recovered"
+       }
+      ]
+     }
+    }
+   }
+  ],
+  "executes": [
+   {
+    "args": {},
+    "name": "write"
+   },
+   {
+    "args": {},
+    "name": "write"
+   }
+  ],
+  "abandoned": [],
+  "undelivered": [],
+  "delivered": 3
+ }
+}

@@ -1,15 +1,13 @@
-//! Git tool parity: the same calls run through Node's handlers
-//! (tests/git-peer.ts, src/tools/git/index.ts) and through this crate, each on
-//! a freshly scripted set of repositories at the same path, must give equal
-//! answers and leave equal repositories (work trees, index, refs, history
-//! subjects, stashes, config, and the markers a repository-named program would
-//! create). `fixtures/git.json` is Node's answer, recorded from the pinned
-//! reference. The tests that still run Node need the repository's
-//! `node_modules`.
+//! Git tool parity: calls recorded from Node's handlers
+//! (src/tools/git/index.ts) run through this crate, each on a freshly scripted
+//! set of repositories at the same path, must give equal answers and leave
+//! equal repositories (work trees, index, refs, history subjects, stashes,
+//! config, and the markers a repository-named program would create).
+//! `fixtures/git.json` is Node's answer, recorded from the pinned reference.
 //!
 //! git runs with a private HOME, no system config and the C locale on both
-//! sides; the Rust side runs in a child test process so its git sees the
-//! same environment. Commit ids and times are normalised.
+//! sides; the Rust side runs in a child test process so its git sees the same
+//! environment. Commit ids and times are normalised.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -18,9 +16,6 @@
     clippy::case_sensitive_file_extension_comparisons
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -638,38 +633,6 @@ fn ops() -> Vec<Value> {
     ops
 }
 
-fn node(world: &World, ops: &[Value]) -> Vec<Value> {
-    let root = node_reference();
-    let ops = Value::Array(ops.iter().map(|o| world.subst(o)).collect());
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    isolated(&mut cmd, &world.d);
-    let out = cmd
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/git-peer.ts"))
-        .arg(ops.to_string())
-        .current_dir(&root)
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "git peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 /// The real evaluator under an op's policy, with DNS stubbed to "does not
 /// resolve" (the `.example` hosts never do): judged by name, as Node is.
 fn judged(policy: &Value) -> Git {
@@ -972,9 +935,9 @@ fn quoted_local_receivers_are_hardened_or_refused() {
 
 /// Diagnostic benchmark, run explicitly once. No wall-clock assertion: host
 /// load must not turn a semantic test into a flaky latency gate. This measures
-/// a batch including peer startup, not production API latency.
+/// a batch including startup, not production API latency.
 #[test]
-#[ignore = "explicit Node/Rust local-read benchmark"]
+#[ignore = "explicit local-read benchmark"]
 fn benchmark_local_reads() {
     let _serial = SERIAL
         .lock()
@@ -991,19 +954,12 @@ fn benchmark_local_reads() {
         .collect();
     world.reset();
     let start = std::time::Instant::now();
-    let mut from_node = node(&world, &ops);
-    let node_elapsed = start.elapsed();
-    let node_tree = world.tree();
-    world.reset();
-    let start = std::time::Instant::now();
-    let mut from_rust = rust(&world, &ops);
+    let answers = rust(&world, &ops);
     let rust_elapsed = start.elapsed();
-    for answer in from_node.iter_mut().chain(from_rust.iter_mut()) {
-        world.normalise(answer);
-    }
-    assert_eq!(from_rust, from_node);
-    assert_eq!(world.tree(), node_tree);
-    eprintln!(
-        "30 local reads including peer startup: Node {node_elapsed:?}; Rust {rust_elapsed:?}"
+    assert_eq!(answers.len(), ops.len());
+    assert!(
+        answers.iter().all(|a| a.get("result").is_some()),
+        "{answers:?}"
     );
+    eprintln!("30 local reads including startup: {rust_elapsed:?}");
 }

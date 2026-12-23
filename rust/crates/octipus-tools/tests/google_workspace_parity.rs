@@ -1,11 +1,9 @@
-//! Google Workspace parity: the same calls run through Node's
-//! `GoogleWorkspaceTool` handlers (tests/google-workspace-peer.test.ts, under
-//! vitest) and through `octipus_tools::GoogleWorkspace`, each against a fresh
+//! Google Workspace parity: calls recorded from Node's `GoogleWorkspaceTool`
+//! handlers run through `octipus_tools::GoogleWorkspace`, each against a fresh
 //! fake Google (tests/fake-google.py). Answers (results, errors, the manifest)
-//! and the requests Google saw (method, path, Authorization, Content-Type,
-//! body text) must be equal. `fixtures/google_workspace.json` is Node's side,
-//! recorded from the pinned reference. The tests that still run Node need the
-//! repository's `node_modules` and `python3`.
+//! and the requests Google saw (method, path, Authorization, Content-Type, body
+//! text) must be equal. `fixtures/google_workspace.json` is Node's side,
+//! recorded from the pinned reference. Needs `python3`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -14,9 +12,8 @@
     clippy::zombie_processes
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -117,53 +114,6 @@ fn normalize(v: Value, fake: &str) -> Value {
         ),
         other => js::normalize(other),
     }
-}
-
-fn node(d: &Path, ops: &[Value]) -> (Value, Value) {
-    let fake = Fake::start(d, "node");
-    let root = node_reference();
-    let ops_file = d.join("ops.json");
-    let out_file = d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/google-workspace.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", d.join("ws"))
-        .env("FAKE_GRAPH", &fake.url)
-        .env("M365_OPS", &ops_file)
-        .env("M365_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "google-workspace peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    let url = fake.url.clone();
-    let requests = fake.requests();
-    drop(fake);
-    (normalize(answers, &url), normalize(requests, &url))
 }
 
 fn manifest(group: &GoogleWorkspace<Tokens>) -> Value {
@@ -613,8 +563,9 @@ fn required_fields_missing_or_null_match_node() {
         }
     }
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
-    assert_eq!(requests, json!([]));
+    let want = saved::saved("google-workspace", "required fields");
+    let (answers, requests) = (&want["answers"], &want["requests"]);
+    assert_eq!(*requests, json!([]));
     for (case, answer) in cases.iter().zip(answers.as_array().unwrap()) {
         assert!(
             answer["result"]["error"]
@@ -626,7 +577,7 @@ fn required_fields_missing_or_null_match_node() {
     }
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node required-field boundaries",
     );
@@ -674,10 +625,10 @@ fn optional_fields_match_node() {
         ));
     }
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
+    let want = saved::saved("google-workspace", "optional fields");
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node optional fields",
     );
@@ -712,10 +663,10 @@ fn metadata_shapes_match_node() {
         })
         .collect();
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
+    let want = saved::saved("google-workspace", "metadata shapes");
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node metadata shapes",
     );
@@ -798,7 +749,8 @@ fn batch_order_request_budget_and_repeat_calls_match_node() {
         ),
     ];
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
+    let want = saved::saved("google-workspace", "batch order and repeats");
+    let (answers, requests) = (&want["answers"], &want["requests"]);
     assert_eq!(
         answers[0], answers[2],
         "repeat call must retain its full result"
@@ -807,7 +759,7 @@ fn batch_order_request_budget_and_repeat_calls_match_node() {
     let started = std::time::Instant::now();
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node batch/repeat budget",
     );
@@ -839,10 +791,10 @@ fn structured_values_and_unicode_boundaries_match_node() {
         ));
     }
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
+    let want = saved::saved("google-workspace", "structured values and unicode");
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node structured/Unicode boundaries",
     );
@@ -872,7 +824,8 @@ fn api_family_failures_and_recovery_match_node_without_retries() {
     }
     cases.push(op("gmail_labels", json!({})));
     let d = tempfile::tempdir().unwrap();
-    let (answers, requests) = node(d.path(), &cases);
+    let want = saved::saved("google-workspace", "failures and recovery");
+    let (answers, requests) = (&want["answers"], &want["requests"]);
     assert_eq!(requests.as_array().unwrap().len(), cases.len());
     for (case, answer) in cases.iter().zip(answers.as_array().unwrap()).take(21) {
         assert!(answer["error"].is_string(), "{case}: {answer}");
@@ -881,14 +834,14 @@ fn api_family_failures_and_recovery_match_node_without_retries() {
     assert!(answers[21]["result"].is_object(), "{answers}");
     assert_side(
         &cases,
-        &json!({"answers": answers, "requests": requests}),
+        &want,
         rust(d.path(), &cases),
         "Node API-family failures and recovery",
     );
 }
 
 /// Every registered handler has a baseline operation; additions cannot silently
-/// escape the live differential and recorded-fixture checks.
+/// escape the recorded-fixture checks.
 #[test]
 fn baseline_exercises_every_registered_handler() {
     let group = GoogleWorkspace::with_root(Tokens, "http://127.0.0.1:1/");

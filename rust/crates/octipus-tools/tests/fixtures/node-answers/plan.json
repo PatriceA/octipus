@@ -1,0 +1,253 @@
+{
+ "task limits and guests": [
+  {
+   "result": {
+    "count": 0,
+    "tasks": []
+   }
+  },
+  {
+   "result": {
+    "count": 1,
+    "tasks": [
+     {
+      "id": "88888888-8888-4888-8888-888888888884",
+      "owner_agent": "coding",
+      "task_kind": "finding",
+      "status": "in_progress",
+      "updated_at": "2020-01-01T10:00:04.000Z",
+      "output_preview": "{\"text\":5}"
+     }
+    ]
+   }
+  },
+  {
+   "result": {
+    "count": 1,
+    "tasks": [
+     {
+      "id": "88888888-8888-4888-8888-888888888883",
+      "owner_agent": "coding",
+      "task_kind": "review",
+      "status": "failed",
+      "updated_at": "2020-01-01T10:00:03.000Z",
+      "output_preview": "{}"
+     }
+    ]
+   }
+  },
+  {
+   "result": {
+    "error": "Task is not in the current session."
+   }
+  },
+  {
+   "result": {
+    "error": "Task is not in the current session."
+   }
+  },
+  {
+   "result": {
+    "count": 5,
+    "tasks": [
+     {
+      "id": "<new 1>",
+      "owner_agent": "writer",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:06.000Z",
+      "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888884",
+      "owner_agent": "coding",
+      "task_kind": "finding",
+      "status": "in_progress",
+      "updated_at": "2020-01-01T10:00:04.000Z",
+      "output_preview": "{\"text\":5}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888883",
+      "owner_agent": "coding",
+      "task_kind": "review",
+      "status": "failed",
+      "updated_at": "2020-01-01T10:00:03.000Z",
+      "output_preview": "{}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888882",
+      "owner_agent": "research",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.000Z",
+      "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888881",
+      "owner_agent": "coding",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.999Z",
+      "output_preview": "short"
+     }
+    ]
+   }
+  },
+  {
+   "result": {
+    "count": 5,
+    "tasks": [
+     {
+      "id": "<new 1>",
+      "owner_agent": "writer",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:06.000Z",
+      "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888884",
+      "owner_agent": "coding",
+      "task_kind": "finding",
+      "status": "in_progress",
+      "updated_at": "2020-01-01T10:00:04.000Z",
+      "output_preview": "{\"text\":5}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888883",
+      "owner_agent": "coding",
+      "task_kind": "review",
+      "status": "failed",
+      "updated_at": "2020-01-01T10:00:03.000Z",
+      "output_preview": "{}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888882",
+      "owner_agent": "research",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.000Z",
+      "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888881",
+      "owner_agent": "coding",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.999Z",
+      "output_preview": "short"
+     }
+    ]
+   }
+  },
+  {
+   "result": {
+    "count": 1,
+    "tasks": [
+     {
+      "id": "<new 1>",
+      "owner_agent": "writer",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:06.000Z",
+      "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+     }
+    ]
+   }
+  },
+  {
+   "result": {
+    "count": 5,
+    "tasks": [
+     {
+      "id": "<new 1>",
+      "owner_agent": "writer",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:06.000Z",
+      "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888884",
+      "owner_agent": "coding",
+      "task_kind": "finding",
+      "status": "in_progress",
+      "updated_at": "2020-01-01T10:00:04.000Z",
+      "output_preview": "{\"text\":5}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888883",
+      "owner_agent": "coding",
+      "task_kind": "review",
+      "status": "failed",
+      "updated_at": "2020-01-01T10:00:03.000Z",
+      "output_preview": "{}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888882",
+      "owner_agent": "research",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.000Z",
+      "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888881",
+      "owner_agent": "coding",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.999Z",
+      "output_preview": "short"
+     }
+    ]
+   }
+  },
+  {
+   "result": {
+    "count": 5,
+    "tasks": [
+     {
+      "id": "<new 1>",
+      "owner_agent": "writer",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:06.000Z",
+      "output_preview": "é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀é😀…"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888884",
+      "owner_agent": "coding",
+      "task_kind": "finding",
+      "status": "in_progress",
+      "updated_at": "2020-01-01T10:00:04.000Z",
+      "output_preview": "{\"text\":5}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888883",
+      "owner_agent": "coding",
+      "task_kind": "review",
+      "status": "failed",
+      "updated_at": "2020-01-01T10:00:03.000Z",
+      "output_preview": "{}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888882",
+      "owner_agent": "research",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.000Z",
+      "output_preview": "{\"1\":\"one\",\"2\":null,\"a\":{\"y\":2,\"z\":1},\"b\":[1,2.5]}"
+     },
+     {
+      "id": "88888888-8888-4888-8888-888888888881",
+      "owner_agent": "coding",
+      "task_kind": "agent_output",
+      "status": "done",
+      "updated_at": "2020-01-01T10:00:02.999Z",
+      "output_preview": "short"
+     }
+    ]
+   }
+  }
+ ]
+}

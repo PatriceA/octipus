@@ -193,7 +193,6 @@ export default function ChatPage() {
   const newSessionParam = search.get('new');
   const requestedTool = search.get('tool');
   const companionChat = useCompanionChat();
-  const [motionPaused, setMotionPaused] = useState(false);
   const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
   const toolsOpener = useRef<HTMLElement | null>(null);
   const reviewRequestRef = useRef<HTMLDivElement>(null);
@@ -2129,7 +2128,7 @@ export default function ChatPage() {
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
             separateActivity
-            avatarMotionPaused={motionPaused}
+            avatarMotionPaused
           />
         </InlineUiProvider>
 
@@ -2195,25 +2194,27 @@ export default function ChatPage() {
       {paneVisible && tool && activeSessionId && <SessionTools key={activeSessionId} tool={tool}
         onChange={next => setToolSelection({ sessionId: activeSessionId, tool: next })} onClose={closeTools}>
         {tool === 'activity' && <ChatActivityDetails
-          activity={activityBySession[activeSessionId]} statusMessage={statusMessage}
-          updates={activityUpdates} agents={trackedAgents} onOpenFile={openFileFromTools} />}
+          activity={activityBySession[activeSessionId]}
+          statusMessage={statusMessage} updates={activityUpdates} agents={trackedAgents} onOpenFile={openFileFromTools} />}
         {tool === 'usage' && <SessionCost sessionId={activeSessionId} />}
         {tool === 'context' && <ContextPanel sessionId={activeSessionId} running={isLoading} onCompact={() => { void sendMessage('/compact'); }} />}
-        {tool === 'models' && <div className="space-y-2 p-2">
+        {tool === 'models' && <div className="space-y-4">
           <SessionModelControlsPanel sessionId={activeSessionId} />
           <Link href="/models" className="text-sm text-primary underline">Model defaults and providers</Link>
         </div>}
         {tool === 'environment' && <EnvironmentSelector sessionId={activeSessionId} running={isLoading} />}
-        {tool === 'output' && <div className="space-y-3 p-3">
-          <label className="flex flex-wrap items-center gap-2 text-sm">Response format
-            <select value={outputMode} onChange={event => setOutputMode(event.target.value as typeof outputMode)}
-              className="rounded-md border border-outline-variant bg-surface-container-low px-2 py-1">
-              <option value="auto">Let the assistant choose</option><option value="chat">Reply in chat</option><option value="file">Create an editable file</option>
-            </select>
-          </label>
-          <button type="button" aria-pressed={motionPaused} className="text-sm text-primary hover:underline motion-reduce:hidden"
-            onClick={() => setMotionPaused(value => !value)}>{motionPaused ? 'Resume avatar motion' : 'Pause avatar motion'}</button>
-        </div>}
+        {tool === 'output' && <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm text-on-surface-variant">Response format</legend>
+          {([
+            ['auto', 'Let the assistant choose'],
+            ['chat', 'Reply in chat'],
+            ['file', 'Create an editable file'],
+          ] as const).map(([mode, label]) => <label key={mode}
+            className="flex cursor-pointer items-center gap-3 rounded-xl border border-outline-variant/60 px-4 py-3 text-sm hover:bg-surface-container-high has-checked:border-primary/40 has-checked:bg-primary/5">
+            <input type="radio" name="response-format" checked={outputMode === mode} onChange={() => setOutputMode(mode)} />
+            {label}
+          </label>)}
+        </fieldset>}
         {tool === 'files' && <SessionFiles sessionId={activeSessionId} onOpenFile={openFileFromTools} />}
         {tool === 'changes' && <ChangesTab sessionId={activeSessionId} />}
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}

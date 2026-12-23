@@ -1,6 +1,6 @@
 # Context inspector
 
-The **Context** panel in the web chat's right-hand column shows what the selected
+In web chat, **Session tools → Context** shows what the selected
 agent's latest measured request was made of: how much of the model's context window it
 used, which part took how much, and — for the latest turn — the text the model
 actually read.

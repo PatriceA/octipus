@@ -177,7 +177,21 @@ mod tests {
             "Codex CLI::k"
         );
         // Node: createHash('sha256').update('["m","/w","p","i"]').digest('hex').slice(0, 16)
-        assert_eq!(fingerprint_run("m", "/w", "p", "i").len(), 16);
+        for (model, cwd, identity, instructions, node) in [
+            ("m", "/w", "p", "i", "d2f6f7656ab8dbef"),
+            ("", "", "", "", "695e6e3a76cac61b"),
+            (
+                "claude-sonnet",
+                "/repo/é 😀",
+                r#"[{"name":"x"}]"#,
+                "line 1\nline 2",
+                "ac95ffd72f160ae8",
+            ),
+            ("a|b", "c", "d", "e", "4e861599aeb3929e"),
+            ("a", "b|c", "d", "e", "3193493f7512238f"),
+        ] {
+            assert_eq!(fingerprint_run(model, cwd, identity, instructions), node);
+        }
         let ctx = json!({ "clearedAt": "2026-01-02", "cliSessions": { "k": {
             "fingerprint": "f", "generation": "2026-01-02", "lastUsedAt": "2026-01-01" } } });
         assert!(

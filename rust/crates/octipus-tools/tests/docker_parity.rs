@@ -1,21 +1,20 @@
-//! Docker tool parity: the same calls run through Node's handlers
-//! (tests/docker-peer.ts, src/tools/docker/index.ts with compose-policy.ts)
-//! and through [`octipus_tools::Docker`] against one fake `docker` (a script
-//! first on PATH that answers by rules and logs every argv, the working
-//! directory of Compose runs and the captured files Compose is pointed at),
-//! each side with its own copy of one migrated database holding the Compose
-//! project reservations. Answers, the logged docker runs and the resulting
-//! `docker_project_owners` rows must be equal, with the world directory, the
-//! snapshot directory and the daemon digest (it hashes the host name) masked.
-//! `fixtures/docker.json` is Node's side, recorded from the pinned reference.
+//! Docker tool parity: calls recorded from Node's handlers
+//! (src/tools/docker/index.ts with compose-policy.ts) run through
+//! [`octipus_tools::Docker`] against one fake `docker` (a script first on PATH
+//! that answers by rules and logs every argv, the working directory of Compose
+//! runs and the captured files Compose is pointed at), each side with its own
+//! copy of one migrated database holding the Compose project reservations.
+//! Answers, the logged docker runs and the resulting `docker_project_owners`
+//! rows must be equal, with the world directory, the snapshot directory and the
+//! daemon digest (it hashes the host name) masked. `fixtures/docker.json` is
+//! Node's side, recorded from the pinned reference.
 //!
-//! Recorded deviation: Node's isolation ownership check (`docker inspect`)
-//! runs with the whole process environment; Rust's runs credential-free like
-//! every other docker call. The secret marker is compared separately.
+//! Recorded deviation: Node's isolation ownership check (`docker inspect`) runs
+//! with the whole process environment; Rust's runs credential-free like every
+//! other docker call. The secret marker is compared separately.
 //!
-//! Needs Docker for the database (label `octipus-rust-test=1`, removed on
-//! drop) and `python3` (the fake); the tests that still run Node also need the
-//! repository's `node_modules`.
+//! Needs Docker for the database (label `octipus-rust-test=1`, removed on drop)
+//! and `python3` (the fake).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -25,6 +24,8 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -622,39 +623,6 @@ fn isolated(cmd: &mut Command, w: &World) {
         .env("OCTI_TEST_SECRET", "must-not-reach-docker");
 }
 
-fn node(w: &World, url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    isolated(&mut cmd, w);
-    let out = cmd
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/docker-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("WORKSPACE_PATH", w.path("ws"))
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "docker peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 /// The Rust side, in a child test process with the isolated environment.
 fn rust(w: &World, url: &str, ops: &[Value]) -> Vec<Value> {
     let ops_file = w.path("ops.json");
@@ -766,43 +734,36 @@ fn rust_side() {
     .unwrap();
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool, w: &World) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool, w: &World) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    let daemon = daemon();
+    for (project, repo, ws) in [
+        ("taken", "/elsewhere".to_owned(), None),
+        ("scoped", w.repo("good"), Some(W1)),
+    ] {
+        sqlx::query("INSERT INTO docker_project_owners (identity, repo_path, user_id, workspace_id) VALUES ($1, $2, $3, $4)")
+            .bind(format!("{daemon}:{project}"))
+            .bind(repo)
+            .bind(U1)
+            .bind(ws)
+            .execute(&db)
             .await
             .unwrap();
-        let daemon = daemon();
-        for (project, repo, ws) in [
-            ("taken", "/elsewhere".to_owned(), None),
-            ("scoped", w.repo("good"), Some(W1)),
-        ] {
-            sqlx::query("INSERT INTO docker_project_owners (identity, repo_path, user_id, workspace_id) VALUES ($1, $2, $3, $4)")
-                .bind(format!("{daemon}:{project}"))
-                .bind(repo)
-                .bind(U1)
-                .bind(ws)
-                .execute(&db)
-                .await
-                .unwrap();
-        }
-        db.close().await;
     }
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 async fn rows(url: &str) -> Value {
@@ -829,38 +790,17 @@ fn split_secret(log: Vec<Value>) -> (Vec<Value>, Vec<bool>) {
         .unzip()
 }
 
-/// One whole run: Node's side (unless `fixture_only`) and Rust's, masked.
-async fn run_both(
-    fixture_only: bool,
-    ops: fn(&World) -> Vec<Value>,
-) -> (Option<Value>, Value, Vec<bool>, Vec<Value>) {
+/// One whole run, masked.
+async fn run(ops: fn(&World) -> Vec<Value>) -> (Value, Vec<bool>, Vec<Value>) {
     let w = World::new();
     let ops = ops(&w);
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool, &w).await;
-    let node_side = if fixture_only {
-        None
-    } else {
-        let answers = node(&w, &node_url, &ops);
-        let (log, secrets) = split_secret(w.take_log());
-        // The only runs that may see the secret: isolation's inspect.
-        for (entry, secret) in log.iter().zip(&secrets) {
-            let inspect_label = entry["argv"][0] == "inspect"
-                && entry["argv"][2]
-                    .as_str()
-                    .is_some_and(|f| f.contains("octipus.user_id"));
-            assert_eq!(
-                *secret, inspect_label,
-                "Node secret exposure changed: {entry}"
-            );
-        }
-        Some(w.mask(&json!({ "answers": answers, "docker": log, "rows": rows(&node_url).await })))
-    };
+    let rust_url = seeded_database(&url, pool, &w).await;
     let answers = rust(&w, &rust_url, &ops);
     let (log, secrets) = split_secret(w.take_log());
     let rust_side =
         w.mask(&json!({ "answers": answers, "docker": log, "rows": rows(&rust_url).await }));
-    (node_side, rust_side, secrets, ops)
+    (rust_side, secrets, ops)
 }
 
 fn recorded() -> Value {
@@ -925,7 +865,7 @@ fn assert_semantics(doc: &Value) {
 /// The crate alone against the recorded fixture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
-    let (_, rust_side, secrets, ops) = run_both(true, ops).await;
+    let (rust_side, secrets, ops) = run(ops).await;
     let recorded = recorded();
     assert_same(&rust_side, &recorded, &ops, "the fixture");
     assert!(
@@ -948,19 +888,12 @@ fn fixed(w: &World) -> Vec<Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
-    let live = std::env::var_os("OCTIPUS_DOCKER_PARITY_NODE_DEFECTS").is_some();
-    let (node_side, rust_side, _, _) = run_both(!live, fixed).await;
+    let (rust_side, _, _) = run(fixed).await;
     assert_eq!(
         rust_side["answers"],
         json!([{ "action": "compose", "notExecuted": "Compose extends is unsupported; keep configuration in the approved repository" }])
     );
     assert_eq!(rust_side["docker"], json!([]), "a refused call ran docker");
-    if let Some(node_side) = node_side {
-        assert_eq!(
-            node_side["answers"][0]["result"]["executed"], true,
-            "Node no longer shows issue 25"
-        );
-    }
 }
 
 /// A run past the Compose deadline gets SIGTERM (which the docker client
@@ -1058,9 +991,10 @@ fn policy_matrix(w: &World) -> Vec<Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_normalized_policy_switch_refuses_before_execution() {
-    let (node_side, rust_side, secrets, ops) = run_both(false, policy_matrix).await;
+    let (rust_side, secrets, ops) = run(policy_matrix).await;
     assert_eq!(ops.len(), 56);
-    assert_same(&rust_side, &node_side.unwrap(), &ops, "Node policy matrix");
+    let want = saved::saved("docker", "policy matrix");
+    assert_same(&rust_side, &want, &ops, "Node policy matrix");
     for (op, answer) in ops.iter().zip(rust_side["answers"].as_array().unwrap()) {
         assert!(
             answer["notExecuted"].is_string(),
@@ -1105,8 +1039,7 @@ fn merged_sources(w: &World) -> Vec<Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn merged_file_sources_cannot_escape_raw_policy() {
-    let live = std::env::var_os("OCTIPUS_DOCKER_PARITY_NODE_DEFECTS").is_some();
-    let (node_side, rust_side, _, _) = run_both(!live, merged_sources).await;
+    let (rust_side, _, _) = run(merged_sources).await;
     for (i, answer) in rust_side["answers"].as_array().unwrap().iter().enumerate() {
         let expected = if i == 2 {
             "Compose file and build paths must be literal repository paths; environment interpolation in these paths is unsupported"
@@ -1119,11 +1052,6 @@ async fn merged_file_sources_cannot_escape_raw_policy() {
         );
     }
     assert_eq!(rust_side["docker"], json!([]), "raw refusal ran docker");
-    if let Some(node_side) = node_side {
-        for answer in node_side["answers"].as_array().unwrap() {
-            assert_eq!(answer["result"]["executed"], true, "Node issue 25 changed");
-        }
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1133,7 +1061,7 @@ async fn docker_runs_past_their_deadline_are_terminated() {
     let w = World::new();
     let ops = slow(&w);
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool, &w).await;
+    let rust_url = seeded_database(&url, pool, &w).await;
     let started = std::time::Instant::now();
     let answers = rust(&w, &rust_url, &ops);
     let took = started.elapsed();

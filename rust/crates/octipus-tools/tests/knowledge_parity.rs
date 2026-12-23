@@ -1,24 +1,23 @@
-//! Knowledge tool parity: the same calls run through Node's handlers
-//! (tests/knowledge-peer.ts, src/tools/knowledge/index.ts) and through
-//! [`octipus_tools::Knowledge`], each against its own copy of one migrated and
-//! seeded database, with the product docs read from `fixtures/knowledge-docs`.
-//! Answers and the resulting `embeddings`, `cleanup_audit_log` and
-//! `knowledge_links` rows must be equal, with fresh times masked and new ids
-//! numbered by first appearance across answers and rows together. Both
-//! capability states run: `embedding` on (no model is bound, so the query
-//! embedding fails and both rank keyword-only) and off (the gated functions
-//! refuse before their arguments are checked). `fixtures/knowledge.json` is
-//! Node's result, recorded from the pinned reference.
+//! Knowledge tool parity: calls recorded from Node's handlers
+//! (src/tools/knowledge/index.ts) run through [`octipus_tools::Knowledge`],
+//! each against its own copy of one migrated and seeded database, with the
+//! product docs read from `fixtures/knowledge-docs`. Answers and the resulting
+//! `embeddings`, `cleanup_audit_log` and `knowledge_links` rows must be equal,
+//! with fresh times masked and new ids numbered by first appearance across
+//! answers and rows together. Both capability states run: `embedding` on (no
+//! model is bound, so the query embedding fails and both rank keyword-only) and
+//! off (the gated functions refuse before their arguments are checked).
+//! `fixtures/knowledge.json` is Node's result, recorded from the pinned
+//! reference.
 //!
-//! The vector searches run once more with a fake embedding model on both
-//! sides ([`fake_embedding`]; Node's `generateEmbedding` replaced in the
-//! peer), recorded in `fixtures/knowledge-vectors.json`.
+//! The vector searches run once more with a fake embedding model on both sides
+//! ([`fake_embedding`]; Node's `generateEmbedding` replaced in the peer),
+//! recorded in `fixtures/knowledge-vectors.json`.
 //!
 //! The deliberate fixes (known issue #10: malformed ids and users) are checked
 //! by `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,9 +27,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_tools::{Knowledge, QueryEmbedding, ToolContext, ToolGroup, call};
@@ -326,7 +326,7 @@ fn mask(v: &Value) -> Value {
 }
 
 /// The fake embedding model: a 4-dimension vector from keywords, the same
-/// as `fakeEmbedding` in knowledge-peer.ts.
+/// as the fake embedding Node answered with.
 fn fake_embedding(text: &str) -> Vec<f64> {
     let t = text.to_lowercase();
     let has = |k: &str| if t.contains(k) { 1.0 } else { 0.0 };
@@ -422,49 +422,6 @@ fn mask_seeded_age(
 
 fn vectors_fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/knowledge-vectors.json")
-}
-
-fn node(url: &str, ops: &[Value], embedding: bool) -> Vec<Value> {
-    node_with(url, ops, embedding, false)
-}
-
-fn node_with(url: &str, ops: &[Value], embedding: bool, fake: bool) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/knowledge-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .arg(if embedding { "on" } else { "off" })
-        .arg(docs())
-        .args(fake.then_some("fake"))
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "knowledge peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
 async fn rust(db: &PgPool, ops: &[Value], embedding: bool) -> Vec<Value> {
@@ -610,71 +567,62 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
-    databases_at(url, pool, None).await
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
+    seeded_database_at(url, pool, None).await
 }
 
-/// [`databases`], with SQL `now()` frozen at `at` when given: a `public.now()`
+/// [`seeded_database`], with SQL `now()` frozen at `at` when given: a `public.now()`
 /// shadows `pg_catalog.now()` through the database's `search_path`, so the
-/// seed's relative rows and the `ageDays` both sides compute (in SQL) see the
+/// seed's relative rows and the `ageDays` the tool computes (in SQL) see the
 /// same controlled instant. Test-only clock control; no product code involved.
-async fn databases_at(
+async fn seeded_database_at(
     url: &str,
     pool: PgPool,
     at: Option<chrono::DateTime<chrono::Utc>>,
-) -> (String, String) {
+) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        if at.is_some() {
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "ALTER DATABASE {name} SET search_path = public, pg_catalog"
-            )))
+    if at.is_some() {
+        sqlx::query("ALTER DATABASE rust_side SET search_path = public, pg_catalog")
             .execute(&admin)
             .await
             .unwrap();
-        }
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        if let Some(at) = at {
-            sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-                "CREATE FUNCTION public.now() RETURNS timestamptz LANGUAGE sql STABLE \
-                 AS $$ SELECT '{}'::timestamptz $$",
-                at.to_rfc3339()
-            )))
-            .execute(&db)
-            .await
-            .unwrap();
-            let frozen: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT now() = '{}'::timestamptz AND pg_catalog.now() <> now()",
-                at.to_rfc3339()
-            )))
-            .fetch_one(&db)
-            .await
-            .unwrap();
-            assert!(frozen, "{name}: SQL clock not frozen at {at}");
-        }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
-            .execute(&db)
-            .await
-            .unwrap();
-        db.close().await;
     }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    if let Some(at) = at {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "CREATE FUNCTION public.now() RETURNS timestamptz LANGUAGE sql STABLE \
+             AS $$ SELECT '{}'::timestamptz $$",
+            at.to_rfc3339()
+        )))
+        .execute(&db)
+        .await
+        .unwrap();
+        let frozen: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT now() = '{}'::timestamptz AND pg_catalog.now() <> now()",
+            at.to_rfc3339()
+        )))
+        .fetch_one(&db)
+        .await
+        .unwrap();
+        assert!(frozen, "SQL clock not frozen at {at}");
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 fn recorded() -> Value {
@@ -693,7 +641,7 @@ async fn run_rust(db: &PgPool) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     assert_eq!(run_rust(&db).await, recorded());
 }
@@ -704,32 +652,17 @@ fn fake_group(db: &PgPool) -> Knowledge {
     Knowledge::new(db.clone(), docs(), true).with_query_embedding(embed)
 }
 
-/// Semantic, hybrid and graph searches rank by a real query vector as Node's
-/// do (item 76d00f06).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn vector_searches_match_node_with_a_fake_embedding_model() {
-    vector_node_parity(None).await;
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vector_searches_match_the_recorded_fixture() {
     vector_fixture_replay(None).await;
 }
 
 /// Two SQL clocks frozen years apart, on either side of the noon step of
-/// `Math.round`: both live vector tests pass against the one fixture, with
-/// no re-recording.
+/// `Math.round`: the one fixture holds under both.
 const CONTROLLED_DATES: [&str; 2] = ["2026-12-12T11:59:59Z", "2031-03-01T12:00:00Z"];
 
 fn controlled(date: &str) -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::parse_from_rfc3339(date).unwrap().to_utc()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn vector_searches_match_node_on_two_controlled_dates() {
-    for date in CONTROLLED_DATES {
-        vector_node_parity(Some(controlled(date))).await;
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -765,41 +698,9 @@ fn assert_other_date_rejected(
     }
 }
 
-async fn vector_node_parity(at: Option<chrono::DateTime<chrono::Utc>>) {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases_at(&url, pool, at).await;
-    let ops = vector_ops();
-    let now = window(at);
-    let from = now();
-    let node_raw = unordered(mask(&Value::Array(node_with(&node_url, &ops, true, true))));
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_raw = unordered(mask(&Value::Array(
-        rust_with(&rust_db, &ops, fake_group(&rust_db)).await,
-    )));
-    let to = now();
-    let got = mask_seeded_age(node_raw.clone(), from, to);
-    let rust_got = mask_seeded_age(rust_raw.clone(), from, to);
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(rust_got[i], got[i], "vector op {i} differs from Node: {op}");
-    }
-    if at.is_none() && std::env::var_os("RECORD_KNOWLEDGE_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(vectors_fixture(), format!("{text}\n")).unwrap();
-    }
-    let recorded: Value =
-        serde_json::from_str(&std::fs::read_to_string(vectors_fixture()).unwrap()).unwrap();
-    assert_eq!(
-        recorded, got,
-        "Node no longer gives the recorded vector answers (clock {at:?})"
-    );
-    assert_other_date_rejected(at, &node_raw, &recorded);
-    assert_other_date_rejected(at, &rust_raw, &recorded);
-    rust_db.close().await;
-}
-
 async fn vector_fixture_replay(at: Option<chrono::DateTime<chrono::Utc>>) {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases_at(&url, pool, at).await;
+    let rust_url = seeded_database_at(&url, pool, at).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let now = window(at);
     let from = now();
@@ -808,8 +709,7 @@ async fn vector_fixture_replay(at: Option<chrono::DateTime<chrono::Utc>>) {
     )));
     let got = mask_seeded_age(raw.clone(), from, now());
     let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(vectors_fixture())
-            .expect("fixtures/knowledge-vectors.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
+        &std::fs::read_to_string(vectors_fixture()).expect("fixtures/knowledge-vectors.json"),
     )
     .unwrap();
     assert_eq!(got, recorded, "clock {at:?}");
@@ -828,14 +728,14 @@ async fn vector_fixture_replay(at: Option<chrono::DateTime<chrono::Utc>>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_and_empty_query_embeddings_keep_node_fallbacks() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let mut ops = vector_ops();
     ops.push(op(
         U1,
         "search_knowledge",
         json!({ "query": "invoice", "mode": "keyword", "limit": 20 }),
     ));
-    let expected = unordered(mask(&Value::Array(node(&node_url, &ops, true))));
+    let expected = saved::saved("knowledge", "failed query embeddings");
     assert_eq!(expected[0]["result"]["results"], json!([]));
     assert!(
         !expected[5]["result"]["results"]
@@ -872,7 +772,7 @@ async fn failed_and_empty_query_embeddings_keep_node_fallbacks() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
@@ -1134,7 +1034,7 @@ fn seeded_age_mask_leaves_invalid_ages_and_error_answers_unchanged() {
 }
 
 mod boundaries {
-    //! Knowledge boundaries not covered by the recorded DB-peer transcript.
+    //! Knowledge boundaries not covered by the recorded transcript.
     //! Each test owns its docs directory; the closed pool proves early refusals
     //! cannot reach SQL. No provider, network, or shared mutable state.
     #![allow(clippy::unwrap_used, clippy::expect_used)]

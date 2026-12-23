@@ -90,7 +90,7 @@ export function WorkProducts({
 
   return <section aria-label={mode === 'files' ? 'Session files' : 'Session changes'} className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
-      <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-outline-variant bg-surface px-2.5 py-2 focus-within:ring-2 focus-within:ring-primary">
+      <label className="flex min-w-32 flex-1 items-center gap-2 rounded-lg border border-outline-variant bg-surface px-2.5 py-2 focus-within:ring-2 focus-within:ring-primary">
         <Search size={16} aria-hidden />
         <input type="search" aria-label={mode === 'files' ? 'Search session files' : 'Search session changes'}
           placeholder="Search paths" value={search} onChange={event => setSearch(event.target.value)} className="w-full min-w-0 bg-transparent text-sm outline-none" />
@@ -109,8 +109,8 @@ export function WorkProducts({
     </p>}
     {items.data?.pages.some(page => page.limited) && <p className="text-xs text-on-surface-variant">Some activity may be missing because a repository could not be read.</p>}
     {Array.from(groups, ([group, entries]) => <section key={group} aria-label={group}>
-      <h3 className="mb-1 break-all text-xs font-medium text-on-surface-variant">{group}</h3>
-      <ul className="divide-y divide-outline-variant/50 rounded-lg border border-outline-variant/60">
+      <h3 className="mb-2 mt-5 break-all text-xs font-medium text-primary">{group}</h3>
+      <ul className="divide-y divide-outline-variant/50 overflow-hidden rounded-xl bg-surface-container-low">
         {entries.map(item => <li key={item.path}>{renderItem(item)}</li>)}
       </ul>
     </section>)}

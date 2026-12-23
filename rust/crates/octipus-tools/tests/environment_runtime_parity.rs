@@ -1,19 +1,20 @@
-//! github, git and shell in SSH and sandbox execution environments: the
-//! same calls run through Node's handlers
-//! (tests/environment-runtime-peer.test.ts, under vitest) and through this
-//! crate. Answers (masked output, refusals) and what reached the fakes must
-//! be equal.
+//! github, git and shell in SSH and sandbox execution environments: calls
+//! recorded from Node's handlers run through this crate. Answers (masked
+//! output, refusals) and what reached the fakes must be equal.
 //!
-//! - SSH: a fake `ssh` first on PATH logs its argv and the JSON it got on
-//!   stdin, then runs the remote payload (Node's `REMOTE_COMMAND_PROGRAM`
-//!   under `node -e`) on this machine as the "remote host".
-//! - Sandbox: the host's bubblewrap (skipped with a reason when there is
-//!   none, or it cannot create namespaces here).
-//! - `gh` is a fake in the environment's PATH directory that logs argv, cwd
-//!   and identity; git is the real git on a fixed repository.
+//! - SSH: a fake `ssh` first on PATH logs its argv and the request it got on
+//!   stdin, then runs the remote payload on this machine as the "remote host".
+//!   How a run is carried is Rust's on purpose: Node started `node` on the
+//!   remote host, Rust starts only its `sh`. So the saved payload is Rust's, and
+//!   the environment's directories are on `gh`'s PATH once (Node's transport
+//!   added them a second time to find `node`).
+//! - Sandbox: the host's bubblewrap (skipped with a reason when there is none,
+//!   or it cannot create namespaces here).
+//! - `gh` is a fake in the environment's PATH directory that logs argv, cwd and
+//!   identity; git is the real git on a fixed repository.
 //!
-//! The world lives under the target directory, not /tmp: the sandbox gives
-//! the command a private /tmp.
+//! The world lives under the target directory, not /tmp: the sandbox gives the
+//! command a private /tmp.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -21,9 +22,8 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -42,15 +42,27 @@ const CHILD: &str = "OCTIPUS_ENV_RUNTIME_PARITY_CHILD";
 const USER: &str = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
 static SERIAL: Mutex<()> = Mutex::new(());
 
+/// `sshd` with this machine as the remote host: the account's login shell runs
+/// the payload. The log holds the request as its parts, read back from the
+/// line the payload evaluates.
 const FAKE_SSH: &str = r#"#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, shlex, subprocess, sys
 world = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-def norm(v):
-    return json.loads(json.dumps(v).replace(world, "<W>"))
-data = sys.stdin.read()
+data = sys.stdin.buffer.read()
+line = data.split(b"\n", 1)[0].decode().replace("'\"$__octipus_nl\"'", "\n")
+words = shlex.split(line)
+request = {"command": words[-1], "pathDirectories": [], "cwd": words[2]}
+for i, word in enumerate(words):
+    if word == "export":
+        name, value = words[i + 1].removesuffix(";").split("=", 1)
+        if name == "PATH" and value.endswith(":$PATH"):
+            request["pathDirectories"] = value.split(":")[:-1]
+        else:
+            request.setdefault("env", {})[name] = value
+entry = json.dumps({"argv": sys.argv[1:], "input": request}).replace(world, "<W>")
 with open(os.path.join(world, "ssh-log.jsonl"), "a") as f:
-    f.write(json.dumps({"argv": norm(sys.argv[1:]), "input": norm(json.loads(data))}) + "\n")
-sys.exit(subprocess.run(["sh", "-c", sys.argv[-1]], input=data, text=True).returncode)
+    f.write(entry + "\n")
+sys.exit(subprocess.run(["sh", "-c", sys.argv[-1]], input=data).returncode)
 "#;
 
 const FAKE_GH: &str = r#"#!/usr/bin/env python3
@@ -383,39 +395,6 @@ fn drain_background(answers: &Value) {
     }
 }
 
-fn node(world: &World, ops: &[Value]) -> (Value, Value) {
-    let root = node_reference();
-    let ops_file = world.d.join("ops.json");
-    let out_file = world.d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let mut cmd = Command::new(root.join("node_modules/.bin/vitest"));
-    isolated(&mut cmd, &world.d);
-    let out = cmd
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/environment-runtime.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env("ENV_RUNTIME_OPS", &ops_file)
-        .env("ENV_RUNTIME_OUT", &out_file)
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "environment runtime peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    drain_background(&answers);
-    std::fs::remove_file(ops_file).unwrap();
-    std::fs::remove_file(out_file).unwrap();
-    (portable(&answers, &world.d), world.logs())
-}
-
 fn rust(world: &World, ops: &[Value]) -> (Value, Value) {
     let ops_file = world.d.join("ops.json");
     let out_file = world.d.join("answers.json");
@@ -485,8 +464,8 @@ fn bwrap_unavailable() -> Option<String> {
     }
 }
 
-/// `shell__env` probes, compared apart: Node reads the variable with
-/// `node -e` (its own binary on this host), Rust with `printenv`.
+/// `shell__env` probes, checked apart: Rust reads the variable with
+/// `printenv` where Node used `node -e`.
 fn env_probes(w: &Path, backend: &str) -> Vec<Value> {
     ["LANG", "OCTI_UNSET"]
         .iter()
@@ -498,27 +477,35 @@ fn env_probes(w: &Path, backend: &str) -> Vec<Value> {
 }
 
 fn compare(backend: &str) -> (Value, Value) {
-    compare_ops(backend, ops)
+    compare_ops(&format!("{backend} runs"), backend, ops)
 }
 
-fn compare_ops(backend: &str, ops: fn(&Path, &str) -> Vec<Value>) -> (Value, Value) {
+fn compare_ops(name: &str, backend: &str, ops: fn(&Path, &str) -> Vec<Value>) -> (Value, Value) {
     let _serial = SERIAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let world = World::new();
     let ops = ops(&world.d, backend);
-    let (node_answers, node_logs) = node(&world, &ops);
+    let want = saved::saved("environment-runtime", name);
     let (rust_answers, rust_logs) = rust(&world, &ops);
+    let got = saved::stable(
+        &json!({ "answers": rust_answers, "logs": rust_logs }),
+        "<W>",
+    );
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(
-            rust_answers[i], node_answers[i],
+            got["answers"][i], want["answers"][i],
             "{backend} op {i} differs from Node: {op}"
         );
     }
-    assert_eq!(
-        rust_logs, node_logs,
-        "{backend}: what reached ssh/gh differs"
-    );
+    // What each run was asked is Node's; how it is carried there is Rust's.
+    // The remote file scripts are Rust's own, so only their answers are saved.
+    for (name, log) in want["logs"].as_object().unwrap() {
+        assert_eq!(
+            &got["logs"][name], log,
+            "{backend}: what reached {name} differs"
+        );
+    }
     (rust_answers, rust_logs)
 }
 
@@ -602,8 +589,8 @@ fn ssh_runs_match_node() {
     }
 }
 
-/// The filesystem tool in an SSH environment: every handler runs Node's
-/// `REMOTE_FILESYSTEM_PROGRAM` on the "remote host" (`environment-operations.ts`).
+/// The filesystem tool in an SSH environment: every handler runs on the
+/// "remote host" (`src/remote_fs.rs`).
 fn fs_ops(w: &Path, backend: &str) -> Vec<Value> {
     let env = environment(w, backend);
     let op = |tool: &str, args: Value| json!({ "group": "filesystem", "tool": tool, "args": args, "environment": env, "secrets": {}, "userId": USER });
@@ -648,7 +635,7 @@ fn fs_ops(w: &Path, backend: &str) -> Vec<Value> {
 
 #[test]
 fn ssh_filesystem_matches_node() {
-    let (answers, logs) = compare_ops("ssh", fs_ops);
+    let (answers, logs) = compare_ops("ssh filesystem", "ssh", fs_ops);
     let a = |i: usize| &answers[i];
     assert_eq!(a(1)["result"]["content"], "hello", "{}", a(1));
     assert_eq!(a(5)["result"]["content"], "bye!", "{}", a(5));
@@ -689,8 +676,9 @@ fn ssh_filesystem_matches_node() {
         "{}",
         a(16)
     );
-    // Every handler but the refused search went over SSH.
-    assert_eq!(logs["ssh"].as_array().unwrap().len(), 16);
+    // Every handler but the refused search went over SSH, an edit that
+    // matched twice: read, then write.
+    assert_eq!(logs["ssh"].as_array().unwrap().len(), 17);
 }
 
 #[test]
@@ -744,10 +732,17 @@ fn edge_cases_match_node(backend: &str) {
         op["secrets"]["deploy"] = json!("");
         cases.push(op);
     }
-    let (node_answers, node_logs) = node(&world, &cases);
+    let want = saved::saved("environment-runtime", &format!("{backend} edge cases"));
     let (answers, logs) = rust(&world, &cases);
-    assert_eq!(answers, node_answers, "{backend} edge answers differ");
-    assert_eq!(logs, node_logs, "{backend} edge transport differs");
+    let got = saved::stable(&json!({ "answers": answers, "logs": logs }), "<W>");
+    assert_eq!(
+        got["answers"], want["answers"],
+        "{backend} edge answers differ"
+    );
+    assert_eq!(
+        got["logs"], want["logs"],
+        "{backend} edge transport differs"
+    );
     assert_masked(&answers);
     assert_eq!(answers[0]["result"]["exitCode"], 7);
     for stream in ["stdout", "stderr"] {
@@ -779,7 +774,7 @@ fn sandbox_edge_cases_match_node() {
     edge_cases_match_node("sandbox");
 }
 
-/// A batch benchmark, including each peer's startup. Timings are evidence,
+/// A batch benchmark, including startup. Timings are evidence,
 /// never pass/fail thresholds: shared CI load must not make this test flaky.
 #[test]
 fn shell_batch_benchmark() {
@@ -795,19 +790,13 @@ fn shell_batch_benchmark() {
         op["args"] = json!({ "command": "printf benchmark" });
         let batch = vec![op; 20];
         let start = std::time::Instant::now();
-        let (expected, _) = node(&world, &batch);
-        let node_elapsed = start.elapsed();
-        let start = std::time::Instant::now();
         let (answers, _) = rust(&world, &batch);
         let rust_elapsed = start.elapsed();
-        assert_eq!(answers, expected);
         for answer in answers.as_array().unwrap() {
             assert_eq!(answer["result"]["exitCode"], 0);
             assert_eq!(answer["result"]["stdout"], "benchmark");
         }
-        eprintln!(
-            "{backend}: 20 shell runs including peer startup: Node {node_elapsed:?}, Rust {rust_elapsed:?}"
-        );
+        eprintln!("{backend}: 20 shell runs including startup: {rust_elapsed:?}");
     }
 }
 
@@ -824,9 +813,7 @@ fn env_probe_answers_and_the_sandbox_deviation() {
     let world = World::new();
     let expected = json!([{ "result": { "LANG": "C" } }, { "result": { "OCTI_UNSET": null } }]);
     let ops = env_probes(&world.d, "ssh");
-    let (node_answers, _) = node(&world, &ops);
     let (rust_answers, rust_logs) = rust(&world, &ops);
-    assert_eq!(rust_answers, node_answers);
     assert_eq!(rust_answers, expected);
     let probes: Vec<&Value> = rust_logs["ssh"]
         .as_array()
@@ -846,27 +833,11 @@ fn env_probe_answers_and_the_sandbox_deviation() {
         return;
     }
     let mut ops = env_probes(&world.d, "sandbox");
-    let (node_answers, _) = node(&world, &ops);
     let (rust_answers, _) = rust(&world, &ops);
-    assert_eq!(rust_answers, node_answers);
     assert_eq!(rust_answers, expected);
     for op in &mut ops {
         op["environment"]["installedPrograms"] = json!("approved");
     }
-    let (node_answers, _) = node(&world, &ops);
     let (rust_answers, _) = rust(&world, &ops);
     assert_eq!(rust_answers, expected);
-    // Node's failure here depends on the host's sandbox mounts: on some
-    // hosts (the CI runner) Node answers correctly, which is also fine.
-    for (a, want) in node_answers
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(expected.as_array().unwrap())
-    {
-        assert!(
-            a["error"] == "Could not inspect the selected runtime variable" || a == want,
-            "{a}"
-        );
-    }
 }

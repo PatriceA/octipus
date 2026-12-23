@@ -61,9 +61,12 @@ pub(crate) struct CliTurn {
     pub(crate) agent_id: Option<String>,
     pub(crate) topic: String,
     pub(crate) role: String,
-    /// `Caller::attended`: `Some(false)` for an e-mail turn; `None` is Node's
-    /// fallback (only the root can be asked).
+    /// `Caller::attended`: `Some(false)` for an e-mail or monitor turn;
+    /// `None` is Node's fallback (only the root can be asked).
     pub(crate) attended: Option<bool>,
+    /// The turn came in by e-mail (flow guard's `isEmailRun`: the channel, not
+    /// unattendedness; a monitor wake is unattended but not e-mail).
+    pub(crate) email: bool,
 }
 
 /// The install's vault, as [`resolve_model_key`] reads a personal row's token.
@@ -561,6 +564,7 @@ async fn agent_run(
         profile,
         root,
         attended: turn.and_then(|t| t.attended),
+        email: turn.is_some_and(|t| t.email),
         history: Mutex::new(history),
         executor: turn.and_then(|t| t.executor.clone()),
         run: OnceLock::new(),
@@ -730,6 +734,7 @@ struct Host {
     profile: Option<Value>,
     root: bool,
     attended: Option<bool>,
+    email: bool,
     history: Mutex<Vec<CliMessage>>,
     executor: Option<ToolExecutor>,
     run: OnceLock<Weak<CliAgentRun>>,
@@ -762,8 +767,7 @@ impl Host {
         }
     }
 
-    /// `agent.flowGuard`, read live, and the run's channel (an unattended
-    /// turn is the e-mail one).
+    /// `agent.flowGuard`, read live, and whether the run came in by e-mail.
     async fn flow_mode(&self) -> octipus_tools::flow_guard::Mode {
         let state = self.state.upgrade();
         let off = match state.as_ref().and_then(|s| s.native.as_ref()) {
@@ -774,7 +778,7 @@ impl Host {
         };
         octipus_tools::flow_guard::Mode {
             off,
-            email: self.attended == Some(false),
+            email: self.email,
         }
     }
 
