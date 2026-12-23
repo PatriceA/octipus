@@ -2,14 +2,12 @@
 //! (Playwright, the egress proxy, `keepToolImage`; tests/browser-peer.test.ts
 //! under vitest) and through `octipus_tools::Browser` (chromiumoxide and the
 //! native egress proxy), each against a fresh fixture server
-//! (tests/browser-fixture.py on 127.0.0.1 and 127.0.0.2) and the same
-//! Chromium binary. The answers (results, errors, page-state questions asked)
-//! and the requests that reached the fixture must be equal.
-//! `fixtures/browser.json` is Node's side, recorded with
-//! `RECORD_BROWSER_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Both checks need a Chromium (`OCTIPUS_TEST_CHROMIUM`, else the newest in
-//! Playwright's cache) and `python3`; the live one the repository's
-//! `node_modules`.
+//! (tests/browser-fixture.py on 127.0.0.1 and 127.0.0.2) and the same Chromium
+//! binary. The answers (results, errors, page-state questions asked) and the
+//! requests that reached the fixture must be equal. `fixtures/browser.json` is
+//! Node's side, recorded from the pinned reference. The tests need a Chromium
+//! (`OCTIPUS_TEST_CHROMIUM`, else the newest in Playwright's cache) and
+//! `python3`; the tests that still run Node the repository's `node_modules`.
 //!
 //! Normalized on both sides: the fixture port (`{P}`), page ids
 //! (`{page:N}`), generated file names (`<uuid>`), image and PDF bytes and
@@ -1192,33 +1190,6 @@ fn retry_accepts_either_peer_and_last_attempt_recovery() {
     assert_eq!(runs, 1);
     assert_eq!(want, aborted);
     assert_eq!(got, aborted);
-}
-
-#[test]
-fn rust_matches_node() {
-    if !watchdog("rust_matches_node", Duration::from_mins(10)) {
-        return;
-    }
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let dir = tempfile::tempdir().unwrap();
-    let ops = ops();
-    // Recorded only from a run both sides agree on (no network-change abort).
-    let (want, _) = same(&ops, || (node(&ops, dir.path()), rust(&ops, dir.path())));
-    if std::env::var_os("RECORD_BROWSER_FIXTURE").is_some() {
-        std::fs::write(
-            recorded_path(),
-            serde_json::to_string_pretty(&want).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    assert!(
-        leftover("octipus-chromium-").is_empty(),
-        "{:?}",
-        leftover("octipus-chromium-")
-    );
-    assert!(leftover("playwright_chromiumdev_profile").is_empty());
 }
 
 /// Exercise selector parsing and state boundaries in a fresh document. Keep

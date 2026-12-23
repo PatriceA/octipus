@@ -3,8 +3,8 @@
 //! Node (tests/work-plan-peer.ts, `src/shared/work-plan.ts`) and through
 //! `octipus_agent::work_plan`; every resulting state (what
 //! `sessions.metadata.workPlan` stores) and every answer must be equal.
-//! `fixtures/work-plan.json` is Node's answer, recorded with
-//! `RECORD_WORK_PLAN_FIXTURE=1`; it keeps the check alive once src/ is gone.
+//! `fixtures/work-plan.json` is Node's answer, recorded from the pinned
+//! reference.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -287,8 +287,7 @@ fn node(ops: &[Value]) -> Vec<Value> {
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/work-plan.json (record with RECORD_WORK_PLAN_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/work-plan.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -299,25 +298,7 @@ fn assert_ops_equal(got: &[Value], want: &[Value], ops: &[Value], what: &str) {
     }
 }
 
-/// Node and Rust give equal answers; Node's answer is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let ops = ops();
-    let from_node = node(&ops);
-    assert_ops_equal(&run_rust(&ops), &from_node, &ops, "Node");
-    if std::env::var_os("RECORD_WORK_PLAN_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let ops = ops();

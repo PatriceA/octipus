@@ -3,18 +3,16 @@
 //! and through [`octipus_tools::Monitor`], each against its own copy of one
 //! migrated and seeded database (roles seeded by each side's own seeder).
 //! Answers, the declared handlers and permissions, and the resulting
-//! `monitors` rows must be equal, with fresh times masked and new ids
-//! numbered by first appearance across answers and rows together. Seeded
-//! times (2020, 2099) are kept.
-//! `fixtures/monitor.json` is Node's result, recorded with
-//! `RECORD_MONITOR_FIXTURE=1`, so the check outlives src/.
+//! `monitors` rows must be equal, with fresh times masked and new ids numbered
+//! by first appearance across answers and rows together. Seeded times (2020,
+//! 2099) are kept. `fixtures/monitor.json` is Node's result, recorded from the
+//! pinned reference.
 //!
 //! The deliberate fixes (known issue #10, no SQL in errors) are checked by
-//! `rust_fixes_node_defects`; the live test also asserts that Node still
-//! shows the defect.
+//! `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -592,11 +590,8 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/monitor.json (record with RECORD_MONITOR_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/monitor.json"))
+        .unwrap()
 }
 
 /// The monitor row of `name` in a snapshot.
@@ -632,56 +627,6 @@ fn assert_semantics(doc: &Value) {
     assert!(row(doc, "Ready").contains("| cancelled |"));
     assert!(row(doc, "Done").contains("| completed |"));
     assert!(row(doc, "Elsewhere").contains("| armed |"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let (node_answers, node_meta) = node(&node_url, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(node_answers, node_meta, rows(&node_db).await);
-
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_answers = rust(&rust_db, &ops).await;
-    let rust_got = snapshot(
-        rust_answers,
-        meta(group(&rust_db).as_ref()),
-        rows(&rust_db).await,
-    );
-
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_same(&rust_got, &got, "Rust differs from Node");
-    assert_semantics(&got);
-
-    // Node still leaks the query (#10).
-    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
-    for answer in node(&node_url, &defects).0 {
-        assert!(
-            answer["error"]
-                .as_str()
-                .is_some_and(|e| e.starts_with("Failed query")),
-            "{answer}"
-        );
-    }
-
-    if std::env::var_os("RECORD_MONITOR_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_same(
-        &got,
-        &recorded(),
-        "Node no longer gives the recorded answers",
-    );
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

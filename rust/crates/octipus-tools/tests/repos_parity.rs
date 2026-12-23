@@ -1,13 +1,11 @@
 //! Repo registry scanner parity: one generated tree of repositories (every
 //! manifest kind, every grammar, git ignore rules, symlinks) is scanned by
-//! Node's scanner (tests/repos-peer.ts, src/core/repos) and by
-//! [`octipus_tools::repos`]. Discovered roots, scan results and symbol
-//! indexes (without `indexedAt`) must be equal, with the tree's temp path
-//! masked. `fixtures/repos.json` is Node's side, recorded with
-//! `RECORD_REPOS_FIXTURE=1`, so the check outlives src/.
+//! Node's scanner (src/core/repos) and by [`octipus_tools::repos`]. Discovered
+//! roots, scan results and symbol indexes (without `indexedAt`) must be equal,
+//! with the tree's temp path masked. `fixtures/repos.json` is Node's side,
+//! recorded from the pinned reference.
 //!
-//! Needs `git`; the live comparison also needs the repository's
-//! `node_modules`.
+//! Needs `git`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
@@ -188,28 +186,6 @@ fn rust_side(root: &str) -> Value {
     })
 }
 
-fn node_side(root: &str) -> Value {
-    let repo = common::node_reference();
-    let out = Command::new(repo.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(repo.join("scripts/md-loader.mjs"))
-        .arg(repo.join("rust/crates/octipus-tools/tests/repos-peer.ts"))
-        .arg(root)
-        .current_dir(&repo)
-        .env("TSX_TSCONFIG_PATH", repo.join("tsconfig.json"))
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "repos peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn tree() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -219,37 +195,11 @@ fn tree() -> (tempfile::TempDir, String) {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/repos.json (record with RECORD_REPOS_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/repos.json");
     serde_json::from_str(&text).unwrap()
 }
 
-#[test]
-fn rust_matches_node() {
-    if !common::node_reference()
-        .join("node_modules/.bin/tsx")
-        .exists()
-    {
-        eprintln!("skipped: no node_modules (the recorded fixture is checked separately)");
-        return;
-    }
-    let (_dir, root) = tree();
-    let node = mask(&node_side(&root), &root);
-    let rust = mask(&rust_side(&root), &root);
-    assert_eq!(rust, node, "Rust and Node scanned the tree differently");
-    if std::env::var_os("RECORD_REPOS_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let (_dir, root) = tree();

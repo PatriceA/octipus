@@ -1,14 +1,13 @@
 //! Vision parity: the same calls run through Node's `VisionTool`, media
 //! normalizer, `resolveMedia('see')` and `completeVision`
 //! (tests/vision-peer.test.ts, under vitest) and through
-//! `octipus_tools::Vision` + `octipus_models::{media, vision}`, each against
-//! a fresh fake provider and image server (tests/fake-vision-provider.py)
-//! and the same initial workspace. Answers (results, refusals, errors, usage
-//! records, document-pipeline calls), the requests the fake saw and the
-//! files left in the workspace must be equal. `fixtures/vision.json` is
-//! Node's side, recorded with `RECORD_VISION_FIXTURE=1`; it keeps the check
-//! alive once src/ is gone. The live comparison needs the repository's
-//! `node_modules` and `python3`.
+//! `octipus_tools::Vision` + `octipus_models::{media, vision}`, each against a
+//! fresh fake provider and image server (tests/fake-vision-provider.py) and
+//! the same initial workspace. Answers (results, refusals, errors, usage
+//! records, document-pipeline calls), the requests the fake saw and the files
+//! left in the workspace must be equal. `fixtures/vision.json` is Node's side,
+//! recorded from the pinned reference. The tests that still run Node need the
+//! repository's `node_modules` and `python3`.
 //!
 //! Recorded deviation: sharp and the `image` crate encode the same picture
 //! to different bytes. Model-ready copies are compared by name, mode, type
@@ -970,11 +969,8 @@ fn rust(world: &World, ops: &[Value]) -> (Value, Value, Value) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/vision.json (record with RECORD_VISION_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/vision.json"))
+        .unwrap()
 }
 
 fn assert_side(ops: &[Value], want: &Value, got: (Value, Value, Value), what: &str) {
@@ -1008,31 +1004,7 @@ fn compact(op: &Value) -> String {
     }
 }
 
-/// Node and Rust give equal answers, fake requests and workspace files;
-/// Node's side is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let ops = ops();
-    let world = World::new();
-    let (answers, requests, files) = node(&world, &ops);
-    let node_side = json!({ "answers": answers, "requests": requests, "files": files });
-    assert_side(&ops, &node_side, rust(&world, &ops), "Node");
-    if std::env::var_os("RECORD_VISION_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node_side).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node_side,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL

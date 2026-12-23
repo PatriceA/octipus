@@ -1,23 +1,17 @@
-//! Every dialect against the conformance fake provider
-//! (conformance/src/fake-provider.ts, run by tests/fake-provider-peer.ts):
+//! Every dialect against the scripted provider (`tests/common/fake_provider.rs`):
 //! provider x {complete, stream} x {text, tool call, tool round trip,
-//! parallel calls, text + call, HTTP errors}. Needs the repository's
-//! `node_modules`.
+//! parallel calls, text + call, HTTP errors}.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
-use std::path::Path;
-use std::process::Stdio;
+#[path = "common/fake_provider.rs"]
+mod fake_provider;
+use fake_provider::FakeProvider;
 
 use octipus_models::{
     ClassifiedError, Completion, Dialect, FailoverReason as F, Message, OllamaOptions, Provider,
     Request, ToolCall, ToolSpec, collect,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::{Child, Command};
 
 const HELLO: &str = "Hello there, from the fake provider.";
 const SUNNY: &str = "It is sunny in Berlin.";
@@ -53,58 +47,6 @@ fn script() -> Value {
         rules.push(json!({ "match": { "lastUser": format!("^err {status}$") }, "reply": { "status": status, "error": error } }));
     }
     json!({ "rules": rules })
-}
-
-struct Fake {
-    child: Child,
-    url: String,
-}
-
-impl Fake {
-    async fn start() -> Self {
-        let root = node_reference();
-        let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(in_node_reference(
-                &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"),
-            ))
-            .arg(script().to_string())
-            .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("the repository's node_modules (tsx) is required");
-        let mut first = String::new();
-        BufReader::new(child.stdout.as_mut().unwrap())
-            .read_line(&mut first)
-            .await
-            .unwrap();
-        Self {
-            url: first.trim().to_owned(),
-            child,
-        }
-    }
-
-    /// Close the peer; every request must have matched a scripted rule.
-    async fn finish(mut self) -> Value {
-        drop(self.child.stdin.take());
-        let mut out = String::new();
-        self.child
-            .stdout
-            .as_mut()
-            .unwrap()
-            .read_to_string(&mut out)
-            .await
-            .unwrap();
-        assert!(self.child.wait().await.unwrap().success());
-        let report: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
-        assert_eq!(
-            report["unmatched"],
-            json!([]),
-            "unmatched requests: {report}"
-        );
-        report
-    }
 }
 
 fn tools() -> Vec<ToolSpec> {
@@ -245,7 +187,7 @@ fn provider_on(name: &str, dialect: Dialect, wire: Dialect, base: String) -> Pro
 /// `wire` is the dialect actually spoken: Ollama answers on `/v1` (`OpenAI`)
 /// unless a pinned context window sends it to native `/api/chat`.
 async fn matrix_on(name: &str, dialect: Dialect, wire: Dialect) {
-    let fake = Fake::start().await;
+    let fake = FakeProvider::start(script()).await;
     let base = match dialect {
         Dialect::Ollama => fake.url.clone(),
         Dialect::OpenAi | Dialect::Anthropic | Dialect::Gemini => format!("{}/v1", fake.url),
@@ -342,17 +284,16 @@ async fn matrix_on(name: &str, dialect: Dialect, wire: Dialect) {
         assert_eq!(ids[0], ids[1], "{name}");
     }
 
-    let report = fake.finish().await;
+    let log = fake.finish();
     let api = fake_api(wire);
-    let log = report["log"].as_array().unwrap();
     let requests: usize = [false, true]
         .into_iter()
         .map(|stream| 5 + ERRORS.len() + 3 * sdk_retries(p.name(), wire, stream))
         .sum();
-    assert_eq!(log.len(), requests, "{report}");
+    assert_eq!(log.len(), requests, "{log:?}");
     assert!(
         log.iter().all(|e| e["api"] == api && !e["rule"].is_null()),
-        "{report}"
+        "{log:?}"
     );
 }
 

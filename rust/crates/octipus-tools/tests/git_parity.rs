@@ -1,11 +1,11 @@
 //! Git tool parity: the same calls run through Node's handlers
-//! (tests/git-peer.ts, src/tools/git/index.ts) and through this crate, each
-//! on a freshly scripted set of repositories at the same path, must give
-//! equal answers and leave equal repositories (work trees, index, refs,
-//! history subjects, stashes, config, and the markers a repository-named
-//! program would create). `fixtures/git.json` is Node's answer, recorded with
-//! `RECORD_GIT_FIXTURE=1`; it keeps the check alive once src/ is gone. The
-//! live comparison needs the repository's `node_modules`.
+//! (tests/git-peer.ts, src/tools/git/index.ts) and through this crate, each on
+//! a freshly scripted set of repositories at the same path, must give equal
+//! answers and leave equal repositories (work trees, index, refs, history
+//! subjects, stashes, config, and the markers a repository-named program would
+//! create). `fixtures/git.json` is Node's answer, recorded from the pinned
+//! reference. The tests that still run Node need the repository's
+//! `node_modules`.
 //!
 //! git runs with a private HOME, no system config and the C locale on both
 //! sides; the Rust side runs in a child test process so its git sees the
@@ -781,8 +781,7 @@ fn run(
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/git.json (record with RECORD_GIT_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/git.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -882,38 +881,7 @@ fn hash_mask_is_stable_across_multiline_fetch_and_diff_output() {
     assert_eq!(normalise_text(" \t\n"), " \t\n");
 }
 
-/// Node and Rust give equal answers and leave equal repositories; Node's
-/// answers are still the fixture.
-#[test]
-fn rust_matches_node() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let ops = ops();
-    let world = World::new();
-    let (from_node, node_tree) = run(&world, node, &ops);
-    let (from_rust, rust_tree) = run(&world, rust, &ops);
-    assert_eq!(from_node.len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(from_rust[i], from_node[i], "op {i} differs from Node: {op}");
-    }
-    assert_eq!(
-        rust_tree, node_tree,
-        "the repositories differ after the run"
-    );
-    if std::env::var_os("RECORD_GIT_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL
@@ -930,6 +898,14 @@ fn rust_matches_the_recorded_fixture() {
             "op {i} differs from the fixture: {op}"
         );
     }
+    let recorded_tree = std::fs::read_to_string(fixture().with_file_name("git-tree.json"))
+        .unwrap()
+        .replace("<D>", &world.d.to_string_lossy());
+    assert_eq!(
+        json!(tree),
+        serde_json::from_str::<Value>(&recorded_tree).unwrap(),
+        "the repositories left behind differ"
+    );
     // No repository-named program ran, and no injected option did.
     let markers: Vec<&String> = tree
         .keys()

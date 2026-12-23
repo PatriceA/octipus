@@ -1,16 +1,16 @@
-//! Firing claimed schedule hooks (plan item 3d-2), against Node.
+//! Firing claimed schedule hooks (plan item 3d-2).
 //!
-//! - Parity: the same seeded hooks fired by Node's own cron tick (workers on)
-//!   and by [`cron::tick`] on a second database leave the same `hooks`,
-//!   `hook_executions` and `notifications` rows, after normalising times.
+//! - Recorded rows: seeded hooks fired by [`cron::tick`] leave the `hooks`,
+//!   `hook_executions` and `notifications` rows the old backend left for the
+//!   same seed (`fixtures/cron-*.json`), after normalising times.
 //! - Outbound actions: webhook and n8n hooks against a local test server on
-//!   a public-range bridge address (both SSRF guards refuse loopback) leave
-//!   the same rows and send the same requests; SSRF refusals carry Node's
-//!   text; a DNS answer is pinned for the connect.
-//! - Ownership: Node with `OCTIPUS_BACKGROUND_WORKERS=off` beside three Rust
-//!   cron loops gives exactly one execution per due slot.
+//!   a public-range bridge address (the SSRF guard refuses loopback) leave
+//!   the recorded rows and send the recorded requests; a DNS answer is pinned
+//!   for the connect.
+//! - Ownership: three concurrent cron loops give exactly one execution per
+//!   due slot.
 //!
-//! Needs Docker and the repository's `node_modules`.
+//! Needs Docker.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,7 +28,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use common::{Node, PublicNet, start_pg};
+use common::{PublicNet, start_pg};
 use futures_util::StreamExt;
 use octipus_api::schedule_fire::Outcome;
 use octipus_api::{cron, ssrf};
@@ -521,83 +521,60 @@ async fn snapshot(db: &PgPool) -> Value {
     snap
 }
 
-/// Fire `seeds` once by Node's boot tick and once by [`cron::tick`] on a
-/// second database: both row snapshots, what the server saw each time, and
-/// the Rust outcomes.
-async fn node_and_rust(
+/// Fire `seeds` with one [`cron::tick`]: the outcomes, with the rows left
+/// behind and the requests `server` saw checked against `fixtures/<name>.json`
+/// (what the old backend left and sent for the same hooks).
+async fn fire(
+    name: &str,
     seeds: &[Seed],
-    node_env: &[(&str, &str)],
-    rust_env: Env,
+    env: Env,
+    server: SocketAddr,
     seen: &Seen,
-) -> (Value, Value, Vec<Value>, Vec<Value>, Vec<Outcome>) {
-    // Node: its boot tick claims and fires every due hook.
-    let (_pg_node, url, node_db) = start_pg().await;
-    seed_users(&node_db).await;
-    seed(&node_db, seeds).await;
-    let node = Node::start_with(&url, None, node_env);
-    let deadline = Instant::now() + Duration::from_secs(90);
-    let mut last = Value::Null;
-    let mut stable_since = Instant::now();
-    loop {
-        let snap = snapshot(&node_db).await;
-        let all_claimed = cron::due_hooks(&node_db, Utc::now())
-            .await
-            .unwrap()
-            .is_empty();
-        if snap != last {
-            last = snap;
-            stable_since = Instant::now();
-        } else if all_claimed && stable_since.elapsed() > Duration::from_secs(4) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Node did not settle:\n{}",
-            node.log_text()
-        );
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-    drop(node);
-    let node_snap = snapshot(&node_db).await;
-    let node_seen = drain(seen);
-
-    // Rust: one tick on a database seeded the same way, no Node at all.
-    let (_pg_rust, _url, db) = start_pg().await;
+) -> (Value, Vec<Value>, Vec<Outcome>) {
+    let (_pg, _url, db) = start_pg().await;
     seed_users(&db).await;
     seed(&db, seeds).await;
     let mut outcomes = Vec::new();
-    for h in cron::tick(&db, &Arc::new(rust_env), Utc::now())
-        .await
-        .unwrap()
-    {
+    for h in cron::tick(&db, &Arc::new(env), Utc::now()).await.unwrap() {
         let fired = tokio::time::timeout(Duration::from_mins(1), h).await;
-        outcomes.push(fired.expect("a Rust hook did not finish").unwrap());
+        outcomes.push(fired.expect("a hook did not finish").unwrap());
     }
     assert_eq!(outcomes.len(), seeds.len());
-    let rust_snap = snapshot(&db).await;
-    (node_snap, rust_snap, node_seen, drain(seen), outcomes)
+    let (snap, sent) = (snapshot(&db).await, drain(seen));
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("tests/fixtures/{name}.json"));
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(path)
+            .unwrap()
+            .replace("<server>", &server.to_string()),
+    )
+    .unwrap();
+    let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap();
+    assert_eq!(
+        pretty(&snap),
+        pretty(&recorded["rows"]),
+        "other rows than recorded"
+    );
+    // Sorted again: the order depends on the server's address.
+    let mut want = recorded["requests"].as_array().unwrap().clone();
+    want.sort_by_key(Value::to_string);
+    assert_eq!(
+        pretty(&json!(sent)),
+        pretty(&json!(want)),
+        "other requests than recorded"
+    );
+    (snap, sent, outcomes)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
+async fn claimed_hooks_leave_the_recorded_rows() {
     let net = PublicNet::create(33);
     let (server, seen) = test_server(net.gateway).await;
     let seeds = parity_seeds(server);
-    let (node_snap, rust_snap, node_seen, rust_seen, outcomes) =
-        node_and_rust(&seeds, &[], Env::new(), &seen).await;
-
-    assert_eq!(
-        serde_json::to_string_pretty(&rust_snap).unwrap(),
-        serde_json::to_string_pretty(&node_snap).unwrap(),
-        "Rust rows differ from Node's"
-    );
-    assert_eq!(
-        serde_json::to_string_pretty(&rust_seen).unwrap(),
-        serde_json::to_string_pretty(&node_seen).unwrap(),
-        "Rust sent other requests than Node"
-    );
-
-    // What the shared rows must say, so an empty pair cannot pass.
+    let (rust_snap, rust_seen, outcomes) =
+        fire("cron-hooks", &seeds, Env::new(), server, &seen).await;
+    // What the rows must say.
     let count = |o: Outcome| outcomes.iter().filter(|x| **x == o).count();
     assert_eq!(count(Outcome::NotRun), 6);
     assert_eq!(count(Outcome::Success), 3);
@@ -686,7 +663,7 @@ async fn rust_fires_claimed_hooks_with_the_rows_node_writes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn n8n_workflows_match_node() {
+async fn n8n_workflows_match_the_recorded_rows() {
     let net = PublicNet::create(34);
     let (server, seen) = test_server(net.gateway).await;
     let n8n_url = format!("http://{server}");
@@ -699,19 +676,7 @@ async fn n8n_workflows_match_node() {
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-    let (node_snap, rust_snap, node_seen, rust_seen, outcomes) =
-        node_and_rust(&seeds, &vars, env, &seen).await;
-
-    assert_eq!(
-        serde_json::to_string_pretty(&rust_snap).unwrap(),
-        serde_json::to_string_pretty(&node_snap).unwrap(),
-        "Rust rows differ from Node's"
-    );
-    assert_eq!(
-        serde_json::to_string_pretty(&rust_seen).unwrap(),
-        serde_json::to_string_pretty(&node_seen).unwrap(),
-        "Rust sent other requests than Node"
-    );
+    let (rust_snap, rust_seen, outcomes) = fire("cron-n8n", &seeds, env, server, &seen).await;
     assert_eq!(
         outcomes.iter().filter(|o| **o == Outcome::Success).count(),
         1
@@ -751,10 +716,10 @@ async fn n8n_workflows_match_node() {
 /// Redirect budget counts hops, and every followed hop must pass the guard.
 /// A redirect with an endless body is followed without reading it, and an
 /// exact-case `Content-Type` header replaces the default like an object
-/// spread. Compare both the persisted outcomes and the exact requests
-/// against Node.
+/// spread. Both the persisted outcomes and the exact requests are compared
+/// with the recorded ones.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn outbound_redirect_boundaries_match_node() {
+async fn outbound_redirect_boundaries_match_the_recorded_rows() {
     let net = PublicNet::create(36);
     let (server, seen) = test_server(net.gateway).await;
     let url = |path: &str| format!("http://{server}{path}");
@@ -778,10 +743,8 @@ async fn outbound_redirect_boundaries_match_node() {
         ..BASE
     })
     .collect();
-    let (node_snap, rust_snap, node_seen, rust_seen, outcomes) =
-        node_and_rust(&seeds, &[], Env::new(), &seen).await;
-    assert_eq!(rust_snap, node_snap, "Rust rows differ from Node's");
-    assert_eq!(rust_seen, node_seen, "Rust sent other requests than Node");
+    let (rust_snap, rust_seen, outcomes) =
+        fire("cron-redirects", &seeds, Env::new(), server, &seen).await;
     assert_eq!(
         outcomes.iter().filter(|o| **o == Outcome::Success).count(),
         3
@@ -926,7 +889,7 @@ async fn guarded_fetch_pins_the_vetted_address() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
+async fn concurrent_loops_execute_each_due_slot_once() {
     let (_pg, url, db) = start_pg().await;
     seed_users(&db).await;
     let mut seeds = Vec::new();
@@ -949,7 +912,6 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
     seed(&db, &seeds).await;
     assert!(cron::non_native_hooks(&db).await.unwrap().is_empty());
 
-    let node = Node::start(&url, Some("off"));
     let mut loops = Vec::new();
     for _ in 0..3 {
         let pool = PgPool::connect(&url).await.unwrap();
@@ -982,8 +944,7 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
         }
         assert!(
             Instant::now() < deadline,
-            "only {fired}/9 hooks fired, {notes}/9 notifications after 3 min:\n{}",
-            node.log_text()
+            "only {fired}/9 hooks fired, {notes}/9 notifications after 3 min"
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -1013,11 +974,8 @@ async fn rust_loops_own_the_topic_beside_node_with_workers_off() {
             .await
             .unwrap();
     assert_eq!(notes, 9);
-    let log = node.log_text();
-    assert!(!log.contains("Starting cron loop"), "{log}");
-    assert!(!log.contains("Processing due scheduled hooks"), "{log}");
 
-    // Every action Node knows runs natively (soak 2e2e9836): a scheduled
+    // Every action runs natively (soak 2e2e9836): a scheduled
     // spawn no longer blocks the switch.
     sqlx::query("UPDATE hooks SET action = 'spawn_agent', is_enabled = true WHERE id = $1::uuid")
         .bind(id(1))

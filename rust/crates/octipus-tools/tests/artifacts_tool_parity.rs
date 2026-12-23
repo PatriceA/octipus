@@ -1,25 +1,23 @@
 //! Artifacts tool parity: the same calls run through Node's handlers
 //! (tests/artifacts-tool-peer.ts, src/tools/artifacts/index.ts) and through
-//! [`octipus_tools::Artifacts`], each against its own copy of one migrated
-//! and seeded database and its own bundles directory. Schemas, descriptions,
-//! permissions, answers and the resulting artifact rows (artifacts,
-//! versions, sources, transforms, widgets, exports, agent refresh) and
-//! carried bundles must be equal, with fresh times masked and new ids
-//! numbered by first appearance across answers and rows together.
-//! `fixtures/artifacts_tool.json` is Node's result, recorded with
-//! `RECORD_ARTIFACTS_TOOL_FIXTURE=1`, so the check outlives src/.
+//! [`octipus_tools::Artifacts`], each against its own copy of one migrated and
+//! seeded database and its own bundles directory. Schemas, descriptions,
+//! permissions, answers and the resulting artifact rows (artifacts, versions,
+//! sources, transforms, widgets, exports, agent refresh) and carried bundles
+//! must be equal, with fresh times masked and new ids numbered by first
+//! appearance across answers and rows together. `fixtures/artifacts_tool.json`
+//! is Node's result, recorded from the pinned reference.
 //!
 //! The Rust side runs with a test [`ArtifactsHost`]: the toolbox families
 //! of the ids the ops use, the space roles Node's `can` table gives, a bundle
 //! build that succeeds (Node's esbuild builds the same scripts), and no
 //! plugin servers. Its event calls are checked in `host_sees_the_side_effects`.
 //!
-//! The deliberate fixes (known issue #10: no SQL in errors, a non-uuid
-//! source id is `source not found`) are checked by `rust_fixes_node_defects`;
-//! the live test also asserts that Node still shows the defect.
+//! The deliberate fixes (known issue #10: no SQL in errors, a non-uuid source
+//! id is `source not found`) are checked by `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -853,87 +851,8 @@ fn snapshot_detects_changed_or_missing_bundle_content() {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/artifacts_tool.json (record with RECORD_ARTIFACTS_TOOL_FIXTURE=1)"),
-    )
-    .unwrap()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_root = seed_bundles();
-    let from_node = node(&node_url, node_root.path(), &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let node_answers: Vec<Value> = serde_json::from_value(from_node["answers"].clone()).unwrap();
-    let got = snapshot(
-        node_answers,
-        rows(&node_db).await,
-        bundles(node_root.path()),
-    );
-
-    let rust_root = seed_bundles();
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_got = snapshot(
-        rust(&rust_db, rust_root.path(), &ops).await,
-        rows(&rust_db).await,
-        bundles(rust_root.path()),
-    );
-
-    let schemas = rust_schemas();
-    assert_eq!(
-        schemas["permissions"], from_node["permissions"],
-        "permissions differ"
-    );
-    let (r, n) = (
-        schemas["schemas"].as_array().unwrap(),
-        from_node["schemas"].as_array().unwrap(),
-    );
-    assert_eq!(r.len(), n.len(), "handler count");
-    for (r, n) in r.iter().zip(n) {
-        assert_eq!(r, n, "schema of {} differs", n["name"]);
-    }
-
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
-    assert_eq!(
-        rust_got["bundles"], got["bundles"],
-        "the carried bundles differ"
-    );
-
-    // Node still leaks the query (#10).
-    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
-    let defect_root = seed_bundles();
-    let answers = node(&node_url, defect_root.path(), &defects)["answers"].clone();
-    for answer in answers.as_array().unwrap() {
-        assert!(
-            answer["error"]
-                .as_str()
-                .is_some_and(|e| e.starts_with("Failed query")),
-            "{answer}"
-        );
-    }
-
-    let recorded_doc = json!({ "node": got, "schemas": { "schemas": from_node["schemas"], "permissions": from_node["permissions"] } });
-    if std::env::var_os("RECORD_ARTIFACTS_TOOL_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&recorded_doc).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(
-        recorded(),
-        recorded_doc,
-        "Node no longer gives the recorded answers"
-    );
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/artifacts_tool.json"))
+        .unwrap()
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

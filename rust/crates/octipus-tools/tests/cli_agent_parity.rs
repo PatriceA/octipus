@@ -1,7 +1,7 @@
 //! CLI agent worker parity: each scenario's launch is built, run against the
 //! fake vendor CLI (`tests/fake-cli.sh`, installed as `claude`, `codex` and
-//! `agy`) and its stream parsed, once through Node (`tests/cli-agent-peer.ts`:
-//! Node's own `CLIArgumentBuilder` and `CLIOutputParser`) and once through
+//! `agy`) and its stream parsed, once through Node (Node's own
+//! `CLIArgumentBuilder` and `CLIOutputParser`) and once through
 //! [`octipus_tools::cli_agent`]. The traces must be equal: argv, stdin,
 //! environment, the MCP bridge config and runtime files the launch wrote, the
 //! fake CLI's view (argv, cwd, env, stdin incl. permission answers), every
@@ -9,15 +9,10 @@
 //!
 //! Paths are normalised (`<ROOT>`, `<NODE>`, `<ENTRY>`, Antigravity's random
 //! home and state id). `fixtures/cli-agent.json` is Node's normalised trace,
-//! recorded with `RECORD_CLI_AGENT_FIXTURE=1`, so the check outlives src/.
-//! The live comparison needs the repository's `node_modules` and a built
-//! `mcp-server/dist`.
+//! recorded from the pinned reference.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::fs;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -828,58 +823,6 @@ async fn rust_traces() -> Vec<Value> {
     traces
 }
 
-/// Node's traces and its guard decisions (`{ reasons, hook }`).
-fn node_run() -> (Vec<Value>, Value) {
-    let (_guard, root) = temp_root();
-    let bin = fake_bin(&root);
-    seed(&root);
-    let repo = fs::canonicalize(node_reference()).unwrap();
-    let input = json!({ "root": root, "fakeBin": bin, "scenarios": scenarios(),
-        "guard": { "commands": guard_commands(), "payloads": guard_payloads() } });
-    let out = Command::new(repo.join("node_modules/.bin/tsx"))
-        .arg(repo.join("rust/crates/octipus-tools/tests/cli-agent-peer.ts"))
-        .arg(input.to_string())
-        .current_dir(&repo)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", root.join("node-home"))
-        .env("TMPDIR", root.join("node-tmp"))
-        .env("TSX_TSCONFIG_PATH", repo.join("tsconfig.json"))
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        // `configuredCliBinary('muse')` reads the server config, which needs its secrets.
-        .env("MASTER_KEY", "parity-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "parity-jwt-secret-0123456789abcdef")
-        .env("SESSION_SECRET", "parity-session-secret-0123456789ab")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "peer failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = String::from_utf8(out.stdout).unwrap();
-    let line = text.lines().last().unwrap();
-    let report: Value = serde_json::from_str(line).unwrap();
-    let subs = [
-        (report["entry"].as_str().unwrap().to_owned(), "<ENTRY>"),
-        (report["node"].as_str().unwrap().to_owned(), "<NODE>"),
-        (root.to_string_lossy().into_owned(), "<ROOT>"),
-    ];
-    let traces = report["traces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| {
-            let mut t = t.clone();
-            tidy(&mut t);
-            normalise(&mut t, &subs);
-            t
-        })
-        .collect();
-    (traces, report["guard"].clone())
-}
-
 /// The Rust guard's decisions on the same corpus.
 fn rust_guard() -> Value {
     json!({
@@ -893,8 +836,7 @@ fn guard_fixture() -> PathBuf {
 }
 
 fn recorded() -> Vec<Value> {
-    let text = fs::read_to_string(fixture())
-        .expect("fixtures/cli-agent.json (record with RECORD_CLI_AGENT_FIXTURE=1)");
+    let text = fs::read_to_string(fixture()).expect("fixtures/cli-agent.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -912,28 +854,9 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
     }
 }
 
-/// Node and Rust give equal traces; Node's trace is still the fixture.
-#[tokio::test(flavor = "multi_thread")]
-async fn rust_matches_node() {
-    let (from_node, node_guard) = node_run();
-    if std::env::var_os("RECORD_CLI_AGENT_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        fs::write(fixture(), text).unwrap();
-        let mut text = serde_json::to_string_pretty(&node_guard).unwrap();
-        text.push('\n');
-        fs::write(guard_fixture(), text).unwrap();
-    }
-    let from_rust = rust_traces().await;
-    assert_same(&from_node, &from_rust, "live Node");
-    assert_same(&recorded(), &from_node, "fixture is stale against Node");
-    assert_eq!(node_guard, rust_guard(), "shell guard differs from Node");
-}
-
 #[test]
 fn shell_guard_matches_the_recorded_fixture() {
-    let text = fs::read_to_string(guard_fixture())
-        .expect("fixtures/cli-shell-guard.json (record with RECORD_CLI_AGENT_FIXTURE=1)");
+    let text = fs::read_to_string(guard_fixture()).expect("fixtures/cli-shell-guard.json");
     let recorded: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(recorded, rust_guard());
 }

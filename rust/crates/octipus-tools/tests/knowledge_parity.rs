@@ -1,26 +1,24 @@
 //! Knowledge tool parity: the same calls run through Node's handlers
 //! (tests/knowledge-peer.ts, src/tools/knowledge/index.ts) and through
-//! [`octipus_tools::Knowledge`], each against its own copy of one migrated
-//! and seeded database, with the product docs read from
-//! `fixtures/knowledge-docs`. Answers and the resulting `embeddings`,
-//! `cleanup_audit_log` and `knowledge_links` rows must be equal, with fresh
-//! times masked and new ids numbered by first appearance across answers and
-//! rows together. Both capability states run: `embedding` on (no model is
-//! bound, so the query embedding fails and both rank keyword-only) and off
-//! (the gated functions refuse before their arguments are checked).
-//! `fixtures/knowledge.json` is Node's result, recorded with
-//! `RECORD_KNOWLEDGE_FIXTURE=1`, so the check outlives src/.
+//! [`octipus_tools::Knowledge`], each against its own copy of one migrated and
+//! seeded database, with the product docs read from `fixtures/knowledge-docs`.
+//! Answers and the resulting `embeddings`, `cleanup_audit_log` and
+//! `knowledge_links` rows must be equal, with fresh times masked and new ids
+//! numbered by first appearance across answers and rows together. Both
+//! capability states run: `embedding` on (no model is bound, so the query
+//! embedding fails and both rank keyword-only) and off (the gated functions
+//! refuse before their arguments are checked). `fixtures/knowledge.json` is
+//! Node's result, recorded from the pinned reference.
 //!
 //! The vector searches run once more with a fake embedding model on both
 //! sides ([`fake_embedding`]; Node's `generateEmbedding` replaced in the
 //! peer), recorded in `fixtures/knowledge-vectors.json`.
 //!
-//! The deliberate fixes (known issue #10: malformed ids and users) are
-//! checked by `rust_fixes_node_defects`; the live test asserts that Node
-//! still has them.
+//! The deliberate fixes (known issue #10: malformed ids and users) are checked
+//! by `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -680,11 +678,8 @@ async fn databases_at(
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/knowledge.json (record with RECORD_KNOWLEDGE_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/knowledge.json"))
+        .unwrap()
 }
 
 /// The whole run on one side: capability on, then off.
@@ -692,51 +687,6 @@ async fn run_rust(db: &PgPool) -> Value {
     let on = rust(db, &ops(), true).await;
     let off = rust(db, &off_ops(), false).await;
     mask(&json!({ "on": on, "off": off, "rows": rows(db).await }))
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_on = node(&node_url, &ops, true);
-    let node_off = node(&node_url, &off_ops(), false);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = mask(&json!({ "on": node_on, "off": node_off, "rows": rows(&node_db).await }));
-
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_got = run_rust(&rust_db).await;
-
-    assert_eq!(got["on"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["on"][i], got["on"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    for (i, op) in off_ops().iter().enumerate() {
-        assert_eq!(
-            rust_got["off"][i], got["off"][i],
-            "off op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(rust_got["rows"], got["rows"], "the rows differ");
-
-    // Node still has #10: the fixed calls throw Drizzle's query there.
-    let (defects, _): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
-    let before = rows(&node_db).await;
-    for (i, answer) in node(&node_url, &defects, true).iter().enumerate() {
-        let err = answer["error"].as_str().unwrap_or_default();
-        assert!(err.starts_with("Failed query"), "defect {i}: {answer}");
-    }
-    assert_eq!(rows(&node_db).await, before, "Node wrote on a failed call");
-
-    if std::env::var_os("RECORD_KNOWLEDGE_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

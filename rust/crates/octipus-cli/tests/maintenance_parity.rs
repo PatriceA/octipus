@@ -10,9 +10,10 @@
 //!   Rust, on both databases.
 //! - `backfill-topic-roles` and `check-embedding-drift`: printed report,
 //!   exit code and resulting rows.
-//! - `backup`: Node and Rust backups of the same database; each verifies
-//!   the other's, `list` prints the same lines, and a Rust restore loads the
-//!   vault and the files back.
+//! - `backup` (Rust alone): the manifest has the shape the old backend wrote
+//!   (`fixtures/backup-manifest.json`), so its backups stay readable; a
+//!   tampered archive fails the check, and a restore loads the vault and the
+//!   files back.
 //!
 //! Needs Docker, `pg_dump`/`pg_restore`, `tar` and the repository's
 //! `node_modules`.
@@ -457,7 +458,7 @@ fn shape(mut m: serde_json::Value) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn backups_cross_verify_and_restore() {
+async fn backup_verifies_lists_and_restores() {
     let (pg, db) = start().await;
     let keys = VaultKeys::new(TEST_KEY).unwrap();
     let row = VaultKeyRow {
@@ -496,10 +497,6 @@ async fn backups_cross_verify_and_restore() {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
 
-    let out = node(&pg.url, &script("backup.ts"), &vars, &[]);
-    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
-    let node_id = backup::list(&root)[0].id.clone();
-
     let settings = backup::Settings::from_env(&env, false);
     let at = chrono::DateTime::parse_from_rfc3339("2020-01-01T00:00:00Z")
         .unwrap()
@@ -507,33 +504,25 @@ async fn backups_cross_verify_and_restore() {
     let status = backup::run_backup(&db, &pg.url, &keys, &settings, at).await;
     assert!(status.ok, "{status:?}");
     let rust_dir = root.join("20200101T000000Z");
-    let node_dir = root.join(&node_id);
-    assert_eq!(shape(manifest(&rust_dir)), shape(manifest(&node_dir)));
+    let recorded =
+        include_str!("fixtures/backup-manifest.json").replace("<WS>", ws.to_str().unwrap());
+    assert_eq!(
+        shape(manifest(&rust_dir)),
+        serde_json::from_str::<serde_json::Value>(&recorded).unwrap()
+    );
     assert_eq!(
         manifest(&rust_dir)["vault"],
         serde_json::json!({ "rows": 1, "keyChecked": true })
     );
 
-    // Each verifies the other's backup.
-    assert!(backup::verify(&node_dir, false).await.unwrap().ok);
-    let out = node(
-        &pg.url,
-        &script("backup.ts"),
-        &vars,
-        &["verify", rust_dir.to_str().unwrap()],
-    );
-    assert_eq!(
-        (out.status.code(), stdout(&out).trim()),
-        (Some(0), "The backup is good.")
-    );
+    assert!(backup::verify(&rust_dir, false).await.unwrap().ok);
     assert_eq!(manifest(&rust_dir)["rechecked"]["ok"], true);
 
-    // `list` prints the same lines.
-    let out = node(&pg.url, &script("backup.ts"), &vars, &["list"]);
-    let rust_list: Vec<String> = backup::list(&root).iter().map(backup::list_line).collect();
-    assert_eq!(stdout(&out).trim_end(), rust_list.join("\n"));
+    let listed = backup::list(&root);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, "20200101T000000Z");
 
-    // A tampered archive fails both checks.
+    // A tampered archive fails the check.
     let tampered = tmp.path().join("tampered");
     std::fs::create_dir(&tampered).unwrap();
     for e in std::fs::read_dir(&rust_dir).unwrap().flatten() {
@@ -545,16 +534,8 @@ async fn backups_cross_verify_and_restore() {
         check.problems,
         ["files-1.tar.gz does not match its checksum"]
     );
-    let out = node(
-        &pg.url,
-        &script("backup.ts"),
-        &vars,
-        &["verify", tampered.to_str().unwrap()],
-    );
-    assert_eq!(out.status.code(), Some(1));
-    assert!(stdout(&out).contains("files-1.tar.gz does not match its checksum"));
 
-    // Restore the Rust backup: the database into an empty one, the files elsewhere.
+    // Restore the backup: the database into an empty one, the files elsewhere.
     db.close().await;
     common::docker(&[
         "exec",
@@ -604,23 +585,5 @@ async fn backups_cross_verify_and_restore() {
             .unwrap_err()
             .to_string()
             .contains("is not empty")
-    );
-    let node_to = tmp.path().join("node-out");
-    let out = node(
-        &pg.url,
-        &script("backup.ts"),
-        &vars,
-        &[
-            "restore",
-            &node_id,
-            "--files",
-            "--to",
-            node_to.to_str().unwrap(),
-        ],
-    );
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(
-        std::fs::read_to_string(node_to.join("1-ws/documents/a.txt")).unwrap(),
-        "hello"
     );
 }

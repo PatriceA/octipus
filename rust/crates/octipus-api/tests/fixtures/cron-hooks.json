@@ -1,0 +1,849 @@
+{
+  "rows": {
+    "hooks": [
+      [
+        "00000000-0000-4000-8000-000000d2b001",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL not configured",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b002",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL not configured",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b003",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b004",
+        false,
+        true,
+        false,
+        1,
+        true,
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b005",
+        true,
+        false,
+        true,
+        1,
+        false,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b006",
+        true,
+        false,
+        true,
+        2,
+        false,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b007",
+        true,
+        false,
+        true,
+        0,
+        false,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b008",
+        true,
+        false,
+        true,
+        0,
+        false,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b009",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL not configured",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b010",
+        true,
+        false,
+        true,
+        1,
+        false,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b011",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b012",
+        true,
+        false,
+        true,
+        0,
+        false,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b013",
+        true,
+        false,
+        true,
+        1,
+        true,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b014",
+        true,
+        false,
+        true,
+        1,
+        true,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b015",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "The action did not succeed",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b016",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b017",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): Localhost URLs are not allowed",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b018",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.169.254 is in a private/reserved range",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b019",
+        true,
+        false,
+        true,
+        1,
+        true,
+        null,
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b020",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "N8N not configured",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b021",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP fe80::1 is in a private/reserved range",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b022",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): Disallowed scheme: ftp:",
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b023",
+        true,
+        false,
+        true,
+        1,
+        true,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.169.254 is in a private/reserved range",
+        true
+      ]
+    ],
+    "executions": [
+      [
+        "00000000-0000-4000-8000-000000d2b001",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL not configured",
+        true,
+        {
+          "schedule": {
+            "hookName": "Täglich 😀 \"report\"",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b002",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL not configured",
+        true,
+        {
+          "schedule": {
+            "hookName": "again",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b003",
+        "hook",
+        "error",
+        "schedule",
+        "notify",
+        null,
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        true,
+        {
+          "schedule": {
+            "hookName": "after-not-started",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b004",
+        "hook",
+        "error",
+        "schedule",
+        "notify",
+        null,
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        true,
+        {
+          "schedule": {
+            "hookName": "one-shot",
+            "scheduledTime": "<time>"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b005",
+        "hook",
+        "skipped",
+        "schedule",
+        "webhook",
+        {
+          "skipped": "cooldown",
+          "cooldownRemainingMs": "<ms>"
+        },
+        "cooldown",
+        true,
+        {
+          "schedule": {
+            "hookName": "cooldown",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b006",
+        "hook",
+        "skipped",
+        "schedule",
+        "webhook",
+        {
+          "skipped": "max_executions",
+          "maxExecutions": 2,
+          "executionCount": 2
+        },
+        "max_executions",
+        true,
+        {
+          "schedule": {
+            "hookName": "exhausted",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b009",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL not configured",
+        true,
+        {
+          "schedule": {
+            "hookName": "conditions-met",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b010",
+        "hook",
+        "skipped",
+        "schedule",
+        "webhook",
+        {
+          "skipped": "cooldown"
+        },
+        "cooldown",
+        true,
+        {},
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b011",
+        "hook",
+        "error",
+        "schedule",
+        "notify",
+        null,
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        true,
+        {
+          "schedule": {
+            "hookName": "both",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b013",
+        "hook",
+        "success",
+        "schedule",
+        "webhook",
+        {
+          "body": "received",
+          "status": 200
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-template",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b014",
+        "hook",
+        "success",
+        "schedule",
+        "webhook",
+        {
+          "body": "received",
+          "status": 200
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-put-context",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b015",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        {
+          "body": "boom",
+          "status": 500
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-500",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b016",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range",
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-loopback",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b017",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): Localhost URLs are not allowed",
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-localhost",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b018",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.169.254 is in a private/reserved range",
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-redirect-metadata",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b019",
+        "hook",
+        "success",
+        "schedule",
+        "webhook",
+        {
+          "body": "received",
+          "status": 200
+        },
+        null,
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-redirect-ok",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b020",
+        "hook",
+        "error",
+        "schedule",
+        "n8n_workflow",
+        null,
+        "N8N not configured",
+        true,
+        {
+          "schedule": {
+            "hookName": "n8n-unconfigured",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b021",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP fe80::1 is in a private/reserved range",
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-link-local-v6",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b022",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): Disallowed scheme: ftp:",
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-scheme",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ],
+      [
+        "00000000-0000-4000-8000-000000d2b023",
+        "hook",
+        "error",
+        "schedule",
+        "webhook",
+        null,
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.169.254 is in a private/reserved range",
+        true,
+        {
+          "schedule": {
+            "hookName": "webhook-integer-host",
+            "scheduledTime": "<time>",
+            "cronExpression": "30 9 * * *"
+          }
+        },
+        true
+      ]
+    ],
+    "notifications": [
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"after-not-started\" failed",
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b003"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"both\" failed",
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b011"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"conditions-met\" failed",
+        "Webhook URL not configured",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b009"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"n8n-unconfigured\" failed",
+        "N8N not configured",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b020"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"one-shot\" failed",
+        "No notification channels configured. Enable \"Notify me\" or add explicit channels.",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b004"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"Täglich 😀 \"report\"\" failed",
+        "Webhook URL not configured",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b001"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-500\" failed",
+        "The action did not succeed",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b015"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-integer-host\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.169.254 is in a private/reserved range",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b023"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-link-local-v6\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): IP fe80::1 is in a private/reserved range",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b021"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-localhost\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): Localhost URLs are not allowed",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b017"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-loopback\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 127.0.0.1 is in a private/reserved range",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b016"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-redirect-metadata\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): IP 169.254.169.254 is in a private/reserved range",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b018"
+        },
+        false
+      ],
+      [
+        "00000000-0000-4000-8000-0000000d2a01",
+        null,
+        "schedule_failed",
+        "Scheduled task \"webhook-scheme\" failed",
+        "Webhook URL blocked: URL blocked (SSRF guard): Disallowed scheme: ftp:",
+        {
+          "hookId": "00000000-0000-4000-8000-000000d2b022"
+        },
+        false
+      ]
+    ]
+  },
+  "requests": [
+    {
+      "method": "POST",
+      "uri": "/fail",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "112",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "webhook-500"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/ok",
+      "host": "<server>",
+      "contentType": "application/json, text/plain",
+      "contentLength": "108",
+      "apiKey": null,
+      "xTest": "1",
+      "body": "Hook webhook-template at 30 9 * * * {{schedule.missing}} [object Object] function Object() { [native code] }"
+    },
+    {
+      "method": "POST",
+      "uri": "/ok?hop=2",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "120",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "webhook-redirect-ok"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-ok",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "120",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "webhook-redirect-ok"
+        }
+      }
+    },
+    {
+      "method": "POST",
+      "uri": "/redirect-private",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "126",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "webhook-redirect-metadata"
+        }
+      }
+    },
+    {
+      "method": "PUT",
+      "uri": "/ok",
+      "host": "<server>",
+      "contentType": "application/json",
+      "contentLength": "120",
+      "apiKey": null,
+      "xTest": null,
+      "body": {
+        "schedule": {
+          "cronExpression": "30 9 * * *",
+          "scheduledTime": "<time>",
+          "hookName": "webhook-put-context"
+        }
+      }
+    }
+  ]
+}

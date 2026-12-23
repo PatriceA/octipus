@@ -22,9 +22,11 @@
 #[path = "../../octipus-db/tests/common/node_reference.rs"]
 mod node_reference;
 use node_reference::{in_node_reference, node_reference};
+#[path = "../../octipus-models/tests/common/fake_provider.rs"]
+mod fake_provider;
+use fake_provider::FakeProvider;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,8 +45,6 @@ use octipus_agent::service::{
 use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, ModelCall};
 use octipus_models::{ClassifiedError, Completion, Dialect, Provider, Request, Role, Usage};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::{Child, Command};
 use tokio::sync::Notify;
 
 fn manifest() -> PathBuf {
@@ -85,70 +85,15 @@ fn node_turns() -> Value {
 
 const PYTHON_ONLY_TOKENS: i64 = 6;
 
-// ── the conformance fake provider (as tests/root_turn_runtime.rs runs it) ──
+// ── the scripted provider ──────────────────────────────────────────────
 
-struct Fake {
-    child: Child,
-    url: String,
+async fn fake_with(script: &str) -> FakeProvider {
+    FakeProvider::start(serde_json::from_str(script).unwrap()).await
 }
 
-impl Fake {
-    async fn start() -> Self {
-        let script =
-            std::fs::read_to_string(manifest().join("../../../conformance/scenarios/default.json"))
-                .unwrap();
-        Self::start_with(script).await
-    }
-
-    async fn start_with(script: String) -> Self {
-        let dir = manifest();
-        let root = node_reference();
-        let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(in_node_reference(
-                &dir.join("../octipus-models/tests/fake-provider-peer.ts"),
-            ))
-            .arg(script)
-            .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("the repository's node_modules (tsx) is required");
-        let mut first = String::new();
-        BufReader::new(child.stdout.as_mut().unwrap())
-            .read_line(&mut first)
-            .await
-            .unwrap();
-        Self {
-            url: first.trim().to_owned(),
-            child,
-        }
-    }
-
-    fn provider(&self) -> Provider {
-        Provider::new(
-            "openai",
-            Dialect::OpenAi,
-            format!("{}/v1", self.url),
-            Some("k".into()),
-        )
-        .unwrap()
-    }
-
-    async fn finish(mut self) {
-        drop(self.child.stdin.take());
-        let mut out = String::new();
-        self.child
-            .stdout
-            .as_mut()
-            .unwrap()
-            .read_to_string(&mut out)
-            .await
-            .unwrap();
-        assert!(self.child.wait().await.unwrap().success());
-        let report: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
-        assert_eq!(report["unmatched"], json!([]));
-    }
+async fn fake() -> FakeProvider {
+    let script = manifest().join("../../../conformance/scenarios/default.json");
+    fake_with(&std::fs::read_to_string(script).unwrap()).await
 }
 
 fn config() -> LoopConfig {
@@ -528,7 +473,7 @@ impl<F: RootAgentFactory> Rig<F> {
     }
 
     async fn wait_for(&self, kind: &str, n: usize) {
-        for _ in 0..200 {
+        for _ in 0..3000 {
             if self
                 .published()
                 .iter()
@@ -644,7 +589,7 @@ async fn replays_the_node_recorded_chat_send_turn() {
     assert_eq!(want.len(), 14);
     // Twice, each on a fresh hub and registry: the replay is deterministic.
     for run in 0..2 {
-        let fake = Fake::start().await;
+        let fake = fake().await;
         let rig = Rig::new(composing(&fake.url), 4);
         let mut send = fx["chat"]["send"].clone();
         send["sessionId"] = json!(SESSION);
@@ -697,7 +642,7 @@ async fn replays_the_node_recorded_chat_send_turn() {
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].1.iteration, 1);
         assert_eq!(usage[0].0.model_name, "custom-openai fake-model");
-        fake.finish().await;
+        fake.finish();
     }
 }
 
@@ -707,7 +652,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
     let want = normalize(fx["steered"]["in"].as_array().unwrap(), &[]);
     assert_eq!(want.len(), 18);
     for run in 0..2 {
-        let fake = Fake::start_with(fx["script"].to_string()).await;
+        let fake = fake_with(&fx["script"].to_string()).await;
         let rig = Rig::new(composing(&fake.url), 4);
         let with_session = |frame: &Value| {
             let mut f = frame.clone();
@@ -767,7 +712,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
             [1, 2]
         );
         assert_eq!(fx["provider"], json!([2, 1, 0]));
-        fake.finish().await;
+        fake.finish();
     }
 }
 
@@ -865,7 +810,7 @@ async fn another_users_session_is_refused_like_node() {
 #[tokio::test]
 async fn interject_answers_a_side_question_like_node() {
     let fx = fixture();
-    let fake = Fake::start().await;
+    let fake = fake().await;
     let rig = Rig::new(ScriptedFactory(Scripted::default()), 4);
     let service = rig.service.with_side_question(Arc::new(ModelSideQuestion {
         model: fake.provider(),
@@ -907,7 +852,7 @@ async fn interject_answers_a_side_question_like_node() {
         rig.replies.lock().unwrap().last().unwrap(),
         &json!({"type": "error", "code": "INTERJECT_RATE_LIMITED", "message": "Interject rate limit hit (5 per 10s). Slow down."})
     );
-    fake.finish().await;
+    fake.finish();
 }
 
 #[tokio::test]
@@ -1679,16 +1624,21 @@ async fn another_users_running_root_is_never_steered() {
 #[tokio::test]
 async fn a_turn_cancelled_while_storing_its_user_row_stops_its_agent() {
     let rig = Rig::new(ScriptedFactory(Scripted::default()), 1);
-    *rig.store.stall_writes.lock().unwrap() = Some(Arc::new(Notify::new()));
-    let turn = rig
-        .service
-        .handle_message(SESSION, USER, "hello", MessageOptions::default());
-    // The user-row write never returns: the turn is dropped mid-await.
-    assert!(
-        tokio::time::timeout(Duration::from_millis(200), turn)
-            .await
-            .is_err()
-    );
+    let stall = Arc::new(Notify::new());
+    *rig.store.stall_writes.lock().unwrap() = Some(stall.clone());
+    // The user-row write holds a third reference once it hangs.
+    let writing = async {
+        while Arc::strong_count(&stall) < 3 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    // The write never returns: the turn is dropped mid-await.
+    tokio::select! {
+        _ = rig.service.handle_message(SESSION, USER, "hello", MessageOptions::default()) => {
+            panic!("the turn ended although its write hangs")
+        }
+        () = writing => {}
+    }
     let agents = rig.service.runner.manager.get_by_session(SESSION);
     assert_eq!(agents.len(), 1);
     assert!(agents[0].status().is_terminal(), "{:?}", agents[0].status());

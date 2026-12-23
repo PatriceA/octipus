@@ -11,10 +11,9 @@
 //! (hidden), a workspace root that is itself a repo, another user's rows,
 //! a personal workspace of another user, a space and a malformed id.
 //!
-//! `fixtures/repo_graph.json` is Node's result, recorded with
-//! `RECORD_REPO_GRAPH_FIXTURE=1`, so the check outlives src/. Needs Docker
-//! (label `octipus-rust-test=1`, removed on drop); the live comparison also
-//! needs the repository's `node_modules`.
+//! `fixtures/repo_graph.json` is Node's result, recorded from the pinned
+//! reference. Needs Docker (label `octipus-rust-test=1`, removed on drop); the
+//! tests that still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -356,11 +355,8 @@ async fn rust_all(env: &Env) -> Value {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/repo_graph.json (record with RECORD_REPO_GRAPH_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/repo_graph.json"))
+        .unwrap()
 }
 
 fn names(answer: &Value) -> Vec<&str> {
@@ -370,49 +366,6 @@ fn names(answer: &Value) -> Vec<&str> {
         .iter()
         .map(|r| r["name"].as_str().unwrap())
         .collect()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let env = env().await;
-    let mut node_all = serde_json::Map::new();
-    for (additional, label) in env.configs() {
-        node_all.insert(label.into(), Value::Array(node(&env, &additional)));
-    }
-    let node_all = Value::Object(node_all);
-    let rust_all = rust_all(&env).await;
-    for (_, label) in env.configs() {
-        for (i, owner) in owners().iter().enumerate() {
-            assert_eq!(
-                rust_all[label][i], node_all[label][i],
-                "{label}: owner {owner:?} differs"
-            );
-        }
-    }
-    // Not vacuous: the visible sets are the ones the layout was built for.
-    assert_eq!(
-        names(&node_all["additional"][0]),
-        ["alpha", "alias", "beta", "beta2"]
-    );
-    assert_eq!(names(&node_all["removed root"][0]), ["alpha", "alias"]);
-    assert_eq!(
-        names(&node_all["symlinked root"][0]),
-        ["alpha", "alias", "beta", "beta2"]
-    );
-    assert_eq!(
-        names(&node_all["additional"][1]),
-        ["beta", "beta2", "w1-root", "delta"]
-    );
-    assert_eq!(names(&node_all["additional"][2]), ["eps"]);
-    if std::env::var_os("RECORD_REPO_GRAPH_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&node_all).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(
-        recorded(),
-        node_all,
-        "Node no longer gives the recorded answers"
-    );
 }
 
 /// The recorded Node result, replayed against Rust alone (no Node needed).

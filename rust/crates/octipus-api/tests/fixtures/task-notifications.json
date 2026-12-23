@@ -1,0 +1,83 @@
+[
+  [
+    "00000000-0000-4000-8000-0000000003d3",
+    null,
+    "task_children_completed",
+    "All sub-tasks of “P1 parent” are done",
+    "Triggered by closing “C2”.",
+    {
+      "cause": "closed",
+      "taskId": "00000000-0000-4000-8000-000000000006",
+      "wakeups": [
+        "task.children_completed"
+      ],
+      "triggeredBy": "00000000-0000-4000-8000-000000000008",
+      "workspaceId": null
+    }
+  ],
+  [
+    "00000000-0000-4000-8000-0000000003d3",
+    null,
+    "task_unblocked",
+    "“P2 both” is unblocked and all its sub-tasks are done",
+    "Triggered by closing “C3 \"quoted\"”.",
+    {
+      "cause": "closed",
+      "taskId": "00000000-0000-4000-8000-000000000009",
+      "wakeups": [
+        "task.unblocked",
+        "task.children_completed"
+      ],
+      "triggeredBy": "00000000-0000-4000-8000-000000000010",
+      "workspaceId": null
+    }
+  ],
+  [
+    "00000000-0000-4000-8000-0000000003d3",
+    null,
+    "task_unblocked",
+    "“R1 researcher” is unblocked",
+    "Triggered by closing “B5”.",
+    {
+      "cause": "closed",
+      "taskId": "00000000-0000-4000-8000-000000000014",
+      "wakeups": [
+        "task.unblocked"
+      ],
+      "triggeredBy": "00000000-0000-4000-8000-000000000013",
+      "workspaceId": null
+    }
+  ],
+  [
+    "00000000-0000-4000-8000-0000000003d3",
+    null,
+    "task_unblocked",
+    "“X1 unblocked” is unblocked",
+    "Triggered by closing “B1”.",
+    {
+      "cause": "closed",
+      "taskId": "00000000-0000-4000-8000-000000000002",
+      "wakeups": [
+        "task.unblocked"
+      ],
+      "triggeredBy": "00000000-0000-4000-8000-000000000001",
+      "workspaceId": null
+    }
+  ],
+  [
+    "00000000-0000-4000-8000-0000000003d3",
+    null,
+    "task_unblocked",
+    "“X4 freed by delete” is unblocked",
+    "Triggered by deleting “D1 deleted”.",
+    {
+      "cause": "deleted",
+      "taskId": "00000000-0000-4000-8000-000000000012",
+      "wakeups": [
+        "task.unblocked"
+      ],
+      "triggeredBy": "00000000-0000-4000-8000-000000000011",
+      "workspaceId": null
+    }
+  ]
+]

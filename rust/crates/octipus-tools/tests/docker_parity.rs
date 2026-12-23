@@ -7,15 +7,14 @@
 //! project reservations. Answers, the logged docker runs and the resulting
 //! `docker_project_owners` rows must be equal, with the world directory, the
 //! snapshot directory and the daemon digest (it hashes the host name) masked.
-//! `fixtures/docker.json` is Node's side, recorded with
-//! `RECORD_DOCKER_FIXTURE=1`, so the check outlives src/.
+//! `fixtures/docker.json` is Node's side, recorded from the pinned reference.
 //!
 //! Recorded deviation: Node's isolation ownership check (`docker inspect`)
 //! runs with the whole process environment; Rust's runs credential-free like
 //! every other docker call. The secret marker is compared separately.
 //!
 //! Needs Docker for the database (label `octipus-rust-test=1`, removed on
-//! drop) and `python3` (the fake); the live comparison also needs the
+//! drop) and `python3` (the fake); the tests that still run Node also need the
 //! repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
@@ -865,8 +864,7 @@ async fn run_both(
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/docker.json (record with RECORD_DOCKER_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/docker.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -924,31 +922,7 @@ fn assert_semantics(doc: &Value) {
     );
 }
 
-/// Node and Rust give equal answers, docker runs and reservations; Node's
-/// side is still the fixture.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (node_side, rust_side, secrets, ops) = run_both(false, ops).await;
-    let node_side = node_side.unwrap();
-    assert_same(&rust_side, &node_side, &ops, "Node");
-    assert!(
-        secrets.iter().all(|s| !s),
-        "a Rust docker run saw the secret"
-    );
-    assert_semantics(&node_side);
-    if std::env::var_os("RECORD_DOCKER_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node_side).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node_side,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_, rust_side, secrets, ops) = run_both(true, ops).await;

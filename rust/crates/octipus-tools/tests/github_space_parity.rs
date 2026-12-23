@@ -3,9 +3,8 @@
 //! vitest) and through this crate against one fake `gh` that logs its argv,
 //! cwd, the identity variables it sees and the tool home's files. Answers
 //! (masked output, refusals) and the logged runs must be equal.
-//! `fixtures/github-space.json` is Node's side, recorded with
-//! `RECORD_GITHUB_SPACE_FIXTURE=1`; it keeps the check alive once src/ is
-//! gone.
+//! `fixtures/github-space.json` is Node's side, recorded from the pinned
+//! reference.
 //!
 //! The caller-resolved inputs (the space's token, the member, the selected
 //! environment and its vault bindings) are the op's on both sides. Paths are
@@ -464,54 +463,7 @@ fn assert_space_runs(log: &[Value]) {
     }
 }
 
-fn compare(world: &World) -> Value {
-    let ops = ops(&world.d);
-    let (node_answers, node_log) = node(world, &ops);
-    let (rust_answers, rust_log) = rust(world, &ops);
-    assert_eq!(node_answers.len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_answers[i], node_answers[i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    assert_eq!(rust_log.len(), node_log.len(), "gh run counts differ");
-    for (i, (r, n)) in rust_log.iter().zip(&node_log).enumerate() {
-        assert_eq!(r, n, "gh run {i} differs from Node");
-    }
-    assert_space_runs(&node_log);
-    portable(
-        &json!({ "answers": node_answers, "gh": node_log }),
-        &world.d,
-    )
-}
-
-/// Node and Rust give equal answers and run gh with equal argv, cwd,
-/// identity and tool home; Node's side is still the fixture.
-#[test]
-fn rust_matches_node_in_spaces_and_environments() {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let world = World::new();
-    let node_side = compare(&world);
-    if std::env::var_os("RECORD_GITHUB_SPACE_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node_side).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/github-space.json (record with RECORD_GITHUB_SPACE_FIXTURE=1)"),
-    )
-    .unwrap();
-    assert_eq!(
-        node_side, recorded,
-        "Node moved away from the recorded fixture"
-    );
-}
-
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let _serial = SERIAL
@@ -520,8 +472,7 @@ fn rust_matches_the_recorded_fixture() {
     let world = World::new();
     let ops = ops(&world.d);
     let recorded: Value = serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/github-space.json (record with RECORD_GITHUB_SPACE_FIXTURE=1)"),
+        &std::fs::read_to_string(fixture()).expect("fixtures/github-space.json"),
     )
     .unwrap();
     let (answers, log) = rust(&world, &ops);

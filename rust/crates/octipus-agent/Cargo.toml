@@ -38,6 +38,9 @@ tracing.workspace = true
 url = "2"
 
 [dev-dependencies]
+# The scripted model provider (octipus-models/tests/common/fake_provider.rs).
+axum.workspace = true
+sha1.workspace = true
 insta = "1"
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }

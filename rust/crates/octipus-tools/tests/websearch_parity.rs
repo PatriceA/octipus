@@ -1,15 +1,12 @@
 //! Websearch parity: the same calls run through Node's `WebSearchTool`
-//! (Playwright and the egress proxy; tests/websearch-peer.test.ts under
-//! vitest) and through `octipus_tools::WebSearch` (the `browser` group's
-//! Chromium over CDP and the native egress proxy), each against a fresh fake
-//! web (tests/websearch-fixture.py: `SearXNG`, Google, `DuckDuckGo` and the
-//! pages read) and the same Chromium binary. No live internet is used. The
-//! answers and the requests that reached the fixture must be equal.
-//! `fixtures/websearch.json` is Node's side, recorded with
-//! `RECORD_WEBSEARCH_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Both checks need a Chromium (`OCTIPUS_TEST_CHROMIUM`, else the newest in
-//! Playwright's cache), `python3` and `openssl`; the live one the
-//! repository's `node_modules`.
+//! (Playwright and the egress proxy) and through `octipus_tools::WebSearch`
+//! (the `browser` group's Chromium over CDP and the native egress proxy), each
+//! against a fresh fake web (tests/websearch-fixture.py: `SearXNG`, Google,
+//! `DuckDuckGo` and the pages read) and the same Chromium binary. No live
+//! internet is used. The answers and the requests that reached the fixture
+//! must be equal. `fixtures/websearch.json` is Node's side, recorded from the
+//! pinned reference. Needs a Chromium (`OCTIPUS_TEST_CHROMIUM`, else the
+//! newest in Playwright's cache), `python3` and `openssl`.
 //!
 //! Normalized on both sides: the fixture ports (`{P}`, `{T}`, `{X}`) and the
 //! fixture log's order, without the favicon requests. The browser's own
@@ -23,9 +20,6 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::io::{BufRead as _, BufReader};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
@@ -358,51 +352,6 @@ fn fill(v: &Value, port: u16) -> Value {
         }
         other => other.clone(),
     }
-}
-
-fn node(ops: &[Value], dir: &Path) -> Value {
-    let fixture = Fixture::start();
-    let root = node_reference();
-    let ops_file = dir.join("ops.json");
-    let out_file = dir.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/websearch.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir.join("home"))
-        .env("TMPDIR", std::env::temp_dir())
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", dir.join("ws-node"))
-        .env("CHROMIUM", chromium())
-        .env("FIXTURE_PORT", fixture.port.to_string())
-        .env("PROXY_PORT", fixture.proxy.to_string())
-        .env("WEBSEARCH_OPS", &ops_file)
-        .env("WEBSEARCH_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "websearch peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    normalize(&raw, &fixture)
 }
 
 fn rust(ops: &[Value], dir: &Path) -> Value {
@@ -968,29 +917,6 @@ fn google_log_retry_rejects_malformed_logs_and_non_google_changes() {
     ] });
     assert!(!google_dropped(&op, &empty, &changed));
     assert!(!google_dropped(&op, &changed, &empty));
-}
-
-#[test]
-fn rust_matches_node() {
-    if in_private_network("rust_matches_node") {
-        return;
-    }
-    let ops = ops();
-    until_same(|| {
-        let dir = tempfile::tempdir().unwrap();
-        let want = node(&ops, dir.path());
-        let got = rust(&ops, dir.path());
-        let diffs = differences(&ops, &want, &got);
-        // Recorded only from a run both sides agree on (no transient fallback).
-        if diffs.is_empty() && std::env::var_os("RECORD_WEBSEARCH_FIXTURE").is_some() {
-            std::fs::write(
-                recorded_path(),
-                serde_json::to_string_pretty(&want).unwrap() + "\n",
-            )
-            .unwrap();
-        }
-        diffs
-    });
 }
 
 #[test]

@@ -7,9 +7,9 @@
 //! write stamps (`<now>`), today's date and new ids masked (new ids numbered
 //! by first appearance across answers and rows together, so a row pointing at
 //! the wrong new id differs). Other fresh times keep their time of day and
-//! their day relative to today, so scheduling differences still show. Seeded times (2020, 2030, 2099) are kept.
-//! `fixtures/tasks.json` is Node's result, recorded with
-//! `RECORD_TASKS_FIXTURE=1`, so the check outlives src/.
+//! their day relative to today, so scheduling differences still show. Seeded
+//! times (2020, 2030, 2099) are kept. `fixtures/tasks.json` is Node's result,
+//! recorded from the pinned reference.
 //!
 //! Deliberate differences are checked by Rust-only tests below: a database
 //! error answers `Task query failed.` (known issue #10), `dueToday` ends in
@@ -19,8 +19,8 @@
 //! below, note body and links included. Personal note-line ticks also run against
 //! Node below, including Markdown boundaries and unchanged lines.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the live
-//! comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
+//! still run Node also need the repository's `node_modules`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -620,11 +620,7 @@ async fn databases(url: &str, pool: PgPool) -> (String, String) {
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/tasks.json (record with RECORD_TASKS_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/tasks.json")).unwrap()
 }
 
 /// The parameter schemas of the Rust handlers, by name (Node's `__schemas`).
@@ -638,47 +634,6 @@ fn rust_schemas() -> Value {
             .map(|h| (h.name.to_owned(), h.parameters.clone()))
             .collect::<Map<_, _>>(),
     )
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let ops = ops();
-
-    let node_answers = node(&node_url, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(node_answers, rows(&node_db).await);
-
-    let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    let rust_answers = rust(&rust_db, &ops).await;
-    let rust_got = snapshot(rust_answers, rows(&rust_db).await);
-
-    assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
-    for (i, op) in ops.iter().enumerate() {
-        assert_eq!(
-            rust_got["answers"][i], got["answers"][i],
-            "op {i} differs from Node: {op}"
-        );
-    }
-    for table in got["rows"].as_object().unwrap().keys() {
-        assert_eq!(
-            rust_got["rows"][table], got["rows"][table],
-            "the {table} rows differ"
-        );
-    }
-
-    let schemas = node(
-        &node_url,
-        &[json!({ "tool": "__schemas", "args": {}, "ctx": {} })],
-    );
-    assert_eq!(rust_schemas(), schemas[0]["result"], "the schemas differ");
-
-    if std::env::var_os("RECORD_TASKS_FIXTURE").is_some() {
-        let text = serde_json::to_string_pretty(&got).unwrap();
-        std::fs::write(fixture(), format!("{text}\n")).unwrap();
-    }
-    assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
 }
 
 /// The peer's answer outgrows the 64 KiB pipe buffer and still arrives whole
@@ -724,6 +679,12 @@ async fn rust_matches_the_recorded_fixture() {
         assert_eq!(&got["answers"][i], answer, "op {i}: {}", ops()[i]);
     }
     assert_eq!(got["rows"], want["rows"]);
+    let schemas = std::fs::read_to_string(fixture().with_file_name("tasks-schemas.json")).unwrap();
+    assert_eq!(
+        rust_schemas(),
+        serde_json::from_str::<Value>(&schemas).unwrap(),
+        "the schemas differ"
+    );
 }
 
 /// The fixture exercises the outcomes the test claims to cover.

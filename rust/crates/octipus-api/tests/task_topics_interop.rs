@@ -1,20 +1,15 @@
 //! Plan item 3d-3: the `tasks:queue` consumer ([`octipus_api::task_queue`])
-//! and task wakeups ([`octipus_api::task_wakeups`]) beside a real Node
-//! backend on the same Postgres.
+//! and task wakeups ([`octipus_api::task_wakeups`]).
 //!
-//! - `rust_dispatch_files_the_notifications_node_files`: the same closes and
-//!   deletes, written by Node (HTTP) in one database and by Rust
-//!   (`task_wakeups::dispatch`) in another, leave equal notification rows.
-//! - `single_owner_beside_node_with_workers_off`: Node on
-//!   `OCTIPUS_BACKGROUND_WORKERS=off` consumes neither topic. A Node close
-//!   files its notification once (Node) and its role heartbeat is marked by
-//!   the Rust listener; a Rust close files once (Rust) and Node adds nothing.
-//!   Four Rust consumers run every queued task of their types exactly once,
-//!   with Node's retry, missed-grace and wake-gate outcomes, and leave
-//!   Node's own task types queued.
+//! - Closes and deletes leave the notification rows the old backend left for
+//!   the same seed (`fixtures/task-notifications.json`).
+//! - A wakeup relayed by another process marks its role heartbeat and files
+//!   nothing; an own close files once. Four consumers run every queued task
+//!   of their types exactly once, with the retry, missed-grace and wake-gate
+//!   outcomes, and leave other task types queued.
 //!
-//! Needs Docker and the repository's `node_modules`; containers carry the
-//! label `octipus-rust-test=1` and are removed on drop.
+//! Needs Docker; containers carry the label `octipus-rust-test=1` and are
+//! removed on drop.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -28,7 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{Node, start_pg};
+use common::start_pg;
 use octipus_api::task_queue::{self, Consumer, Handler, Handlers, ScheduleOptions};
 use octipus_api::task_wakeups::{self, Cause, WakeTask};
 use octipus_db::pubsub::Subscriber;
@@ -36,7 +31,6 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 const USER: &str = "00000000-0000-4000-8000-0000000003d3";
-const TOKEN: &str = "tok-3d3";
 
 fn id(n: u32) -> String {
     format!("00000000-0000-4000-8000-00000000{n:04}")
@@ -49,26 +43,13 @@ async fn exec(db: &PgPool, sql: &str) {
         .unwrap();
 }
 
-/// The user, a session Node accepts, and the task scenarios.
+/// The user and the task scenarios.
 async fn seed(db: &PgPool) {
     exec(
         db,
         &format!("INSERT INTO users (id, username) VALUES ('{USER}', 'wake3d3')"),
     )
     .await;
-    sqlx::query(
-        "INSERT INTO kv_store (key, value, expires_at) VALUES ($1, json_build_object(
-           'userId', $2::text, 'username', 'wake3d3', 'isAdmin', false,
-           'createdAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
-           'expiresAt', to_char((now() + interval '1 day') AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
-           'lastActivityAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))::text,
-           now() + interval '1 day')",
-    )
-    .bind(octipus_security::tokens::session_cache_key(TOKEN))
-    .bind(USER)
-    .execute(db)
-    .await
-    .unwrap();
     // (id, title, status, parent, blocked_by, assignee role, updated minutes ago)
     let tasks: &[(u32, &str, &str, Option<u32>, &[u32], Option<&str>, i32)] = &[
         // 1: the only blocker closes.
@@ -142,24 +123,6 @@ async fn seed(db: &PgPool) {
         .await
         .unwrap();
     }
-}
-
-/// Node's close / delete through its HTTP API.
-async fn node_write(node: &Node, method: reqwest::Method, task: u32) {
-    let url = format!("http://127.0.0.1:{}/api/tasks/{}", node.port, id(task));
-    let mut req = reqwest::Client::new()
-        .request(method.clone(), url)
-        .bearer_auth(TOKEN);
-    if method == reqwest::Method::PATCH {
-        req = req.json(&json!({ "status": "done" }));
-    }
-    let res = req.send().await.unwrap();
-    let status = res.status();
-    assert!(
-        status.is_success(),
-        "{method} task {task}: {status} {}",
-        res.text().await.unwrap()
-    );
 }
 
 async fn row(db: &PgPool, sql: &str, task: u32) -> WakeTask {
@@ -279,26 +242,24 @@ async fn hook_due(db: &PgPool, role: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn rust_dispatch_files_the_notifications_node_files() {
-    let (_pg_node, url_node, db_node) = start_pg().await;
-    let (_pg_rust, _, db_rust) = start_pg().await;
-    seed(&db_node).await;
-    seed(&db_rust).await;
-    let node = Node::start(&url_node, Some("off"));
+async fn dispatch_files_the_recorded_notifications() {
+    let (_pg, _, db) = start_pg().await;
+    seed(&db).await;
 
     for t in [1, 3, 8, 10, 13] {
-        node_write(&node, reqwest::Method::PATCH, t).await;
+        rust_close(&db, t).await;
     }
-    node_write(&node, reqwest::Method::DELETE, 11).await;
-    for t in [1, 3, 8, 10, 13] {
-        rust_close(&db_rust, t).await;
-    }
-    rust_delete(&db_rust, 11).await;
+    rust_delete(&db, 11).await;
 
     // X1, P1, P2 (combined), X4, R1.
-    settle_notifications(&db_node, 5).await;
-    let (n, r) = (notifications(&db_node).await, notifications(&db_rust).await);
-    assert_eq!(n, r, "Rust notifications differ from Node's");
+    settle_notifications(&db, 5).await;
+    let r = notifications(&db).await;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/task-notifications.json"
+    );
+    let recorded: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(json!(r), recorded, "notifications differ from the recorded");
     let titles: Vec<&str> = r.iter().map(|x| x.3.as_str()).collect();
     assert_eq!(
         titles,
@@ -319,9 +280,8 @@ async fn rust_dispatch_files_the_notifications_node_files() {
         json!(["task.unblocked", "task.children_completed"])
     );
     assert_eq!(r[4].5["cause"], json!("deleted"));
-    // Rust marks the role heartbeat of its own close; Node (workers off) did not.
-    assert!(hook_due(&db_rust, "researcher").await);
-    assert!(!hook_due(&db_node, "researcher").await);
+    // The role heartbeat of the close is marked.
+    assert!(hook_due(&db, "researcher").await);
 }
 
 fn handler(f: impl Fn(Value) -> Result<Option<Value>, String> + Send + Sync + 'static) -> Handler {
@@ -577,13 +537,12 @@ async fn relayed_wakeups_do_not_postpone_due_hooks_or_cross_owner_boundaries() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
-async fn single_owner_beside_node_with_workers_off() {
+async fn listener_and_consumers_handle_each_topic_once() {
     let (_pg, url, db) = start_pg().await;
     seed(&db).await;
-    let node = Node::start(&url, Some("off"));
     let listener = tokio::spawn(task_wakeups::run_listener(db.clone()));
     // Observe LISTEN readiness through a dedicated role, without changing
-    // either role whose real Node/Rust wakeup ownership we assert below.
+    // either role whose wakeup we assert below.
     let probe = task_wakeups::encode_wakeups(
         "readiness-probe",
         &[task_wakeups::Event {
@@ -609,22 +568,40 @@ async fn single_owner_beside_node_with_workers_off() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    // Node closes B5: Node files the notification, Rust marks R1's heartbeat.
-    node_write(&node, reqwest::Method::PATCH, 13).await;
-    settle_notifications(&db, 1).await;
+    // Another process closed B5 and relays the wakeup: the listener marks R1's
+    // heartbeat and files nothing (the closing process did).
+    let relayed = task_wakeups::encode_wakeups(
+        "other-process",
+        &[task_wakeups::Event {
+            kind: task_wakeups::Kind::Unblocked,
+            user_id: USER.into(),
+            workspace_id: None,
+            task_id: id(14),
+            title: String::new(),
+            triggered_by: id(13),
+            cause: Cause::Closed,
+        }],
+        task_wakeups::MAX_PAYLOAD_BYTES,
+    );
+    sqlx::query("SELECT pg_notify($1, $2)")
+        .bind(task_wakeups::TASK_WAKEUP_CHANNEL)
+        .bind(&relayed[0])
+        .execute(&db)
+        .await
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while !hook_due(&db, "researcher").await {
         assert!(
             Instant::now() < deadline,
-            "Rust did not mark the relayed wakeup"
+            "the relayed wakeup was not marked"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(!hook_due(&db, "writer").await);
 
-    // Rust closes B6: Rust files and marks; Node files nothing more.
+    // This process closes B6: it files once and marks.
     rust_close(&db, 15).await;
-    settle_notifications(&db, 2).await;
+    settle_notifications(&db, 1).await;
     assert!(hook_due(&db, "writer").await);
 
     // The listener's own payloads are skipped; another origin's are marked.
@@ -764,7 +741,7 @@ async fn single_owner_beside_node_with_workers_off() {
     )
     .await
     .unwrap();
-    // A task Node queued before its time window lapsed (Node's JSON shape).
+    // A task queued before its time window lapsed (the stored JSON shape).
     let missed = json!({
         "id": "missed-3d3", "agentId": "agent-3d3", "type": "test:echo", "priority": 0, "payload": {},
         "status": "pending", "createdAt": "2026-01-01T00:00:00.000Z", "scheduledAt": "2026-01-01T00:00:00.000Z",
@@ -773,15 +750,20 @@ async fn single_owner_beside_node_with_workers_off() {
     octipus_db::queue::push(&db, task_queue::QUEUE, &missed, 0, None)
         .await
         .unwrap();
+    // A type these consumers have no handler for.
+    let foreign = task_queue::schedule(
+        &db,
+        "agent-3d3",
+        "artifact:gc",
+        json!({}),
+        &ScheduleOptions::default(),
+    )
+    .await
+    .unwrap();
     let before = octipus_db::queue::length(&db, task_queue::QUEUE)
         .await
         .unwrap();
-    let node_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM kv_queue WHERE queue = 'tasks:queue' AND payload::jsonb->>'type' LIKE 'artifact:%'")
-        .fetch_one(&db)
-        .await
-        .unwrap();
-    assert!(node_rows >= 1, "Node queued no artifact task at boot");
-    assert_eq!(before, 40 + 2 + 1 + 2 + 1 + node_rows);
+    assert_eq!(before, 40 + 2 + 1 + 2 + 1 + 1);
 
     let consumers: Vec<_> = (0..4)
         .map(|_| {
@@ -876,7 +858,8 @@ async fn single_owner_beside_node_with_workers_off() {
         1000
     );
 
-    // Left queued: Node's own artifact tasks and the deferred gate task.
+    // Left queued: the unknown type and the deferred gate task.
+    assert_eq!(calls.get(&foreign), None);
     let left: BTreeMap<String, i64> = sqlx::query_as::<_, (String, i64)>(
         "SELECT payload::jsonb->>'type', count(*) FROM kv_queue WHERE queue = 'tasks:queue' GROUP BY 1",
     )
@@ -886,16 +869,12 @@ async fn single_owner_beside_node_with_workers_off() {
     .into_iter()
     .collect();
     assert_eq!(left.get("test:echo"), Some(&1));
-    assert_eq!(left.values().sum::<i64>(), 1 + node_rows);
+    assert_eq!(left.get("artifact:gc"), Some(&1));
+    assert_eq!(left.values().sum::<i64>(), 2);
     assert!(
         octipus_db::kv::get(&db, task_queue::HEARTBEAT_KEY)
             .await
             .unwrap()
             .is_some()
     );
-
-    let log = node.log_text();
-    assert!(log.contains("OCTIPUS_BACKGROUND_WORKERS=off"));
-    assert!(!log.contains("Scheduler worker loop started"));
-    assert!(!log.contains("Role heartbeat marked due"));
 }

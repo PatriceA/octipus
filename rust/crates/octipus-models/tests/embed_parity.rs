@@ -1,7 +1,6 @@
 //! Differential test of `embed.rs` against Node's `LiteLLMClient.embed`
 //! (tests/embed-peer.test.ts, under vitest), each side against its own
-//! conformance fake provider (conformance/src/fake-provider.ts, run by
-//! tests/fake-provider-peer.ts): the vectors or the error text, the
+//! scripted provider (`tests/common/fake_provider.rs`): the vectors or the error text, the
 //! `cost_log` rows `recordProviderUsage` writes, and the requests the fake
 //! received, for `openai`, `ollama` (install and personal rows), the `LiteLLM`
 //! proxy, `custom-openai` (no embeddings), a missing binding, a missing key
@@ -10,9 +9,11 @@
 
 #[path = "../../octipus-db/tests/common/node_reference.rs"]
 mod node_reference;
-use node_reference::{in_node_reference, node_reference};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use node_reference::node_reference;
+use std::path::PathBuf;
+#[path = "common/fake_provider.rs"]
+mod fake_provider;
+use fake_provider::FakeProvider;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -21,8 +22,7 @@ use octipus_models::image_lane::ModelRow;
 use octipus_models::vision::{LiteLlmProxy, default_base_url};
 use octipus_models::{PricingModel, cost_entry, pick_pricing_model};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Command;
 
 const USER: &str = "11111111-2222-4333-8444-555555555555";
 const SESSION: &str = "22222222-3333-4444-8555-666666666666";
@@ -32,57 +32,16 @@ fn root() -> PathBuf {
     node_reference()
 }
 
-struct Fake {
-    child: Child,
-    url: String,
+async fn fake() -> FakeProvider {
+    FakeProvider::start(json!({ "rules": [], "embedding": { "dimension": 8 } })).await
 }
 
-impl Fake {
-    async fn start() -> Self {
-        let script = json!({ "rules": [], "embedding": { "dimension": 8 } });
-        let mut child = Command::new(root().join("node_modules/.bin/tsx"))
-            .arg(in_node_reference(
-                &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-provider-peer.ts"),
-            ))
-            .arg(script.to_string())
-            .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("the repository's node_modules (tsx) is required");
-        let mut first = String::new();
-        BufReader::new(child.stdout.as_mut().unwrap())
-            .read_line(&mut first)
-            .await
-            .unwrap();
-        Self {
-            url: first.trim().to_owned(),
-            child,
-        }
-    }
-
-    /// Close the fake; the `(api, path, model)` of every request it served.
-    async fn finish(mut self) -> Value {
-        drop(self.child.stdin.take());
-        let mut out = String::new();
-        self.child
-            .stdout
-            .as_mut()
-            .unwrap()
-            .read_to_string(&mut out)
-            .await
-            .unwrap();
-        assert!(self.child.wait().await.unwrap().success());
-        let report: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
-        assert_eq!(report["unmatched"], json!([]), "unmatched: {report}");
-        report["log"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| json!([e["api"], e["path"], e["model"]]))
-            .collect()
-    }
+/// The `(api, path, model)` of every request the fake served.
+fn requests(fake: FakeProvider) -> Value {
+    fake.finish()
+        .iter()
+        .map(|e| json!([e["api"], e["path"], e["model"]]))
+        .collect()
 }
 
 fn pricing(name: &str, provider: &str, model_id: &str, input: f64) -> Value {
@@ -138,7 +97,7 @@ fn f64s(v: Value) -> Value {
 }
 
 async fn node(cases: &Value) -> (Value, Value) {
-    let fake = Fake::start().await;
+    let fake = fake().await;
     let dir = tempfile::tempdir().unwrap();
     let cases_file = dir.path().join("cases.json");
     let out_file = dir.path().join("answers.json");
@@ -181,7 +140,7 @@ async fn node(cases: &Value) -> (Value, Value) {
     );
     let answers: Value =
         serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    (answers, fake.finish().await)
+    (answers, requests(fake))
 }
 
 /// The case's services, as the Node peer mocks them.
@@ -303,7 +262,7 @@ fn context(v: &Value) -> EmbedContext {
 }
 
 async fn rust(cases: &Value) -> (Value, Value) {
-    let fake = Fake::start().await;
+    let fake = fake().await;
     let mut answers = Vec::new();
     for c in bind(cases, &fake.url).as_array().unwrap() {
         let host = Host {
@@ -324,7 +283,7 @@ async fn rust(cases: &Value) -> (Value, Value) {
         );
         answers.push(Value::Object(answer));
     }
-    (Value::Array(answers), fake.finish().await)
+    (Value::Array(answers), requests(fake))
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -2691,6 +2691,7 @@ dependencies = [
 name = "octipus-agent"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "chrono",
  "futures-util",
  "insta",
@@ -2703,6 +2704,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "tempfile",
@@ -2926,8 +2928,10 @@ dependencies = [
 name = "octipus-models"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "chrono",
+ "futures-util",
  "image",
  "octipus-core",
  "octipus-db",
@@ -2936,6 +2940,7 @@ dependencies = [
  "ryu",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "tempfile",
@@ -3069,6 +3074,7 @@ dependencies = [
 name = "octipus-tools"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "base64 0.22.1",
  "calamine",
  "chromiumoxide",
@@ -3100,6 +3106,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "subtle",

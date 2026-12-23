@@ -3,10 +3,10 @@
 //! src/shared/egress-policy.ts, plus the edges between them) judged by Node's
 //! `evaluateEgress` (tests/egress-policy-peer.ts) and by
 //! [`octipus_tools::egress_policy::evaluate_egress`]; host and address
-//! spellings through `canonicalHost` / `canonicalAddress`. Decisions
-//! (allowed, host, port, scheme, rule, provisional) must be equal.
-//! `fixtures/egress-policy.json` is Node's side, recorded with
-//! `RECORD_EGRESS_POLICY_FIXTURE=1`, so the check outlives src/.
+//! spellings through `canonicalHost` / `canonicalAddress`. Decisions (allowed,
+//! host, port, scheme, rule, provisional) must be equal.
+//! `fixtures/egress-policy.json` is Node's side, recorded from the pinned
+//! reference.
 //!
 //! The audit check runs git-remote refusals through Node's
 //! `enforceGitRemotes` and through [`octipus_tools::Git`] with a
@@ -436,8 +436,7 @@ fn peer(mode: &str, input: &Value, database: Option<&str>) -> Value {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/egress-policy.json (record with RECORD_EGRESS_POLICY_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/egress-policy.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -453,24 +452,6 @@ fn assert_same(got: &Value, want: &Value, corpus: &Value, what: &str) {
             assert_eq!(g[i], w[i], "{k} {i} differs from {what}: {input}");
         }
     }
-}
-
-/// Node and Rust decide alike; Node's side is still the fixture.
-#[test]
-fn rust_matches_node() {
-    let corpus = corpus();
-    let node = peer("eval", &corpus, None);
-    assert_same(&rust_side(&corpus), &node, &corpus, "Node");
-    if std::env::var_os("RECORD_EGRESS_POLICY_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node,
-        recorded(),
-        "Node moved away from the recorded fixture"
-    );
 }
 
 #[test]
@@ -497,7 +478,7 @@ fn spawn_role_metadata_keeps_order_and_drops_only_non_strings() {
     assert!(egress_role_chain(json!({ "egressRoleChain": [] }).as_object().unwrap()).is_empty());
 }
 
-/// The crate alone against the recorded fixture (survives phase 6).
+/// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let corpus = corpus();

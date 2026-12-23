@@ -56,7 +56,7 @@ pub enum CliSignal {
 }
 
 impl CliSignal {
-    /// The signal as the parity trace records it (`tests/cli-agent-peer.ts`).
+    /// The signal as the parity trace records it.
     #[must_use]
     pub fn to_trace(&self) -> Value {
         let cb = |name: &str, arg: Option<Value>| match arg {
