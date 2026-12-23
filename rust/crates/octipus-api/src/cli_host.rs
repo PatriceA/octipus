@@ -54,7 +54,8 @@ pub(crate) struct CliTurn {
     pub(crate) root: bool,
     /// A swarm child's `metadata.resumeKey`: its vendor session continues.
     pub(crate) resume_key: Option<String>,
-    /// A swarm child's worktree (`metadata.worktreePath`): the CLI's cwd.
+    /// A swarm child's worktree (`metadata.worktreePath`): the CLI's cwd. A
+    /// pipeline lane's is in its stage scope ([`crate::turn_tools::stage_metadata`]).
     pub(crate) worktree: Option<PathBuf>,
     /// The agent the turn runs as, when it has a row (a worker's id keys its
     /// pipeline scope); a root run finds its own.
@@ -67,6 +68,18 @@ pub(crate) struct CliTurn {
     /// The turn came in by e-mail (flow guard's `isEmailRun`: the channel, not
     /// unattendedness; a monitor wake is unattended but not e-mail).
     pub(crate) email: bool,
+}
+
+impl CliTurn {
+    /// The worktree the run works in: a swarm child's, else its lane's.
+    fn tree(&self) -> Option<PathBuf> {
+        self.worktree.clone().or_else(|| {
+            crate::turn_tools::stage_metadata(self.agent_id.as_deref()?)
+                .get("worktreePath")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+        })
+    }
 }
 
 /// The install's vault, as [`resolve_model_key`] reads a personal row's token.
@@ -459,9 +472,24 @@ async fn agent_run(
     let service = snap.as_ref().map(|s| s.service.clone()).unwrap_or_default();
     let rules = Rules::from_setting(snap.as_ref().map(|s| &s.permission_rules));
     let flag = |k: &str| service.get(k).and_then(Value::as_bool);
-    let cwd = crate::agent_host::workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
-    std::fs::create_dir_all(&cwd)
-        .map_err(|e| fatal(format!("Cannot create the CLI workspace: {e}")))?;
+    // The agent's own worktree wins, so its project need not be there.
+    let worktree = turn.and_then(CliTurn::tree);
+    let project = match &worktree {
+        Some(_) => None,
+        None => crate::project_folder::of_session(state, &user, workspace.as_deref(), &session_id)
+            .await
+            .map_err(fatal)?,
+    };
+    let borrowed_project = project.is_some();
+    let cwd = if let Some(folder) = project {
+        PathBuf::from(folder)
+    } else {
+        let files =
+            crate::agent_host::workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
+        std::fs::create_dir_all(&files)
+            .map_err(|e| fatal(format!("Cannot create the CLI workspace: {e}")))?;
+        files
+    };
     let exe = std::env::current_exe().ok();
     let mcp = exe
         .as_ref()
@@ -515,8 +543,8 @@ async fn agent_run(
             .unwrap_or(3_600_000),
         context_window_size: u64::try_from(row.context_window.max(0)).unwrap_or(0),
         workspace_cwd: cwd.clone(),
-        borrowed_project: false,
-        worktree_cwd: turn.and_then(|t| t.worktree.clone()),
+        borrowed_project,
+        worktree_cwd: worktree,
         images: Vec::new(),
         connection: None,
         prompt_dumps: false,
@@ -1653,6 +1681,35 @@ impl RunHost for Host {
 mod tests {
     use super::*;
     use octipus_models::Message;
+
+    /// A CLI stage of a pipeline lane runs in the lane's worktree, a swarm
+    /// child in its own, and any other run has none.
+    #[test]
+    fn a_cli_run_takes_its_childs_or_lanes_worktree() {
+        let lane = tempfile::tempdir().unwrap();
+        let mut turn = CliTurn {
+            executor: None,
+            root: false,
+            resume_key: None,
+            worktree: None,
+            agent_id: Some("cli-lane-agent".into()),
+            topic: "build".into(),
+            role: "coding".into(),
+            attended: None,
+            email: false,
+        };
+        assert_eq!(turn.tree(), None);
+        let _scope = crate::turn_tools::stage_scope(
+            "cli-lane-agent",
+            "pipe-1",
+            Some("item-1"),
+            Some(&lane.path().to_string_lossy()),
+            None,
+        );
+        assert_eq!(turn.tree(), std::fs::canonicalize(lane.path()).ok());
+        turn.worktree = Some("/child".into());
+        assert_eq!(turn.tree(), Some("/child".into()));
+    }
 
     #[test]
     fn cli_usage_preserves_cache_breakdown_without_adding_it_to_input_twice() {

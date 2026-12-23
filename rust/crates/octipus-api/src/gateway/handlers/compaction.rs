@@ -321,8 +321,16 @@ async fn compact_cli(
         &process,
         &crate::agent_host::install_root(&agent.root),
     )?;
-    let cwd =
-        crate::agent_host::workspace_root(&db, &agent.root, &user, workspace.as_deref()).await;
+    // The vendor files its conversations by the folder the turns ran in.
+    let cwd = crate::project_folder::turn_root(
+        state,
+        &db,
+        &agent.root,
+        &user,
+        workspace.as_deref(),
+        session_id,
+    )
+    .await?;
     let ctx = crate::routes::settings::ctx(state)
         .await
         .map_err(|e| e.to_string())?;

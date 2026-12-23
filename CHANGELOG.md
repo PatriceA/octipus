@@ -9,6 +9,15 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A chat works in its project folder without an execution environment.** File
+  tools, shell commands, vendor CLIs and the folder listing in the prompt start
+  in the project of a personal chat; before, they started in the workspace
+  files. The folder must exist inside the workspace files or
+  `workspace.additionalPaths`, otherwise the turn fails with the reason. Add the
+  parent folder of projects kept elsewhere. A `spawn_agent` schedule with a
+  `projectPath` now runs there instead of failing. See
+  [Project folder of a chat](docs/MULTI-REPO.md#project-folder-of-a-chat).
+
 - Models, Users and Topic assignments now say when other accounts can run on a
   CLI's subscription login, what the provider's terms say about it, and when a
   backup shares the primary's login. Nothing is blocked. My models says which

@@ -531,3 +531,138 @@ async fn execute_tool_and_module_automations_run_natively() {
         assert_eq!(failure(&pool, id).await.0.as_deref(), Some(want.as_str()));
     }
 }
+
+/// `projectPath`: the folder becomes the session's project before the turn,
+/// for a root and a direct worker; an environment that covers the path bounds
+/// it instead. A refused folder fails the run with the reason and starts no
+/// agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spawn_agent_hooks_run_in_their_project_folder() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    let (url, chats) = fake_model().await;
+    sqlx::query(
+        "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
+         VALUES ('chat-model', 'custom-openai', 'chat-model', $1, $2::jsonb, true, true, true)",
+    )
+    .bind(format!("{url}/v1"))
+    .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
+                 "dataPolicy": {"hosting": "cloud"}}).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+    for folder in ["root", "allowed/repo", "granted/repo", "outside"] {
+        std::fs::create_dir_all(base.join(folder)).unwrap();
+    }
+    let environment = json!([{
+        "id": "e", "name": "e", "userId": ALICE, "workspaceId": null, "backend": "host",
+        "hostIdentity": true, "roots": [at("granted")], "enabled": true, "revision": 1,
+    }]);
+    for (key, value, kind) in [
+        ("workspace.rootPath", at("root"), "string"),
+        (
+            "workspace.additionalPaths",
+            json!([at("allowed")]).to_string(),
+            "json",
+        ),
+        (
+            "security.executionEnvironments",
+            environment.to_string(),
+            "json",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')",
+        )
+        .bind(key)
+        .bind(value)
+        .bind(kind)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let _state = bound_state(&pool);
+    let spawn = async |name: &str, folder: &Value, orchestrated: bool| {
+        let config =
+            json!({"agentPrompt": "x", "orchestrated": orchestrated, "projectPath": folder});
+        let id = hook(&pool, ALICE, name, "spawn_agent", &config).await;
+        fire(&pool).await;
+        let (status, error, _) = execution(&pool, &id).await;
+        let context: Option<String> = sqlx::query_scalar(
+            "SELECT s.context::text FROM hooks h JOIN sessions s ON s.id = h.session_id WHERE h.id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let context: Value = context.map_or(Value::Null, |c| serde_json::from_str(&c).unwrap());
+        (status, error, context)
+    };
+
+    for (name, folder, orchestrated) in [
+        ("orchestrated", at("allowed/repo"), true),
+        ("direct", at("allowed/repo"), false),
+        ("environment", at("granted/repo"), true),
+    ] {
+        let (status, error, context) = spawn(name, &json!(folder), orchestrated).await;
+        assert_eq!((status.as_str(), error), ("success", None), "{name}");
+        assert_eq!(context["projectPath"], json!(folder), "{name}");
+        assert_eq!(context["devMode"], json!(true), "{name}");
+        assert_eq!(context["projectName"], json!("repo"), "{name}");
+    }
+    let prompt = chats.lock().unwrap()[0].to_string();
+    assert!(
+        prompt.contains(&format!("WORKSPACE: Root is {}", at("allowed/repo"))),
+        "{prompt}"
+    );
+    // The direct worker's last write may still follow its first model call.
+    tokio::time::timeout(Duration::from_mins(1), async {
+        while sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM agents WHERE status::text = 'running'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+            > 0
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let agents = async || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agents")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = agents().await;
+    for (name, folder, why) in [
+        (
+            "outside",
+            json!(at("outside")),
+            "is outside this workspace's files",
+        ),
+        ("gone", json!(at("allowed/gone")), "does not exist"),
+        ("gone-env", json!(at("granted/gone")), "does not exist"),
+        ("relative", json!("repo"), "must be an absolute folder path"),
+        ("number", json!(1), "must be an absolute folder path"),
+    ] {
+        let (status, error, context) = spawn(name, &folder, true).await;
+        assert_eq!(status, "error", "{name}");
+        assert!(
+            error.as_deref().is_some_and(|e| e.contains(why)),
+            "{name}: {error:?}"
+        );
+        assert_eq!(context.get("projectPath"), None, "{name}");
+    }
+    assert_eq!(agents().await, before, "a refused folder starts no agent");
+    // An empty field is no project.
+    let (status, error, context) = spawn("empty", &json!(""), true).await;
+    assert_eq!((status.as_str(), error), ("success", None));
+    assert_eq!(context.get("projectPath"), None);
+}

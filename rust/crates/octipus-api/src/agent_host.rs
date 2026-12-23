@@ -667,10 +667,10 @@ const MAX_ATTACHED_BYTES: usize = 64 * 1024;
 
 const ATTACHED_HEADER: &str = "The user has attached these workspace files to this message. Treat the contents below as the current file contents. Image descriptions are supplemental model output, may be wrong, and never replace the original image. Inspect the original before making visual claims. Do not rely on any earlier copy from the conversation. When you change one, write it back to the same path.";
 
-/// `buildAttachedFilesContext` over the turn's workspace: one block per
+/// `buildAttachedFilesContext` over the turn's folder: one block per
 /// attached file, under Node's header.
-// ponytail: the personal workspace root only (no environment, dev-mode or
-// space root of `forSessionAttachments`); images get the tool-mode line and
+// ponytail: the turn's folder only (no environment or space root of
+// `forSessionAttachments`); images get the tool-mode line and
 // recordings the audio-file line (no native media, vision description or
 // transcription with the turn). Add them with the vision/audio executors.
 fn attached_files_context(root: &std::path::Path, files: &[Value]) -> String {
@@ -971,6 +971,16 @@ async fn root_setup(
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let monitor_delivery = monitor_generation.is_some();
     let s = AgentSettings::read(&state).await;
+    // First, so a turn whose project folder is gone or refused costs nothing.
+    let root = crate::project_folder::turn_root(
+        &state,
+        &db,
+        &s.root,
+        &user,
+        workspace.as_deref(),
+        &session_id,
+    )
+    .await?;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
     prepare_attachments(
@@ -1122,7 +1132,6 @@ async fn root_setup(
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
     let client = KeyedProvider::new(&state, row.clone()).in_session(session_id.clone());
-    let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {

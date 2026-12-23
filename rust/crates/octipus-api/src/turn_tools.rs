@@ -307,16 +307,24 @@ pub(crate) async fn scorer_host(
         space: tools.space.clone(),
     };
     let flow_guard = !tools.flow_mode().await.off;
-    let ctx = tools.context(agent_id, selected);
-    let root = root.to_string_lossy().into_owned();
+    let mut ctx = tools.context(agent_id, selected).await?;
+    // A worktree child is judged in its worktree.
+    let tree_root = tree.map(|t| t.to_string_lossy().into_owned());
+    if tree_root.is_some() {
+        ctx.project_path.clone_from(&tree_root);
+    }
+    let root = match &ctx.project_path {
+        Some(project) if ctx.environment.is_none() => project.clone(),
+        _ => root.to_string_lossy().into_owned(),
+    };
     let scope = octipus_tools::scorers::ScorerScope {
         caller,
         host_services: ctx.host_services,
         ctx,
-        workspace_root: Some(root.clone()),
+        tree_root: tree_root.or_else(|| Some(root.clone())),
+        workspace_root: Some(root),
         can_run_commands,
         cwd: None,
-        tree_root: Some(tree.map_or(root, |t| t.to_string_lossy().into_owned())),
         email: false,
     };
     Ok(octipus_tools::scorers::ToolScorerHost::new(
@@ -1187,7 +1195,6 @@ pub(crate) async fn direct_exists(
 pub(crate) async fn run_shell_checked(
     state: &Arc<AppState>,
     turn: Turn,
-    project_path: Option<String>,
     args: Map<String, Value>,
     before: impl std::future::Future<Output = Result<(), String>>,
 ) -> Result<Value, DispatchError> {
@@ -1228,10 +1235,7 @@ pub(crate) async fn run_shell_checked(
         environment_now: t.space.is_none().then(|| t.environment_lookup()),
         space: t.space.clone(),
     };
-    let mut ctx = t.context(agent_id, selected);
-    if let Some(p) = project_path.filter(|p| p.starts_with('/')) {
-        ctx.project_path = Some(p);
-    }
+    let mut ctx = t.context(agent_id, selected).await.map_err(fail)?;
     let scope = octipus_tools::permissions::Scope {
         user_id: caller.user_id.clone(),
         session_id: caller.session_id.clone(),
@@ -1860,9 +1864,8 @@ impl Tools {
         )
         .await
         .map_err(|f| f.to_string())?;
-        // `metadata.projectPath`: where the environment's tools start.
-        // ponytail: only with an environment; a native turn without one
-        // keeps its workspace root as before.
+        // `metadata.projectPath`: where the environment's tools start. Without
+        // an environment, [`Self::context`] resolves it.
         let project_path = context
             .get("projectPath")
             .and_then(Value::as_str)
@@ -2019,7 +2022,7 @@ impl Tools {
             .environment(group.map_or("mcp", |g| g.id()), &agent_id)
             .await
             .ok()?;
-        let ctx = self.context(agent_id, selected);
+        let ctx = self.context(agent_id, selected).await.ok()?;
         let fs = octipus_tools::WorkspaceFs::for_agent(&self.workspace, &ctx).ok();
         let id = format!("{name}-{}", uuid::Uuid::new_v4().simple());
         if mcp {
@@ -2066,7 +2069,10 @@ impl Tools {
             environment_now: self.space.is_none().then(|| self.environment_lookup()),
             space: self.space.clone(),
         };
-        let ctx = self.context(agent_id, selected);
+        let ctx = self
+            .context(agent_id, selected)
+            .await
+            .map_err(DispatchError::Failed)?;
         with_hooks(state, &self.db, group.id(), name, args, |args| async move {
             dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await
         })
@@ -2074,7 +2080,14 @@ impl Tools {
     }
 
     /// The handlers' `ToolContext` of one call.
-    fn context(&self, agent_id: String, selected: Option<Selected>) -> ToolContext {
+    ///
+    /// # Errors
+    /// The session's project folder is refused or missing.
+    async fn context(
+        &self,
+        agent_id: String,
+        selected: Option<Selected>,
+    ) -> Result<ToolContext, String> {
         let t = &self.turn;
         let egress_role_chain = self
             .state
@@ -2083,7 +2096,20 @@ impl Tools {
             .map(|m| m.ancestor_roles(&agent_id))
             .unwrap_or_default();
         let stage = stage_metadata(&agent_id);
-        ToolContext {
+        // A lane stage's tools work in its worktree; the environment's
+        // folders still bound it (`WorkspaceFs::for_environment`). Then the
+        // session's project, read on every call like the environment.
+        let project_path = match (stage.get("projectPath").and_then(Value::as_str), &selected) {
+            (Some(tree), _) => Some(tree.to_owned()),
+            (None, Some(s)) => s.project_path.clone(),
+            (None, None) if self.space.is_some() || t.session_id.is_empty() => None,
+            (None, None) => {
+                let app = self.state.upgrade().ok_or("server is shutting down")?;
+                let ws = t.workspace_id.as_deref();
+                crate::project_folder::of_session(&app, &t.user_id, ws, &t.session_id).await?
+            }
+        };
+        Ok(ToolContext {
             agent_id,
             user_id: t.user_id.clone(),
             session_id: t.session_id.clone(),
@@ -2109,13 +2135,7 @@ impl Tools {
                 s.environment.backend == octipus_tools::environment::Backend::Host
                     && s.policy.host_services
             }),
-            // A lane stage's tools work in its worktree; the environment's
-            // folders still bound it (`WorkspaceFs::for_environment`).
-            project_path: stage
-                .get("projectPath")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-                .or_else(|| selected.as_ref().and_then(|s| s.project_path.clone())),
+            project_path,
             environment: selected.map(|s| s.environment),
             in_space: self.space.is_some(),
             space: self.space_run.clone(),
@@ -2128,7 +2148,7 @@ impl Tools {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             ..ToolContext::default()
-        }
+        })
     }
 
     async fn call_raw(
@@ -2167,7 +2187,7 @@ impl Tools {
             environment_now: self.space.is_none().then(|| self.environment_lookup()),
             space: self.space.clone(),
         };
-        let ctx = self.context(agent_id, selected);
+        let ctx = self.context(agent_id, selected).await?;
         if let Some(group) = group {
             let state = self.state.upgrade().ok_or("server is shutting down")?;
             let local_filesystem = group.id() == "filesystem"

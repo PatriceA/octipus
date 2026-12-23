@@ -11,6 +11,8 @@
 mod common;
 #[path = "agent_tools/full_traces.rs"]
 mod full_traces;
+#[path = "agent_tools/project_folder.rs"]
+mod project_folder;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

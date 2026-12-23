@@ -328,8 +328,8 @@ impl Companion {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let row: Option<(String, Option<String>)> = sqlx::query_as(
-            "SELECT status::text, context->>'projectPath' FROM sessions
+        let status: Option<String> = sqlx::query_scalar(
+            "SELECT status::text FROM sessions
              WHERE id = $1::uuid AND user_id = $2::uuid AND workspace_id = $3::uuid",
         )
         .bind(&target)
@@ -338,9 +338,9 @@ impl Companion {
         .fetch_optional(db)
         .await
         .map_err(|e| failed(e.to_string()))?;
-        let Some((_, project_path)) = row.filter(|r| r.0 == "active") else {
+        if status.as_deref() != Some("active") {
             return Err(failed("Affected runtime is paused or unavailable"));
-        };
+        }
         // The caller is a supervisor exactly when `mutation` bound an authority.
         if ctx.session_id != target && auth.is_none() {
             return Err(failed("Only the supervisor can verify another session"));
@@ -381,14 +381,7 @@ impl Companion {
                 }
             }
         };
-        let run = Box::pin(run_shell_checked(
-            &self.front.state,
-            turn,
-            project_path,
-            shell,
-            begin,
-        ))
-        .await;
+        let run = Box::pin(run_shell_checked(&self.front.state, turn, shell, begin)).await;
         // `persistCompanionSource` + `carry`: the run may have changed the goal's sources.
         let carried = self.read_goal(&id, ctx).await;
         let result = run.map_err(|e| match e {

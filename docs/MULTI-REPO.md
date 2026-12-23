@@ -53,6 +53,25 @@ directories in bubblewrap are read-only rather than accepting files that vanish
 when the command exits. Shared spaces do not inherit personal project paths or
 additional workspace directories.
 
+## Project folder of a chat
+
+A personal chat can have one project folder (`context.projectPath` with
+`context.devMode`). Its turns then start there: relative file paths, shell
+commands, the vendor CLI's working directory and the folder listing in the
+prompt. Chats without one keep working in the workspace files.
+
+- The folder must exist inside the workspace files or a configured
+  `workspace.additionalPaths` entry. Links and `..` are resolved first, so a
+  link to another place is refused.
+- A refused or missing folder fails the turn with the reason. The turn never
+  moves to the workspace files instead.
+- With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
+  environment's folders apply instead.
+- A coding child or pipeline lane with its own worktree works in that worktree.
+- Shared spaces ignore personal project folders.
+- When the folder of a chat changes, a vendor CLI starts a new conversation
+  there and receives the chat history again.
+
 ## How agents use it
 
 The General/root role and code-oriented roles (architecture, coding, review, research) get the

@@ -2226,7 +2226,7 @@ fn env_lock(session: &str) -> Arc<tokio::sync::Mutex<()>> {
 }
 
 /// `environmentCwd(profile, requested, account)`.
-fn environment_cwd(
+pub(crate) fn environment_cwd(
     profile: &Value,
     requested: Option<&str>,
     account: bool,

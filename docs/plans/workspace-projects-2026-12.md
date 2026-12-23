@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: proposed, nothing built. Checked by reading the code at `906f86c`; no
+Status: phase 0 built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -67,6 +67,8 @@ The gateway already accepts a workspace when a client connects
 workspace.
 
 ## Phase 0: use the session's project folder
+
+Status: built. See [Project folder of a chat](../MULTI-REPO.md#project-folder-of-a-chat).
 
 Prerequisite for phases 3, 4 and 5.
 

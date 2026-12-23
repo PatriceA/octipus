@@ -38,11 +38,15 @@ A hook has three parts:
 
 For an agent action, **Project folder** in the create/edit form selects an
 absolute folder on its execution environment. It is owner configuration, not a
-webhook template. Folder grants and environment revocation still apply. The
-folder and environment are saved on the session and passed to direct workers,
-including new per-thread sessions. A missing local folder fails instead of
-running in a different project. Leave it empty to retain the session's existing
-project or use the environment default.
+webhook template. Before each run it becomes the project folder of the hook's
+session, including new per-thread sessions, and direct workers use it too.
+When an execution environment covers the path, that environment's folders bound
+it. Otherwise it must be inside the workspace files or a configured
+[additional path](MULTI-REPO.md#project-folder-of-a-chat). A refused or missing
+folder fails the run with the reason instead of running in a different project,
+and so does changing the folder while the session is still working in another
+one. Leave it empty to retain the session's existing project or use the
+environment default.
 
 ### Notify Action — Channel Format
 

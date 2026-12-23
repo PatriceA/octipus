@@ -9,9 +9,8 @@
 //! (`notStarted`) or was dropped by a user's `/stop` (`droppedByStop`) travel
 //! in a task-local around the action ([`scoped`]).
 //!
-//! Not ported: a hook project folder (`projectPath`: no session
-//! environment switch) and inline-UI fallback text; `projectPath` fails
-//! closed with a named error instead of running without its guard. A
+//! A hook's `projectPath` becomes the project of the session it runs in
+//! ([`crate::project_folder::assign`]). Not ported: inline-UI fallback text. A
 //! `readOnly` turn runs under `octipus_tools::read_only_turn`. A direct spawn runs outside the session's turn queue.
 
 use std::cell::Cell;
@@ -761,10 +760,29 @@ pub(crate) async fn spawn_agent(
         },
     };
     let thread_data = thread.as_ref().map(Thread::data);
-    if config.get("projectPath").is_some() {
-        return failed("Hook project folders (projectPath) do not run in the Rust backend yet");
-    }
     let user = hook.user_id.clone();
+    // Owner configuration, not a template: used as written.
+    let folder = match config.get("projectPath") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p)) if js::trim(p).is_empty() => None,
+        Some(Value::String(p)) if js::trim(p).starts_with('/') => Some(js::trim(p)),
+        Some(_) => return failed("projectPath must be an absolute folder path"),
+    };
+    if let Some(folder) = folder {
+        // The first turn creates a fresh session's row; the project needs it now.
+        if let Err(e) = create_hook_session(db, &session, &user).await {
+            return failed(e.to_string());
+        }
+        let ws = match workspace(db, Some(&session), &user).await {
+            Ok(w) => w,
+            Err(e) => return failed(e.to_string()),
+        };
+        if let Err(e) =
+            crate::project_folder::assign(&state, &user, ws.as_deref(), &session, folder).await
+        {
+            return failed(e);
+        }
+    }
     let mut prompt = match template(config, "agentPrompt", "", ctx, now) {
         Ok(p) => p,
         Err(r) => return r,

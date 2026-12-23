@@ -719,7 +719,17 @@ async fn keep_files(ctx: &Ctx<'_>, files: &[(String, &[u8])]) -> Option<Vec<Stri
     .ok()?;
     let ws = ws?;
     let settings = crate::agent_host::AgentSettings::read(ctx.state).await;
-    let root = crate::agent_host::workspace_root(db, &settings.root, ctx.user, ws.as_deref()).await;
+    let root = crate::project_folder::turn_root(
+        ctx.state,
+        db,
+        &settings.root,
+        ctx.user,
+        ws.as_deref(),
+        ctx.session,
+    )
+    .await
+    .map_err(|err| tracing::warn!(%err, "Could not keep a channel file with the conversation"))
+    .ok()?;
     let mut paths = Vec::new();
     for (name, bytes) in files {
         let path = format!(
