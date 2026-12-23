@@ -1,5 +1,5 @@
 /**
- * The `watch` option of a recurring scheduled hook (docs/HOOKS.md#watch-skip-unchanged-runs):
+ * The `watch` option of a recurring scheduled hook (docs/HOOKS.md#watch):
  * the sources a model-free probe reads before the run, so a run whose sources
  * did not change since the last successful one is skipped. The shapes the API
  * stores and the web editor writes; dependency-free, like the rest of `src/shared`.

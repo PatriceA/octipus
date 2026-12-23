@@ -116,10 +116,11 @@ Save a continuation that inspects the result, then end the turn. The monitor rea
 the same session- and workspace-scoped status without waiting for the pipeline
 to finish. `collect_children` waits for completion and is not a monitor probe;
 `resume_pipeline` is a mutation and cannot be used as a probe either.
-When the session root is busy collecting results, the monitor delivers steering
-to that root instead of queuing behind its turn. Delivery includes a fresh
-observation beside the original match (or a specific refresh error), so an old
-approval match cannot be mistaken for the current state.
+A monitor wake never steers a running turn, also not while the session root
+is collecting results: it waits behind that turn in the session turn queue and
+then runs as its own unattended turn ([Monitors](MONITORS.md)). Delivery
+includes a fresh observation beside the original match (or a specific refresh
+error), so an old approval match cannot be mistaken for the current state.
 
 Each plan item traverses the configured body stages. Stage execution-contract
 failures retry with the failure reason, up to `maxRetries` (additional attempts).
@@ -407,8 +408,26 @@ rather than treating the historical failure as a current environment failure.
 
 Personal shell runs can opt into the host SSH agent with
 `security.shellSshAgent: true` (or `SHELL_SSH_AGENT=true`). This is a separate
-boolean from the existing `security.shellSandbox` mode. Start Octipus with a
-live, absolute `SSH_AUTH_SOCK`; a missing or invalid socket produces an explicit
+boolean from the existing `security.shellSandbox` mode.
+
+On Linux, macOS and WSL2, `octi start` and `octi restart` keep a working
+`SSH_AUTH_SOCK`, including an empty agent or a custom agent such as 1Password.
+If a terminal relay is missing or broken, startup checks the following sources.
+
+| Host | Fallback sockets in order |
+| --- | --- |
+| macOS | The login session's `launchctl getenv SSH_AUTH_SOCK` |
+| Linux | The systemd user manager's `SSH_AUTH_SOCK`, then `$XDG_RUNTIME_DIR/ssh-agent.socket` |
+| Windows via WSL2 | The systemd user manager's `SSH_AUTH_SOCK`, existing [Windows agent bridges](WINDOWS-SANDBOX.md#ssh-agents), then `$XDG_RUNTIME_DIR/ssh-agent.socket` |
+
+Discovery uses `ssh-add -l`. Among fallbacks it prefers an agent with
+identities, prints the selected path and warns if the agent is empty.
+Octipus never loads keys or starts an agent. For a custom socket outside
+these locations, export its path as `SSH_AUTH_SOCK` before starting Octipus.
+
+For direct `octipus serve`, provide a live, absolute `SSH_AUTH_SOCK`.
+For containers, see [Sharing an SSH agent](DOCKER.md#sharing-an-ssh-agent).
+Forwarding without a valid socket produces an explicit
 error. The sandbox exposes only that socket and `~/.ssh/known_hosts` read-only,
 allowing agent-backed signing without mounting private keys or all of `~/.ssh`.
 With bubblewrap forwarding, optional `/etc/ssh/ssh_config.d` includes are masked
@@ -1343,4 +1362,4 @@ subscription balance. Grok, z.ai and Kimi use their actual quota-provider IDs,
 independent of their display names. Grok's managed headless runtime cannot
 currently retrieve a plan balance and labels it unavailable.
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-23.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

@@ -9,9 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
-- **Plugin templates are Python.** The templates and the skill agents write
-  plugins with no longer produce Node.js servers, which the Octipus image
-  cannot run. Plugins you already have are not changed.
+- Startup now recovers from disconnected SSH agent sockets such as stale
+  Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
+  agent and checks existing Windows bridges in WSL2. Docker users can share
+  a socket through an optional Compose overlay.
 
 - Chat now shows when monitors are waiting to wake the session, when the
   next check is due and when a wake-up is queued. Click the indicator to
@@ -31,6 +32,9 @@ labels reflect blast radius, not contract guarantees.
 - **Rust backend on `main` (PR #634).** The `octipus` binary serves HTTP,
   WebSocket traffic and the built web app. The standalone MCP server is
   `octipus-mcp`. The backend and runtime image require no Node.js.
+- **Plugin templates are Python.** The templates and the skill agents write
+  plugins with no longer produce Node.js servers, which the Octipus image
+  cannot run. Plugins you already have are not changed.
 - **Embedded PostgreSQL 18.7 with pgvector** replaces PGlite on Linux x86_64.
   The updater imports existing embedded data with `octipus import-pglite`.
   Windows backend installations use WSL2 or Docker. See the
