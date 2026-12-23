@@ -46,7 +46,8 @@ const PERMISSIONS: &[Permission] = &[
     },
 ];
 
-/// `src/plugins/templates`, one entry per file.
+/// `plugin_templates/`, one entry per file. Their servers are Python with the
+/// standard library only: Octipus ships no Node.js (D14).
 const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
     (
         "guided-connection",
@@ -56,16 +57,16 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
                 include_str!("plugin_templates/guided-connection/form-fields.js"),
             ),
             (
-                "host-client.mjs",
-                include_str!("plugin_templates/guided-connection/host-client.mjs"),
+                "host_client.py",
+                include_str!("plugin_templates/guided-connection/host_client.py"),
             ),
             (
                 "octipus-plugin.json",
                 include_str!("plugin_templates/guided-connection/octipus-plugin.json"),
             ),
             (
-                "server.mjs",
-                include_str!("plugin_templates/guided-connection/server.mjs"),
+                "server.py",
+                include_str!("plugin_templates/guided-connection/server.py"),
             ),
         ],
     ),
@@ -77,8 +78,8 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
                 include_str!("plugin_templates/tool-only/octipus-plugin.json"),
             ),
             (
-                "server.mjs",
-                include_str!("plugin_templates/tool-only/server.mjs"),
+                "server.py",
+                include_str!("plugin_templates/tool-only/server.py"),
             ),
         ],
     ),
@@ -90,8 +91,8 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
                 include_str!("plugin_templates/with-command/octipus-plugin.json"),
             ),
             (
-                "server.mjs",
-                include_str!("plugin_templates/with-command/server.mjs"),
+                "server.py",
+                include_str!("plugin_templates/with-command/server.py"),
             ),
         ],
     ),
@@ -103,8 +104,8 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
                 include_str!("plugin_templates/with-schedule/octipus-plugin.json"),
             ),
             (
-                "server.mjs",
-                include_str!("plugin_templates/with-schedule/server.mjs"),
+                "server.py",
+                include_str!("plugin_templates/with-schedule/server.py"),
             ),
         ],
     ),
@@ -116,8 +117,8 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
                 include_str!("plugin_templates/with-store/octipus-plugin.json"),
             ),
             (
-                "server.mjs",
-                include_str!("plugin_templates/with-store/server.mjs"),
+                "server.py",
+                include_str!("plugin_templates/with-store/server.py"),
             ),
         ],
     ),
@@ -147,7 +148,7 @@ impl PluginDev {
             },
             Handler {
                 name: "plugin_template",
-                description: "Without name: the plugin templates (tool-only, with-schedule, with-command, …). With name: that template's files (path → text), a complete valid package. Write each file into a new directory of your workspace with the filesystem tool, then rename the package (manifest \"name\", and NAME in server.mjs) and edit it.",
+                description: "Without name: the plugin templates (tool-only, with-schedule, with-command, …). With name: that template's files (path → text), a complete valid package. Write each file into a new directory of your workspace with the filesystem tool, then rename the package (manifest \"name\", and NAME in server.py) and edit it.",
                 parameters: parameter_schema(&[(
                     "name",
                     "string",
@@ -566,6 +567,11 @@ impl ToolGroup for PluginDev {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use octipus_plugins::package::Launch;
+    use octipus_plugins::testing::FakeHost;
+
     use super::*;
 
     #[test]
@@ -623,5 +629,215 @@ mod tests {
                 .iter()
                 .all(|t| !t["description"].as_str().unwrap_or_default().is_empty())
         );
+    }
+
+    /// Template `name` written out as an agent does, and its manifest.
+    fn written(name: &str) -> (tempfile::TempDir, Value) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, files) = TEMPLATES.iter().find(|t| t.0 == name).unwrap();
+        for (path, text) in *files {
+            std::fs::write(dir.path().join(path), text).unwrap();
+        }
+        let manifest = std::fs::read(dir.path().join("octipus-plugin.json")).unwrap();
+        let manifest = serde_json::from_slice(&manifest).unwrap();
+        (dir, manifest)
+    }
+
+    fn text(result: &Value) -> &str {
+        result["content"][0]["text"].as_str().unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_template_runs_in_the_sandbox_without_node() {
+        for (name, _) in TEMPLATES {
+            let (dir, manifest) = written(name);
+            octipus_plugins::manifest::parse_manifest(&manifest).unwrap();
+            assert_eq!(manifest["server"]["command"], "python3", "{name}");
+            let launch = Launch::from_manifest(dir.path(), &manifest).unwrap();
+            let tools = launch.list_tools().await.unwrap();
+            let mut listed: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+            listed.sort_unstable();
+            let mut declared: Vec<&str> = manifest["tools"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            declared.sort_unstable();
+            assert_eq!(listed, declared, "{name}");
+            let unknown = launch.call_tool("nope", &json!({}), None).await.unwrap();
+            assert_eq!(unknown["isError"], true, "{name}: {unknown}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn template_tools_answer_and_keep_their_state() {
+        let call = async |name: &str, data: &Path, tool: &str, args: Value| {
+            let (dir, manifest) = written(name);
+            let mut launch = Launch::from_manifest(dir.path(), &manifest).unwrap();
+            launch.data_dir = Some(data.to_path_buf());
+            launch.env = vec![
+                (
+                    "OCTIPUS_PLUGIN_DATA_DIR".into(),
+                    data.to_string_lossy().into_owned(),
+                ),
+                ("OCTIPUS_SETTING_GREETING".into(), "Grüezi".into()),
+            ];
+            let out = launch.call_tool(tool, &args, None).await.unwrap();
+            assert!(out.get("isError").is_none(), "{tool}: {out}");
+            text(&out).to_owned()
+        };
+        let data = tempfile::tempdir().unwrap();
+        let at = data.path();
+        let greeting = call("tool-only", at, "greet", json!({ "name": "Zoë 😀" })).await;
+        assert_eq!(greeting, "Grüezi, Zoë 😀!");
+        let note = json!({ "text": "a\n\"b\"" });
+        assert_eq!(call("tool-only", at, "save_note", note).await, "saved");
+        let notes = std::fs::read_to_string(at.join("notes.jsonl")).unwrap();
+        let note: Value = serde_json::from_str(&notes).unwrap();
+        assert_eq!(note["text"], "a\n\"b\"");
+
+        let words = json!({ "text": " two  words " });
+        let counted = call("with-command", at, "count_words", words).await;
+        assert_eq!(counted, "2 words, 12 characters");
+
+        let last = async |limit: i64| {
+            call(
+                "with-schedule",
+                at,
+                "last_checks",
+                json!({ "limit": limit }),
+            )
+            .await
+        };
+        assert_eq!(last(5).await, "no checks yet");
+        for source in ["schedule", "agent"] {
+            call("with-schedule", at, "check", json!({ "source": source })).await;
+        }
+        assert_eq!(last(5).await.lines().count(), 2);
+        let newest: Value = serde_json::from_str(&last(1).await).unwrap();
+        assert_eq!(newest["source"], "agent");
+    }
+
+    /// One call of template `name` as its process makes it, with `host` as the
+    /// egress proxy (the sandbox itself is `octipus-plugins/tests/registry.rs`).
+    async fn through_host(
+        name: &str,
+        host: &FakeHost,
+        scopes: &[&str],
+        tool: &str,
+        args: Value,
+    ) -> Value {
+        use tokio::io::AsyncWriteExt as _;
+        let (dir, manifest) = written(name);
+        let args_of = manifest["server"]["args"].as_array().unwrap();
+        let mut child = tokio::process::Command::new("python3")
+            .args(args_of.iter().filter_map(Value::as_str))
+            .current_dir(dir.path())
+            .env("HTTP_PROXY", &host.url)
+            .env("OCTIPUS_SETTING_CONNECTION", "crm")
+            .env("OCTIPUS_SETTING_HEALTH_PATH", "/health")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": tool, "arguments": args,
+            "_meta": { "octipus/host": { "url": "http://octipus-host.internal", "token": "tk", "scopes": scopes } },
+        } });
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .unwrap();
+        drop(stdin);
+        let out = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        answer["result"].clone()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn templates_reach_the_host_api_with_the_calls_token() {
+        let host = FakeHost::start(Arc::new(|req| {
+            match (req.method.as_str(), req.path.as_str()) {
+                ("PUT", "/api/plugin-host/store/memo/a-b") => (200, json!({ "version": 3 })),
+                ("PUT", _) => (413, json!({ "error": "over the quota" })),
+                ("GET", "/api/plugin-host/store") => (
+                    200,
+                    json!({ "keys": [{ "key": "memo/a-b" }, { "key": "memo/c" }] }),
+                ),
+                ("GET", "/api/plugin-host/store/memo/a-b") => {
+                    (200, json!({ "value": { "text": "é" } }))
+                }
+                ("POST", "/api/plugin-host/connections/get") => {
+                    (200, json!({ "ok": true, "status": 200 }))
+                }
+                _ => (404, json!({ "error": "not found" })),
+            }
+        }))
+        .await
+        .unwrap();
+        let rw = ["store:read", "store:write"];
+        for (scopes, tool, args, failed, answer) in [
+            (
+                &rw[..],
+                "remember",
+                json!({ "name": "a b", "text": "é" }),
+                false,
+                "remembered (version 3)",
+            ),
+            (
+                &rw,
+                "remember",
+                json!({ "name": "big", "text": "x" }),
+                true,
+                "over the quota",
+            ),
+            (
+                &rw[..1],
+                "remember",
+                json!({ "text": "x" }),
+                true,
+                "This call may not use store:write",
+            ),
+            (&rw, "recall", json!({}), false, "a-b, c"),
+            (&rw, "recall", json!({ "name": "a b" }), false, "é"),
+            (
+                &rw,
+                "recall",
+                json!({ "name": "x" }),
+                false,
+                "nothing remembered under x",
+            ),
+        ] {
+            let out = through_host("with-store", &host, scopes, tool, args.clone()).await;
+            assert_eq!(
+                (text(&out), out["isError"] == true),
+                (answer, failed),
+                "{tool} {args}"
+            );
+        }
+        let seen = host.seen();
+        assert_eq!(seen.len(), 5, "the refused call never left: {seen:?}");
+        assert!(seen.iter().all(|s| s.auth.as_deref() == Some("Bearer tk")));
+        assert_eq!(seen[0].body["value"]["text"], "é");
+
+        host.clear();
+        let check = "connection_check";
+        let scopes = ["connections:read"];
+        let out = through_host("guided-connection", &host, &scopes, check, json!({})).await;
+        let answer: Value = serde_json::from_str(text(&out)).unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(
+            host.seen()[0].body,
+            json!({ "connection": "crm", "path": "/health" })
+        );
+        let out = through_host("guided-connection", &host, &[], check, json!({})).await;
+        assert_eq!(out["isError"], true, "{out}");
+        assert_eq!(host.seen().len(), 1);
     }
 }

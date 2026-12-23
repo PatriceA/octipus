@@ -198,3 +198,7 @@ In a "Remote machine" (SSH) environment, the Rust backend ran its commands and f
 operations on that machine through `node -e`. Fixed on 2026-12-23: it now starts only
 the remote account's `sh`, and the logic is in Rust (`environment.rs`, `remote_fs.rs`).
 Node's saved answers for SSH stay the check; `tests/remote_fs.rs` adds the edges.
+
+The five templates an agent starts a plugin from (`plugin_dev__plugin_template`) and
+the skill "Write an Octipus plugin" made Node servers. Fixed on 2026-12-23: the
+templates are Python with the standard library only, and the skill says so.
