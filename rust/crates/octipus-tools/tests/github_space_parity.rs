@@ -1,15 +1,14 @@
-//! GitHub tool parity in a space and in an execution environment: the same
-//! calls run through Node's handlers (tests/github-space-peer.test.ts, under
-//! vitest) and through this crate against one fake `gh` that logs its argv,
-//! cwd, the identity variables it sees and the tool home's files. Answers
-//! (masked output, refusals) and the logged runs must be equal.
+//! GitHub tool parity in a space and in an execution environment: calls
+//! recorded from Node's handlers run through this crate against one fake `gh`
+//! that logs its argv, cwd, the identity variables it sees and the tool home's
+//! files. Answers (masked output, refusals) and the logged runs must be equal.
 //! `fixtures/github-space.json` is Node's side, recorded from the pinned
 //! reference.
 //!
 //! The caller-resolved inputs (the space's token, the member, the selected
 //! environment and its vault bindings) are the op's on both sides. Paths are
-//! logged relative to the test's world (`<W>`) and to a space run's
-//! temporary tool home (`<HOME>`), whose removal after each run is checked.
+//! logged relative to the test's world (`<W>`) and to a space run's temporary
+//! tool home (`<HOME>`), whose removal after each run is checked.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,9 +16,6 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -89,36 +85,21 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github-space.json")
 }
 
-/// Preserve the added Node-peer cases for the Rust-only check after cutover.
-fn check_extra_node_fixture(
-    world: &World,
-    name: &str,
-    ops: &[Value],
-    answers: &[Value],
-    log: &[Value],
-) {
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+}
+
+/// Rust's answers and gh runs for `ops` are Node's in `github-space-qa.json`.
+fn assert_recorded(world: &World, name: &str, ops: &[Value], answers: &[Value], log: &[Value]) {
     let path = fixture().with_file_name("github-space-qa.json");
-    let observed = portable(
-        &json!({ "ops": ops, "answers": answers, "gh": log }),
-        &world.d,
-    );
-    if std::env::var_os("RECORD_GITHUB_SPACE_QA_FIXTURE").is_some() {
-        let mut recorded: Value = if path.exists() {
-            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
-        } else {
-            json!({})
-        };
-        recorded[name] = observed.clone();
-        std::fs::write(
-            &path,
-            format!("{}\n", serde_json::to_string_pretty(&recorded).unwrap()),
-        )
-        .unwrap();
-    }
     let recorded: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(
-        observed, recorded[name],
-        "Node moved from QA fixture {name}"
+        portable(
+            &json!({ "ops": ops, "answers": answers, "gh": log }),
+            &world.d
+        ),
+        recorded[name],
+        "Rust differs from QA fixture {name}"
     );
 }
 
@@ -159,7 +140,7 @@ fn isolated(cmd: &mut Command, d: &Path) {
         .env("LOG_LEVEL", "fatal")
         .env(
             "OCTI_PARITY_REPO",
-            std::fs::canonicalize(node_reference()).unwrap(),
+            std::fs::canonicalize(repo_root()).unwrap(),
         );
 }
 
@@ -366,38 +347,6 @@ fn answer(op: &Value) -> Value {
     }
 }
 
-/// Node's side and the gh runs it made.
-fn node(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
-    let root = node_reference();
-    let ops_file = world.d.join("ops.json");
-    let out_file = world.d.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let mut cmd = Command::new(root.join("node_modules/.bin/vitest"));
-    isolated(&mut cmd, &world.d);
-    let out = cmd
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/github-space.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env("GH_SPACE_OPS", &ops_file)
-        .env("GH_SPACE_OUT", &out_file)
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "github space peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers = std::fs::read_to_string(&out_file).unwrap();
-    std::fs::remove_file(ops_file).unwrap();
-    std::fs::remove_file(out_file).unwrap();
-    (serde_json::from_str(&answers).unwrap(), world.take_log())
-}
-
 /// The Rust side, in a child test process with the isolated environment.
 fn rust(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
     let ops_file = world.d.join("ops.json");
@@ -407,8 +356,8 @@ fn rust(world: &World, ops: &[Value]) -> (Vec<Value>, Vec<Value>) {
     isolated(&mut cmd, &world.d);
     let out = cmd
         .args(["--exact", "rust_side", "--nocapture", "--include-ignored"])
-        // Node's peer runs from the Node reference's root; gh inherits that cwd.
-        .current_dir(node_reference())
+        // gh inherits this working directory (`<R>` in the log).
+        .current_dir(repo_root())
         .env(CHILD, &ops_file)
         .env("OCTIPUS_GITHUB_SPACE_PARITY_OUT", &out_file)
         .output()
@@ -553,11 +502,8 @@ fn space_identity_boundaries_match_node() {
             })
         })
         .collect();
-    let (node_answers, node_log) = node(&world, &ops);
     let (rust_answers, rust_log) = rust(&world, &ops);
-    assert_eq!(rust_answers, node_answers);
-    assert_eq!(rust_log, node_log);
-    check_extra_node_fixture(&world, "space_identity", &ops, &node_answers, &node_log);
+    assert_recorded(&world, "space_identity", &ops, &rust_answers, &rust_log);
     assert_eq!(rust_log.len(), 2, "invalid tokens must never launch gh");
     assert!(rust_answers[..4].iter().all(|a| a["error"].is_string()));
     assert!(rust_answers[4]["result"].is_object());
@@ -603,16 +549,13 @@ fn alternating_credentials_match_node_without_cross_call_leaks() {
             }
         }
     }
-    let (node_answers, node_log) = node(&world, &ops);
     let (rust_answers, rust_log) = rust(&world, &ops);
-    assert_eq!(rust_answers, node_answers);
-    assert_eq!(rust_log, node_log);
-    check_extra_node_fixture(
+    assert_recorded(
         &world,
         "alternating_credentials",
         &ops,
-        &node_answers,
-        &node_log,
+        &rust_answers,
+        &rust_log,
     );
     assert_eq!(rust_log.len(), ops.len());
     for (i, answer) in rust_answers.iter().enumerate() {
@@ -675,11 +618,8 @@ fn inherited_credential_masking_length_boundary_matches_node() {
             })
         })
         .collect();
-    let (node_answers, node_log) = node(&world, &ops);
     let (rust_answers, rust_log) = rust(&world, &ops);
-    assert_eq!(rust_answers, node_answers);
-    assert_eq!(rust_log, node_log);
-    check_extra_node_fixture(&world, "masking_boundary", &ops, &node_answers, &node_log);
+    assert_recorded(&world, "masking_boundary", &ops, &rust_answers, &rust_log);
     assert_eq!(
         rust_answers[0]["result"]["output"],
         "short77 [REDACTED_CREDENTIAL] [REDACTED_CREDENTIAL]"
@@ -705,10 +645,7 @@ fn empty_and_missing_credential_bindings_match_node() {
             })
         })
         .collect();
-    let (node_answers, node_log) = node(&world, &ops);
     let (rust_answers, rust_log) = rust(&world, &ops);
-    assert_eq!(rust_answers, node_answers);
-    assert_eq!(rust_log, node_log);
-    check_extra_node_fixture(&world, "empty_binding", &ops, &node_answers, &node_log);
+    assert_recorded(&world, "empty_binding", &ops, &rust_answers, &rust_log);
     assert!(rust_log.is_empty(), "gh ran without its credential");
 }

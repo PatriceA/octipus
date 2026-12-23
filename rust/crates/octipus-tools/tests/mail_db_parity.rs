@@ -1,17 +1,15 @@
-//! Mail tool parity on the database: the same calls run through Node's
-//! `MailTool` handlers (tests/mail-db-peer.test.ts over the real scoped mail
-//! repository, vault, `readLevel` and config) and through
-//! [`octipus_tools::Mail`] over [`PgMail`], each against its own copy of one
-//! migrated and seeded database and its own fake SMTP + IMAP server
-//! (tests/fake-mail.py). Answers, the `mail_messages` rows (new ids numbered
-//! by insertion, fresh times and Message-ID uuids masked), the sessions'
+//! Mail tool parity on the database: calls recorded from Node's `MailTool`
+//! handlers (the real scoped mail repository, vault, `readLevel` and config)
+//! run through [`octipus_tools::Mail`] over [`PgMail`], each against its own
+//! copy of one migrated and seeded database and its own fake SMTP + IMAP server
+//! (tests/fake-mail.py). Answers, the `mail_messages` rows (new ids numbered by
+//! insertion, fresh times and Message-ID uuids masked), the sessions'
 //! `protection_level` and what the mail servers received must be equal.
 //!
-//! `fixtures/mail-db.json` is Node's result, recorded with
-//! `RECORD_MAIL_DB_FIXTURE=1`, so the check outlives src/.
+//! `fixtures/mail-db.json` is Node's result, recorded from the pinned
+//! reference.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop) and
-//! `python3`; the live comparison also needs the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop) and `python3`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -472,48 +470,6 @@ impl Drop for Fake {
 
 // ── Running both sides ─────────────────────────────────────────────
 
-fn node(url: &str, d: &Path, ops: &[Value]) -> Vec<Value> {
-    let repo = common::node_reference();
-    let (ops_file, out_file) = (d.join("node-ops.json"), d.join("node-out.json"));
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(repo.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/mail-db.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&repo)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", d.join("home"))
-        .env("TMPDIR", "/tmp")
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", d.join("ws"))
-        .env("DATABASE_URL", url)
-        .env("STORAGE_MODE", "external")
-        .env("MAIL_OPS", &ops_file)
-        .env("MAIL_OUT", &out_file)
-        .env("MAIL_CHANNEL", acc(5))
-        .env("MASTER_KEY", MASTER_KEY)
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "mail db peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(&std::fs::read_to_string(out_file).unwrap()).unwrap()
-}
-
 /// `vault.getSystemSecret(name)` for the test: decrypt the active system
 /// row (octipus-api's read adds the access count and audit).
 fn secret(db: PgPool) -> octipus_tools::mail::pg::SystemSecret {
@@ -648,7 +604,7 @@ async fn snapshot(db: &PgPool, answers: Vec<Value>, received: Vec<Value>) -> Val
     serde_json::from_str(&mid.replace_all(&text, "<uuid@")).unwrap()
 }
 
-/// One seeded database per side, copied from the migrated one.
+/// A seeded database, copied from the migrated one.
 async fn database(url: &str, admin: &PgPool, name: &str, fake: &Fake) -> (String, PgPool) {
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "CREATE DATABASE {name} TEMPLATE octipus"
@@ -667,11 +623,8 @@ async fn database(url: &str, admin: &PgPool, name: &str, fake: &Fake) -> (String
 }
 
 fn recorded() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(fixture())
-            .expect("fixtures/mail-db.json (record with RECORD_MAIL_DB_FIXTURE=1)"),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/mail-db.json"))
+        .unwrap()
 }
 
 async fn rust_side(url: &str, admin: &PgPool, d: &Path, ops: &[Value]) -> Value {
@@ -725,7 +678,7 @@ fn assert_semantics(doc: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_matches_node_rows_and_receipts() {
+async fn rust_matches_the_recorded_rows_and_receipts() {
     let (_pg, url, pool) = common::start_pg().await;
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
@@ -734,30 +687,7 @@ async fn rust_matches_node_rows_and_receipts() {
     let d = tempfile::tempdir().unwrap();
     let ops = ops();
 
-    let live = common::node_reference()
-        .join("node_modules/.bin/vitest")
-        .exists()
-        && common::node_reference()
-            .join("src/tools/mail/index.ts")
-            .exists();
-    let want = if live {
-        let fake = Fake::start(d.path(), "node");
-        let (node_url, node_db) = database(&url, &admin, "node_side", &fake).await;
-        let answers = node(&node_url, d.path(), &ops);
-        let received = fake.received();
-        drop(fake);
-        let got = snapshot(&node_db, normalized(answers), received).await;
-        node_db.close().await;
-        if std::env::var_os("RECORD_MAIL_DB_FIXTURE").is_some() {
-            let text = serde_json::to_string_pretty(&got).unwrap();
-            std::fs::write(fixture(), format!("{text}\n")).unwrap();
-        }
-        assert_eq!(recorded(), got, "Node no longer gives the recorded answers");
-        got
-    } else {
-        recorded()
-    };
-
+    let want = recorded();
     let got = rust_side(&url, &admin, d.path(), &ops).await;
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(

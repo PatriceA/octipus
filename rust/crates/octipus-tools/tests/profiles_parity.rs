@@ -1,18 +1,17 @@
-//! Profiles tool parity: the same calls run through Node's handlers
-//! (tests/profiles-peer.ts, src/tools/profiles/index.ts) and through
-//! [`octipus_tools::Profiles`], each against its own copy of one migrated and
-//! seeded database. Answers and the resulting `profiles` and `knowledge_links`
-//! rows must be equal, with fresh times masked and new ids numbered by first
-//! appearance across answers and rows together, so a row that points at the
-//! wrong new id differs (seeded times are kept, so the millisecond cut of a
-//! `Date` is checked). `fixtures/profiles.json` is Node's result, recorded
-//! from the pinned reference.
+//! Profiles tool parity: calls recorded from Node's handlers
+//! (src/tools/profiles/index.ts) run through [`octipus_tools::Profiles`], each
+//! against its own copy of one migrated and seeded database. Answers and the
+//! resulting `profiles` and `knowledge_links` rows must be equal, with fresh
+//! times masked and new ids numbered by first appearance across answers and
+//! rows together, so a row that points at the wrong new id differs (seeded
+//! times are kept, so the millisecond cut of a `Date` is checked).
+//! `fixtures/profiles.json` is Node's result, recorded from the pinned
+//! reference.
 //!
-//! The deliberate fixes (known issues #23 caller scoping, #10 no SQL in
-//! errors) are checked by `rust_fixes_node_defects`.
+//! The deliberate fixes (known issues #23 caller scoping, #10 no SQL in errors)
+//! are checked by `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,9 +21,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_tools::{Profiles, ToolContext, ToolGroup, call};
@@ -226,42 +226,6 @@ fn assert_backfill_targets_created_profile(doc: &Value) {
     assert_eq!(targets, [created, created], "backfill targets: {doc}");
 }
 
-fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/profiles-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "profiles peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
     let group: Arc<dyn ToolGroup> = Arc::new(Profiles::new(db.clone()));
     let mut answers = Vec::new();
@@ -306,30 +270,23 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 fn recorded() -> Value {
@@ -341,7 +298,7 @@ fn recorded() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
     assert_backfill_targets_created_profile(&got);
@@ -353,7 +310,7 @@ async fn rust_matches_the_recorded_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
@@ -505,11 +462,10 @@ async fn every_handler_rejects_invalid_callers_before_database_access() {
     }
 }
 
-/// Extend live parity without replacing the original 36-call recording.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unicode_quotes_and_id_precedence_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let calls = vec![
         op(
             U3,
@@ -533,8 +489,7 @@ async fn unicode_quotes_and_id_precedence_match_node() {
         ),
         op(U1, "search_profiles", json!({ "query": "' OR true --" })),
     ];
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let want = snapshot(node(&node_url, &calls), rows(&node_db).await);
+    let want = saved::saved("profiles", "unicode, quotes and id precedence");
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(rust(&db, &calls).await, rows(&db).await);
     assert_eq!(got, want);
@@ -549,7 +504,7 @@ async fn unicode_quotes_and_id_precedence_match_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn null_facts_support_owned_round_trip_and_reject_foreign_name_search() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let answers = rust(
@@ -599,8 +554,7 @@ async fn null_facts_support_owned_round_trip_and_reject_foreign_name_search() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn foreign_and_absent_ids_deny_name_fallback_without_any_writes() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = seeded_database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     let exact_rows = |db: PgPool| async move {
         sqlx::query_scalar::<_, String>(
@@ -612,9 +566,7 @@ async fn foreign_and_absent_ids_deny_name_fallback_without_any_writes() {
         .await
         .unwrap()
     };
-    let node_before = exact_rows(node_db.clone()).await;
     let rust_before = exact_rows(rust_db.clone()).await;
-    assert_eq!(node_before, rust_before);
 
     let mut calls = Vec::new();
     for (user, foreign, owned_name) in [
@@ -640,13 +592,7 @@ async fn foreign_and_absent_ids_deny_name_fallback_without_any_writes() {
     // Retry the same rejected writes to catch delayed or partial mutation.
     calls.extend(calls.clone());
     let expected = vec![json!({ "result": { "error": "Profile not found." } }); calls.len()];
-    assert_eq!(node(&node_url, &calls), expected, "Node denial contract");
-    assert_eq!(
-        rust(&rust_db, &calls).await,
-        expected,
-        "Rust denial contract"
-    );
-    assert_eq!(exact_rows(node_db.clone()).await, node_before);
+    assert_eq!(rust(&rust_db, &calls).await, expected, "denial contract");
     assert_eq!(exact_rows(rust_db.clone()).await, rust_before);
 
     // Ownership still permits reads after the denied operations, including a
@@ -655,9 +601,11 @@ async fn foreign_and_absent_ids_deny_name_fallback_without_any_writes() {
         op(U1, "get_profile", json!({ "id": P1 })),
         op(U2, "get_profile", json!({ "id": P3 })),
     ];
-    let node_owned = node(&node_url, &owned);
     let rust_owned = rust(&rust_db, &owned).await;
-    assert_eq!(rust_owned, node_owned);
+    assert_eq!(
+        json!(rust_owned),
+        saved::saved("profiles", "owned profiles")
+    );
     assert_eq!(rust_owned[0]["result"]["id"], P1);
     assert_eq!(rust_owned[1]["result"]["id"], P3);
 }
@@ -668,7 +616,7 @@ async fn foreign_and_absent_ids_deny_name_fallback_without_any_writes() {
 #[ignore = "opt-in profile lookup timing; no machine-dependent pass threshold"]
 async fn benchmark_owned_profile_lookup() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let calls = [op(U1, "get_profile", json!({ "id": P1 }))];
     for _ in 0..10 {

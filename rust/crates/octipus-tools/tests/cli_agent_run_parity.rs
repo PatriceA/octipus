@@ -1,33 +1,26 @@
-//! CLI agent run-layer parity: each scenario runs through Node's own
-//! `CLIAgentWorker.run` (`tests/cli-agent-run-peer.test.ts`, the real worker
-//! under vitest with its repositories, tool executor, detached-child manager
-//! and bridge server mocked) and through
+//! CLI agent run-layer parity: each scenario, recorded from Node's own
+//! `CLIAgentWorker.run` (the real worker with its repositories, tool executor,
+//! detached-child manager and bridge server mocked), runs through
 //! [`octipus_tools::cli_agent::CliAgentRun`] with a host that mirrors those
-//! mocks, both against the fake vendor CLI (`tests/fake-cli-worker.sh`).
-//! The traces must be equal: the run's outcome, every agent event in order,
-//! what each spawned CLI saw (argv with the bridge guidance and run-context
-//! block, environment, stdin), bridged tool calls and their responses, the
-//! stored vendor sessions, the terminal records (audit, agent status, task
-//! recording), detached-child and inline-UI calls, the worker's final state
-//! and the worker-level side-effect counters.
+//! mocks, both against the fake vendor CLI (`tests/fake-cli-worker.sh`). The
+//! traces must be equal: the run's outcome, every agent event in order, what
+//! each spawned CLI saw (argv with the bridge guidance and run-context block,
+//! environment, stdin), bridged tool calls and their responses, the stored
+//! vendor sessions, the terminal records (audit, agent status, task recording),
+//! detached-child and inline-UI calls, the worker's final state and the
+//! worker-level side-effect counters.
 //!
 //! Scenarios: follow-up turns after late plan feedback, Codex guidance
-//! acknowledgement by id, unacknowledged Codex guidance and its follow-ups,
-//! the auto-collect merge turn, the approval-wait timeout and the inline-UI
-//! repair round, approval refusal delivery and terminal executor faults,
-//! executor cancellation on stop, the active-time budget (approval
-//! pauses excluded, exhaustion) and Codex's live context reading. The live comparison needs the repository's `node_modules`
-//! and a built `mcp-server/dist`; the recorded fixture
-//! (`fixtures/cli-agent-run.json`, `RECORD_CLI_AGENT_RUN_FIXTURE=1`) does not.
+//! acknowledgement by id, unacknowledged Codex guidance and its follow-ups, the
+//! auto-collect merge turn, the approval-wait timeout and the inline-UI repair
+//! round, approval refusal delivery and terminal executor faults, executor
+//! cancellation on stop, the active-time budget (approval pauses excluded,
+//! exhaustion) and Codex's live context reading.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
@@ -353,67 +346,6 @@ struct Paths {
     node: String,
     entry: String,
     helper: String,
-}
-
-fn node_traces(root: &Path) -> (Vec<Value>, Paths) {
-    let repo = fs::canonicalize(node_reference()).unwrap();
-    let input = root.join("input.json");
-    let output = root.join("output.json");
-    fs::write(&input, Value::Array(scenarios()).to_string()).unwrap();
-    let mut cmd = Command::new(repo.join("node_modules/.bin/vitest"));
-    cmd.args([
-        "run",
-        "-c",
-        "rust/crates/octipus-tools/tests/cli-agent-run.vitest.config.ts",
-    ])
-    .current_dir(&repo)
-    .env_clear()
-    .env("RUN_INPUT", &input)
-    .env("RUN_OUT", &output)
-    .env("RUN_ROOT", root)
-    .env(
-        "DATABASE_URL",
-        "postgres://none:none@no-database-in-this-test-lane.invalid:5432/none",
-    )
-    .env("MASTER_KEY", "test-master-cli-run-parity-0000000000")
-    .env("JWT_SECRET", "test-jwt-cli-run-parity-000000000000")
-    .env("SESSION_SECRET", "test-session-cli-run-parity-00000000")
-    .env("LITELLM_URL", "http://localhost:4000");
-    for (k, v) in process_env(root, "") {
-        if k != "PATH" {
-            cmd.env(k, v);
-        }
-    }
-    cmd.env(
-        "PATH",
-        format!("{}:{TEST_PATH}", root.join("runtime/bin").display()),
-    );
-    let out = cmd
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report: Value = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
-    assert_eq!(report["helperBuilt"], true, "mcp-server/dist is not built");
-    let paths = Paths {
-        node: report["node"].as_str().unwrap().into(),
-        entry: report["entry"].as_str().unwrap().into(),
-        helper: report["helper"].as_str().unwrap().into(),
-    };
-    let traces = scenarios()
-        .iter()
-        .zip(report["traces"].as_array().unwrap())
-        .map(|(s, t)| {
-            let mut t = t.clone();
-            t["spawns"] = spawns(&root.join(s["name"].as_str().unwrap()));
-            t
-        })
-        .collect();
-    (traces, paths)
 }
 
 type Log = Arc<Mutex<Map<String, Value>>>;
@@ -1168,16 +1100,15 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
 }
 
 fn recorded() -> Vec<Value> {
-    serde_json::from_str(&machine_free(&fs::read_to_string(fixture()).expect(
-        "fixtures/cli-agent-run.json (record with RECORD_CLI_AGENT_RUN_FIXTURE=1)",
-    )))
+    serde_json::from_str(&machine_free(
+        &fs::read_to_string(fixture()).expect("fixtures/cli-agent-run.json"),
+    ))
     .unwrap()
 }
 
 /// The system prompt names the bridge paths (the Node reference's
 /// `mcp-server/dist`), so its length and the token counts derived from it vary
-/// with the checkout's path. The fixture masks them; the live Node comparison
-/// (`rust_run_matches_node`) still checks them exactly.
+/// with the checkout's path. The fixture masks them.
 fn machine_free(text: &str) -> String {
     let text = Regex::new(r"<\d+ chars — see sections above>")
         .unwrap()
@@ -1197,19 +1128,11 @@ fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
     for d in ["home", "tmp", "workspace", "runtime/bin"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
-    let node = Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .unwrap();
-    assert!(
-        node.status.success(),
-        "Node runtime discovery failed: {node:?}"
-    );
-    let node = String::from_utf8(node.stdout).unwrap().trim().to_owned();
-    std::os::unix::fs::symlink(&node, root.join("runtime/bin/node")).unwrap();
-    let dist = fs::canonicalize(node_reference())
-        .unwrap()
-        .join("mcp-server/dist");
+    // The bridge's launch command. The fake CLI never starts it.
+    let node = root.join("runtime/bin/node");
+    fs::write(&node, "").unwrap();
+    let node = node.to_string_lossy().into_owned();
+    let dist = root.join("mcp-server/dist");
     let paths = Paths {
         node,
         entry: dist.join("index.js").to_string_lossy().into_owned(),
@@ -1219,64 +1142,6 @@ fn temp_root() -> (tempfile::TempDir, PathBuf, Paths) {
             .into_owned(),
     };
     (guard, root, paths)
-}
-
-/// Node and Rust give equal traces in the same root (raw fingerprints).
-#[tokio::test(flavor = "multi_thread")]
-async fn rust_run_matches_node() {
-    let (_guard, root, paths) = temp_root();
-    for s in scenarios() {
-        prepare(&root, &s);
-    }
-    let started = Instant::now();
-    let (from_node, node_paths) = node_traces(&root);
-    let node_elapsed = started.elapsed();
-    assert_eq!(
-        (&node_paths.node, &node_paths.entry, &node_paths.helper),
-        (&paths.node, &paths.entry, &paths.helper)
-    );
-    let started = Instant::now();
-    let from_rust = rust_traces(&root, &paths).await;
-    println!(
-        "worker-run harness benchmark ({} scenarios; Node includes Vitest startup): Node {:?}, Rust {:?}",
-        from_node.len(),
-        node_elapsed,
-        started.elapsed()
-    );
-    let node: Vec<Value> = from_node
-        .iter()
-        .map(|t| normalise(t, &root, &paths, false))
-        .collect();
-    let rust: Vec<Value> = from_rust
-        .iter()
-        .map(|t| normalise(t, &root, &paths, false))
-        .collect();
-    if let Some(dir) = std::env::var_os("CLI_RUN_DUMP") {
-        // Debugging aid: both traces, for a line diff.
-        fs::write(
-            Path::new(&dir).join("node.json"),
-            serde_json::to_string_pretty(&node).unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            Path::new(&dir).join("rust.json"),
-            serde_json::to_string_pretty(&rust).unwrap(),
-        )
-        .unwrap();
-    }
-    assert_same(&node, &rust, "live Node");
-    let node_fixture: Vec<Value> = from_node
-        .iter()
-        .map(|t| normalise(t, &root, &paths, true))
-        .collect();
-    if std::env::var_os("RECORD_CLI_AGENT_RUN_FIXTURE").is_some() {
-        fs::write(
-            fixture(),
-            serde_json::to_string_pretty(&node_fixture).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    assert_same(&recorded(), &node_fixture, "fixture is stale against Node");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1307,7 +1172,7 @@ fn normalise_ignores_only_elapsed_running_ms() {
             { "childId": b.0, "topic": b.1, "runningMs": b.2 },
         ])
     };
-    // Same embedding as the live trace: plain, once and twice stringified.
+    // Same embedding as the trace: plain, once and twice stringified.
     let trace = |list: Value| {
         let once = json!({ "pending": list }).to_string();
         let twice = json!({ "messages": [{ "content": once.clone() }] }).to_string();

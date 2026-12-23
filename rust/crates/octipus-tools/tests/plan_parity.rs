@@ -1,18 +1,16 @@
-//! Plan and task-state tool parity: the same calls run through Node's handlers
-//! (tests/plan-peer.ts, src/tools/plan, src/tools/task-state) and through
-//! [`octipus_tools::Plan`] / [`octipus_tools::TaskState`], each against its
-//! own copy of one migrated and seeded database. Answers, the handlers'
-//! schemas and the resulting `plan_items`, `pipelines.metadata` and
-//! `sessions.metadata` (the projected visible work plan) must be equal, with
-//! fresh times masked and new ids numbered by first appearance across answers
-//! and rows together. `fixtures/plan.json` is Node's result, recorded from the
-//! pinned reference.
+//! Plan and task-state tool parity: calls recorded from Node's handlers
+//! (src/tools/plan, src/tools/task-state) run through [`octipus_tools::Plan`] /
+//! [`octipus_tools::TaskState`], each against its own copy of one migrated and
+//! seeded database. Answers, the handlers' schemas and the resulting
+//! `plan_items`, `pipelines.metadata` and `sessions.metadata` (the projected
+//! visible work plan) must be equal, with fresh times masked and new ids
+//! numbered by first appearance across answers and rows together.
+//! `fixtures/plan.json` is Node's result, recorded from the pinned reference.
 //!
 //! Deliberate fixes (known issue #10, no SQL text in errors) are checked by
 //! `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,9 +20,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_tools::{Plan, TaskState, ToolContext, ToolGroup, call};
@@ -446,42 +445,6 @@ fn snapshot_mask_preserves_new_id_references() {
     );
 }
 
-fn node(url: &str, ops: &[Value]) -> Value {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/plan-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "plan peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn groups(db: &PgPool) -> [(&'static str, Arc<dyn ToolGroup>); 2] {
     [
         ("plan", Arc::new(Plan::new(db.clone()))),
@@ -563,30 +526,23 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 fn recorded() -> Value {
@@ -690,7 +646,7 @@ fn assert_projection(doc: &Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let recorded = recorded();
     assert_eq!(schemas(&db), recorded["schemas"]);
@@ -702,7 +658,7 @@ async fn rust_matches_the_recorded_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let (ops, want): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
     let got = rust(&db, &ops).await;
@@ -813,7 +769,7 @@ async fn projection_failure_rolls_back_plan_and_environment_changes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_limit_and_guest_boundaries_match_node_without_writes() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let task_rows: Vec<String> =
@@ -847,8 +803,10 @@ async fn task_limit_and_guest_boundaries_match_node_without_writes() {
         tasks(U1, S4, false, list, json!({ "limit": "NaN" })),
     ];
     let got = rust(&db, &calls).await;
-    let peer = node(&node_url, &calls);
-    assert_eq!(mask(&json!(got)), mask(&peer["answers"]));
+    assert_eq!(
+        mask(&json!(got)),
+        saved::saved("plan", "task limits and guests")
+    );
     assert_eq!(got[0]["result"], json!({ "count": 0, "tasks": [] }));
     assert_eq!(got[1]["result"]["tasks"][0]["owner_agent"], "coding");
     assert_eq!(got[2]["result"]["tasks"][0]["id"], T3);
@@ -932,7 +890,7 @@ async fn benchmark_plan_projection_and_task_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn split_holds_the_parent_and_update_item_sets_dependencies_issue48() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let parent = rust(
         &db,
@@ -1025,7 +983,7 @@ async fn split_holds_the_parent_and_update_item_sets_dependencies_issue48() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn r1_add_items_stores_lane_fields_in_plan_item_columns() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let added = rust(
         &db,

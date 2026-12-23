@@ -1,0 +1,170 @@
+{
+ "owned profiles": [
+  {
+   "result": {
+    "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+    "name": "Patrice",
+    "relationship": "self",
+    "category": "person",
+    "isUserProfile": true,
+    "facts": [
+     {
+      "key": "city",
+      "value": "Berlin",
+      "source": "user told us",
+      "learnedAt": "2020-01-01T00:00:00.000Z"
+     },
+     {
+      "key": "pet",
+      "value": "cat"
+     }
+    ],
+    "createdAt": "2020-01-01T10:00:00.123Z",
+    "updatedAt": "2020-01-01T10:00:00.123Z"
+   }
+  },
+  {
+   "result": {
+    "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+    "name": "Alan Kay",
+    "relationship": "friend",
+    "category": "person",
+    "isUserProfile": null,
+    "facts": [],
+    "createdAt": "2020-01-03T10:00:00.000Z",
+    "updatedAt": "2020-01-03T10:00:00.000Z"
+   }
+  }
+ ],
+ "unicode, quotes and id precedence": {
+  "answers": [
+   {
+    "result": {
+     "created": true,
+     "profile": {
+      "id": "<new 1>",
+      "name": "O'Connor 日本語",
+      "relationship": "collaborator",
+      "category": "organization",
+      "isUserProfile": false,
+      "facts": [],
+      "createdAt": "<time>",
+      "updatedAt": "<time>"
+     }
+    }
+   },
+   {
+    "result": {
+     "profiles": [],
+     "message": "No profiles found matching the query."
+    }
+   },
+   {
+    "result": {
+     "profiles": [
+      {
+       "id": "<new 1>",
+       "name": "O'Connor 日本語",
+       "relationship": "collaborator",
+       "category": "organization",
+       "facts": []
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+     "name": "Alan Turing",
+     "relationship": "colleague",
+     "category": "person",
+     "isUserProfile": false,
+     "facts": [],
+     "createdAt": "2020-01-02T10:00:00.000Z",
+     "updatedAt": "2020-01-02T10:00:00.000Z"
+    }
+   },
+   {
+    "result": {
+     "updated": true,
+     "profile": {
+      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+      "name": "Alan Turing",
+      "relationship": "colleague",
+      "category": "person",
+      "isUserProfile": false,
+      "facts": [
+       {
+        "key": "quote",
+        "value": "O'Connor 日本語",
+        "source": "user told us",
+        "learnedAt": "<time>"
+       }
+      ],
+      "createdAt": "2020-01-02T10:00:00.000Z",
+      "updatedAt": "<time>"
+     }
+    }
+   },
+   {
+    "result": {
+     "profiles": [
+      {
+       "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+       "name": "Alan Turing",
+       "relationship": "colleague",
+       "category": "person",
+       "facts": [
+        {
+         "key": "quote",
+         "value": "O'Connor 日本語"
+        }
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "result": {
+     "updated": true,
+     "profile": {
+      "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+      "name": "Alan Turing",
+      "relationship": "colleague",
+      "category": "person",
+      "isUserProfile": false,
+      "facts": [],
+      "createdAt": "2020-01-02T10:00:00.000Z",
+      "updatedAt": "<time>"
+     }
+    }
+   },
+   {
+    "result": {
+     "error": "No fields to update. Provide name, relationship, or category."
+    }
+   },
+   {
+    "result": {
+     "profiles": [],
+     "message": "No profiles found matching the query."
+    }
+   }
+  ],
+  "rows": {
+   "profiles": [
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4 | 11111111-1111-4111-8111-111111111111 | Alana | - | pet | [] | false | 2020-01-04T10:00:00.000Z | t",
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3 | 22222222-2222-4222-8222-222222222222 | Alan Kay | friend | person | null | null | 2020-01-03T10:00:00.000Z | t",
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2 | 11111111-1111-4111-8111-111111111111 | Alan Turing | colleague | person | [] | false | 2020-01-02T10:00:00.000Z | f",
+    "<new 1> | 33333333-3333-4333-8333-333333333333 | O'Connor 日本語 | collaborator | organization | [] | false | <time> | t",
+    "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1 | 11111111-1111-4111-8111-111111111111 | Patrice | self | person | [{\"key\": \"city\", \"value\": \"Berlin\", \"source\": \"user told us\", \"learnedAt\": \"2020-01-01T00:00:00.000Z\"}, {\"key\": \"pet\", \"value\": \"cat\"}] | true | 2020-01-01T10:00:00.123Z | f"
+   ],
+   "links": [
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1 | 11111111-1111-4111-8111-111111111111 | grace-hopper | - | - | 0.5 | wikilink | mentions | f",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2 | 11111111-1111-4111-8111-111111111111 | grace-hopper | - | - | - | wikilink | tagged | f",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3 | 22222222-2222-4222-8222-222222222222 | grace-hopper | - | - | - | wikilink | mentions | f",
+    "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4 | 11111111-1111-4111-8111-111111111111 | grace-hopper | - | - | 0.7 | agent | mentions | f"
+   ]
+  }
+ }
+}

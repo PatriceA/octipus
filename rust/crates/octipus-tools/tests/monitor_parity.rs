@@ -1,18 +1,17 @@
-//! Monitor tool parity: the same calls run through Node's handlers
-//! (tests/monitor-peer.ts, src/tools/monitor/index.ts over `MonitorService`)
-//! and through [`octipus_tools::Monitor`], each against its own copy of one
-//! migrated and seeded database (roles seeded by each side's own seeder).
-//! Answers, the declared handlers and permissions, and the resulting
-//! `monitors` rows must be equal, with fresh times masked and new ids numbered
-//! by first appearance across answers and rows together. Seeded times (2020,
-//! 2099) are kept. `fixtures/monitor.json` is Node's result, recorded from the
-//! pinned reference.
+//! Monitor tool parity: calls recorded from Node's handlers
+//! (src/tools/monitor/index.ts over `MonitorService`) run through
+//! [`octipus_tools::Monitor`], each against its own copy of one migrated and
+//! seeded database (roles seeded by each side's own seeder). Answers, the
+//! declared handlers and permissions, and the resulting `monitors` rows must be
+//! equal, with fresh times masked and new ids numbered by first appearance
+//! across answers and rows together. Seeded times (2020, 2099) are kept.
+//! `fixtures/monitor.json` is Node's result, recorded from the pinned
+//! reference.
 //!
 //! The deliberate fixes (known issue #10, no SQL in errors) are checked by
 //! `rust_fixes_node_defects`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,10 +21,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
 use octipus_tools::permissions::Level;
@@ -418,49 +417,6 @@ fn assert_same(got: &Value, want: &Value, what: &str) {
     panic!("{what}\n{}", diffs.join("\n"));
 }
 
-/// `tsx` running the peer `script` against `url`, with `home` as `HOME`.
-fn peer(script: &str, url: &str, home: &Path) -> Command {
-    let root = common::node_reference();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    cmd.arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests").join(script))
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url);
-    cmd
-}
-
-fn node(url: &str, ops: &[Value]) -> (Vec<Value>, Value) {
-    let home = tempfile::tempdir().unwrap();
-    let out = peer("monitor-peer.ts", url, home.path())
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "monitor peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let mut doc: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
-    let answers = doc["answers"].as_array().cloned().unwrap();
-    (answers, doc["meta"].take())
-}
-
 /// The probe registry of the test: the real scheduling group, and the
 /// browser-ext handlers a monitor may name with their permission actions
 /// (`src/tools/browser-ext/index.ts`).
@@ -559,34 +515,25 @@ async fn rows(db: &PgPool) -> Value {
     json!({ "monitors": rows })
 }
 
-/// One seeded database per side, copied from the migrated one. Roles are
-/// seeded by each side (Node's peer runs `seedRoles` itself).
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one. Roles are
+/// seeded by Rust's own seeder.
+async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        if name == "rust_side" {
-            assert!(octipus_db::seed::seed(&db).await.is_empty());
-        }
-        db.close().await;
-    }
+    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        .await
+        .unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    assert!(octipus_db::seed::seed(&db).await.is_empty());
+    db.close().await;
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    url.replace("/octipus", "/rust_side")
 }
 
 fn recorded() -> Value {
@@ -633,7 +580,7 @@ fn assert_semantics(doc: &Value) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(
         rust(&db, &ops()).await,
@@ -651,7 +598,7 @@ async fn rust_matches_the_recorded_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = seeded_database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
@@ -664,10 +611,10 @@ async fn rust_fixes_node_defects() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cap_boundary_and_session_isolation_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = seeded_database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    for db in [&node_db, &rust_db] {
+    {
+        let db = &rust_db;
         // Both were paused: 21 -> 19 active, while keeping all four active
         // states represented and adding excluded blocked rows.
         sqlx::query("UPDATE monitors SET status = 'blocked' WHERE session_id = $1::uuid AND name IN ('Filler 01', 'Filler 07')")
@@ -677,7 +624,6 @@ async fn cap_boundary_and_session_isolation_match_node() {
             .unwrap();
     }
     let before = rows(&rust_db).await;
-    let node_before = rows(&node_db).await;
     let denied = vec![
         op(U1, S4, "general", "pause", json!({ "id": M_ARMED })),
         op(U2, S4, "general", "resume", json!({ "id": M_PAUSED })),
@@ -685,13 +631,7 @@ async fn cap_boundary_and_session_isolation_match_node() {
     ];
     let refused = rust(&rust_db, &denied).await;
     assert_eq!(refused, vec![json!({ "error": "Monitor not found" }); 3]);
-    assert_eq!(node(&node_url, &denied).0, refused);
     assert_eq!(rows(&rust_db).await, before, "refused controls wrote rows");
-    assert_eq!(
-        rows(&node_db).await,
-        node_before,
-        "Node refused controls wrote rows"
-    );
 
     let input = create(json!({ "kind": "event", "type": "agent.completed",
         "condition": { "operator": "changed" } }));
@@ -715,14 +655,13 @@ async fn cap_boundary_and_session_isolation_match_node() {
             json!({ "error": "This session already has 20 active monitors" })
         );
     }
-    let (node_answers, node_meta) = node(&node_url, &calls);
     assert_same(
         &snapshot(
             answers,
             meta(group(&rust_db).as_ref()),
             rows(&rust_db).await,
         ),
-        &snapshot(node_answers, node_meta, rows(&node_db).await),
+        &saved::saved("monitor", "active monitor cap"),
         "Rust differs from Node at the cap",
     );
 }
@@ -773,97 +712,4 @@ fn fixture_is_not_degenerate() {
         assert!(text.contains(needle), "fixture lacks {needle}");
     }
     assert_semantics(&recorded());
-}
-
-/// tests/monitor-events-peer.ts: Node's gateway subscriber, one step a line.
-struct EventsPeer {
-    child: Child,
-    out: BufReader<std::process::ChildStdout>,
-    _home: tempfile::TempDir,
-}
-
-impl EventsPeer {
-    fn start(url: &str) -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let mut child = peer("monitor-events-peer.ts", url, home.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the repository's node_modules (tsx) is required");
-        let out = BufReader::new(child.stdout.take().unwrap());
-        Self {
-            child,
-            out,
-            _home: home,
-        }
-    }
-
-    /// Sends `line`, answers the peer's reply line.
-    fn step(&mut self, line: &str) -> String {
-        let stdin = self.child.stdin.as_mut().unwrap();
-        writeln!(stdin, "{line}").unwrap();
-        stdin.flush().unwrap();
-        let mut reply = String::new();
-        self.out.read_line(&mut reply).unwrap();
-        assert!(!reply.is_empty(), "the events peer exited at {line}");
-        reply.trim_end().to_owned()
-    }
-}
-
-impl Drop for EventsPeer {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        if !matches!(self.child.wait(), Ok(s) if s.success()) {
-            let _ = self.child.kill();
-        }
-    }
-}
-
-/// Deviation boundary (docs/handoffs/d0b6b649.md): Node's subscriber drops
-/// a gateway event whose type is not in its in-process `eventTypes`, and a
-/// monitor created through Rust does not add its type. So an event published
-/// before Node's next tick with work is lost for good, not replayed; from
-/// that tick on, the same event matches.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rust_created_event_monitor_misses_events_until_nodes_refill() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, _) = databases(&url, pool).await;
-    let db = PgPool::connect(&node_url).await.unwrap();
-    let mut node = EventsPeer::start(&node_url);
-    // No armed event monitor is seeded: Node's first tick learns no type.
-    assert_eq!(node.step("start"), "ready");
-
-    let source = json!({ "kind": "event", "type": "agent.completed",
-        "condition": { "path": "payload.agentId", "operator": "equals", "value": "a-9" } });
-    let created = rust(&db, &[op1("create", create(source))]).await;
-    let id = created[0]["result"]["id"].as_str().unwrap().to_owned();
-    let status = || {
-        sqlx::query_scalar::<_, String>("SELECT status FROM monitors WHERE id = $1::uuid")
-            .bind(&id)
-            .fetch_one(&db)
-    };
-    let event = json!({ "id": "e-1", "source": "agent", "type": "agent.completed", "userId": U1,
-        "sessionId": S1, "timestamp": 0, "payload": { "agentId": "a-9" } });
-    let publish = format!("publish {event}");
-
-    assert_eq!(
-        node.step(&publish),
-        "published false",
-        "matched before the refill"
-    );
-    assert_eq!(node.step("tick"), "ticked");
-    assert_eq!(
-        status().await.unwrap(),
-        "armed",
-        "the dropped event was replayed"
-    );
-
-    assert_eq!(node.step(&publish), "published true");
-    for _ in 0..50 {
-        if status().await.unwrap() == "ready" {
-            return;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("the event after Node's refill did not match");
 }

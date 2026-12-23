@@ -1,0 +1,3099 @@
+{
+ "batch order and repeats": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labels": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labels": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labels": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "totalInBatch": 3,
+     "hasMore": true,
+     "nextPageToken": "npt-3",
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [],
+     "totalInBatch": 0,
+     "hasMore": false,
+     "message": "No emails matching the query."
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labels": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labels": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labels": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "totalInBatch": 3,
+     "hasMore": true,
+     "nextPageToken": "npt-3",
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   }
+  ],
+  "requests": [
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=is%3Aunread&maxResults=3",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=is%3Aunread&maxResults=3",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=none&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   }
+  ]
+ },
+ "failures and recovery": {
+  "answers": [
+   {
+    "action": "delete",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "docs_write",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "docs_write",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "contacts_read",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "tasks_write",
+    "error": "Google API error (404): {\"error\":{\"code\":404,\"message\":\"nope\",\"n\":1,\"ü\":\"x\"}}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "docs_write",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "docs_write",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "contacts_read",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "tasks_write",
+    "error": "Google API error (500): {}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "delete",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "docs_write",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "docs_write",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "contacts_read",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "tasks_write",
+    "error": "Google API error (401): {}"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/gmail.googleapis.com/gmail/v1/users/me/labels",
+     "body": null
+    }
+   }
+  ],
+  "requests": [
+   {
+    "method": "DELETE",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events/err404",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events/errempty",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events/errtext",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/www.googleapis.com/drive/v3/files/err404",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/www.googleapis.com/drive/v3/files/errempty",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "DELETE",
+    "path": "/www.googleapis.com/drive/v3/files/errtext",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/labels",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/people.googleapis.com/v1/err404?personFields=names%2CemailAddresses%2CphoneNumbers%2Corganizations%2Caddresses",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/people.googleapis.com/v1/errempty?personFields=names%2CemailAddresses%2CphoneNumbers%2Corganizations%2Caddresses",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/people.googleapis.com/v1/errtext?personFields=names%2CemailAddresses%2CphoneNumbers%2Corganizations%2Caddresses",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "PATCH",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L1/tasks/err404",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"status\":\"completed\"}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L1/tasks/errempty",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"status\":\"completed\"}"
+   },
+   {
+    "method": "PATCH",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L1/tasks/errtext",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"status\":\"completed\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/err404:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"keep once\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/errempty:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"keep once\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/errtext:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"keep once\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/err404/trash",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "POST",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/errempty/trash",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "POST",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/errtext/trash",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "PUT",
+    "path": "/sheets.googleapis.com/v4/spreadsheets/err404/values/A1?valueInputOption=USER_ENTERED",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"values\":[[1]]}"
+   },
+   {
+    "method": "PUT",
+    "path": "/sheets.googleapis.com/v4/spreadsheets/errempty/values/A1?valueInputOption=USER_ENTERED",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"values\":[[1]]}"
+   },
+   {
+    "method": "PUT",
+    "path": "/sheets.googleapis.com/v4/spreadsheets/errtext/values/A1?valueInputOption=USER_ENTERED",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"values\":[[1]]}"
+   }
+  ]
+ },
+ "metadata shapes": {
+  "answers": [
+   {
+    "action": "email_read",
+    "error": "Cannot read properties of null (reading 'payload')"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-null",
+       "threadId": "t1",
+       "error": "Failed to fetch email details"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "error": "Cannot read properties of undefined (reading 'toLowerCase')"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-hstr",
+       "threadId": "t1",
+       "error": "Failed to fetch email details"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "error": "detail.payload.headers is not iterable"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-hobj",
+       "threadId": "t1",
+       "error": "Failed to fetch email details"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "error": "Cannot read properties of null (reading 'name')"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-hnullitem",
+       "threadId": "t1",
+       "error": "Failed to fetch email details"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "error": "h.name.toLowerCase is not a function"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-hname5",
+       "threadId": "t1",
+       "error": "Failed to fetch email details"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "error": "Cannot read properties of undefined (reading 'toLowerCase')"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": "m-nameless",
+       "threadId": "t1",
+       "error": "Failed to fetch email details"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   },
+   {
+    "action": "email_read",
+    "error": "Cannot read properties of null (reading 'messages')"
+   },
+   {
+    "action": "email_read",
+    "error": "Cannot read properties of null (reading 'messages')"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": 7,
+       "from": "second@x",
+       "to": "",
+       "subject": {
+        "k": 1
+       },
+       "date": [
+        1,
+        2.5
+       ],
+       "snippet": null,
+       "labelIds": "INBOX"
+      }
+     ]
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "emails": [
+      {
+       "id": 7,
+       "from": "second@x",
+       "to": "",
+       "subject": {
+        "k": 1
+       },
+       "date": [
+        1,
+        2.5
+       ],
+       "snippet": null,
+       "labels": "INBOX"
+      }
+     ],
+     "totalInBatch": 1,
+     "hasMore": false,
+     "instruction": "Process each email and decide: reply, label, archive, delete, or skip. Use the gmail tools directly for actions. Call gmail_process_batch again with the nextPageToken to process the next batch."
+    }
+   }
+  ],
+  "requests": [
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hname5?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hname5?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hnullitem?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hnullitem?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hobj?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hobj?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hstr?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-hstr?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-nameless?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-nameless?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-null?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-null?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-odd?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m-odd?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-hname5",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-hnullitem",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-hobj",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-hstr",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-nameless",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-namenull",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-null",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&pageToken=one-m-odd",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-hname5&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-hnullitem&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-hobj&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-hstr&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-nameless&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-namenull&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-null&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=one-m-odd&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   }
+  ]
+ },
+ "optional fields": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": 1
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t"
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": 1
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t"
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": 1
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t"
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": 1
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t"
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [],
+     "resultSizeEstimate": 0
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/-1/events?timeMin=s&timeMax=e&maxResults=-1&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=-1&orderBy=-1&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": -1
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t",
+      "notes": -1,
+      "due": -1
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":-1,\"parents\":[-1]}\r\n---------googleworkspace_boundary\r\nContent-Type: -1\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/0x2/events?timeMin=s&timeMax=e&maxResults=0x2&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=0x2&orderBy=0x2&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": "0x2"
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t",
+      "notes": "0x2",
+      "due": "0x2"
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"0x2\",\"parents\":[\"0x2\"]}\r\n---------googleworkspace_boundary\r\nContent-Type: 0x2\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars//events?timeMin=s&timeMax=e&maxResults=&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=&orderBy=&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": []
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t",
+      "notes": [],
+      "due": []
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":[],\"parents\":[[]]}\r\n---------googleworkspace_boundary\r\nContent-Type: \r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-2"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/2/events?timeMin=s&timeMax=e&maxResults=2&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=2&orderBy=2&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": [
+           2
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t",
+      "notes": [
+       2
+      ],
+      "due": [
+       2
+      ]
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":[2],\"parents\":[[2]]}\r\n---------googleworkspace_boundary\r\nContent-Type: 2\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m1",
+       "threadId": "t-m1",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m1",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m1",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      },
+      {
+       "id": "m2",
+       "threadId": "t-m2",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m2",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m2",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/calendar/v3/calendars/%5Bobject%20Object%5D/events?timeMin=s&timeMax=e&maxResults=[object%20Object]&singleEvents=true&orderBy=startTime",
+     "body": null
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "ok": true,
+     "method": "GET",
+     "path": "/www.googleapis.com/drive/v3/files?pageSize=[object%20Object]&orderBy=%5Bobject%20Object%5D&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+     "body": null
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+     "body": {
+      "requests": [
+       {
+        "insertText": {
+         "text": "t",
+         "location": {
+          "index": {}
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+     "body": {
+      "title": "t",
+      "notes": {},
+      "due": {}
+     }
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "ok": true,
+     "method": "POST",
+     "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+     "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":{},\"parents\":[{}]}\r\n---------googleworkspace_boundary\r\nContent-Type: [object Object]\r\n\r\nc\r\n---------googleworkspace_boundary--"
+    }
+   }
+  ],
+  "requests": [
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m1?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m2?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=&pageToken=",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=-1&pageToken=-1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=0x2&pageToken=0x2",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=10",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=2&pageToken=2",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=q&maxResults=[object%20Object]&pageToken=%5Bobject%20Object%5D",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/%5Bobject%20Object%5D/events?timeMin=s&timeMax=e&maxResults=[object%20Object]&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/-1/events?timeMin=s&timeMax=e&maxResults=-1&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars//events?timeMin=s&timeMax=e&maxResults=&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/0x2/events?timeMin=s&timeMax=e&maxResults=0x2&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/2/events?timeMin=s&timeMax=e&maxResults=2&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/calendar/v3/calendars/primary/events?timeMin=s&timeMax=e&maxResults=25&singleEvents=true&orderBy=startTime",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=&orderBy=&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=-1&orderBy=-1&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=0x2&orderBy=0x2&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=2&orderBy=2&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=20&orderBy=modifiedTime%20desc&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/www.googleapis.com/drive/v3/files?pageSize=[object%20Object]&orderBy=%5Bobject%20Object%5D&fields=files(id%2Cname%2CmimeType%2Csize%2CmodifiedTime%2CwebViewLink)",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":-1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":1}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":[2]}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":[]}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":\"0x2\"}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/docs.googleapis.com/v1/documents/D:batchUpdate",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"requests\":[{\"insertText\":{\"text\":\"t\",\"location\":{\"index\":{}}}}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\",\"notes\":-1,\"due\":-1}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\",\"notes\":[2],\"due\":[2]}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\",\"notes\":[],\"due\":[]}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\",\"notes\":\"0x2\",\"due\":\"0x2\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\",\"notes\":{},\"due\":{}}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/tasks.googleapis.com/tasks/v1/lists/L/tasks",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"title\":\"t\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":-1,\"parents\":[-1]}\r\n---------googleworkspace_boundary\r\nContent-Type: -1\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":[2],\"parents\":[[2]]}\r\n---------googleworkspace_boundary\r\nContent-Type: 2\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":[],\"parents\":[[]]}\r\n---------googleworkspace_boundary\r\nContent-Type: \r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"0x2\",\"parents\":[\"0x2\"]}\r\n---------googleworkspace_boundary\r\nContent-Type: 0x2\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":\"text/plain\"}\r\n---------googleworkspace_boundary\r\nContent-Type: text/plain\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   },
+   {
+    "method": "POST",
+    "path": "/www.googleapis.com/upload/drive/v3/files?uploadType=multipart",
+    "auth": "Bearer tok-google",
+    "ctype": "multipart/related; boundary=-------googleworkspace_boundary",
+    "body": "---------googleworkspace_boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{\"name\":\"n\",\"mimeType\":{},\"parents\":[{}]}\r\n---------googleworkspace_boundary\r\nContent-Type: [object Object]\r\n\r\nc\r\n---------googleworkspace_boundary--"
+   }
+  ]
+ },
+ "required fields": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: to"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: to"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: body"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: body"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: to"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: to"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: subject"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: body"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: body"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: threadId"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: threadId"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: inReplyTo"
+    }
+   },
+   {
+    "action": "email_send",
+    "result": {
+     "error": "Missing required parameter: inReplyTo"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: start"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: start"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: end"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: end"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: eventId"
+    }
+   },
+   {
+    "action": "calendar_read",
+    "result": {
+     "error": "Missing required parameter: eventId"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: summary"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: summary"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: startDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: startDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: endDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: endDateTime"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: eventId"
+    }
+   },
+   {
+    "action": "calendar_write",
+    "result": {
+     "error": "Missing required parameter: eventId"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: eventId"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: eventId"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "drive_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: name"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: name"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "drive_write",
+    "result": {
+     "error": "Missing required parameter: content"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "delete",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: range"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: range"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: range"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: range"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: values"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: values"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_read",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: id"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: text"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "error": "Missing required parameter: text"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: query"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: resourceName"
+    }
+   },
+   {
+    "action": "contacts_read",
+    "result": {
+     "error": "Missing required parameter: resourceName"
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "error": "Missing required parameter: givenName"
+    }
+   },
+   {
+    "action": "contacts_write",
+    "result": {
+     "error": "Missing required parameter: givenName"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "tasks_read",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: title"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: listId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   },
+   {
+    "action": "tasks_write",
+    "result": {
+     "error": "Missing required parameter: taskId"
+    }
+   }
+  ],
+  "requests": []
+ },
+ "structured values and unicode": {
+  "answers": [
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-1"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/sheets.googleapis.com/v4/spreadsheets/sheet/values/A1?valueInputOption=USER_ENTERED",
+     "body": {
+      "values": false
+     }
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-1"
+    }
+   },
+   {
+    "action": "docs_write",
+    "result": {
+     "ok": true,
+     "method": "PUT",
+     "path": "/sheets.googleapis.com/v4/spreadsheets/sheet/values/A1?valueInputOption=USER_ENTERED",
+     "body": {
+      "values": true
+     }
+    }
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-1"
+    }
+   },
+   {
+    "action": "docs_write",
+    "error": "Invalid values format. Must be a JSON-stringified 2D array, e.g. '[[\"A\",\"B\"],[\"C\",\"D\"]]'"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-1"
+    }
+   },
+   {
+    "action": "docs_write",
+    "error": "Invalid values format. Must be a JSON-stringified 2D array, e.g. '[[\"A\",\"B\"],[\"C\",\"D\"]]'"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-1"
+    }
+   },
+   {
+    "action": "docs_write",
+    "error": "Invalid values format. Must be a JSON-stringified 2D array, e.g. '[[\"A\",\"B\"],[\"C\",\"D\"]]'"
+   },
+   {
+    "action": "email_read",
+    "result": {
+     "messages": [
+      {
+       "id": "m0",
+       "threadId": "t-m0",
+       "from": "Ann <a@x.de>",
+       "to": "b@y.de",
+       "subject": "S m0",
+       "date": "Thu, 1 Jan 2026",
+       "snippet": "hi m0",
+       "labelIds": [
+        "INBOX",
+        "UNREAD"
+       ]
+      }
+     ],
+     "nextPageToken": "npt-1"
+    }
+   },
+   {
+    "action": "docs_write",
+    "error": "Invalid values format. Must be a JSON-stringified 2D array, e.g. '[[\"A\",\"B\"],[\"C\",\"D\"]]'"
+   }
+  ],
+  "requests": [
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages/m0?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=%5Bobject%20Object%5D&maxResults=1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=%F0%9F%A6%80%20%2F%3F%26%3D%0D%0A&maxResults=1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=&maxResults=1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=&maxResults=1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=false&maxResults=1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "GET",
+    "path": "/gmail.googleapis.com/gmail/v1/users/me/messages?q=true&maxResults=1",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": null
+   },
+   {
+    "method": "PUT",
+    "path": "/sheets.googleapis.com/v4/spreadsheets/sheet/values/A1?valueInputOption=USER_ENTERED",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"values\":false}"
+   },
+   {
+    "method": "PUT",
+    "path": "/sheets.googleapis.com/v4/spreadsheets/sheet/values/A1?valueInputOption=USER_ENTERED",
+    "auth": "Bearer tok-google",
+    "ctype": "application/json",
+    "body": "{\"values\":true}"
+   }
+  ]
+ }
+}

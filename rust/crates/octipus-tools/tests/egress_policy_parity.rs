@@ -1,18 +1,16 @@
-//! Egress policy parity: one corpus of policies, subjects, targets and
-//! resolved addresses (drawn from src/security/egress-policy.test.ts and
+//! Egress policy parity: one corpus of policies, subjects, targets and resolved
+//! addresses (drawn from src/security/egress-policy.test.ts and
 //! src/shared/egress-policy.ts, plus the edges between them) judged by Node's
-//! `evaluateEgress` (tests/egress-policy-peer.ts) and by
-//! [`octipus_tools::egress_policy::evaluate_egress`]; host and address
-//! spellings through `canonicalHost` / `canonicalAddress`. Decisions (allowed,
-//! host, port, scheme, rule, provisional) must be equal.
+//! `evaluateEgress` and by [`octipus_tools::egress_policy::evaluate_egress`];
+//! host and address spellings through `canonicalHost` / `canonicalAddress`.
+//! Decisions (allowed, host, port, scheme, rule, provisional) must be equal.
 //! `fixtures/egress-policy.json` is Node's side, recorded from the pinned
 //! reference.
 //!
-//! The audit check runs git-remote refusals through Node's
-//! `enforceGitRemotes` and through [`octipus_tools::Git`] with a
-//! [`PolicyJudge`], each against the same database (Docker, label
-//! `octipus-rust-test=1`, removed on drop), and compares the error messages
-//! and the `audit_log` rows they leave.
+//! The audit check runs git-remote refusals through Node's `enforceGitRemotes`
+//! and through [`octipus_tools::Git`] with a [`PolicyJudge`], each against the
+//! same database (Docker, label `octipus-rust-test=1`, removed on drop), and
+//! compares the error messages and the `audit_log` rows they leave.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,9 +20,10 @@
 
 #[path = "../../octipus-api/tests/common/mod.rs"]
 mod common;
+#[path = "common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -402,39 +401,6 @@ fn rust_side(corpus: &Value) -> Value {
     })
 }
 
-fn peer(mode: &str, input: &Value, database: Option<&str>) -> Value {
-    let root = common::node_reference();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    cmd.arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-tools/tests/egress-policy-peer.ts"))
-        .arg(mode)
-        .arg(input.to_string())
-        .current_dir(&root)
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal");
-    if let Some(url) = database {
-        cmd.env("STORAGE_MODE", "external").env("DATABASE_URL", url);
-    }
-    let out = cmd
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "egress policy peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Value {
     let text = std::fs::read_to_string(fixture()).expect("fixtures/egress-policy.json");
     serde_json::from_str(&text).unwrap()
@@ -516,7 +482,7 @@ fn unicode_host_boundaries_match_node() {
     let corpus = json!({"cases": cases, "hosts": hosts, "addresses": []});
     assert_same(
         &rust_side(&corpus),
-        &peer("eval", &corpus, None),
+        &saved::saved("egress-policy", "unicode hosts"),
         &corpus,
         "Node Unicode boundaries",
     );
@@ -667,10 +633,9 @@ async fn wait_for_rows(db: &PgPool, n: usize) -> Vec<Value> {
 /// rows Node writes (`reportEgressDenial`: `permission_denied` on `egress`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refusal_writes_the_audit_row_node_writes() {
-    let (_pg, url, db) = common::start_pg().await;
+    let (_pg, _, db) = common::start_pg().await;
     let refusals = refusals();
-    let node_messages = peer("audit", &Value::Array(refusals.clone()), Some(&url));
-    let node_rows = audit_rows(&db).await;
+    let expected = saved::saved("egress-policy", "audit rows");
     sqlx::query("DELETE FROM audit_log")
         .execute(&db)
         .await
@@ -716,11 +681,9 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
         };
         rust_messages.push(answer);
     }
-    assert_eq!(Value::Array(rust_messages), node_messages);
-    let want = node_rows.len();
-    assert_eq!(want, 5, "Node wrote one row per refusal: {node_rows:?}");
-    let rust_rows = wait_for_rows(&db, want).await;
-    assert_eq!(rust_rows, node_rows);
+    assert_eq!(Value::Array(rust_messages), expected["messages"]);
+    let rust_rows = wait_for_rows(&db, 5).await;
+    assert_eq!(json!(rust_rows), expected["rows"]);
 }
 
 /// Intentional deviation (known-issue candidate, item 6fac04c9): a tool call
@@ -731,17 +694,13 @@ async fn a_refusal_writes_the_audit_row_node_writes() {
 /// (no audit row on either side), not through a policy deny.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_empty_session_refusal_is_audited_where_node_loses_it() {
-    let (_pg, url, db) = common::start_pg().await;
+    let (_pg, _, db) = common::start_pg().await;
     let refusal = json!({
         "policy": { "rules": [{ "action": "deny", "host": "denied.example" }] },
         "subject": { "tool": "git", "userId": USER, "sessionId": "" },
         "url": "https://denied.example/r.git",
     });
-    let node_messages = peer("audit", &json!([refusal.clone()]), Some(&url));
-    assert!(
-        audit_rows(&db).await.is_empty(),
-        "Node now audits an empty-session refusal: drop this deviation"
-    );
+    let expected = saved::saved("egress-policy", "empty session refusal");
 
     let policy: EgressPolicy = serde_json::from_value(refusal["policy"].clone()).unwrap();
     let judge = PolicyJudge::active(policy, "git", "git", Some(db.clone())).unwrap();
@@ -757,7 +716,7 @@ async fn an_empty_session_refusal_is_audited_where_node_loses_it() {
         Err(ToolError::Failed(m) | ToolError::NotExecuted(m)) => json!(m),
         other => panic!("not refused: {other:?}"),
     };
-    assert_eq!(json!([answer]), node_messages);
+    assert_eq!(json!([answer]), expected);
     let rows = wait_for_rows(&db, 1).await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["sessionId"], Value::Null);

@@ -1,29 +1,24 @@
-//! CLI agent worker parity: each scenario runs through Node's own
-//! `CLIAgentWorker.executeCLI` (`tests/cli-agent-worker-peer.test.ts`, the
-//! real worker under vitest with its repositories and services mocked) and
-//! through [`octipus_tools::cli_agent::CliWorker`] with a host that mirrors
-//! those mocks, both against the fake vendor CLI (`tests/fake-cli-worker.sh`).
-//! The traces must be equal: every agent event in order, each turn's result
-//! or error (message, kind, `cliDiagnostics`), what each spawned CLI saw
-//! (argv, cwd, chosen environment, stdin incl. steering and permission
-//! answers), the stored vendor sessions and every session-store write, usage
-//! records, quota marks, metadata patches, flow observations, commentary,
-//! prompt dumps and the worker's final state.
+//! CLI agent worker parity: each scenario, recorded from Node's own
+//! `CLIAgentWorker.executeCLI` (the real worker with its repositories and
+//! services mocked), runs through [`octipus_tools::cli_agent::CliWorker`] with
+//! a host that mirrors those mocks, both against the fake vendor CLI
+//! (`tests/fake-cli-worker.sh`). The traces must be equal: every agent event in
+//! order, each turn's result or error (message, kind, `cliDiagnostics`), what
+//! each spawned CLI saw (argv, cwd, chosen environment, stdin incl. steering
+//! and permission answers), the stored vendor sessions and every session-store
+//! write, usage records, quota marks, metadata patches, flow observations,
+//! commentary, prompt dumps and the worker's final state.
 //!
-//! Both sides run in the same root, so fingerprints compare raw; the recorded
-//! fixture (`fixtures/cli-agent-worker.json`, `RECORD_CLI_AGENT_WORKER_FIXTURE=1`)
-//! numbers them instead, as it does UUIDs, timestamps and scratch names. The
-//! live comparison needs the repository's `node_modules` and a built
-//! `mcp-server/dist`.
+//! The recorded fixture (`fixtures/cli-agent-worker.json`) numbers
+//! fingerprints, UUIDs, timestamps and scratch names. Raw fingerprints are
+//! pinned in `cli_agent::session_store`.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex, Weak};
 
 use futures_util::future::BoxFuture;
@@ -490,75 +485,6 @@ fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
         ("NODE_ENV".into(), "test".into()),
         ("LOG_LEVEL".into(), "fatal".into()),
     ]
-}
-
-fn node_traces(root: &Path) -> Vec<Value> {
-    node_traces_for(root, &scenarios())
-}
-
-fn node_traces_for(root: &Path, cases: &[Value]) -> Vec<Value> {
-    let repo = fs::canonicalize(node_reference()).unwrap();
-    let input = root.join("input.json");
-    let output = root.join("output.json");
-    fs::write(&input, serde_json::to_string(cases).unwrap()).unwrap();
-    let mut cmd = Command::new(repo.join("node_modules/.bin/vitest"));
-    cmd.args([
-        "run",
-        "-c",
-        "rust/crates/octipus-tools/tests/cli-agent-worker.vitest.config.ts",
-    ])
-    .current_dir(&repo)
-    .env_clear()
-    .env("WORKER_INPUT", &input)
-    .env("WORKER_OUT", &output)
-    .env("WORKER_ROOT", root)
-    .env(
-        "DATABASE_URL",
-        "postgres://none:none@no-database-in-this-test-lane.invalid:5432/none",
-    )
-    .env("MASTER_KEY", "test-master-cli-worker-parity-000000")
-    .env("JWT_SECRET", "test-jwt-cli-worker-parity-0000000000")
-    .env("SESSION_SECRET", "test-session-cli-worker-parity-00000")
-    .env("LITELLM_URL", "http://localhost:4000");
-    for (k, v) in process_env(root, "") {
-        if k != "PATH" {
-            cmd.env(k, v);
-        }
-    }
-    cmd.env(
-        "PATH",
-        format!("{}:{TEST_PATH}", root.join("runtime/bin").display()),
-    );
-    let out = cmd
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report: Value = serde_json::from_str(&fs::read_to_string(&output).unwrap()).unwrap();
-    assert_eq!(report["traces"].as_array().unwrap().len(), cases.len());
-    // The Rust side launches the bridge as `<NODE> <ENTRY>`.
-    let subs = [
-        (report["entry"].as_str().unwrap(), "<ENTRY>"),
-        (report["node"].as_str().unwrap(), "<NODE>"),
-    ];
-    cases
-        .iter()
-        .zip(report["traces"].as_array().unwrap())
-        .map(|(s, t)| {
-            let mut t = t.clone();
-            t["spawns"] = spawns(&root.join(s["name"].as_str().unwrap()));
-            let mut text = t.to_string();
-            for (from, to) in subs {
-                text = text.replace(from, to);
-            }
-            serde_json::from_str(&text)
-                .unwrap_or_else(|e| panic!("{e}: {subs:?}\n{}", &text[..text.len().min(4000)]))
-        })
-        .collect()
 }
 
 type Log = Arc<Mutex<Map<String, Value>>>;
@@ -1053,12 +979,8 @@ fn assert_same(expected: &[Value], got: &[Value], what: &str) {
 }
 
 fn recorded() -> Vec<Value> {
-    serde_json::from_str(
-        &fs::read_to_string(fixture()).expect(
-            "fixtures/cli-agent-worker.json (record with RECORD_CLI_AGENT_WORKER_FIXTURE=1)",
-        ),
-    )
-    .unwrap()
+    serde_json::from_str(&fs::read_to_string(fixture()).expect("fixtures/cli-agent-worker.json"))
+        .unwrap()
 }
 
 fn temp_root() -> (tempfile::TempDir, PathBuf) {
@@ -1079,67 +1001,7 @@ fn temp_root() -> (tempfile::TempDir, PathBuf) {
     for d in ["home", "tmp", "workspace", "runtime/bin"] {
         fs::create_dir_all(root.join(d)).unwrap();
     }
-    // Keep the installed Node runtime available without inheriting the
-    // caller's PATH in vendor launches or fixtures.
-    let node = Command::new("node")
-        .args(["-p", "process.execPath"])
-        .output()
-        .unwrap();
-    assert!(
-        node.status.success(),
-        "Node runtime discovery failed: {node:?}"
-    );
-    std::os::unix::fs::symlink(
-        String::from_utf8(node.stdout).unwrap().trim(),
-        root.join("runtime/bin/node"),
-    )
-    .unwrap();
     (guard, root)
-}
-
-/// Node and Rust give equal traces in the same root (raw fingerprints).
-#[tokio::test(flavor = "multi_thread")]
-async fn rust_worker_matches_node() {
-    let (_guard, root) = temp_root();
-    for s in scenarios() {
-        prepare(&root, &s);
-    }
-    let from_node = node_traces(&root);
-    let from_rust = rust_traces(&root).await;
-    let node: Vec<Value> = from_node
-        .iter()
-        .map(|t| normalise(t, &root, false))
-        .collect();
-    let rust: Vec<Value> = from_rust
-        .iter()
-        .map(|t| normalise(t, &root, false))
-        .collect();
-    if let Some(dir) = std::env::var_os("CLI_WORKER_DUMP") {
-        // Debugging aid: both traces, for a line diff.
-        fs::write(
-            Path::new(&dir).join("node.json"),
-            serde_json::to_string_pretty(&node).unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            Path::new(&dir).join("rust.json"),
-            serde_json::to_string_pretty(&rust).unwrap(),
-        )
-        .unwrap();
-    }
-    assert_same(&node, &rust, "live Node");
-    let node_fixture: Vec<Value> = from_node
-        .iter()
-        .map(|t| normalise(t, &root, true))
-        .collect();
-    if std::env::var_os("RECORD_CLI_AGENT_WORKER_FIXTURE").is_some() {
-        fs::write(
-            fixture(),
-            serde_json::to_string_pretty(&node_fixture).unwrap() + "\n",
-        )
-        .unwrap();
-    }
-    assert_same(&recorded(), &node_fixture, "fixture is stale against Node");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1354,14 +1216,14 @@ async fn muse_allowance_boundaries_match_node() {
     for s in &cases {
         prepare(&root, s);
     }
-    let node = node_traces_for(&root, &cases);
-    for (s, expected) in cases.iter().zip(node) {
+    let node = saved::saved("cli-agent-worker", "muse allowance");
+    for (s, expected) in cases.iter().zip(node.as_array().unwrap()) {
         prepare(&root, s);
         let actual = rust_trace(&root, s).await;
         assert_same(
-            &[normalise(&expected, &root, false)],
-            &[normalise(&actual, &root, false)],
-            "Muse allowance boundary vs live Node",
+            std::slice::from_ref(expected),
+            &[normalise(&actual, &root, true)],
+            "Muse allowance boundary vs Node",
         );
         let exhausted = matches!(
             s["name"].as_str().unwrap(),

@@ -1,6 +1,7 @@
 # Remove Node from the backend tests
 
-Status: steps 0 to 2 are done (2026-12-22). Steps 3 and 4 are not started.
+Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`
+(2026-12-23); the other crates and step 4 are not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -12,14 +13,15 @@ with Node tools and are not the backend.
 ## Where Node is used today
 
 Before step 1, about 320 of 3,600 Rust tests, in 101 test binaries, called Node.
-After step 2 about 222 do (groups B1 and B2, one test from D, one from E). The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
+After step 2 about 222 did (groups B1 and B2, one test from D, one from E), and
+about 135 do since the tools tests of step 3. The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
 run without Node: no test was missed, and up to 9 of 49 were false alarms.
 
 | Group | Tests | What replaces Node |
 |---|---|---|
 | A. Live copy of a test that already checks saved answers | 40, now 0 | Nothing: delete the live copy |
-| B1. Live comparison, in a file that can already record answers | 141 | Save the answers, check against them |
-| B2. Live comparison, no recorder yet | 79 | Add a recorder, then as B1 |
+| B1. Live comparison, in a file that can already record answers | 141 before step 3 | Save the answers, check against them |
+| B2. Live comparison, no recorder yet | 79 before step 3 | Add a recorder, then as B1 |
 | C. Uses the TypeScript fake model server | 26, now 0 | A fake model server in Rust |
 | D. Runs Node beside Rust on one database | 19, now 1 | Mostly keep the Rust half (see step 1) |
 | E. Loads sample plugins from the old source tree | 15, now 1 | Copy the samples into `rust/`, servers rewritten (see step 2) |
@@ -130,6 +132,31 @@ For each test:
 Drop a test instead of saving it when it only describes a Node quirk that nobody
 depends on. List every dropped test in the pull request.
 
+**`octipus-tools` (done 2026-12-23).** 88 tests started the old backend; none do
+now. The new answers are in `tests/fixtures/node-answers/`, one file per tool and
+one entry per case, read through `tests/common/saved.rs`. Both recordings were
+equal although the second ran in another time zone and temporary folder.
+
+Seven tests are gone:
+
+| Test | Why |
+|---|---|
+| `cli_agent_run_parity::rust_run_matches_node` | Live copy of a test that checks saved answers |
+| `cli_agent_worker_parity::rust_worker_matches_node` | Same |
+| `knowledge_parity::vector_searches_match_node_with_a_fake_embedding_model` | Same |
+| `knowledge_parity::vector_searches_match_node_on_two_controlled_dates` | Same |
+| `monitor_parity::rust_created_event_monitor_misses_events_until_nodes_refill` | Only described Node's event subscriber |
+| `octipus-cli` `peer_stdout` (2 tests) | Only tested a Node helper program that is deleted |
+
+Two values are now checked less strictly. The run fingerprints of the CLI agents
+were compared exactly with Node; five of Node's values are pinned in
+`session_store.rs` instead. Token counts that depend on the length of the
+checkout's path are masked in the CLI agent run, as they already were in its
+saved answers.
+
+The SSH tests in `environment_runtime_parity` still need `node` on the machine, because
+the product itself starts it (see "Found on the way").
+
 ### Step 4. Remove the reference
 
 - Move the few files Rust tests still read (seven `conformance/baseline/`
@@ -166,3 +193,9 @@ check fails if a Rust test starts Node again.
 
 `run_skill_script` started `node` for a skill's `.js` file when the host had it.
 Fixed on 2026-12-22: JavaScript skill scripts are refused, only Python runs.
+
+**Open:** when someone uses a "Remote machine" (SSH) environment, the Rust backend
+runs its commands and file operations on that machine through `node -e`
+(`REMOTE_COMMAND_PROGRAM` in `environment.rs`, `REMOTE_FILESYSTEM_PROGRAM` in
+`remote_fs.rs`). That breaks D14 and must become native. Until then the full
+test run cannot pass without `node`, so it has to be fixed before step 4 is done.

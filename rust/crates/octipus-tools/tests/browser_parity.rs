@@ -1,24 +1,23 @@
-//! Browser parity: the same calls run through Node's `BrowserTool`
-//! (Playwright, the egress proxy, `keepToolImage`; tests/browser-peer.test.ts
-//! under vitest) and through `octipus_tools::Browser` (chromiumoxide and the
-//! native egress proxy), each against a fresh fixture server
-//! (tests/browser-fixture.py on 127.0.0.1 and 127.0.0.2) and the same Chromium
-//! binary. The answers (results, errors, page-state questions asked) and the
-//! requests that reached the fixture must be equal. `fixtures/browser.json` is
-//! Node's side, recorded from the pinned reference. The tests need a Chromium
-//! (`OCTIPUS_TEST_CHROMIUM`, else the newest in Playwright's cache) and
-//! `python3`; the tests that still run Node the repository's `node_modules`.
+//! Browser parity: calls recorded from Node's `BrowserTool` (Playwright, the
+//! egress proxy, `keepToolImage`) run through `octipus_tools::Browser`
+//! (chromiumoxide and the native egress proxy), each against a fresh fixture
+//! server (tests/browser-fixture.py on 127.0.0.1 and 127.0.0.2) and the same
+//! Chromium binary. The answers (results, errors, page-state questions asked)
+//! and the requests that reached the fixture must be equal.
+//! `fixtures/browser.json` is Node's side, recorded from the pinned reference.
+//! The tests need a Chromium (`OCTIPUS_TEST_CHROMIUM`, else the newest in
+//! Playwright's cache) and `python3`.
 //!
-//! Normalized on both sides: the fixture port (`{P}`), page ids
-//! (`{page:N}`), generated file names (`<uuid>`), image and PDF bytes and
-//! sizes (two launches render to different bytes), errors to their first
-//! line (Playwright appends a call log), and the fixture log without the
-//! favicon requests Chromium makes on its own schedule.
+//! Normalized on both sides: the fixture port (`{P}`), page ids (`{page:N}`),
+//! generated file names (`<uuid>`), image and PDF bytes and sizes (two launches
+//! render to different bytes), errors to their first line (Playwright appends a
+//! call log), and the fixture log without the favicon requests Chromium makes
+//! on its own schedule.
 //!
-//! Every test that launches Chromium runs under `watchdog`: in a child copy
-//! of this binary with a deadline, so a hang anywhere (a CDP reply, a
-//! blocking task the runtime's drop waits for, Node) fails the test instead
-//! of the whole serial gate.
+//! Every test that launches Chromium runs under `watchdog`: in a child copy of
+//! this binary with a deadline, so a hang anywhere (a CDP reply, a blocking
+//! task the runtime's drop waits for) fails the test instead of the whole
+//! serial gate.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -27,9 +26,8 @@
     clippy::many_single_char_names
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "common/saved.rs"]
+mod saved;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader};
 use std::io::{Read as _, Seek as _, Write as _};
@@ -829,53 +827,6 @@ fn normalize(v: &Value, port: u16, pages: &[String]) -> Value {
     }
 }
 
-fn node(ops: &[Value], dir: &Path) -> Value {
-    let fixture = Fixture::start();
-    let root = node_reference();
-    let ops_file = dir.join("ops.json");
-    let out_file = dir.join("node-answers.json");
-    std::fs::write(&ops_file, Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = Command::new(root.join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-tools/tests/browser.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir.join("home"))
-        .env("TMPDIR", std::env::temp_dir())
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", dir.join("ws-node"))
-        .env("CHROMIUM", chromium())
-        .env("FIXTURE_PORT", fixture.port.to_string())
-        .env("BROWSER_OPS", &ops_file)
-        .env("BROWSER_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        // env_clear above: keep the watchdog token on Node and its browser.
-        .envs(std::env::var_os(WATCHDOG).map(|t| (WATCHDOG, t)))
-        .output()
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "browser peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let raw: Value = serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    let pages: Vec<String> = serde_json::from_value(raw["pages"].clone()).unwrap();
-    normalize(&raw["answers"], fixture.port, &pages)
-}
-
 fn rust(ops: &[Value], dir: &Path) -> Value {
     let fixture = Fixture::start();
     let port = fixture.port;
@@ -1281,12 +1232,10 @@ fn selector_boundaries_and_shadow_dom_match_node() {
     ));
     let (want, got) = same(&ops, || {
         let started = Instant::now();
-        let want = node(&ops, dir.path());
-        let node_time = started.elapsed();
-        let started = Instant::now();
+        let want = saved::saved("browser", "selectors and shadow DOM");
         let got = rust(&ops, dir.path());
         eprintln!(
-            "selector workload (24 repeated reads plus actions/boundaries, launch and shutdown included): Node {node_time:?}, Rust {:?}",
+            "selector workload (24 repeated reads plus actions/boundaries, launch and shutdown included): {:?}",
             started.elapsed()
         );
         (want, got)
@@ -1369,7 +1318,12 @@ fn actionability_waits_for_stable_replacement_like_node() {
             json!({ "pageId": page, "script": "window.events" }),
         ),
     ];
-    let (want, got) = same(&ops, || (node(&ops, dir.path()), rust(&ops, dir.path())));
+    let (want, got) = same(&ops, || {
+        (
+            saved::saved("browser", "stable replacement"),
+            rust(&ops, dir.path()),
+        )
+    });
     for answers in [&want, &got] {
         assert_eq!(
             answers[5]["result"]["result"],

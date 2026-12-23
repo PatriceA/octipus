@@ -1,0 +1,288 @@
+{
+ "selectors and shadow DOM": [
+  {
+   "session": true
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "pageId": "{page:0}",
+    "url": "http://site.test:{P}/",
+    "title": "Fixture Home"
+   }
+  },
+  {
+   "action": "execute",
+   "result": {
+    "result": true
+   }
+  },
+  {
+   "action": "interact",
+   "result": {
+    "clicked": "role=button[name=\"Shadow save\"]",
+    "url": "http://site.test:{P}/"
+   }
+  },
+  {
+   "action": "interact",
+   "result": {
+    "clicked": "#host >> text=\"Save draft\"",
+    "url": "http://site.test:{P}/"
+   }
+  },
+  {
+   "action": "interact",
+   "result": {
+    "clicked": "text=\"a >> b\"",
+    "url": "http://site.test:{P}/"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "first"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "last"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "text": "Save   draft"
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "success": true
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "success": true
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "success": true
+   }
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "success": true
+   }
+  },
+  {
+   "action": "navigate",
+   "error": "page.waitForSelector: Timeout 100ms exceeded."
+  },
+  {
+   "action": "navigate",
+   "error": "page.waitForSelector: Timeout 100ms exceeded."
+  },
+  {
+   "action": "navigate",
+   "error": "page.waitForSelector: Timeout 100ms exceeded."
+  },
+  {
+   "action": "navigate",
+   "error": "page.waitForSelector: Unexpected token \"\" while parsing css selector \"[\". Did you mean to CSS.escape it?"
+  },
+  {
+   "action": "navigate",
+   "error": "page.waitForSelector: Unknown engine \"unknown_engine\" while parsing selector unknown_engine=value"
+  },
+  {
+   "action": "navigate",
+   "error": "page.waitForSelector: Error: Unknown attribute \"unsupported\", must be one of \"checked\", \"description\", \"disabled\", \"expanded\", \"include-hidden\", \"level\", \"name\", \"pressed\", \"selected\"."
+  },
+  {
+   "action": "execute",
+   "result": {
+    "result": [
+     "shadow",
+     "shadow",
+     "quoted"
+    ]
+   }
+  }
+ ],
+ "stable replacement": [
+  {
+   "session": true
+  },
+  {
+   "action": "navigate",
+   "result": {
+    "pageId": "{page:0}",
+    "url": "http://site.test:{P}/",
+    "title": "Fixture Home"
+   }
+  },
+  {
+   "action": "execute",
+   "result": {
+    "result": true
+   }
+  },
+  {
+   "action": "interact",
+   "result": {
+    "clicked": "#arm",
+    "url": "http://site.test:{P}/"
+   }
+  },
+  {
+   "action": "interact",
+   "result": {
+    "clicked": "#target",
+    "url": "http://site.test:{P}/"
+   }
+  },
+  {
+   "action": "execute",
+   "result": {
+    "result": [
+     {
+      "settled": true,
+      "replaced": "yes"
+     }
+    ]
+   }
+  }
+ ]
+}
