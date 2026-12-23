@@ -106,6 +106,10 @@ labels reflect blast radius, not contract guarantees.
 
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.
+
+- `octipus plugin build` gave a WebAssembly plugin different bytes depending on
+  the folder of the Octipus checkout, so a store could refuse an honest build.
+
 - Temporary folders of finished commands could be left behind half deleted.
 
 - Session monitors now check full tool results and events before shortening
