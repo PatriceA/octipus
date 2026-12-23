@@ -44,6 +44,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
+  the Pipelines and Goals pages and in
+  [Which way to get work done](docs/WAYS-TO-WORK.md).
+
 - **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
   turn's root agent on the named model, or answers 400 `model_unavailable`
   before a session is created. `toolsUsed` and `routedRoles` are answered again,

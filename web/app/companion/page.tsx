@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
+import { WhichOne } from '@/components/ui/which-one';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace-context';
 import { GoalRecovery } from '@/components/companion/goal-recovery';
@@ -95,6 +96,7 @@ function CompanionWorkspacePage() {
     {!personal ? <p>Choose a personal workspace to supervise your projects.</p> : <>
       {onSupervision && activeWorkspace && <SupervisionSettings key={activeWorkspace.id} workspaceId={activeWorkspace.id} models={models.data?.models ?? []} />}
       {onGoals && (error || goals.error || detail.error || actions.error) && <p role="alert" className="text-error">{error || (goals.error || detail.error || actions.error)?.message}</p>}
+      {onGoals && <WhichOne />}
       {onGoals && <details className="space-y-3 rounded-lg border border-outline-variant p-3">
         <summary className="cursor-pointer text-sm font-medium">New goal</summary>
         {newGoalForm}

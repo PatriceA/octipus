@@ -53,7 +53,8 @@ status in the session list and launcher (#644, #648).
 | F5 shared logins | Not started | No warning anywhere. An install login serves other accounts through the install-models flag and, in spaces, through `sharedUse` (`octipus-models/src/resolve.rs:118-156`, `octipus-agent/src/swarm/routing.rs:119`). A personal CLI row takes a pasted token only (`octipus-api/src/routes/models_me.rs:387-404`, `cli_env_for` in `worker.rs`) |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Not started | Backup bindings check only that the backup differs (`octipus-api/src/routes/topics.rs:615`); no vendor rule at run time (`octipus-agent/src/swarm/attempts.rs:243`) |
-| G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
+| G4 | Table done, actions open | `docs/WAYS-TO-WORK.md`, also on the Pipelines and Goals pages (`web/components/ui/which-one.tsx`) |
+| G1, G2, G5, G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
 | G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
 
 Found in the check and not in the known-issues register:
@@ -855,7 +856,7 @@ Effort: medium.
 ### G4. One map of the ways to get work done, and promote actions
 
 Change:
-1. A decision table in the docs and in the app's help:
+1. *Done.* A decision table in the docs and in the app's help:
 
    | You want | Use |
    |---|---|
