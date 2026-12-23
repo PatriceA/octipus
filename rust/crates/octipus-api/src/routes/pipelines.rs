@@ -490,6 +490,8 @@ struct ResumeBody {
     item: Option<String>,
     from_stage: Option<String>,
     lanes: Option<Vec<String>>,
+    /// Not in the HTTP body: a monitor wake's resume, which nobody attends.
+    unattended: bool,
 }
 
 fn resume_body(v: &Value) -> Out<ResumeBody> {
@@ -500,6 +502,7 @@ fn resume_body(v: &Value) -> Out<ResumeBody> {
         item: opt_string(b, "itemId")?,
         from_stage: opt_string(b, "fromStage")?,
         lanes: opt_strings(b, "resumeLanes")?,
+        unattended: false,
     };
     let targeted = body.item.is_some() || body.from_stage.is_some() || body.lanes.is_some();
     if body.from_seq.is_some() && targeted {
@@ -1267,14 +1270,26 @@ pub(crate) async fn pause(
 /// `POST /api/pipelines/{id}/resume`: the refusals, then the walk resumes in
 /// the background.
 pub(crate) async fn resume(
+    state: State<Arc<AppState>>,
+    p: Extension<Principal>,
+    id: Path<String>,
+    bytes: NodeBody,
+) -> Result<Reply, Failure> {
+    resume_as(state, p, id, bytes, false).await
+}
+
+/// [`resume`], for a caller nobody attends (a monitor wake) when
+/// `unattended`: the walk then refuses approvals instead of waiting.
+pub(crate) async fn resume_as(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
     Path(id): Path<String>,
     NodeBody(bytes): NodeBody,
+    unattended: bool,
 ) -> Result<Reply, Failure> {
     done(
         async {
-            let body = if bytes.is_empty() {
+            let mut body = if bytes.is_empty() {
                 ResumeBody::default()
             } else {
                 let v = serde_json::from_slice(&bytes)
@@ -1282,6 +1297,7 @@ pub(crate) async fn resume(
                     .map_err(|_| invalid())?;
                 resume_body(&v)?
             };
+            body.unattended = unattended;
             let from = body.from_seq;
             let w = who(&p)?;
             let db = db(&state)?;
@@ -1311,7 +1327,10 @@ pub(crate) async fn resume(
             let sp = Sp::new(&state).await?;
             #[allow(clippy::cast_possible_truncation)] // a configured token count
             let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
-            let cfg = resume_config(db, &pipeline, budget).await?;
+            let mut cfg = resume_config(db, &pipeline, budget).await?;
+            if unattended {
+                cfg.attended = Some(false);
+            }
             let db = db.clone();
             #[allow(clippy::cast_possible_truncation)] // an existing checkpoint's seq
             let from_seq = from.map(|f| f as i64);
@@ -1348,7 +1367,10 @@ async fn resume_targeted(
     let sp = Sp::new(state).await?;
     #[allow(clippy::cast_possible_truncation)] // a configured token count
     let budget = sp.number("agent.pipelineTokenBudget", DEFAULT_TOKEN_BUDGET) as i64;
-    let cfg = resume_config(db, pipeline, budget).await?;
+    let mut cfg = resume_config(db, pipeline, budget).await?;
+    if body.unattended {
+        cfg.attended = Some(false);
+    }
     let specs = match template_steps(db, &cfg.user_id, &cfg.type_).await? {
         Some(steps) => crate::agent_host::pipeline_effects::template_specs(db, &steps)
             .await

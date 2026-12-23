@@ -228,7 +228,8 @@ async fn create(
             .filter(|v| !v.is_null())
             .cloned(),
         max_parallel_items: number("maxParallelItems"),
-        attended: true,
+        // A monitor wake has nobody to answer a stage's approval prompt.
+        attended: !c.unattended,
     };
     // Released on drop unless the pipeline started: any `?` below lets the model retry.
     let mut release = Release(turn.clone());
@@ -838,11 +839,12 @@ async fn resume_from(
     };
     let recovery = recovery_records(c, id).await?;
     let body = from_stage.map_or_else(|| json!({}), |s| json!({ "fromStage": s }));
-    let r = pipelines::resume(
+    let r = pipelines::resume_as(
         State(state.clone()),
         Extension(principal(c).await),
         AxPath(id.to_owned()),
         NodeBody(body.to_string().into()),
+        c.unattended,
     )
     .await;
     reply(r)?;
