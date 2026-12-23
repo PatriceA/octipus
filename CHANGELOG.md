@@ -30,6 +30,12 @@ labels reflect blast radius, not contract guarantees.
   folders. Before, it opened any folder the server could read. A refused folder
   answers 409 with the reason.
 
+- **The git tool works inside the allowed folders.** Without an execution
+  environment it starts in the chat's project, or in the workspace files, and
+  refuses a repository, clone source or clone destination outside them. Before,
+  relative paths started in the server's own directory and any path was
+  accepted. Add repositories kept elsewhere to `workspace.additionalPaths`.
+
 - Models, Users and Topic assignments now say when other accounts can run on a
   CLI's subscription login, what the provider's terms say about it, and when a
   backup shares the primary's login. Nothing is blocked. My models says which
@@ -125,6 +131,9 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- `/compact` works in a chat that runs on a vendor CLI. It always failed with a
+  database error.
+
 - Session monitors now check full tool results and events before shortening
   large observations. Three consecutive identical probe errors wake the
   session with a diagnostic. The `changed` operator still requires an exact
@@ -132,9 +141,6 @@ labels reflect blast radius, not contract guarantees.
 
 - **Trajectory records hide vault values.** The user's message, the final answer
   and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for
-- `/compact` works in a chat that runs on a vendor CLI. It always failed with a
-  database error.
-
   personal data, so an answer that repeated a password was stored with it. Lines
   written before are not changed; delete old files if that can have happened
   ([Trajectories](docs/OBSERVABILITY.md#trajectories)).

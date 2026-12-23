@@ -29,8 +29,11 @@ use octipus_models::js;
 use regress::Regex;
 use serde_json::{Map, Value, json};
 
+use crate::paths::resolve;
 use crate::permissions::{Level, Permission};
 use crate::shell::policy::tokenize_safe;
+use crate::shell::tool::resolve_shell_cwd;
+use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
 
 const ID: &str = "git";
@@ -779,6 +782,15 @@ fn local_push_url(remote: &str) -> bool {
         .is_none_or(|colon| remote.find('/').is_some_and(|slash| slash < colon))
 }
 
+/// The path a `file:` URL names on this machine.
+fn file_url_path(url: &str) -> Result<String, ToolError> {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|u| u.to_file_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| ToolError::Failed(format!("Invalid file URL: {url}")))
+}
+
 fn lines(out: &str) -> Vec<String> {
     out.split('\n')
         .map(js::trim)
@@ -840,6 +852,7 @@ pub fn child_env_keeping(keep: &[&str]) -> Vec<(std::ffi::OsString, std::ffi::Os
 pub struct Git {
     handlers: Vec<Handler>,
     egress: Option<Arc<dyn EgressJudge>>,
+    workspace: Option<WorkspaceConfig>,
 }
 
 impl Default for Git {
@@ -854,6 +867,7 @@ impl Git {
         Self {
             handlers: handlers(),
             egress: None,
+            workspace: None,
         }
     }
 
@@ -863,7 +877,49 @@ impl Git {
         Self {
             handlers: handlers(),
             egress: Some(judge),
+            workspace: None,
         }
+    }
+
+    /// Where a run without an execution environment works, by the shell's
+    /// rule ([`resolve_shell_cwd`]): the project or worktree, else the
+    /// workspace files, and never outside the allowed folders. Without this
+    /// a path is taken as given, relative to the process's directory.
+    #[must_use]
+    pub fn in_workspace(mut self, config: WorkspaceConfig) -> Self {
+        self.workspace = Some(config);
+        self
+    }
+
+    /// `target` (absolute) as a folder a clone may read or create.
+    fn contained(&self, target: &str, ctx: &ToolContext) -> Result<String, ToolError> {
+        let Some(config) = &self.workspace else {
+            return Ok(target.to_owned());
+        };
+        let fs = WorkspaceFs::for_agent(config, ctx).map_err(ToolError::Failed)?;
+        fs.resolve(target)
+            .map_err(|_| not_executed(fs.refusal_message(target)))
+    }
+
+    /// The directory `requested` names for this run; `None` leaves it to the
+    /// execution environment, or to the process without a workspace.
+    fn directory(
+        &self,
+        requested: Option<&str>,
+        ctx: &ToolContext,
+    ) -> Result<Option<String>, ToolError> {
+        let Some(config) = self
+            .workspace
+            .as_ref()
+            .filter(|_| ctx.environment.is_none())
+        else {
+            return Ok(requested.map(str::to_owned));
+        };
+        WorkspaceFs::for_agent(config, ctx)
+            .and_then(|fs| fs.ensure_root().map_err(|e| e.to_string()))
+            .map_err(ToolError::Failed)?;
+        let requested = requested.map(|p| Value::String(p.to_owned()));
+        resolve_shell_cwd(requested.as_ref(), ctx, config).map(Some)
     }
 }
 
@@ -1098,14 +1154,18 @@ impl ToolGroup for Git {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let _caller = CallerScope::enter(ctx);
+        let path = match args.get("path") {
+            Some(Value::String(p)) if !p.is_empty() => Some(p.as_str()),
+            _ => None,
+        };
+        // A clone's `path` is its destination, checked there.
+        let cwd = self.directory(path.filter(|_| name != "clone"), ctx)?;
         let call = Call {
             args,
             ctx,
+            group: self,
             egress: self.egress.as_deref(),
-            cwd: match args.get("path") {
-                Some(Value::String(p)) if !p.is_empty() => Some(p.as_str()),
-                _ => None,
-            },
+            cwd: cwd.as_deref(),
         };
         match name {
             "status" => call.status(),
@@ -1128,8 +1188,9 @@ impl ToolGroup for Git {
 struct Call<'a> {
     args: &'a Map<String, Value>,
     ctx: &'a ToolContext,
+    group: &'a Git,
     egress: Option<&'a dyn EgressJudge>,
-    /// `args.path`; `None` runs in the process's directory.
+    /// The run's directory ([`Git::directory`]).
     cwd: Option<&'a str>,
 }
 
@@ -1506,26 +1567,46 @@ impl Call<'_> {
     }
 
     fn clone_repo(&self) -> Result<Value, ToolError> {
-        let url = git_argument(self.arg("url"), "url")?;
+        let mut url = git_argument(self.arg("url"), "url")?;
         let mut args = vec!["clone".to_owned()];
         if let Some(depth) = self.arg("depth").filter(|v| truthy(Some(v))) {
             args.push("--depth".into());
             args.push(git_count(depth, "depth")?);
         }
-        args.push("--".into());
-        args.push(url.clone());
         let dest = if truthy(self.arg("path")) {
             Some(git_argument(self.arg("path"), "path")?)
         } else {
             None
         };
-        args.extend(dest.clone());
-        // A clone runs in the process's directory and reads no repository's
-        // configuration but the new one's.
-        self.judge_remote(false, &url, None)?;
-        self.network_git(&args, None, false)?;
-        let path =
-            dest.unwrap_or_else(|| url.rsplit('/').next().unwrap_or("").replacen(".git", "", 1));
+        let path = dest
+            .clone()
+            .unwrap_or_else(|| url.rsplit('/').next().unwrap_or("").replacen(".git", "", 1));
+        // The destination and a local source start in the run's directory.
+        // git itself starts in `/`, so it reads no repository's configuration
+        // but the new one's: the URL judged is the URL cloned.
+        let (dest, cwd) = match self.cwd {
+            Some(base) => {
+                if path.is_empty() {
+                    return Err(not_executed(
+                        "Name the folder to clone into (path): the URL does not end in a repository name",
+                    ));
+                }
+                if scheme_before(&url, "://").is_some_and(|s| s.eq_ignore_ascii_case("file")) {
+                    self.group.contained(&file_url_path(&url)?, self.ctx)?;
+                } else if local_push_url(&url) {
+                    url = self.group.contained(&resolve(&[base, &url]), self.ctx)?;
+                }
+                let target = self.group.contained(&resolve(&[base, &path]), self.ctx)?;
+                (Some(target), Some("/"))
+            }
+            // The execution environment, or the process's directory.
+            None => (dest, None),
+        };
+        args.push("--".into());
+        args.push(url.clone());
+        args.extend(dest);
+        self.judge_remote(false, &url, cwd)?;
+        self.network_git(&args, cwd, false)?;
         Ok(json!({ "cloned": self.args["url"], "path": path }))
     }
 
@@ -1581,11 +1662,7 @@ impl Call<'_> {
             let path = if scheme_before(url, "://")
                 .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file"))
             {
-                url::Url::parse(url)
-                    .ok()
-                    .and_then(|u| u.to_file_path().ok())
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .ok_or_else(|| ToolError::Failed(format!("Invalid file URL: {url}")))?
+                file_url_path(url)?
             } else {
                 // Node resolves against `args.path` and throws without one;
                 // the process directory is what git itself uses then.

@@ -712,7 +712,9 @@ async fn build_groups(
     let policy = policy.as_ref();
     let protection_on = settings.modules_enabled.iter().any(|m| m == "protection");
 
-    let git = judge(policy, "git", "git", &db).map_or_else(Git::new, Git::with_egress);
+    let git = judge(policy, "git", "git", &db)
+        .map_or_else(Git::new, Git::with_egress)
+        .in_workspace(workspace.clone());
     let github =
         judge(policy, "github", "github", &db).map_or_else(Github::new, Github::with_egress);
     let mut imagegen = ImageGen::new(host.clone(), workspace.clone());

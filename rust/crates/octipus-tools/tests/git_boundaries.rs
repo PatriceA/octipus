@@ -6,8 +6,9 @@ use octipus_tools::git::{
     neutralizing_args, parse_config_listing, refused_keys, rerouting_repo_config,
     rewrite_insteadof,
 };
-use octipus_tools::{Git, ToolError, ToolGroup};
-use serde_json::json;
+use octipus_tools::{Git, ToolContext, ToolError, ToolGroup, WorkspaceConfig, WorkspaceFs};
+use serde_json::{Value, json};
+use std::path::Path;
 
 /// The old line format (`scope TAB key=value`) as `git config -z` prints it.
 fn z(lines: &str) -> String {
@@ -243,4 +244,90 @@ fn branch_and_stash_permissions_follow_each_calls_arguments() {
             "{name}: {args}"
         );
     }
+}
+
+/// Without an environment git works by the shell's rule: in the project, else
+/// the workspace files, and a clone reads and creates only allowed folders.
+#[test]
+fn a_run_works_in_its_project_or_workspace_and_nowhere_else() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+    let init = |name: &str| {
+        std::fs::create_dir_all(base.join(name)).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                name,
+            ],
+        ] {
+            let done = std::process::Command::new("git")
+                .args(args)
+                .current_dir(base.join(name))
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+    };
+    init("repo/source");
+    init("outside");
+    let config = WorkspaceConfig {
+        root_path: at("root"),
+        additional_paths: Vec::new(),
+        session_folders: false,
+    };
+    let group = Git::new().in_workspace(config.clone());
+    let mut ctx = ToolContext {
+        user_id: "11111111-1111-4111-8111-111111111111".into(),
+        ..ToolContext::default()
+    };
+    let run = |name: &str, args: Value, ctx: &ToolContext| {
+        group.run(name, args.as_object().unwrap(), ctx)
+    };
+    let refused = |r: Result<Value, ToolError>| matches!(r, Err(ToolError::NotExecuted(m)) if m.contains("outside"));
+
+    let files = WorkspaceFs::for_agent(&config, &ctx).unwrap().root;
+    let url = format!("file://{}", at("outside"));
+    for source in [
+        at("outside"),
+        url.clone(),
+        "../../../../../../outside".into(),
+    ] {
+        assert!(
+            refused(run("clone", json!({"url": source}), &ctx)),
+            "{source}"
+        );
+    }
+    assert!(refused(run(
+        "log",
+        json!({"path": at("repo/source")}),
+        &ctx
+    )));
+
+    ctx.project_path = Some(at("repo"));
+    run("clone", json!({"url": "source", "path": "copy"}), &ctx).unwrap();
+    assert!(base.join("repo/copy/.git").is_dir());
+    let log = run("log", json!({"path": "copy"}), &ctx).unwrap();
+    assert!(log.to_string().contains("repo/source"), "{log}");
+    for path in [at("outside"), "../outside".into()] {
+        assert!(refused(run("log", json!({"path": path}), &ctx)), "{path}");
+        let fresh = format!("{path}-new");
+        let clone = run("clone", json!({"url": "source", "path": fresh}), &ctx);
+        assert!(refused(clone), "{fresh}");
+    }
+    assert!(!base.join("outside-new").exists());
+
+    ctx.project_path = None;
+    std::fs::create_dir_all(&files).unwrap();
+    std::fs::rename(base.join("repo/source"), Path::new(&files).join("mine")).unwrap();
+    run("clone", json!({"url": "./mine", "path": "again"}), &ctx).unwrap();
+    assert!(Path::new(&files).join("again/.git").is_dir());
 }
