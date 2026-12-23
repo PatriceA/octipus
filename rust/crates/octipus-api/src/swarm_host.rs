@@ -1351,8 +1351,7 @@ fn steer_into(handle: Arc<AgentHandle>, steering: Steering) -> SteerFn {
         if handle.status().is_terminal() {
             return false;
         }
-        steering.steer(Message::user(m));
-        true
+        steering.steer(Message::user(m)).is_some()
     })
 }
 

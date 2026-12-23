@@ -130,7 +130,10 @@ The sender gets `chat.delivery` as soon as the server has decided:
 `{ sessionId, mode, outcome, ahead?, reason? }` with `outcome` one of
 `steered`, `queued` (`ahead` turns run first; 0 = starts now), `restarted` or
 `refused` (nothing stored; `reason` says why). `reason` on a `queued` says why
-`auto` did not steer. A steered message is also published as `chat.message`
+`auto` did not steer. `reason` on a `steered` says that the turn ended just as
+it took the message: it may not have been acted on, and the server does not send
+it a second time. A turn that is writing its last answer takes no more messages:
+`auto` queues them. A steered message is also published as `chat.message`
 with `injected: true`.
 
 A buffered CLI root (`bufferOutput`: Mistral Vibe, Antigravity) reads guidance

@@ -75,6 +75,13 @@ Gaps:
 
 ## S1. Three-state steer result (fixes G4)
 
+**Done** for chat messages: `Steering` closes in the step that finds it empty,
+and an unread message is taken back (`steering.rs`, `hand_over` in
+`service/mod.rs`). `Indeterminate` is `steered` with a `reason`. Found on the way
+and fixed: a message sent while the closing summary at the iteration limit was
+written counted as delivered and was never read. The CLI worker's own
+`Indeterminate` comes with S3.
+
 The race as ported (`rust/crates/octipus-agent/src/service/mod.rs:1609-1613`):
 
 ```rust

@@ -124,6 +124,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A message sent as a turn ends runs exactly once.** It could run twice, or,
+  while an agent at its step limit wrote its closing summary, be shown as
+  delivered and never read. Now it waits as the next turn, and if the turn
+  ended just as it took the message, the chat says so.
+
 - Terminal chat and editor: the screen could stay half blank when the window
   shrank and grew back while the app was busy, such as a pane zoomed and
   unzoomed. Every size change now draws the whole screen again.
@@ -2047,7 +2052,6 @@ The detailed notes below preserve the implementation and operator history.
 The curated release notes above are used for the GitHub release.
 
 ### Changed
-
 
 - **Learned skills can be repaired, owner-edited skills are locked.** A
   learning check may propose a patch to a learned skill the session used: one
@@ -4091,7 +4095,6 @@ test files.
 - Custom Anthropic endpoint discovery, vault secrets with surrounding
   whitespace, and the Voyage model list.
 
-
 ## Earlier — the backlog these releases drew from (2026-05 – 2026-08)
 
 ### The orchestrator hop is gone — one agent loop per turn (2026-08-23)
@@ -4147,7 +4150,6 @@ write filter in the product, meaning the read-only `qa`, `review` and
 `architecture` roles regained file-writing tools after startup — along with
 `coreToolIds`, which disabled lazy tool discovery everywhere. Both are now
 preserved, pinned by a database-backed test.
-
 
 ### Hermes v0.18 adoption — learning loop, verification, Vertex (2026-07-16/17, PRs #237–#245)
 
@@ -5176,8 +5178,6 @@ session 404 status leak, missing `multiuser.orgWorkspaces` registry
 entry, env-var fallback dead in `settings-service.warmCache`, admin
 sidebar nav, impersonation banner placement, and `session.token`
 splicing for `/admin/impersonate/*`.
-
-
 
 ### TUI rewrite on pi-tui
 
