@@ -99,6 +99,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A schedule with a Watch list skips unchanged runs again.** Since the Rust
+  port every run went ahead, whatever the list said. Now a recurring agent
+  schedule whose watched pages, files, tasks, mail or pull requests did not
+  change since its last successful run starts no agent and spends no tokens.
+  See [Watch](docs/HOOKS.md#watch).
+
 - **Trajectory records hide vault values.** The user's message, the final answer
   and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for
   personal data, so an answer that repeated a password was stored with it. Lines

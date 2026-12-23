@@ -20,6 +20,7 @@ mod store;
 mod tasks;
 mod validate;
 mod web;
+pub(crate) use web::watched_page;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
