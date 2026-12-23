@@ -509,6 +509,14 @@ async fn a_run_ends_quietly_only_where_the_owner_allows_it() {
         .await;
     assert_eq!(t.fire(&id).await, RAN);
     assert!(t.prompts.lock().unwrap().contains("NO_UPDATE"));
+    // The note is for the model only: it neither routes the turn nor stays in
+    // the session.
+    let kept: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE content LIKE '%SCHEDULED RUN%'")
+            .fetch_one(&t.pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, 0);
     let (status, result) = t.log(&id).await.pop().unwrap();
     assert_eq!(status, "success");
     assert_eq!(

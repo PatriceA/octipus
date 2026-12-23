@@ -486,6 +486,20 @@ mod tests {
     }
 
     #[test]
+    fn a_command_source_and_a_run_limit_are_checked() {
+        let commands = |list: Value| watch_list(&list);
+        assert_eq!(
+            commands(json!([{ "kind": "command", "command": " test -s a.csv " }])).unwrap(),
+            vec![json!({ "kind": "command", "command": "test -s a.csv" })]
+        );
+        assert!(commands(json!([{ "kind": "command", "command": " " }])).is_err());
+        assert!(run_limit_error(&json!({ "maxRunsPerDay": 3 })).is_none());
+        for limit in [json!(0), json!(1.5), json!("3")] {
+            assert!(run_limit_error(&json!({ "maxRunsPerDay": limit })).is_some());
+        }
+    }
+
+    #[test]
     fn watch_issues_match_zod() {
         let ok_ac = json!({ "orchestrated": true });
         let w = |list: Value| {

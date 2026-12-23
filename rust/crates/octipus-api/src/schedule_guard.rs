@@ -153,15 +153,16 @@ pub(crate) fn may_stay_quiet(config: &Value) -> bool {
 
 /// What a scheduled agent is told about ending its run.
 pub(crate) fn instructions(quiet: bool) -> String {
-    let mut text = format!(
-        "SCHEDULED RUN. Nobody is reading along. If you could not do this task, end your answer with the line `{TASK_FAILED}: <why, in one sentence>`."
-    );
-    if quiet {
-        text.push_str(&format!(
+    let news = if quiet {
+        format!(
             " If there is nothing new the user should hear about, answer only `{NO_UPDATE}`; the user is then not messaged."
-        ));
-    }
-    text
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "SCHEDULED RUN. Nobody is reading along. If you could not do this task, end your answer with the line `{TASK_FAILED}: <why, in one sentence>`.{news}"
+    )
 }
 
 /// How the agent ended its answer.
@@ -181,7 +182,7 @@ pub(crate) fn closing(answer: &str, quiet: bool) -> (&str, Closing) {
     };
     let (body, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
     let line = last.trim_matches(|c: char| c.is_whitespace() || matches!(c, '`' | '*'));
-    if quiet && line.trim_end_matches('.') == NO_UPDATE {
+    if quiet && line.trim_matches(['`', '*', '.']) == NO_UPDATE {
         return (body.trim_end(), Closing::NoUpdate);
     }
     if let Some(rest) = line.strip_prefix(TASK_FAILED)

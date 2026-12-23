@@ -104,7 +104,7 @@ pub(crate) async fn check_commands(
             "toolParams": { "command": command, "timeout": COMMAND_TIMEOUT_MS,
                 "useShell": command.contains(|c| "|&;<>$`".contains(c)) } });
         let run = schedule_actions::execute_tool(db, &call, ctx, now);
-        let (result, _) = schedule_actions::scoped(hook, "schedule", run).await;
+        let (result, _) = Box::pin(schedule_actions::scoped(hook, "schedule", run)).await;
         let code = result.data.as_ref().and_then(|d| d["exitCode"].as_i64());
         match code {
             Some(0) => {}

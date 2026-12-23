@@ -801,9 +801,6 @@ pub(crate) async fn spawn_agent(
     // A scheduled turn is told how to end when it failed or has no news.
     let scheduled = orchestrated && trigger == "schedule";
     let quiet = schedule_guard::may_stay_quiet(config);
-    if scheduled {
-        prompt = format!("{prompt}\n\n{}", schedule_guard::instructions(quiet));
-    }
     // A schedule context carries no message: the turn runs on the prompt.
     let message = prompt.clone();
 
@@ -817,6 +814,7 @@ pub(crate) async fn spawn_agent(
                 MessageOptions {
                     channel: Some("hook".into()),
                     read_only,
+                    closing: scheduled.then(|| schedule_guard::instructions(quiet)),
                     ..MessageOptions::default()
                 },
             )
