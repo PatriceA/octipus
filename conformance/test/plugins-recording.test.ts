@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { computeCoverage, groupCoverage, nativeGateFailures, observedFrom, templateRe } from '../src/coverage.ts';
 
 type Json = Record<string, unknown>;
@@ -66,7 +67,7 @@ describe('plugin route groups (P3r): recorded evidence', () => {
     assert.deepEqual(recording.unmatched, []);
     assert.deepEqual(recording.provider, []);
     assert.deepEqual(recording.tests.filter((t) => !t.passed || t.error !== null), []);
-    const cov = computeCoverage(contract, {}, {}, observedFrom(new URL('../baseline', import.meta.url).pathname));
+    const cov = computeCoverage(contract, {}, {}, observedFrom(fileURLToPath(new URL('../baseline', import.meta.url))));
     const groups = groupCoverage(contract, cov);
     for (const group of GROUPS) {
       assert.ok(groups[group]?.total > 0, group);
