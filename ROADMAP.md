@@ -50,7 +50,8 @@ Order:
      `docs/HOOKS.md` still describes the skip.
    - OpenTelemetry (OTLP) trace export from 0.8.0 is gone.
    - The plugin store's three plugins need Node, which the Rust runtime image
-     does not ship, and its tooling is pinned before the port.
+     does not ship, and its tooling is pinned before the port. Being fixed in
+     the store repository.
    - The double-send race when a steer meets the end of a turn was carried
      over from Node (`rust/crates/octipus-agent/src/service/mod.rs:1609`).
 1. **Provider compliance.**
@@ -104,16 +105,18 @@ Order:
    ([plan](docs/plans/store-plugins-and-core-extensions-2026-11.md), from the
    Hermes Agent plugin catalog).
    - First, bring the plugin store onto the Rust host: WASM plugins,
-     `octipus` CLI, a post-port pin.
+     `octipus` CLI, a post-port pin. In progress: the store pull request is
+     open.
    - Plugins, written in Rust and compiled to WASM: Home Assistant, board
      views, a Composio bridge, an audio studio, a search and crawl pack,
-     Apify actors, a Snyk scan, Spotify. The SEO/AEO audit is parked until a
-     business user needs it.
+     Apify actors, a Snyk scan, Spotify, and an optional video-platform
+     transcript plugin. The SEO/AEO audit is parked as a possible plugin.
    - The host API additions they need: connection writes with path
      templates, binary documents and data files, task graph fields, `notify`
      that reaches the user.
    - Core features:
-     - video and podcast notes on the existing transcription;
+     - video and podcast notes on the existing transcription, from files,
+       direct links and podcast feeds; no video-platform downloader in core;
      - OTLP restored, then a Langfuse recipe;
      - a secretary mode for business channels;
      - terminal-output compaction;

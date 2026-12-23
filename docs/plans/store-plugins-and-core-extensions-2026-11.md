@@ -11,11 +11,16 @@ Only `runtime: wasm` manifest support (#626) arrived meanwhile.
   under Wasmtime. The examples are `rust/plugins/reader` and
   `rust/plugins/research`. The top-level `plugins/` folder is a stale Node copy.
 - **The CLI is `octipus plugin …`.**
-- **The plugin store cannot run on the Rust host yet** ([P0](#p0-bring-the-plugin-store-onto-the-rust-host)).
-- **Video → notes moved to core** ([E13](#e13-video-and-podcast-notes)):
-  plugins cannot transcribe, and core already does.
-- **The SEO/AEO audit is parked** ([P5](#p5-seo--aeo-audit-parked)) until a
-  business user needs it.
+- **The plugin store cannot run on the Rust host yet**
+  ([P0](#p0-bring-the-plugin-store-onto-the-rust-host)). Porting it is in
+  progress: a store pull request is open (2026-12-23).
+- **Video → notes moved to core** ([E13](#e13-video-and-podcast-notes)) for
+  local files, direct media links and podcast feeds: plugins cannot
+  transcribe, and core already does. Video platforms such as YouTube stay out
+  of core (decided 2026-12-23). An optional store plugin can bring their
+  transcripts ([P3](#p3-video-platform-transcripts-optional)).
+- **The SEO/AEO audit is parked as a possible plugin**
+  ([P5](#p5-seo--aeo-audit-parked)), decided 2026-12-23.
 - **OTLP tracing was lost in the port,** so the Langfuse recipe (E9) needs an
   exporter first ([E14](#e14-restore-opentelemetry-export)).
 
@@ -95,12 +100,12 @@ Rules for every plugin in this plan:
 
 | # | Plugin | Needs from core | Effort |
 |---|---|---|---|
-| P0 | Bring the plugin store onto the Rust host | — (store repository work) | Medium |
+| P0 | Bring the plugin store onto the Rust host | — (store repository work, in progress) | Medium |
 | P1 | Home Assistant | E1, E12 | Medium |
 | P2 | Board views | E3 | Low |
-| P3 | ~~Video → notes~~ | moved to core as E13 | — |
+| P3 | Video platform transcripts (optional) | E13 for the notes | Low–medium |
 | P4 | Composio bridge | — | Medium |
-| P5 | SEO / AEO audit | parked | — |
+| P5 | SEO / AEO audit | parked: a possible plugin later | — |
 | P6 | Audio studio | — (v2: E2) | Low |
 | P7 | Search and crawl pack | — | Low–medium |
 | P8 | Apify actors | — (real CSV files: E2) | Low–medium |
@@ -120,6 +125,9 @@ still on the Node format:
   - `test-plugins` runs `npm test` and a Node smoke test.
   - The pull-request workflow installs Node.
 - **There is no WASM path.**
+
+**In progress:** a store pull request for this is open and still failing its
+checks (2026-12-23).
 
 Change, in the store repository:
 1. Move `OCTIPUS_REF` to a post-#634 commit.
@@ -195,11 +203,44 @@ Acceptance:
 - A withheld task is counted, not drawn.
 - 200 tasks render in under a second.
 
-### P3. Video → notes: moved to core
+### P3. Video platform transcripts (optional)
 
-A plugin cannot run ffmpeg or a speech engine, and no host scope reaches
-Octipus's transcription. Core already transcribes audio and video files. The
-feature is now [E13](#e13-video-and-podcast-notes).
+Decided 2026-12-23: core does not download from video platforms such as
+YouTube. The terms of those platforms forbid downloading, and their official
+APIs do not hand out other people's captions. A user who wants it installs
+this plugin; the core part, notes from a transcript, is
+[E13](#e13-video-and-podcast-notes).
+
+Purpose: get a video's transcript from a platform link and save it, so core
+can turn it into notes.
+
+| Tool | Effect | What it does |
+|---|---|---|
+| `video_transcript` | external | The timestamped transcript of a video link, from a transcript provider's API; it sends the link to that provider |
+| `save_transcript` | write | Saves it as a Markdown document with timestamps and the source link (`documents:write`), for E13's notes |
+
+Access and setup:
+- **How it gets the transcript.** A WASM plugin cannot run a downloader:
+  there are no subprocesses and no sockets. So it calls a transcript
+  provider's public API, which is its declared host. The provider's key is the
+  plugin's secret, set by an admin.
+- **Which provider** is chosen when the plugin is built.
+- **Disclosure and information bubble:**
+  - the video link goes to the provider;
+  - whether the provider's access fits the platform's terms is between the
+    provider, the platform and the user;
+  - the listing quotes the platform's terms, as for subscription logins
+    (ecosystem F7).
+- **Not done here:** downloading the video or its audio. A plugin that did
+  would need the external `package` runtime with the OS sandbox, which is a
+  store decision, not part of this plan.
+
+Acceptance:
+- A link with captions gives a timestamped transcript document, and E13 turns
+  it into a note.
+- A link without captions, or with an unsupported platform, gives a clear
+  message.
+- No request leaves for any host but the provider's.
 
 ### P4. Composio bridge
 
@@ -227,6 +268,8 @@ Acceptance:
 - A second user does not see the first user's accounts.
 
 ### P5. SEO / AEO audit (parked)
+
+Decided 2026-12-23: parked. If it is built, it is a store plugin, not core.
 
 **What it is.**
 - **SEO** (search engine optimisation): how well a website is found in
@@ -565,18 +608,16 @@ hours on a CPU. Measure on the target machine.
    - It checks size, content type and duration, and goes through the SSRF
      guard.
    - It saves the media in the workspace for `transcribe_audio`.
-2. **YouTube and similar platforms: opt-in only.**
+2. **Video platforms such as YouTube are not in core** (decided
+   2026-12-23):
    - The official YouTube Data API cannot fetch captions of other people's
      videos: `captions.download` needs edit permission on the video.
    - YouTube's terms forbid downloading content unless YouTube offers it.
-   - So an admin can enable an external downloader (for example `yt-dlp`,
-     installed by the admin), with an information bubble quoting the terms,
-     as for subscription logins (ecosystem F7).
-   - When enabled, captions are used if the video has them (fast, no
-     transcription cost), otherwise the audio goes to transcription.
-   - Off by default.
+   - Core has no downloader. A platform link gets a message pointing to the
+     optional plugin (P3), which saves a transcript document.
 3. **From transcript to notes.** A `video-notes` skill and a background run
-   for long media:
+   for long media. Input is a transcribed file, or a transcript document such
+   as P3's:
    - a transcript document with timestamps;
    - a note with an abstract, chapters with timestamps, key points, and
      optional action items as to-dos;
@@ -590,8 +631,8 @@ Acceptance:
 - A 10-minute and a 90-minute local video each end as one note with a
   timestamped transcript.
 - A podcast feed's newest episode becomes notes on a schedule.
-- With the downloader off, a YouTube link gives a clear message that says how
-  to enable it.
+- A YouTube link without P3 gives a clear message that names the plugin.
+- A transcript document from P3 becomes the same kind of note.
 - Protection levels follow the source.
 
 Effort: medium.
@@ -615,14 +656,15 @@ Effort: medium.
 
 1. **P0** (the store on the Rust host) and **E14** (OTLP, a port regression).
 2. **Plugins that need nothing new from core:** P7, P8, P6 v1, P4, P9.
-3. **E13** (video and podcast notes) and **E12** (`notify` delivers).
+3. **E13** (video and podcast notes) and **E12** (`notify` delivers), then
+   P3 (video platform transcripts).
 4. **E3, then P2.**
 5. **E1, then P1 and P10.**
 6. **E2, then P6 v2.**
 7. **Core features:** E9 after E14, E6 (measure first), E5, E11, E8, E7, E10
    with G3.
 
-P5 stays parked until a business user asks for it.
+P5 stays parked; if wanted, it becomes a store plugin.
 
 ## Not doing
 
@@ -635,13 +677,14 @@ P5 stays parked until a business user asks for it.
 
 ## Open questions
 
-1. **E13:** should the YouTube downloader be offered at all, or only local
-   files, direct media URLs and podcast feeds?
-2. **E13:** which transcription engine is the default on the target hardware?
+1. **E13:** which transcription engine is the default on the target hardware?
    Measure faster-whisper and whisper.cpp on it.
-3. **P5:** park, drop, or build the minimal visibility check for a named
-   business user?
-4. **P0:** who ports the store repository, and when?
+2. **P3:** which transcript provider?
+
+Decided 2026-12-23:
+- **No video-platform downloader in core;** an optional plugin instead (P3).
+- **SEO/AEO stays parked,** as a possible plugin (P5).
+- **The store port (P0) is in progress,** with its pull request open.
 
 ## Appendix: the Hermes top 50
 
@@ -710,7 +753,7 @@ Stars favour vendor repositories, so they are a weak proxy for use.
 | 45 | hermes-speech | 182 | MIT | Guided TTS/STT setup | Core |
 | 46 | construct | 181 | Apache-2.0 | Editable 3D objects | Skip |
 | 47 | hermes-whatsapp-voice | 170 | MIT | WhatsApp voice calls | Skip |
-| 48 | by2kb | 158 | MIT | Video → transcript and study notes | E13 (core) |
+| 48 | by2kb | 158 | MIT | Video → transcript and study notes | E13 (core) and P3 (plugin) |
 | 49 | membase-ai | 144 | MIT | Shared cross-AI memory | Skip |
 | 50 | openinvest | 144 | MIT | Investment committee skills | Role pack, low priority |
 
