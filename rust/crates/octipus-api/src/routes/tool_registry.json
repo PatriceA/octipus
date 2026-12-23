@@ -11060,7 +11060,7 @@
     },
     {
      "name": "plugin_dev__plugin_template",
-     "description": "Without name: the plugin templates (tool-only, with-schedule, with-command, …). With name: that template's files (path → text), a complete valid package. Write each file into a new directory of your workspace with the filesystem tool, then rename the package (manifest \"name\", and NAME in server.mjs) and edit it.",
+     "description": "Without name: the plugin templates (tool-only, with-schedule, with-command, …). With name: that template's files (path → text), a complete valid package. Write each file into a new directory of your workspace with the filesystem tool, then rename the package (manifest \"name\", and NAME in server.py) and edit it.",
      "parameters": {
       "type": "object",
       "properties": {
