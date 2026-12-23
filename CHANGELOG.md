@@ -124,6 +124,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Terminal chat and editor: the screen could stay half blank when the window
+  shrank and grew back while the app was busy, such as a pane zoomed and
+  unzoomed. Every size change now draws the whole screen again.
+
 - **Claude Code's usage limit is recognised.** Its current message ("You've hit
   your session limit · resets 3:45pm") was treated as an ordinary error, and
   the reset time it reports was ignored. Reset times in plain words are read
