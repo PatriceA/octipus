@@ -1,6 +1,7 @@
 import { memo, useState } from 'react';
-import { Activity, Check, ChevronDown, CircleAlert, Clock, Square } from 'lucide-react';
+import { Activity, BellRing, Check, ChevronDown, CircleAlert, Clock, Square } from 'lucide-react';
 import Link from 'next/link';
+import { monitorSummary, useSessionMonitors } from './use-session-monitors';
 import { agentCompletionLabel } from '../../../src/shared/agent-completion';
 import { ElapsedTimer, formatDuration, ToolCallRow, type ChatMessageData, type TrackedAgent } from './message-timeline';
 
@@ -27,6 +28,8 @@ interface StripProps {
   requests: readonly ActivityRequest[];
   onReview: () => void;
   onShowActivity: () => void;
+  watchMonitors: boolean;
+  onShowMonitors: (button: HTMLButtonElement) => void;
 }
 
 const agentName = (agent: TrackedAgent) => agent.root ? 'Coordinator' : agent.role;
@@ -37,8 +40,10 @@ const started = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numer
 const disclosureSummary = 'flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden';
 
 export const ChatActivityStrip = memo(function ChatActivityStrip({
-  sessionId, connected, loading, listening, activity, agents, requests, onReview, onShowActivity,
+  sessionId, connected, loading, listening, activity, agents, requests, onReview, onShowActivity, watchMonitors, onShowMonitors,
 }: StripProps) {
+  const monitors = useSessionMonitors(sessionId, { enabled: watchMonitors, running: loading });
+  const wake = monitorSummary(monitors.data ?? [], monitors.isError, monitors.dataUpdatedAt);
   const request = requests.find(item => item.sessionId === sessionId);
   const remoteRequests = new Set(requests.flatMap(item => item.sessionId && item.sessionId !== sessionId ? [item.sessionId] : []));
   const working = [...agents.values()].filter(agent => agent.status === 'running');
@@ -50,17 +55,27 @@ export const ChatActivityStrip = memo(function ChatActivityStrip({
         : phase === 'failed' ? 'Failed' : phase === 'stopped' ? 'Stopped'
           : phase === 'working' || loading || working.length ? 'Working' : listening ? 'Listening' : null);
 
-  if (!status && !remoteRequests.size) return null;
+  const announcement = <span className="sr-only" aria-live="polite" aria-atomic="true">{wake?.label}</span>;
+  if (!status && !remoteRequests.size && !wake) return <>{announcement}</>;
   const names = [...new Set(working.map(agentName))];
   const shownNames = names.slice(0, 3).join(', ');
 
-  return <section aria-label="Chat activity" className="@[54rem]/chat:order-1 @[54rem]/chat:pr-20 flex shrink-0 flex-wrap items-center gap-x-3 border-y border-outline-variant/30 px-4 py-1 text-xs">
+  return <>{announcement}<section aria-label="Chat activity" className="@[54rem]/chat:order-1 @[54rem]/chat:pr-20 flex shrink-0 flex-wrap items-center gap-x-3 border-y border-outline-variant/30 px-4 py-1 text-xs">
     {status && <span role="status" className="inline-flex min-w-0 items-center gap-1.5 text-on-surface-variant">
       <Activity size={14} aria-hidden className="shrink-0 text-primary" />
       <span>{status}{shownNames && ` · ${shownNames}${names.length > 3 ? ` +${names.length - 3}` : ''}`}</span>
     </span>}
     {status && connected && <button type="button" className="min-h-8 shrink-0 text-primary hover:underline" onClick={onShowActivity}>View activity</button>}
     {request && <button type="button" className="min-h-8 shrink-0 font-medium text-primary underline" onClick={onReview}>Review request</button>}
+    {wake && <button type="button" aria-haspopup="dialog" title="Open session monitors"
+      className="inline-flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg py-1 text-left text-primary hover:underline"
+      onClick={event => onShowMonitors(event.currentTarget)}>
+      <BellRing size={14} aria-hidden className="shrink-0" />
+      <span className="flex flex-wrap gap-x-2">
+        <span className="font-medium">{wake.label}</span>
+        {wake.detail && <span className="text-on-surface-variant">{wake.detail}</span>}
+      </span>
+    </button>}
     {remoteRequests.size === 1 && <Link className="inline-flex min-h-8 shrink-0 items-center text-primary underline" href={`/chat?session=${encodeURIComponent([...remoteRequests][0])}`}>Open request session</Link>}
     {remoteRequests.size > 1 && (
       <details className="min-h-8 shrink-0">
@@ -70,7 +85,7 @@ export const ChatActivityStrip = memo(function ChatActivityStrip({
         </ul>
       </details>
     )}
-  </section>;
+  </section></>;
 });
 
 export function ChatActivityDetails({ activity, statusMessage, updates, agents, onOpenFile }: {

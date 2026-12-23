@@ -2,7 +2,13 @@
 
 An agent can arm a persistent, one-shot monitor and end its turn. Octipus checks the condition without an LLM and resumes the same session when it matches or reaches its deadline. A session can keep working on other tasks while a monitor waits.
 
-Open **Session tools → Monitors** to see last and next checks, deadlines, errors,
+In an open chat, the bell shows how many monitors can wake the session.
+**Waiting for wake-up** shows the earliest scheduled check or deadline in
+local time. A check may leave the monitor armed. **Wake-up queued** means a
+continuation is ready and **Resuming session** means delivery has begun.
+Paused, cancelled, completed and blocked monitors do not count toward the bell.
+
+Select the bell or open **Session tools → Monitors** to see last and next checks, deadlines, errors,
 and pause, resume, or cancel controls. The agent can manage monitors using
 `monitor__create`, `monitor__list`, `monitor__pause`, `monitor__resume`, and
 `monitor__cancel`.

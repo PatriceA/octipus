@@ -9,6 +9,15 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Startup now recovers from disconnected SSH agent sockets such as stale
+  Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
+  agent and checks existing Windows bridges in WSL2. Docker users can share
+  a socket through an optional Compose overlay.
+
+- Chat now shows when monitors are waiting to wake the session, when the
+  next check is due and when a wake-up is queued. Click the indicator to
+  open monitor controls.
+
 - Session tools opens with a compact agent timeline. Expand a run for its
   recorded details or open Session updates for narration. Plan stays in the
   header, Usage separates totals from breakdowns, and chat avatars stay still.
