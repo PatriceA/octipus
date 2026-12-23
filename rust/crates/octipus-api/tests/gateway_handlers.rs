@@ -221,8 +221,10 @@ async fn send(ws: &mut Ws, v: Value) {
 async fn until(ws: &mut Ws, got: &mut Vec<Value>, done: impl Fn(&Value) -> bool) -> Value {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
-        let Ok(Some(Ok(next))) = tokio::time::timeout_at(deadline, ws.next()).await else {
-            panic!("no awaited frame; got {got:?}");
+        let next = match tokio::time::timeout_at(deadline, ws.next()).await {
+            Ok(Some(Ok(next))) => next,
+            Ok(end) => panic!("the socket ended ({end:?}) before the awaited frame; got {got:?}"),
+            Err(_) => panic!("no awaited frame in {WAIT:?}; got {got:?}"),
         };
         if let Message::Text(t) = next {
             let v: Value = serde_json::from_str(&t).unwrap();

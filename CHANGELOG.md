@@ -107,6 +107,7 @@ labels reflect blast radius, not contract guarantees.
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.
 - Temporary folders of finished commands could be left behind half deleted.
+
 - Session monitors now check full tool results and events before shortening
   large observations. Three consecutive identical probe errors wake the
   session with a diagnostic. The `changed` operator still requires an exact
