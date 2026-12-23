@@ -23,7 +23,8 @@ labels reflect blast radius, not contract guarantees.
   files. The folder must exist inside the workspace files or
   `workspace.additionalPaths`, otherwise the turn fails with the reason. Add the
   parent folder of projects kept elsewhere. A `spawn_agent` schedule with a
-  `projectPath` now runs there instead of failing. See
+  `projectPath` now runs there instead of failing. The git, image, audio, data
+  and attachment tools take relative paths from the project too. See
   [Project folder of a chat](docs/MULTI-REPO.md#project-folder-of-a-chat).
 
 - The file view of a chat opens a project folder only inside the same allowed

@@ -53,6 +53,9 @@ fn tmpdir() -> String {
 pub struct WorkspaceFs {
     /// Absolute path of this workspace's files directory (lexical).
     pub root: String,
+    /// Where a relative path starts instead of `root`: the run's project
+    /// folder or worktree, which is also an extra prefix.
+    project: Option<String>,
     extra_allowed: Vec<String>,
     /// Single files outside the root and the prefixes ([`Self::with_files`]).
     files: Vec<String>,
@@ -125,10 +128,16 @@ impl WorkspaceFs {
             .collect();
         extra.push("/tmp/assistant-".to_owned());
         extra.push(format!("{}/assistant-", tmpdir()));
-        if let Some(project) = ctx.project_path.as_deref().filter(|p| !p.is_empty()) {
-            extra.push(resolve(&[project]));
-        }
-        Ok(Self::with_root(&root, &extra))
+        let project = ctx
+            .project_path
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|p| resolve(&[p]));
+        extra.extend(project.clone());
+        let mut fs = Self::with_root(&root, &extra);
+        // An SSH environment's project is a path on the remote machine.
+        fs.project = project.filter(|_| ctx.environment.is_none());
+        Ok(fs)
     }
 
     /// `forAgent` in a host or sandbox execution environment: the project
@@ -183,6 +192,7 @@ impl WorkspaceFs {
         };
         Ok(Self {
             root: resolve(&[data_root, "spaces", workspace_id, "files"]),
+            project: None,
             extra_allowed: Vec::new(),
             files: Vec::new(),
             is_space: true,
@@ -195,6 +205,7 @@ impl WorkspaceFs {
     pub fn with_root(root: &str, extra_allowed: &[String]) -> Self {
         Self {
             root: resolve(&[root]),
+            project: None,
             extra_allowed: extra_allowed.iter().map(|p| resolve(&[p])).collect(),
             files: Vec::new(),
             is_space: false,
@@ -208,6 +219,38 @@ impl WorkspaceFs {
     pub fn with_files(mut self, files: Vec<String>) -> Self {
         self.files = files;
         self
+    }
+
+    /// The folder relative paths start in: the project, else the root.
+    #[must_use]
+    pub fn base(&self) -> &str {
+        self.project.as_deref().unwrap_or(&self.root)
+    }
+
+    /// Whether a resolved path lies in the root or the project itself, not
+    /// in another allowed folder.
+    #[must_use]
+    pub fn owns(&self, resolved: &str) -> bool {
+        [self.root.as_str(), self.base()].iter().any(|folder| {
+            is_inside(folder, resolved) || is_inside(&real_path_best_effort(folder), resolved)
+        })
+    }
+
+    /// Where a file the app keeps for the run goes (`.octipus/…`): under the
+    /// root, not in the project. Answers the path to report, which is
+    /// absolute when a relative one would start in the project, and the
+    /// resolved path.
+    ///
+    /// # Errors
+    /// As [`Self::resolve`].
+    pub fn kept(&self, relative: &str) -> Result<(String, String), OutsideWorkspace> {
+        let target = self.resolve(&resolve(&[&self.root, relative]))?;
+        let shown = if self.project.is_some() {
+            target.clone()
+        } else {
+            relative.to_owned()
+        };
+        Ok((shown, target))
     }
 
     /// `ensureRootSync`: create the root when missing.
@@ -232,7 +275,7 @@ impl WorkspaceFs {
         if user_path.contains('\0') {
             return Err(OutsideWorkspace);
         }
-        let lexical = resolve(&[&self.root, user_path]);
+        let lexical = resolve(&[self.base(), user_path]);
         if self.files.contains(&lexical)
             && std::fs::canonicalize(&lexical).is_ok_and(|p| p == Path::new(&lexical))
             && Path::new(&lexical).is_file()
@@ -303,7 +346,7 @@ impl WorkspaceFs {
         if user_path.contains('\0') {
             return "path contains a null byte".into();
         }
-        let lexical = resolve(&[&self.root, user_path]);
+        let lexical = resolve(&[self.base(), user_path]);
         let real_root = real_path_best_effort(&self.root);
         if !is_inside(&self.root, &lexical)
             && !is_inside(&real_root, &lexical)
@@ -476,6 +519,43 @@ mod tests {
         assert!(fs.resolve("/tmp/assistant-123/x").is_ok());
         assert!(is_real_user_id("11111111-1111-4111-8111-111111111111"));
         assert!(!is_real_user_id("system"));
+    }
+
+    #[test]
+    fn a_project_is_where_relative_paths_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let project = base.join("repo");
+        std::fs::create_dir_all(&project).unwrap();
+        let config = WorkspaceConfig {
+            root_path: base.join("root").to_string_lossy().into_owned(),
+            additional_paths: vec![base.join("extra").to_string_lossy().into_owned()],
+            session_folders: true,
+        };
+        let mut ctx = ToolContext {
+            user_id: "11111111-1111-4111-8111-111111111111".into(),
+            ..ToolContext::default()
+        };
+        let plain = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+        let in_root = format!("{}/a.txt", plain.root);
+        assert_eq!(plain.resolve("a.txt").unwrap(), in_root);
+        assert_eq!(
+            plain.kept("a.txt").unwrap(),
+            ("a.txt".into(), in_root.clone())
+        );
+
+        ctx.project_path = Some(project.to_string_lossy().into_owned());
+        let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+        let in_project = format!("{}/a.txt", project.display());
+        assert_eq!(fs.resolve("a.txt").unwrap(), in_project);
+        assert!(fs.resolve("../outside.txt").is_err());
+        // What the app keeps stays out of the project, at a path that resolves.
+        let (shown, kept) = fs.kept("a.txt").unwrap();
+        assert_eq!(kept, in_root);
+        assert_eq!(fs.resolve(&shown).unwrap(), in_root);
+        let extra = format!("{}/extra/a.txt", base.display());
+        assert_eq!(fs.resolve(&extra).unwrap(), extra);
+        assert!(fs.owns(&in_root) && fs.owns(&in_project) && !fs.owns(&extra));
     }
 
     #[test]

@@ -17,7 +17,6 @@ use octipus_models::js;
 use serde_json::{Map, Value, json};
 
 use crate::git::{EgressJudge, js_string};
-use crate::paths::is_inside;
 use crate::permissions::{Level, Permission};
 use crate::turn_media::{TurnMediaItem, add_turn_media};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, WorkspaceConfig, WorkspaceFs};
@@ -176,8 +175,8 @@ impl<H: LaneHost> ImageGen<H> {
                 p
             } else {
                 let rel = format!(".octipus/media/generated/{}.{ext}", uuid::Uuid::new_v4());
-                let target = workspace_path(&fs, &rel)?;
-                (rel, target)
+                fs.kept(&rel)
+                    .map_err(|_| ToolError::Failed(fs.refusal_message(&rel)))?
             };
             write_new(&target, &image.data)?;
             let mut entry = Map::new();
@@ -335,7 +334,8 @@ fn image_count(v: Option<&Value>) -> u32 {
     n
 }
 
-/// `workspacePath`: a path inside the workspace itself (not an extra allowed root).
+/// `workspacePath`: a path inside the workspace itself or the run's project
+/// (not another extra allowed root).
 fn workspace_path(fs: &WorkspaceFs, path: &str) -> Result<String, ToolError> {
     let outside = || {
         ToolError::NotExecuted(format!(
@@ -343,9 +343,7 @@ fn workspace_path(fs: &WorkspaceFs, path: &str) -> Result<String, ToolError> {
         ))
     };
     let target = fs.resolve(path).map_err(|_| outside())?;
-    let real_root = std::fs::canonicalize(&fs.root)
-        .map_or_else(|_| fs.root.clone(), |p| p.to_string_lossy().into_owned());
-    if !is_inside(&real_root, &target) && !is_inside(&fs.root, &target) {
+    if !fs.owns(&target) {
         return Err(outside());
     }
     Ok(target)

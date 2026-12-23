@@ -36,6 +36,22 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<Value>>>) {
             let rec = Arc::clone(&rec);
             async move {
                 rec.lock().unwrap().push(body.clone());
+                // `SLOW` holds the answer; `WRITE` is answered by a file.
+                let last = body["messages"]
+                    .as_array()
+                    .and_then(|m| m.last())
+                    .map(Value::to_string)
+                    .unwrap_or_default();
+                if last.contains("SLOW") {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                }
+                let (mut delta, mut finish) = (json!({"role": "assistant", "content": "done"}), "stop");
+                if last.contains("WRITE") {
+                    delta["tool_calls"] = json!([{"index": 0, "id": "w", "type": "function", "function": {
+                        "name": "filesystem__write_file",
+                        "arguments": json!({"path": "made.txt", "content": "x"}).to_string()}}]);
+                    finish = "tool_calls";
+                }
                 let usage = json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
                 if body["stream"] == json!(true) {
                     let chunk = |delta: Value, fin: Value| json!({"id": "c", "object": "chat.completion.chunk", "created": 0,
@@ -44,8 +60,8 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<Value>>>) {
                     tail["choices"] = json!([]);
                     tail["usage"] = usage;
                     let text: String = [
-                        chunk(json!({"role": "assistant", "content": "done"}), Value::Null),
-                        chunk(json!({}), json!("stop")),
+                        chunk(delta, Value::Null),
+                        chunk(json!({}), json!(finish)),
                         tail,
                     ]
                     .iter()
@@ -55,7 +71,7 @@ async fn fake_model() -> (String, Arc<Mutex<Vec<Value>>>) {
                     ([("content-type", "text/event-stream")], text).into_response()
                 } else {
                     axum::Json(json!({"id": "c", "object": "chat.completion", "created": 0, "model": body["model"],
-                        "choices": [{"index": 0, "message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+                        "choices": [{"index": 0, "message": delta, "finish_reason": finish}],
                         "usage": usage}))
                     .into_response()
                 }
@@ -532,14 +548,8 @@ async fn execute_tool_and_module_automations_run_natively() {
     }
 }
 
-/// `projectPath`: the folder becomes the session's project before the turn,
-/// for a root and a direct worker; an environment that covers the path bounds
-/// it instead. A refused folder fails the run with the reason and starts no
-/// agent.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn spawn_agent_hooks_run_in_their_project_folder() {
-    let (_pg, _url, pool) = common::start_pg().await;
-    users(&pool).await;
+/// The default chat model on a fake provider, which records its requests.
+async fn chat_model(pool: &PgPool) -> Arc<Mutex<Vec<Value>>> {
     let (url, chats) = fake_model().await;
     sqlx::query(
         "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
@@ -548,9 +558,21 @@ async fn spawn_agent_hooks_run_in_their_project_folder() {
     .bind(format!("{url}/v1"))
     .bind(json!({"customProvider": {"auth": {"type": "none"}, "pathOverride": "/chat/completions"},
                  "dataPolicy": {"hosting": "cloud"}}).to_string())
-    .execute(&pool)
+    .execute(pool)
     .await
     .unwrap();
+    chats
+}
+
+/// `projectPath`: the folder becomes the session's project before the turn,
+/// for a root and a direct worker; an environment that covers the path bounds
+/// it instead. A refused folder fails the run with the reason and starts no
+/// agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn spawn_agent_hooks_run_in_their_project_folder() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    let chats = chat_model(&pool).await;
     let dir = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(dir.path()).unwrap();
     let at = |name: &str| base.join(name).to_string_lossy().into_owned();
@@ -619,20 +641,7 @@ async fn spawn_agent_hooks_run_in_their_project_folder() {
         "{prompt}"
     );
     // The direct worker's last write may still follow its first model call.
-    tokio::time::timeout(Duration::from_mins(1), async {
-        while sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM agents WHERE status::text = 'running'",
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap()
-            > 0
-        {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
+    idle(&pool).await;
 
     let agents = async || {
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agents")
@@ -665,4 +674,204 @@ async fn spawn_agent_hooks_run_in_their_project_folder() {
     let (status, error, context) = spawn("empty", &json!(""), true).await;
     assert_eq!((status.as_str(), error), ("success", None));
     assert_eq!(context.get("projectPath"), None);
+}
+
+/// Two folders a hook may use, and one chat session of Alice.
+async fn two_folders(pool: &PgPool, base: &std::path::Path) -> (String, [String; 2]) {
+    let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+    for folder in ["root", "allowed/one", "allowed/two"] {
+        std::fs::create_dir_all(base.join(folder)).unwrap();
+    }
+    for (key, value, kind) in [
+        ("workspace.rootPath", at("root"), "string"),
+        (
+            "workspace.additionalPaths",
+            json!([at("allowed")]).to_string(),
+            "json",
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')",
+        )
+        .bind(key)
+        .bind(value)
+        .bind(kind)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    exec(
+        pool,
+        &format!(
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+               ('{ALICE}', 'filesystem', 'write', 'ALLOW');"
+        ),
+    )
+    .await;
+    let session = sqlx::query_scalar(
+        "INSERT INTO sessions (user_id, channel_type, channel_id) VALUES ($1::uuid, 'webchat', 'c') RETURNING id::text",
+    )
+    .bind(ALICE)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (session, [at("allowed/one"), at("allowed/two")])
+}
+
+/// A due hook of Alice that works in `folder`, in the given session.
+async fn folder_hook(
+    pool: &PgPool,
+    session: &str,
+    prompt: &str,
+    folder: &str,
+    orchestrated: bool,
+) -> String {
+    let config =
+        json!({"agentPrompt": prompt, "orchestrated": orchestrated, "projectPath": folder});
+    let id = hook(pool, ALICE, prompt, "spawn_agent", &config).await;
+    sqlx::query("UPDATE hooks SET session_id = $2::uuid WHERE id = $1::uuid")
+        .bind(&id)
+        .bind(session)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+/// Wait until `done` holds, for a minute at most.
+async fn until(mut done: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_mins(1), async {
+        while !done().await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+/// Wait until no agent runs.
+async fn idle(pool: &PgPool) {
+    until(async || {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agents WHERE status::text = 'running'")
+            .fetch_one(pool)
+            .await
+            .unwrap()
+            == 0
+    })
+    .await;
+}
+
+/// Runs queued in one session each take their own folder when they start:
+/// one that waits does not move the turn before it, and a direct worker
+/// waits for its place too. The worker really works there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queued_runs_each_work_in_their_own_folder() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    let chats = chat_model(&pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (session, [one, two]) = two_folders(&pool, &base).await;
+    let _state = bound_state(&pool);
+    let env = Arc::new(Env::new());
+
+    // Both are admitted in the same tick; whichever runs first is slow.
+    let first = folder_hook(&pool, &session, "SLOW run A", &one, true).await;
+    let second = folder_hook(&pool, &session, "SLOW run B", &two, true).await;
+    let mut runs = cron::tick(&pool, &env, Utc::now()).await.unwrap();
+    until(async || !chats.lock().unwrap().is_empty()).await;
+    // A direct run of a third hook arrives while a turn is at work.
+    let direct = folder_hook(&pool, &session, "WRITE run C", &one, false).await;
+    runs.extend(cron::tick(&pool, &env, Utc::now()).await.unwrap());
+    for run in runs {
+        tokio::time::timeout(Duration::from_mins(2), run)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    for id in [&first, &second, &direct] {
+        let (status, error, _) = execution(&pool, id).await;
+        assert_eq!((status.as_str(), error), ("success", None));
+    }
+    for (run, folder) in [("SLOW run A", &one), ("SLOW run B", &two)] {
+        let seen = chats.lock().unwrap().clone();
+        let request = seen
+            .iter()
+            .find(|c| {
+                c["messages"]
+                    .as_array()
+                    .and_then(|m| m.last())
+                    .is_some_and(|m| m.to_string().contains(run))
+            })
+            .unwrap()
+            .to_string();
+        assert!(
+            request.contains(&format!("WORKSPACE: Root is {folder}")),
+            "{run}: {request}"
+        );
+    }
+    until(async || base.join("allowed/one/made.txt").exists()).await;
+    assert!(!base.join("allowed/two/made.txt").exists());
+    idle(&pool).await;
+}
+
+/// A running pipeline keeps the session's folder; runs that overlap in the
+/// same folder do not get in each other's way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_pipeline_keeps_the_sessions_folder() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    users(&pool).await;
+    chat_model(&pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (session, [one, two]) = two_folders(&pool, &base).await;
+    let _state = bound_state(&pool);
+
+    let overlapping = [
+        folder_hook(&pool, &session, "overlap A", &one, false).await,
+        folder_hook(&pool, &session, "overlap B", &one, false).await,
+        folder_hook(&pool, &session, "overlap C", &one, true).await,
+    ];
+    fire(&pool).await;
+    for id in &overlapping {
+        let (status, error, _) = execution(&pool, id).await;
+        assert_eq!((status.as_str(), error), ("success", None));
+    }
+    idle(&pool).await;
+
+    sqlx::query(
+        "INSERT INTO pipelines (root_agent_id, session_id, user_id, title, type, status)
+         VALUES ('r', $1::uuid, $2::uuid, 't', 'test', 'running')",
+    )
+    .bind(&session)
+    .bind(ALICE)
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (i, orchestrated) in [true, false].into_iter().enumerate() {
+        for (status, folder, want) in [
+            ("running", &two, "error"),
+            ("awaiting_approval", &two, "error"),
+            ("running", &one, "success"),
+        ] {
+            exec(&pool, &format!("UPDATE pipelines SET status = '{status}'")).await;
+            let name = format!("{status} {want} {i}");
+            let id = folder_hook(&pool, &session, &name, folder, orchestrated).await;
+            fire(&pool).await;
+            let (got, error, _) = execution(&pool, &id).await;
+            assert_eq!(got, want, "{name}: {error:?}");
+            if want == "error" {
+                assert!(
+                    error.is_some_and(|e| e.contains("still working in another folder")),
+                    "{name}"
+                );
+            }
+        }
+    }
+    idle(&pool).await;
+    exec(&pool, "UPDATE pipelines SET status = 'completed'").await;
+    let id = folder_hook(&pool, &session, "after", &two, true).await;
+    fire(&pool).await;
+    let (status, error, _) = execution(&pool, &id).await;
+    assert_eq!((status.as_str(), error), ("success", None));
 }

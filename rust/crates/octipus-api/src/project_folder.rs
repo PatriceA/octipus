@@ -36,7 +36,15 @@ pub(crate) async fn resolve(
     let root = crate::repo_graph::personal_files_root(&native.db, &paths, user, ws)
         .await
         .map_err(|e| Error::Failed(e.to_string()))?;
-    let folder = octipus_tools::WorkspaceFs::with_root(&root, &paths.additional)
+    // An additional path may itself be a link: it allows where it leads.
+    let mut allowed = paths.additional;
+    let real: Vec<String> = allowed
+        .iter()
+        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    allowed.extend(real);
+    let folder = octipus_tools::WorkspaceFs::with_root(&root, &allowed)
         .resolve(path)
         .map_err(|_| {
             Error::Refused(format!(
@@ -148,6 +156,10 @@ pub(crate) async fn turn_root(
 /// path an execution environment takes stays inside that environment's
 /// folders; any other goes through [`resolve`].
 ///
+/// Call it at the head of the session's turn queue: a queued turn reads the
+/// folder when it starts, and no earlier turn is between reading it and
+/// having a running agent.
+///
 /// # Errors
 /// The folder or environment is refused, or the session is at work in
 /// another folder.
@@ -185,11 +197,26 @@ pub(crate) async fn assign(
     if named(&context) == Some(folder.as_str()) {
         return Ok(());
     }
+    let busy = || {
+        format!(
+            "The session is still working in another folder; project folder {path} was not selected."
+        )
+    };
+    // An agent's row is written shortly after the agent starts.
+    if crate::agent_host::live_manager(state).is_some_and(|m| {
+        m.get_by_session(session)
+            .iter()
+            .any(|a| a.status() == octipus_agent::agent_manager::AgentStatus::Running)
+    }) {
+        return Err(busy());
+    }
     let name = octipus_tools::paths::basename(&folder);
     let saved = sqlx::query(
         "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $2::jsonb, updated_at = now()
           WHERE id::text = $1
-            AND NOT EXISTS (SELECT 1 FROM agents WHERE session_id::text = $1 AND status = 'running')",
+            AND NOT EXISTS (SELECT 1 FROM agents WHERE session_id::text = $1 AND status = 'running')
+            AND NOT EXISTS (SELECT 1 FROM pipelines WHERE session_id::text = $1
+                             AND status IN ('planning', 'running', 'awaiting_approval'))",
     )
     .bind(session)
     .bind(json!({ "devMode": true, "projectPath": folder, "projectName": name }).to_string())
@@ -197,9 +224,11 @@ pub(crate) async fn assign(
     .await
     .map_err(|e| e.to_string())?;
     if saved.rows_affected() == 0 {
-        return Err(format!(
-            "The session is still working in another folder; project folder {path} was not selected."
-        ));
+        // The work found may be another run that chose this same folder.
+        let now = context_of(db, session).await?;
+        if named(&now) != Some(folder.as_str()) {
+            return Err(busy());
+        }
     }
     Ok(())
 }

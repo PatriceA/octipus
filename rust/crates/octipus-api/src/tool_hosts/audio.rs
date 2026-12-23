@@ -362,15 +362,13 @@ impl Audio {
         let mut target: Option<String> = None;
         if let Some(req) = &requested {
             let t = Self::resolve(&fs, req)?;
-            let real = std::fs::canonicalize(&fs.root)
-                .map_or_else(|_| fs.root.clone(), |p| p.to_string_lossy().into_owned());
-            if !octipus_tools::paths::is_inside(&real, &t)
-                && !octipus_tools::paths::is_inside(&fs.root, &t)
-            {
+            if !fs.owns(&t) {
                 return Err(not_executed(format!(
                     "Path '{req}' is outside allowed workspace directories"
                 )));
             }
+            let real = std::fs::canonicalize(&fs.root)
+                .map_or_else(|_| fs.root.clone(), |p| p.to_string_lossy().into_owned());
             let inside = octipus_tools::paths::relative(&real, &t);
             if (ctx.in_space || ctx.space.is_some()) && is_agent_config_path(&inside) {
                 return Err(not_executed(format!(
@@ -430,11 +428,12 @@ impl Audio {
         } else {
             spoken.format.as_str()
         };
-        let rel = requested
-            .unwrap_or_else(|| format!(".octipus/media/speech/{}.{ext}", uuid::Uuid::new_v4()));
-        let out = match target {
-            Some(t) => t,
-            None => Self::resolve(&fs, &rel)?,
+        let (rel, out) = if let (Some(req), Some(t)) = (requested, target) {
+            (req, t)
+        } else {
+            let rel = format!(".octipus/media/speech/{}.{ext}", uuid::Uuid::new_v4());
+            fs.kept(&rel)
+                .map_err(|_| ToolError::Failed(fs.refusal_message(&rel)))?
         };
         if let Some(dir) = Path::new(&out).parent() {
             tokio::fs::create_dir_all(dir)

@@ -347,8 +347,8 @@ impl<H: VisionToolHost> Vision<H> {
         }
 
         let fs = self.workspace_of(ctx)?;
-        let cache = fs
-            .resolve(MEDIA_CACHE_DIR)
+        let (_, cache) = fs
+            .kept(MEDIA_CACHE_DIR)
             .map_err(|_| ToolError::Failed(fs.refusal_message(MEDIA_CACHE_DIR)))?;
         let media = normalize_image_bytes(&bytes, &cache).map_err(media_error)?;
 

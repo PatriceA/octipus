@@ -358,6 +358,185 @@ echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v",
     drop(pg);
 }
 
+/// An additional path that is a link allows the projects in the folder it
+/// leads to, by either spelling.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_linked_additional_path_allows_its_projects() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let link = real(f.root.path()).join("projects");
+    std::os::unix::fs::symlink(real(f.allowed.path()), &link).unwrap();
+    setting(
+        &pool,
+        "workspace.additionalPaths",
+        &json!([link]).to_string(),
+        "json",
+    )
+    .await;
+    let state = state(&pool);
+    for (folder, name) in [(link.join("repo"), "a.txt"), (f.repo(), "b.txt")] {
+        select(&pool, CHAT, &folder).await;
+        let run = executor(&state, turn()).await.unwrap();
+        run(
+            "filesystem__write_file",
+            json!({"path": name, "content": "x"}),
+        )
+        .unwrap()
+        .await
+        .unwrap();
+        assert!(f.repo().join(name).is_file(), "{folder:?}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Git and the tools that take a path start in the project, or the lane's
+/// worktree, and in the workspace files without one. Git refuses a folder
+/// outside them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn git_and_path_tools_start_in_the_project_folder() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let lane = tempfile::tempdir().unwrap();
+    let mark = |dir: &Path, name: &str| {
+        let done = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir)
+            .status()
+            .unwrap();
+        assert!(done.success());
+        std::fs::write(dir.join("t.csv"), format!("{name}\n1\n")).unwrap();
+        std::fs::write(dir.join(format!("{name}.txt")), "x").unwrap();
+    };
+    mark(&f.files(), "in_files");
+    mark(&f.repo(), "in_repo");
+    mark(lane.path(), "in_lane");
+    mark(f.outside.path(), "in-outside");
+    let state = state(&pool);
+    let check = async |place: &str| {
+        let run = executor(&state, turn()).await.unwrap();
+        let ask = async |name: &str, args: Value| run(name, args).unwrap().await;
+        for args in [json!({}), json!({"path": "."})] {
+            let status = ask("git__status", args.clone()).await.unwrap();
+            assert!(status.contains(&format!("{place}.txt")), "{args}: {status}");
+        }
+        let query = json!({"path": "t.csv"});
+        let table = ask("data__csv_query", query).await.unwrap();
+        assert!(table.contains(place), "{place}: {table}");
+        let outside = ask("git__status", json!({"path": f.outside.path()})).await;
+        let text = format!("{outside:?}");
+        assert!(text.contains("outside the workspace"), "{text}");
+    };
+    check("in_files").await;
+    select(&pool, CHAT, &f.repo()).await;
+    check("in_repo").await;
+    let _scope = octipus_api::turn_tools::stage_scope(
+        "agent-1",
+        "pipe-1",
+        Some("item-1"),
+        Some(&lane.path().to_string_lossy()),
+        None,
+    );
+    check("in_lane").await;
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A child the root starts works in the session's project as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_swarm_child_works_in_the_sessions_project_folder() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "content": "", "tool_calls": [
+            call("cw", "filesystem__write_file", &json!({"path": "child.txt", "content": "x"})),
+        ]}),
+        json!({"when": "DELEGATE", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD write it"})),
+        ]}),
+    ])
+    .await;
+    let f = Folders::new(&pool, &fake).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+               ('{ALICE}', 'filesystem', 'write', 'ALLOW');"
+        ),
+    )
+    .await;
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    select(&pool, CHAT, &f.repo()).await;
+    let app = router(state(&pool));
+    let (status, body) = chat(&app, "DELEGATE it").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(settled_child(&pool, "coding").await.0, "completed");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert_eq!(
+        f.found("child.txt"),
+        [f.repo().join("child.txt")],
+        "{chats:?}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// With an execution environment its own folders place the project, so one
+/// outside the additional paths works; one outside the environment does not,
+/// though the additional paths allow it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_environment_places_the_project_folder_instead() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(vec![write("env.txt")]).await;
+    let f = Folders::new(&pool, &fake).await;
+    let granted = real(f.outside.path());
+    std::fs::create_dir_all(granted.join("repo")).unwrap();
+    let environment = json!([{
+        "id": "e", "name": "e", "userId": ALICE, "workspaceId": null, "backend": "host",
+        "hostIdentity": true, "roots": [granted], "enabled": true, "revision": 1,
+    }]);
+    setting(
+        &pool,
+        "security.executionEnvironments",
+        &environment.to_string(),
+        "json",
+    )
+    .await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE sessions SET context = '{{\"executionEnvironmentId\": \"e\"}}' WHERE id = '{CHAT}';
+             INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+               ('{ALICE}', 'filesystem', 'write', 'ALLOW'), ('{ALICE}', 'shell', 'execute', 'ALLOW');"
+        ),
+    )
+    .await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    select(&pool, CHAT, &granted.join("repo")).await;
+    let (status, body) = chat(&app, "write the file").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert_eq!(
+        f.found("env.txt"),
+        [granted.join("repo/env.txt")],
+        "{chats:?}"
+    );
+
+    select(&pool, CHAT, &f.repo()).await;
+    let run = executor(&state, turn()).await.unwrap();
+    let refused = run("git__status", json!({})).unwrap().await;
+    let text = format!("{refused:?}");
+    assert!(text.contains("approved folders"), "{text}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// The file view reaches a Companion goal's attachments in the session the
 /// goal created, and in no other: a session's own context grants nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

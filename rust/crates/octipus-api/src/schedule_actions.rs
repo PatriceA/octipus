@@ -693,6 +693,17 @@ async fn resolve_thread(
     }))
 }
 
+/// A queued run the user's `/stop` dropped before it started.
+fn dropped(hook: &str, session: &str, reason: String) -> ActionResult {
+    tracing::info!(hook_id = %hook, session_id = %session, "Queued hook turn dropped by stop");
+    halt(Halt::DroppedByStop);
+    ActionResult {
+        success: false,
+        data: Some(json!({ "droppedByStop": true })),
+        error: Some(reason),
+    }
+}
+
 /// `executeSpawnAgent` for a schedule (or a manually fired) hook.
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn spawn_agent(
@@ -768,6 +779,8 @@ pub(crate) async fn spawn_agent(
         Some(Value::String(p)) if js::trim(p).starts_with('/') => Some(js::trim(p)),
         Some(_) => return failed("projectPath must be an absolute folder path"),
     };
+    // Chosen at the head of the session's queue: earlier turns keep theirs.
+    let mut assign: Option<octipus_agent::service::BeforeStart> = None;
     if let Some(folder) = folder {
         // The first turn creates a fresh session's row; the project needs it now.
         if let Err(e) = create_hook_session(db, &session, &user).await {
@@ -777,11 +790,18 @@ pub(crate) async fn spawn_agent(
             Ok(w) => w,
             Err(e) => return failed(e.to_string()),
         };
-        if let Err(e) =
-            crate::project_folder::assign(&state, &user, ws.as_deref(), &session, folder).await
-        {
-            return failed(e);
-        }
+        assign = Some(Arc::new({
+            let (state, user, session) = (Arc::clone(&state), user.clone(), session.clone());
+            let folder = folder.to_owned();
+            move || {
+                let (state, user, session) = (Arc::clone(&state), user.clone(), session.clone());
+                let (ws, folder) = (ws.clone(), folder.clone());
+                Box::pin(async move {
+                    crate::project_folder::assign(&state, &user, ws.as_deref(), &session, &folder)
+                        .await
+                })
+            }
+        }));
     }
     let mut prompt = match template(config, "agentPrompt", "", ctx, now) {
         Ok(p) => p,
@@ -805,6 +825,19 @@ pub(crate) async fn spawn_agent(
     let message = prompt.clone();
 
     if orchestrated {
+        // Why the folder was refused: a failed run, not one to retry.
+        let refused = Arc::new(std::sync::OnceLock::<String>::new());
+        let prepare = assign.map(|assign| -> octipus_agent::service::BeforeStart {
+            let refused = Arc::clone(&refused);
+            Arc::new(move || {
+                let (run, refused) = (assign(), Arc::clone(&refused));
+                Box::pin(async move {
+                    run.await.inspect_err(|why| {
+                        refused.get_or_init(|| why.clone());
+                    })
+                })
+            })
+        });
         let turn = host
             .service
             .handle_message(
@@ -814,21 +847,20 @@ pub(crate) async fn spawn_agent(
                 MessageOptions {
                     channel: Some("hook".into()),
                     read_only,
+                    internal: octipus_agent::service::InternalTurn {
+                        prepare,
+                        ..octipus_agent::service::InternalTurn::default()
+                    },
                     ..MessageOptions::default()
                 },
             )
             .await;
+        if let Some(why) = refused.get() {
+            return failed(why.clone());
+        }
         let r = match turn {
             Ok(r) => r,
-            Err(cancelled) => {
-                tracing::info!(hook_id = %hook.id, session_id = %session, "Queued hook turn dropped by stop");
-                halt(Halt::DroppedByStop);
-                return ActionResult {
-                    success: false,
-                    data: Some(json!({ "droppedByStop": true })),
-                    error: Some(cancelled.reason),
-                };
-            }
+            Err(cancelled) => return dropped(&hook.id, &session, cancelled.reason),
         };
         let slice = |s: &str| s[..js::utf16_to_byte(s, 1000)].to_owned();
         if r.not_started {
@@ -882,6 +914,23 @@ pub(crate) async fn spawn_agent(
     }
 
     // Direct spawn: a General worker with the prompt as its system prompt.
+    // It runs outside the queue, but one that names a folder takes its turn
+    // there until the worker runs, so no other turn's folder is moved.
+    let mut place = None;
+    if let Some(assign) = assign {
+        let owner = octipus_agent::service::TurnOptions {
+            owner: Some(user.clone()),
+            ..octipus_agent::service::TurnOptions::default()
+        };
+        let mut reserved = host.service.turns.reserve(&session, owner);
+        if let Err(cancelled) = reserved.ready().await {
+            return dropped(&hook.id, &session, cancelled.reason);
+        }
+        if let Err(why) = assign().await {
+            return failed(why);
+        }
+        place = Some(reserved);
+    }
     let ws = match workspace(db, Some(&session), &user).await {
         Ok(w) => w,
         Err(e) => return failed(e.to_string()),
@@ -983,6 +1032,7 @@ pub(crate) async fn spawn_agent(
     if !message.is_empty() {
         host.run_worker_with(Arc::clone(&handle), message, hooks)
             .await;
+        drop(place);
         if truthy(config.get("notifyOwner")) {
             let (db, manager) = (db.clone(), host.manager().clone());
             let id = agent_id.clone();

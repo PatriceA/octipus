@@ -432,6 +432,9 @@ pub struct InternalTurn {
     pub token_budget: Option<u64>,
     /// `beforeStart`: the last authority check, after admission.
     pub before_start: Option<BeforeStart>,
+    /// Runs where `before_start` does, for a turn that stays its owner's: it
+    /// readies the session at the head of its queue.
+    pub prepare: Option<BeforeStart>,
 }
 
 impl std::fmt::Debug for InternalTurn {
@@ -442,6 +445,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("authority_revision", &self.authority_revision)
             .field("token_budget", &self.token_budget)
             .field("before_start", &self.before_start.is_some())
+            .field("prepare", &self.prepare.is_some())
             .finish()
     }
 }
@@ -852,17 +856,21 @@ impl<F: RootAgentFactory> AgentService<F> {
         opts: &MessageOptions,
     ) -> MessageResult {
         // Admitted: the caller's last check, before anything is read or stored.
-        if let Some(check) = &opts.internal.before_start
-            && let Err(why) = check().await
+        let internal = &opts.internal;
+        for check in [&internal.before_start, &internal.prepare]
+            .into_iter()
+            .flatten()
         {
-            let mut r = MessageResult::plain(
-                format!("Turn not started: {why}"),
-                Some(session_id),
-                Classification::fixed("casual", 0.0),
-            )
-            .failed();
-            r.not_started = true;
-            return r;
+            if let Err(why) = check().await {
+                let mut r = MessageResult::plain(
+                    format!("Turn not started: {why}"),
+                    Some(session_id),
+                    Classification::fixed("casual", 0.0),
+                )
+                .failed();
+                r.not_started = true;
+                return r;
+            }
         }
         // A command outside the conversation lock: `/compact` takes it itself.
         if let Some(done) = self.port_command(session_id, user_id, message, opts).await {

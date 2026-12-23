@@ -56,13 +56,15 @@ additional workspace directories.
 ## Project folder of a chat
 
 A personal chat can have one project folder (`context.projectPath` with
-`context.devMode`). Its turns then start there: relative file paths, shell
-commands, the vendor CLI's working directory and the folder listing in the
-prompt. Chats without one keep working in the workspace files.
+`context.devMode`). Its turns then start there: relative paths of the file, git,
+image, audio, data and attachment tools, shell commands, the vendor CLI's
+working directory and the folder listing in the prompt. Chats without one keep working in the workspace files.
 
+- Generated images, speech and saved long tool output without a chosen path stay
+  in the workspace files (`.octipus/`), not in the project.
 - The folder must exist inside the workspace files or a configured
   `workspace.additionalPaths` entry. Links and `..` are resolved first, so a
-  link to another place is refused.
+  link to another place is refused. An additional path may itself be a link.
 - A refused or missing folder fails the turn with the reason. The turn never
   moves to the workspace files instead. The chat's file view answers 409 with the
   same reason.

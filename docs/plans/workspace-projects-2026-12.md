@@ -200,6 +200,11 @@ duplicate, observe mode refuses the tool, and existing goal tests still pass.
   applies to new sessions. The settings page says so.
 - Only the owner edits them. An agent can suggest a change, not save it.
 
+**First turn.** `POST /api/chat` and the gateway's `chat.send` accept a
+`projectPath` but ignore it without saying so (`routes/chat.rs`,
+`gateway/protocol.rs`). A client that creates a chat with its first message
+needs it, so either honour it through the phase 0 resolver or refuse it.
+
 **Repositories.** New threads start in the default repository. Companion sees
 the project's list and names the repository when several exist. Paths are
 checked again at every start.
