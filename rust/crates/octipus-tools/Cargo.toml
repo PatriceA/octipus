@@ -87,6 +87,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 whoami = "2"
 
 [dev-dependencies]
+# The scripted model provider (octipus-models/tests/common/fake_provider.rs).
+axum.workspace = true
+sha1.workspace = true
 # The mail DB parity test seals the vault's system secrets as Node does.
 octipus-security.workspace = true
 chrono.workspace = true

@@ -41,6 +41,10 @@ zip = { version = "9.1", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "tiff"] }
 
 [dev-dependencies]
+# The scripted model provider (octipus-models/tests/common/fake_provider.rs).
+axum.workspace = true
+futures-util.workspace = true
+sha1.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 

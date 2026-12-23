@@ -1,0 +1,3340 @@
+[
+ {
+  "name": "replies in every dialect",
+  "script": {
+   "rules": [
+    {
+     "match": {
+      "lastUser": "^text$"
+     },
+     "reply": {
+      "text": "Plain answer with several words."
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^word$"
+     },
+     "reply": {
+      "text": "word"
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^unicode$"
+     },
+     "reply": {
+      "text": "Grüße an 世界 🦑🦑 mit Tinte und\ttab"
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^empty$"
+     },
+     "reply": {}
+    },
+    {
+     "match": {
+      "lastUser": "^tool$"
+     },
+     "reply": {
+      "toolCalls": [
+       {
+        "name": "lookup",
+        "arguments": {
+         "q": "x \"y\"\n",
+         "n": 1,
+         "nested": {
+          "b": [
+           1.5,
+           null,
+           true
+          ],
+          "a": "é"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^both$"
+     },
+     "reply": {
+      "text": "Calling two tools now.",
+      "toolCalls": [
+       {
+        "name": "lookup",
+        "arguments": {
+         "q": "x \"y\"\n",
+         "n": 1,
+         "nested": {
+          "b": [
+           1.5,
+           null,
+           true
+          ],
+          "a": "é"
+         }
+        }
+       },
+       {
+        "name": "other",
+        "arguments": {}
+       }
+      ]
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^fail$"
+     },
+     "reply": {
+      "status": 503,
+      "error": "overloaded"
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^fail plain$"
+     },
+     "reply": {
+      "status": 429
+     }
+    }
+   ]
+  },
+  "exchanges": [
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Plain answer with several words.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Plain answer with\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" several words.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Plain answer with several words.\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Plain answer with\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" several words.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Plain answer with several words.\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Plain answer with\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\" several words.\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"word\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"word\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"word\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"word\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"word\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"word\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"word\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"word\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"word\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"word\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"word\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"word\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"unicode\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Grüße an 世界 🦑🦑 mit Tinte und\\ttab\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"unicode\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Grüße an 世界 🦑🦑 mit\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" Tinte und\\ttab\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"unicode\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Grüße an 世界 🦑🦑 mit Tinte und\\ttab\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"unicode\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Grüße an 世界 🦑🦑 mit\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" Tinte und\\ttab\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"unicode\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Grüße an 世界 🦑🦑 mit Tinte und\\ttab\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"unicode\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Grüße an 世界 🦑🦑 mit\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\" Tinte und\\ttab\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"empty\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"empty\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"empty\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"empty\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"empty\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"empty\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"tool\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_2b96eb3bb20c\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"x \\\\\\\"y\\\\\\\"\\\\n\\\",\\\"n\\\":1,\\\"nested\\\":{\\\"b\\\":[1.5,null,true],\\\"a\\\":\\\"é\\\"}}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"tool\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_2b96eb3bb20c\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"x \\\\\\\"y\\\\\\\"\\\\n\\\",\\\"n\\\":1,\\\"nested\\\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\":{\\\"b\\\":[1.5,null,true],\\\"a\\\":\\\"é\\\"}}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"tool\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_2b96eb3bb20c\",\"name\":\"lookup\",\"input\":{\"q\":\"x \\\"y\\\"\\n\",\"n\":1,\"nested\":{\"b\":[1.5,null,true],\"a\":\"é\"}}}],\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"tool\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_2b96eb3bb20c\",\"name\":\"lookup\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\\\"x \\\\\\\"y\\\\\\\"\\\\n\\\",\\\"n\\\":1,\\\"nested\\\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\":{\\\"b\\\":[1.5,null,true],\\\"a\\\":\\\"é\\\"}}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"tool\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{\"q\":\"x \\\"y\\\"\\n\",\"n\":1,\"nested\":{\"b\":[1.5,null,true],\"a\":\"é\"}}}}]},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"tool\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{\"q\":\"x \\\"y\\\"\\n\",\"n\":1,\"nested\":{\"b\":[1.5,null,true],\"a\":\"é\"}}}}]},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"both\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Calling two tools now.\",\"tool_calls\":[{\"id\":\"call_6ebeb81387c1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"x \\\\\\\"y\\\\\\\"\\\\n\\\",\\\"n\\\":1,\\\"nested\\\":{\\\"b\\\":[1.5,null,true],\\\"a\\\":\\\"é\\\"}}\"}},{\"id\":\"call_67b0c6d15090\",\"type\":\"function\",\"function\":{\"name\":\"other\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"both\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Calling two\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" tools now.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_6ebeb81387c1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"q\\\":\\\"x \\\\\\\"y\\\\\\\"\\\\n\\\",\\\"n\\\":1,\\\"nested\\\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\":{\\\"b\\\":[1.5,null,true],\\\"a\\\":\\\"é\\\"}}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"call_67b0c6d15090\",\"type\":\"function\",\"function\":{\"name\":\"other\",\"arguments\":\"{\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":1,\"function\":{\"arguments\":\"}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"both\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Calling two tools now.\"},{\"type\":\"tool_use\",\"id\":\"toolu_6ebeb81387c1\",\"name\":\"lookup\",\"input\":{\"q\":\"x \\\"y\\\"\\n\",\"n\":1,\"nested\":{\"b\":[1.5,null,true],\"a\":\"é\"}}},{\"type\":\"tool_use\",\"id\":\"toolu_67b0c6d15090\",\"name\":\"other\",\"input\":{}}],\"stop_reason\":\"tool_use\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"both\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Calling two\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" tools now.\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_6ebeb81387c1\",\"name\":\"lookup\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\\\"x \\\\\\\"y\\\\\\\"\\\\n\\\",\\\"n\\\":1,\\\"nested\\\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\":{\\\"b\\\":[1.5,null,true],\\\"a\\\":\\\"é\\\"}}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_67b0c6d15090\",\"name\":\"other\",\"input\":{}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"}\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"both\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Calling two tools now.\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{\"q\":\"x \\\"y\\\"\\n\",\"n\":1,\"nested\":{\"b\":[1.5,null,true],\"a\":\"é\"}}}},{\"function\":{\"name\":\"other\",\"arguments\":{}}}]},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"both\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Calling two\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\" tools now.\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{\"q\":\"x \\\"y\\\"\\n\",\"n\":1,\"nested\":{\"b\":[1.5,null,true],\"a\":\"é\"}}}},{\"function\":{\"name\":\"other\",\"arguments\":{}}}]},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail plain\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 429,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"scripted error\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail plain\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 429,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"scripted error\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail plain\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 429,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"scripted error\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail plain\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 429,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"scripted error\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail plain\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 429,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"scripted error\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"fail plain\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 429,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"scripted error\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"nothing scripted\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: nothing scripted)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"nothing scripted\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: nothing scripted)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"nothing scripted\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for anthropic request (lastUser: nothing scripted)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"nothing scripted\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for anthropic request (lastUser: nothing scripted)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"nothing scripted\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for ollama request (lastUser: nothing scripted)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"nothing scripted\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for ollama request (lastUser: nothing scripted)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"text\",\"system\":\"S\"}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"Plain answer with\",\"done\":false}\n{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\" several words.\",\"done\":false}\n{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"text\",\"system\":\"S\",\"stream\":false}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"Plain answer with several words.\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"word\",\"system\":\"S\"}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"word\",\"done\":false}\n{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"word\",\"system\":\"S\",\"stream\":false}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"word\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"empty\",\"system\":\"S\"}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"empty\",\"system\":\"S\",\"stream\":false}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"ocr\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"tool\",\"system\":\"S\"}",
+    "status": 400,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"fake provider: /api/generate cannot return tool calls\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"tool\",\"system\":\"S\",\"stream\":false}",
+    "status": 400,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"fake provider: /api/generate cannot return tool calls\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"fail\",\"system\":\"S\"}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"fail\",\"system\":\"S\",\"stream\":false}",
+    "status": 503,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"scripted_error\",\"message\":\"overloaded\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"nothing\",\"system\":\"S\"}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for ollama-generate request (lastUser: nothing)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"ocr\",\"prompt\":\"nothing\",\"system\":\"S\",\"stream\":false}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for ollama-generate request (lastUser: nothing)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Plain answer with several words.\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"Plain answer with several words.\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"text\"}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"Plain answer with\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\" several words.\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   }
+  ],
+  "log": [
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "unicode",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "unicode",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "unicode",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "unicode",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "unicode",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "unicode",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "both",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "both",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "both",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "both",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "both",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "both",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 7,
+    "lastUser": "fail plain",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 7,
+    "lastUser": "fail plain",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 7,
+    "lastUser": "fail plain",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 7,
+    "lastUser": "fail plain",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 7,
+    "lastUser": "fail plain",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 7,
+    "lastUser": "fail plain",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "nothing scripted",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "nothing scripted",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": null,
+    "lastUser": "nothing scripted",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": null,
+    "lastUser": "nothing scripted",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": null,
+    "lastUser": "nothing scripted",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": null,
+    "lastUser": "nothing scripted",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 1,
+    "lastUser": "word",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 3,
+    "lastUser": "empty",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 4,
+    "lastUser": "tool",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": 6,
+    "lastUser": "fail",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": null,
+    "lastUser": "nothing",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "ocr",
+    "rule": null,
+    "lastUser": "nothing",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "text",
+    "afterTool": false,
+    "tools": 0
+   }
+  ],
+  "unmatched": [
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "nothing scripted",
+     "allText": "\nnothing scripted",
+     "tools": [
+      "lookup",
+      "other"
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": true,
+     "system": "",
+     "lastUser": "nothing scripted",
+     "allText": "\nnothing scripted",
+     "tools": [
+      "lookup",
+      "other"
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "view": {
+     "api": "anthropic",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "nothing scripted",
+     "allText": "\nnothing scripted",
+     "tools": [
+      "lookup",
+      ""
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "view": {
+     "api": "anthropic",
+     "model": "m",
+     "stream": true,
+     "system": "",
+     "lastUser": "nothing scripted",
+     "allText": "\nnothing scripted",
+     "tools": [
+      "lookup",
+      ""
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/api/chat",
+    "view": {
+     "api": "ollama",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "nothing scripted",
+     "allText": "\nnothing scripted",
+     "tools": [
+      "lookup",
+      "other"
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/api/chat",
+    "view": {
+     "api": "ollama",
+     "model": "m",
+     "stream": true,
+     "system": "",
+     "lastUser": "nothing scripted",
+     "allText": "\nnothing scripted",
+     "tools": [
+      "lookup",
+      "other"
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/api/generate",
+    "view": {
+     "api": "ollama-generate",
+     "model": "ocr",
+     "stream": true,
+     "system": "S",
+     "lastUser": "nothing",
+     "allText": "S\nnothing",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/api/generate",
+    "view": {
+     "api": "ollama-generate",
+     "model": "ocr",
+     "stream": false,
+     "system": "S",
+     "lastUser": "nothing",
+     "allText": "S\nnothing",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   }
+  ]
+ },
+ {
+  "name": "every match condition",
+  "script": {
+   "rules": [
+    {
+     "match": {
+      "api": "anthropic",
+      "lastUser": "^who$"
+     },
+     "reply": {
+      "text": "anthropic only"
+     }
+    },
+    {
+     "match": {
+      "model": "^big-",
+      "lastUser": "^who$"
+     },
+     "reply": {
+      "text": "big model"
+     }
+    },
+    {
+     "match": {
+      "system": "terse.*kind"
+     },
+     "reply": {
+      "text": "system over lines"
+     }
+    },
+    {
+     "match": {
+      "anyText": "needle"
+     },
+     "reply": {
+      "text": "found anywhere"
+     }
+    },
+    {
+     "match": {
+      "tool": "lookup",
+      "lastUser": "^offered$"
+     },
+     "reply": {
+      "text": "tool offered"
+     }
+    },
+    {
+     "match": {
+      "afterTool": true,
+      "lastCall": "lookup"
+     },
+     "reply": {
+      "text": "after lookup"
+     }
+    },
+    {
+     "match": {
+      "afterTool": true
+     },
+     "reply": {
+      "text": "after some tool"
+     }
+    },
+    {
+     "match": {
+      "afterTool": false,
+      "lastCall": "lookup"
+     },
+     "reply": {
+      "text": "called earlier"
+     }
+    },
+    {
+     "match": {
+      "lastUser": "^once$"
+     },
+     "times": 1,
+     "reply": {
+      "text": "first"
+     }
+    },
+    {
+     "match": {
+      "lastUser": "",
+      "model": "^m$"
+     },
+     "times": 2,
+     "reply": {
+      "text": "fallback"
+     }
+    }
+   ],
+   "models": [
+    "a",
+    "b/c"
+   ]
+  },
+  "exchanges": [
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"fallback\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"fallback\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"anthropic only\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"anthropic\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" only\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for ollama request (lastUser: who)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for ollama request (lastUser: who)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"big-1\",\"messages\":[{\"role\":\"user\",\"content\":\"who\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"big-1\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"big model\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"messages\":[{\"role\":\"user\",\"content\":\"who\"}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: who)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"system\",\"content\":\"be terse\"},{\"role\":\"system\",\"content\":\"and kind\"},{\"role\":\"user\",\"content\":\"x\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"system over lines\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"system\":[{\"type\":\"text\",\"text\":\"terse\"},{\"type\":\"text\",\"text\":\"kind\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"system over lines\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"system\",\"content\":\"terse\\nkind\"},{\"role\":\"user\",\"content\":\"x\"}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"system over\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\" lines\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"a needle\"},{\"role\":\"assistant\",\"content\":\"ok\"},{\"role\":\"user\",\"content\":\"x\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"found anywhere\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{}},{\"type\":\"text\",\"text\":\"needle\"}]},{\"role\":\"user\",\"content\":\"x\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"found anywhere\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"tool offered\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"tool offered\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"tool offered\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"tool offered\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"tool offered\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"tool offered\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"offered\"}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: offered)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"sunny\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"after lookup\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"lookup\",\"arguments\":{}}}]},{\"role\":\"tool\",\"content\":\"sunny\"}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"after lookup\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"lookup\",\"input\":{}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"text\",\"text\":\"sunny\"}]}]}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"after lookup\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"z\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"lookup\",\"input\":{}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"sunny\"}]},{\"role\":\"assistant\",\"content\":\"done\"},{\"role\":\"user\",\"content\":\"next\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"z\",\"content\":[{\"type\":\"text\",\"text\":\"called earlier\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"other\",\"arguments\":\"{}\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"sunny\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"after some tool\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"other\",\"arguments\":{}}}]},{\"role\":\"tool\",\"content\":\"sunny\"}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"after some\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\" tool\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"other\",\"input\":{}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":[{\"type\":\"text\",\"text\":\"sunny\"}]}]}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"after some tool\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"z\",\"messages\":[{\"role\":\"user\",\"content\":\"q\"},{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"other\",\"input\":{}}]},{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"t\",\"content\":\"sunny\"}]},{\"role\":\"assistant\",\"content\":\"done\"},{\"role\":\"user\",\"content\":\"next\"}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for anthropic request (lastUser: next)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"once\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"first\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"once\"}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: once)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"once\"}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: once)\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"once\"}]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: once)\"}}"
+   },
+   {
+    "method": "GET",
+    "path": "/v1/models?x=1",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"data\":[{\"id\":\"a\",\"object\":\"model\",\"created\":1,\"owned_by\":\"conformance\"},{\"id\":\"b/c\",\"object\":\"model\",\"created\":1,\"owned_by\":\"conformance\"}]}"
+   },
+   {
+    "method": "GET",
+    "path": "/v1/model/info",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"data\":[{\"model_name\":\"a\",\"litellm_params\":{\"model\":\"openai/a\"}},{\"model_name\":\"b/c\",\"litellm_params\":{\"model\":\"openai/b/c\"}}]}"
+   },
+   {
+    "method": "GET",
+    "path": "/v1/health/liveliness",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"status\":\"ok\"}"
+   },
+   {
+    "method": "GET",
+    "path": "/api/tags",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"models\":[{\"name\":\"a\",\"model\":\"a\",\"modified_at\":\"2026-01-01T00:00:00Z\",\"size\":1,\"digest\":\"fake\",\"details\":{\"parameter_size\":\"8B\",\"family\":\"fake\"}},{\"name\":\"b/c\",\"model\":\"b/c\",\"modified_at\":\"2026-01-01T00:00:00Z\",\"size\":1,\"digest\":\"fake\",\"details\":{\"parameter_size\":\"8B\",\"family\":\"fake\"}}]}"
+   },
+   {
+    "method": "GET",
+    "path": "/api/version",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"version\":\"0.0.0-conformance\"}"
+   },
+   {
+    "method": "GET",
+    "path": "/",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"status\":\"fake provider ok\"}"
+   },
+   {
+    "method": "HEAD",
+    "path": "/anything",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": ""
+   },
+   {
+    "method": "GET",
+    "path": "/searxng/search?q=a&format=json",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"results\":[{\"title\":\"Conformance result\",\"url\":\"https://example.invalid/\",\"content\":\"Fixed search snippet.\",\"engine\":\"conformance\"}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/show",
+    "body": "{\"model\":\"x\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"details\":{\"parameter_size\":\"8B\",\"family\":\"fake\"},\"model_info\":{\"general.context_length\":32768},\"capabilities\":[\"completion\",\"tools\"]}"
+   }
+  ],
+  "log": [
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 9,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 9,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": null,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": null,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "big-1",
+    "rule": 1,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "",
+    "rule": null,
+    "lastUser": "who",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "x",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "x",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 2,
+    "lastUser": "x",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "x",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 3,
+    "lastUser": "x",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 4,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "offered",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "q",
+    "afterTool": true,
+    "tools": 0
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "q",
+    "afterTool": true,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 5,
+    "lastUser": "q",
+    "afterTool": true,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "z",
+    "rule": 7,
+    "lastUser": "next",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "q",
+    "afterTool": true,
+    "tools": 0
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "q",
+    "afterTool": true,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 6,
+    "lastUser": "q",
+    "afterTool": true,
+    "tools": 0
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "z",
+    "rule": null,
+    "lastUser": "next",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 8,
+    "lastUser": "once",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "once",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "once",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "once",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "models",
+    "path": "/v1/models",
+    "model": "",
+    "rule": null
+   },
+   {
+    "api": "models",
+    "path": "/v1/model/info",
+    "model": "",
+    "rule": null
+   },
+   {
+    "api": "health",
+    "path": "/v1/health/liveliness",
+    "model": "",
+    "rule": null
+   }
+  ],
+  "unmatched": [
+   {
+    "path": "/api/chat",
+    "view": {
+     "api": "ollama",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "who",
+     "allText": "\nwho",
+     "tools": [
+      "lookup",
+      "other"
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/api/chat",
+    "view": {
+     "api": "ollama",
+     "model": "m",
+     "stream": true,
+     "system": "",
+     "lastUser": "who",
+     "allText": "\nwho",
+     "tools": [
+      "lookup",
+      "other"
+     ],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "",
+     "stream": false,
+     "system": "",
+     "lastUser": "who",
+     "allText": "\nwho",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "offered",
+     "allText": "\noffered",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/messages",
+    "view": {
+     "api": "anthropic",
+     "model": "z",
+     "stream": false,
+     "system": "",
+     "lastUser": "next",
+     "allText": "\nq\n\nsunny\ndone\nnext",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": [
+      "other"
+     ]
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "once",
+     "allText": "\nonce",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "once",
+     "allText": "\nonce",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "once",
+     "allText": "\nonce",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   }
+  ]
+ },
+ {
+  "name": "unknown and broken requests",
+  "script": {
+   "rules": [
+    {
+     "times": 1,
+     "reply": {
+      "text": "still available"
+     }
+    }
+   ]
+  },
+  "exchanges": [
+   {
+    "method": "GET",
+    "path": "/unexpected",
+    "body": null,
+    "status": 404,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"fake provider: unknown route GET /unexpected\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/unexpected",
+    "body": "{}",
+    "status": 404,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"fake provider: unknown route POST /unexpected\"}"
+   },
+   {
+    "method": "DELETE",
+    "path": "/unexpected",
+    "body": null,
+    "status": 404,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"fake provider: unknown route DELETE /unexpected\"}"
+   },
+   {
+    "method": "GET",
+    "path": "/v1/models",
+    "body": null,
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"data\":[{\"id\":\"fake-model\",\"object\":\"model\",\"created\":1,\"owned_by\":\"conformance\"}]}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{bad",
+    "status": 400,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"request body is not JSON: {bad\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"long\": \"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü",
+    "status": 400,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"request body is not JSON: {\\\"long\\\": \\\"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü\"}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"still available\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[]}",
+    "status": 500,
+    "contentType": "application/json",
+    "reply": "{\"error\":{\"type\":\"conformance_unmatched\",\"message\":\"conformance fake provider: no scripted reply for openai request (lastUser: )\"}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "nope",
+    "status": 400,
+    "contentType": "application/json",
+    "reply": "{\"error\":\"request body is not JSON: nope\"}"
+   }
+  ],
+  "log": [
+   {
+    "api": "invalid",
+    "path": "/unexpected",
+    "model": "",
+    "rule": null,
+    "lastUser": "unknown route GET /unexpected"
+   },
+   {
+    "api": "invalid",
+    "path": "/unexpected",
+    "model": "",
+    "rule": null,
+    "lastUser": "unknown route POST /unexpected"
+   },
+   {
+    "api": "invalid",
+    "path": "/unexpected",
+    "model": "",
+    "rule": null,
+    "lastUser": "unknown route DELETE /unexpected"
+   },
+   {
+    "api": "models",
+    "path": "/v1/models",
+    "model": "",
+    "rule": null
+   },
+   {
+    "api": "invalid",
+    "path": "/v1/chat/completions",
+    "model": "",
+    "rule": null,
+    "lastUser": "request body is not JSON: {bad"
+   },
+   {
+    "api": "invalid",
+    "path": "/v1/chat/completions",
+    "model": "",
+    "rule": null,
+    "lastUser": "request body is not JSON: {\"long\": \"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "",
+    "rule": 0,
+    "lastUser": "",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": null,
+    "lastUser": "",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "invalid",
+    "path": "/v1/embeddings",
+    "model": "",
+    "rule": null,
+    "lastUser": "request body is not JSON: nope"
+   }
+  ],
+  "unmatched": [
+   {
+    "path": "/unexpected",
+    "view": {
+     "lastUser": "unknown route GET /unexpected"
+    }
+   },
+   {
+    "path": "/unexpected",
+    "view": {
+     "lastUser": "unknown route POST /unexpected"
+    }
+   },
+   {
+    "path": "/unexpected",
+    "view": {
+     "lastUser": "unknown route DELETE /unexpected"
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "lastUser": "request body is not JSON: {bad"
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "lastUser": "request body is not JSON: {\"long\": \"üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+    }
+   },
+   {
+    "path": "/v1/chat/completions",
+    "view": {
+     "api": "openai",
+     "model": "m",
+     "stream": false,
+     "system": "",
+     "lastUser": "",
+     "allText": "",
+     "tools": [],
+     "afterTool": false,
+     "lastCalls": []
+    }
+   },
+   {
+    "path": "/v1/embeddings",
+    "view": {
+     "lastUser": "request body is not JSON: nope"
+    }
+   }
+  ]
+ },
+ {
+  "name": "clocks masked before the log cut",
+  "script": {
+   "rules": [
+    {
+     "reply": {
+      "text": "ok"
+     }
+    }
+   ]
+  },
+  "exchanges": [
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Wednesday, November 25, 2026 23:22 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Wednesday, November 25, 2026 23:22 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Wednesday, November 25, 2026 23:22 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Wednesday, November 25, 2026 23:22 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Wednesday, November 25, 2026 23:22 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Wednesday, November 25, 2026 23:22 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Thursday, November 26, 2026 0:22 (Europe/Berlin). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Thursday, November 26, 2026 0:22 (Europe/Berlin). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Thursday, November 26, 2026 0:22 (Europe/Berlin). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Thursday, November 26, 2026 0:22 (Europe/Berlin). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Thursday, November 26, 2026 0:22 (Europe/Berlin). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Thursday, November 26, 2026 0:22 (Europe/Berlin). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tuesday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tuesday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tuesday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tuesday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tuesday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tuesday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tue, 24 Nov 2026 10:04:51 GMT. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tue, 24 Nov 2026 10:04:51 GMT. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tue, 24 Nov 2026 10:04:51 GMT. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tue, 24 Nov 2026 10:04:51 GMT. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tue, 24 Nov 2026 10:04:51 GMT. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Tue, 24 Nov 2026 10:04:51 GMT. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "data: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}\n\ndata: [DONE]\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":25}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"name\":\"lookup\",\"input_schema\":{\"type\":\"object\"}},{}]}",
+    "status": 200,
+    "contentType": "text/event-stream",
+    "reply": "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fake\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"m\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}\n\nevent: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":25}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":false,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/chat",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}],\"stream\":true,\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}},{\"type\":\"function\",\"function\":{\"name\":\"other\"}}]}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"\"},\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/api/generate",
+    "body": "{\"model\":\"m\",\"prompt\":\"CURRENT DATE/TIME: Friday, May 1, 2026 9:01 (UTC). Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. \"}",
+    "status": 200,
+    "contentType": "application/x-ndjson",
+    "reply": "{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"ok\",\"done\":false}\n{\"model\":\"m\",\"created_at\":\"2026-01-01T00:00:00Z\",\"response\":\"\",\"done\":true,\"done_reason\":\"stop\",\"total_duration\":1,\"load_duration\":1,\"prompt_eval_count\":100,\"prompt_eval_duration\":1,\"eval_count\":25,\"eval_duration\":1}\n"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑ab🦑tail\"}]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"id\":\"chatcmpl-fake\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":25,\"total_tokens\":125}}"
+   }
+  ],
+  "log": [
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <http-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <http-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <http-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <http-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <http-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <http-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit fo",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit fo",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit fo",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "anthropic",
+    "path": "/v1/messages",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit fo",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit fo",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama",
+    "path": "/api/chat",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: Someday, May 5, 2026 9:01. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit fo",
+    "afterTool": false,
+    "tools": 2
+   },
+   {
+    "api": "ollama-generate",
+    "path": "/api/generate",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "CURRENT DATE/TIME: <long-date>. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: audit folder. Task: au",
+    "afterTool": false,
+    "tools": 0
+   },
+   {
+    "api": "openai",
+    "path": "/v1/chat/completions",
+    "model": "m",
+    "rule": 0,
+    "lastUser": "🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑🦑ab",
+    "afterTool": false,
+    "tools": 0
+   }
+  ],
+  "unmatched": []
+ },
+ {
+  "name": "embeddings 0",
+  "script": {
+   "rules": []
+  },
+  "exchanges": [
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{\"model\":\"e\",\"input\":[\"pricing of the product\",\"Cost, charge and PRICES!\",\"\",\"the and for\",\"Grüße 世界 𝒳𝒴𝒵𝒳𝒴𝒵 naïve ΑΣ\",\"same same İstanbul\",\"ab a1 a1b2c3 x\"]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"model\":\"e\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{\"object\":\"embedding\",\"index\":1,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{\"object\":\"embedding\",\"index\":2,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]},{\"object\":\"embedding\",\"index\":3,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]},{\"object\":\"embedding\",\"index\":4,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{\"object\":\"embedding\",\"index\":5,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{\"object\":\"embedding\",\"index\":6,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],\"usage\":{\"prompt_tokens\":7,\"total_tokens\":7}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{\"model\":\"e\",\"input\":\"one string\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"model\":\"e\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]}],\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embed",
+    "body": "{\"model\":\"e\",\"input\":\"pricing of the product\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"e\",\"embeddings\":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embed",
+    "body": "{\"model\":\"e\",\"input\":[\"alpha beta\",\"gamma\"]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"e\",\"embeddings\":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embeddings",
+    "body": "{\"model\":\"e\",\"prompt\":\"pricing of the product\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"
+   }
+  ],
+  "log": [
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embed",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embed",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embeddings",
+    "model": "e",
+    "rule": null
+   }
+  ],
+  "unmatched": []
+ },
+ {
+  "name": "embeddings 1",
+  "script": {
+   "rules": [],
+   "embedding": {
+    "dimension": 8
+   }
+  },
+  "exchanges": [
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{\"model\":\"e\",\"input\":[\"pricing of the product\",\"Cost, charge and PRICES!\",\"\",\"the and for\",\"Grüße 世界 𝒳𝒴𝒵𝒳𝒴𝒵 naïve ΑΣ\",\"same same İstanbul\",\"ab a1 a1b2c3 x\"]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"model\":\"e\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0.7071067811865475,0,0,0.7071067811865475,0]},{\"object\":\"embedding\",\"index\":1,\"embedding\":[0.5773502691896258,0,0.5773502691896258,0,0,0,0.5773502691896258,0]},{\"object\":\"embedding\",\"index\":2,\"embedding\":[0,0,0,0,1,0,0,0]},{\"object\":\"embedding\",\"index\":3,\"embedding\":[0,0,0,0,1,0,0,0]},{\"object\":\"embedding\",\"index\":4,\"embedding\":[0.5773502691896258,0,0,0,0.5773502691896258,0,0,0.5773502691896258]},{\"object\":\"embedding\",\"index\":5,\"embedding\":[0,0,0,0.7071067811865475,0,0.7071067811865475,0,0]},{\"object\":\"embedding\",\"index\":6,\"embedding\":[0,0,0,0,1,0,0,0]}],\"usage\":{\"prompt_tokens\":7,\"total_tokens\":7}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{\"model\":\"e\",\"input\":\"one string\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"model\":\"e\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0,1]}],\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,1,0,0,0]}],\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embed",
+    "body": "{\"model\":\"e\",\"input\":\"pricing of the product\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"e\",\"embeddings\":[[0,0,0,0.7071067811865475,0,0,0.7071067811865475,0]]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embed",
+    "body": "{\"model\":\"e\",\"input\":[\"alpha beta\",\"gamma\"]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"e\",\"embeddings\":[[0,0,0,0.7071067811865475,0,0,0,0.7071067811865475],[0,0,1,0,0,0,0,0]]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embeddings",
+    "body": "{\"model\":\"e\",\"prompt\":\"pricing of the product\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"embedding\":[0,0,0,0.7071067811865475,0,0,0.7071067811865475,0]}"
+   }
+  ],
+  "log": [
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embed",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embed",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embeddings",
+    "model": "e",
+    "rule": null
+   }
+  ],
+  "unmatched": []
+ },
+ {
+  "name": "embeddings 2",
+  "script": {
+   "rules": [],
+   "embedding": {
+    "dimension": 64,
+    "aliases": {
+     "cost": "price",
+     "charge": "price"
+    }
+   }
+  },
+  "exchanges": [
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{\"model\":\"e\",\"input\":[\"pricing of the product\",\"Cost, charge and PRICES!\",\"\",\"the and for\",\"Grüße 世界 𝒳𝒴𝒵𝒳𝒴𝒵 naïve ΑΣ\",\"same same İstanbul\",\"ab a1 a1b2c3 x\"]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"model\":\"e\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{\"object\":\"embedding\",\"index\":1,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]},{\"object\":\"embedding\",\"index\":2,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]},{\"object\":\"embedding\",\"index\":3,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]},{\"object\":\"embedding\",\"index\":4,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.5773502691896258]},{\"object\":\"embedding\",\"index\":5,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0]},{\"object\":\"embedding\",\"index\":6,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],\"usage\":{\"prompt_tokens\":7,\"total_tokens\":7}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{\"model\":\"e\",\"input\":\"one string\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"model\":\"e\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}],\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+   },
+   {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "body": "{}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"object\":\"list\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0]}],\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embed",
+    "body": "{\"model\":\"e\",\"input\":\"pricing of the product\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"e\",\"embeddings\":[[0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embed",
+    "body": "{\"model\":\"e\",\"input\":[\"alpha beta\",\"gamma\"]}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"model\":\"e\",\"embeddings\":[[0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]}"
+   },
+   {
+    "method": "POST",
+    "path": "/api/embeddings",
+    "body": "{\"model\":\"e\",\"prompt\":\"pricing of the product\"}",
+    "status": 200,
+    "contentType": "application/json",
+    "reply": "{\"embedding\":[0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0.7071067811865475,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"
+   }
+  ],
+  "log": [
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/v1/embeddings",
+    "model": "",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embed",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embed",
+    "model": "e",
+    "rule": null
+   },
+   {
+    "api": "embeddings",
+    "path": "/api/embeddings",
+    "model": "e",
+    "rule": null
+   }
+  ],
+  "unmatched": []
+ }
+]
