@@ -53,11 +53,11 @@ Order:
      the plugins themselves are next.
    - The double-send race when a steer meets the end of a turn was carried
      over from Node (`rust/crates/octipus-agent/src/service/mod.rs:1609`).
-1. **Provider compliance.**
-   - A Claude subscription login serves only its owner. Rooms are
-     unaffected: each member's turn uses their own login.
-   - Other subscription logins get an information bubble and a "Subscription
-     logins and provider terms" docs page with a risk-by-use table.
+1. **Provider terms.**
+   - Subscription logins get an information bubble and a "Subscription logins
+     and provider terms" docs page with a risk-by-use table. A login that
+     several people use gets a clear warning; nothing is blocked.
+   - The My models form says what each CLI accepts.
    - No rotation between logins of one subscription to get past a usage
      limit.
 2. **Quick wins.**
