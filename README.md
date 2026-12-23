@@ -96,8 +96,10 @@ use `octi update` for subsequent updates.
 - **Connect tools and models.** Configure access to files, Git, shell, browser,
   and external services. Use skills and roles to package an agent's instructions
   and permissions, or connect tools over MCP.
-- **Review what happened.** Inspect session activity, usage, files, and Git
-  changes. Set budgets and permissions and review the execution record.
+- **Review what happened.** Open **Session tools** in chat to inspect usage,
+  files and Git changes. Expand any agent in **Activity** for its recorded
+  details. **Session updates** holds longer messages. Use **Plan** in the
+  header to review steps, evidence and feedback.
 
 The [roadmap](ROADMAP.md) tracks upcoming work. The
 [changelog](CHANGELOG.md) covers shipped changes and upgrade notes.

@@ -44,7 +44,7 @@ export default function SessionModelControlsPanel({ sessionId }: { sessionId: st
         </p>
       )}
       {shown.map((run) => (
-        <div key={run.id} className="rounded-lg border border-outline-variant/60 p-2 text-xs">
+        <div key={run.id} className="rounded-xl bg-surface-container-low p-4 text-xs">
           <p className="text-on-surface-variant">
             {run.root ? 'Coordinator' : run.role} · {run.status === 'running' ? 'running' : 'latest run'}
           </p>
@@ -65,7 +65,7 @@ export default function SessionModelControlsPanel({ sessionId }: { sessionId: st
       {data?.editable === false && <p className="text-xs text-on-surface-variant">Choose Companion's model in Companion settings.</p>}
       {!!data?.bindings.length && data.editable !== false && (
         <details onToggle={(e) => setEditing(e.currentTarget.open)}>
-          <summary className="cursor-pointer text-xs text-primary">
+          <summary className="cursor-pointer text-sm font-medium text-primary">
             Models for this session{data.overrides.length ? ` · ${data.overrides.length} overrides` : ''}
           </summary>
           <p className="my-2 text-xs text-on-surface-variant">
@@ -106,7 +106,7 @@ function BindingEditor({
   );
   // Remount for each scope/saved value, so a session/agent switch never retains another form's draft.
   return (
-    <div className="rounded-lg border border-outline-variant/60 p-2 space-y-2 text-xs">
+    <div className="rounded-xl bg-surface-container-low p-4 space-y-2 text-xs">
       <p className="font-medium">
         {binding.topic} · {binding.adapter}
       </p>
@@ -117,7 +117,7 @@ function BindingEditor({
           aria-label={`Agent for ${binding.topic} ${binding.modelName}`}
           value={role}
           onChange={(e) => setRole(e.target.value)}
-          className="mt-1 w-full bg-surface-container border border-outline-variant rounded-sm p-2"
+          className="mt-1 w-full bg-surface-container border border-outline-variant rounded-lg p-2"
         >
           <option value="">All agents on this topic</option>
           {Array.from(new Set(['general', 'coding', 'review', 'qa', ...data.runs.map((r) => r.role)])).map((r) => (
@@ -218,7 +218,7 @@ function OverrideForm({
             onChange={setModel}
             models={catalog.data?.models.length ? catalog.data.models : binding.models}
             defaultLabel={`Use configured default${binding.model ? ` (${binding.model})` : ' (vendor default)'}`}
-            className="mt-1 w-full bg-surface-container border border-outline-variant rounded-sm p-2"
+            className="mt-1 w-full bg-surface-container border border-outline-variant rounded-lg p-2"
           />
         </div>
       )}
@@ -235,7 +235,7 @@ function OverrideForm({
             aria-label={`Effort for ${binding.topic} ${binding.modelName}`}
             value={effort}
             onChange={(e) => setEffort(e.target.value)}
-            className="mt-1 w-full bg-surface-container border border-outline-variant rounded-sm p-2"
+            className="mt-1 w-full bg-surface-container border border-outline-variant rounded-lg p-2"
           >
             <option value="">Use configured default{binding.effort ? ` (${binding.effort})` : ''}</option>
             {binding.efforts.map((e) => (

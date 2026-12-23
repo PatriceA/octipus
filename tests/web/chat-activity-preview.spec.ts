@@ -20,7 +20,8 @@ test('desktop activity shows live work, tool details, queue order and the reques
   await expect(page.getByTestId('chat-timeline').getByText('Read project brief')).toHaveCount(0);
   const inspector = page.getByRole('dialog', { name: 'Session tools' });
   await strip.getByRole('button', { name: 'View activity' }).click();
-  await inspector.getByText('1 tool call', { exact: true }).click();
+  await inspector.locator('summary').filter({ hasText: 'research' }).click();
+  await expect(inspector.getByText('1 tool call', { exact: true })).toBeVisible();
   await expect(inspector.getByText('Read project brief', { exact: true })).toBeVisible();
   await inspector.getByRole('button', { name: 'Close session tools' }).click();
 
@@ -37,6 +38,8 @@ test('desktop activity shows live work, tool details, queue order and the reques
   gateway.event('chat.response', { turnId, response: { outcome: 'failed', response: 'Model connection failed' } }, 'sess-1');
   await expect(strip.getByRole('status')).toContainText('Failed');
   await strip.getByRole('button', { name: 'View activity' }).click();
+  await expect(inspector.getByText('Model connection failed', { exact: true })).toBeHidden();
+  await inspector.locator('summary').filter({ hasText: 'Session updates' }).click();
   await expect(inspector.getByText('Model connection failed', { exact: true })).toBeVisible();
   await inspector.getByRole('button', { name: 'Close session tools' }).click();
 
@@ -50,6 +53,7 @@ test('desktop activity shows live work, tool details, queue order and the reques
   gateway.send({ type: 'error', sessionId: 'sess-1', turnId: retryTurnId, code: 'FORBIDDEN', message: 'This session is read only' });
   await expect(strip.getByRole('status')).toContainText('Failed');
   await strip.getByRole('button', { name: 'View activity' }).click();
+  await inspector.locator('summary').filter({ hasText: 'Session updates' }).click();
   await expect(inspector.getByText('This session is read only', { exact: true })).toBeVisible();
   await inspector.getByRole('button', { name: 'Close session tools' }).click();
 

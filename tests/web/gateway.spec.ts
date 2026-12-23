@@ -38,6 +38,7 @@ test('two tabs of one user both receive the user\'s events', async ({ authentica
     const activity = tab.getByRole('region', { name: 'Chat activity' });
     await expect(activity.getByRole('status')).toHaveText('Failed');
     const inspector = await openChatTool(tab, 'Activity');
+    await inspector.locator('summary').filter({ hasText: 'Session updates' }).click();
     await expect(inspector.getByRole('list', { name: 'Session updates' }).getByText('Error: model unavailable')).toBeVisible();
   }
 });

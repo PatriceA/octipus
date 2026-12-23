@@ -9,6 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Session tools opens with a compact agent timeline. Expand a run for its
+  recorded details or open Session updates for narration. Plan stays in the
+  header, Usage separates totals from breakdowns, and chat avatars stay still.
+
 - The workspace uses an ocean background, floating dock and compact launcher.
   Settings are grouped, Notes responds to its window width, and window placement
   previews show where each view will go. Mail, Calendar, Contacts and Cases

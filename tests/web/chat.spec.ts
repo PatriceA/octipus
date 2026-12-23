@@ -202,6 +202,7 @@ test.describe('chat page', () => {
       toolCalls: toolStarts.slice(-44).flatMap((event) => event.data.toolCalls),
     }, 'sess-1');
     const activity = (await openChatTool(page, 'Activity')).getByRole('region', { name: 'Agent activity' });
+    await activity.locator('summary').filter({ hasText: 'general' }).click();
     await expect(activity.getByText('44 tool calls')).toBeVisible();
 
     releaseHistory = true;
