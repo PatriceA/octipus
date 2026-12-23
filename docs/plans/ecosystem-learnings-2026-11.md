@@ -1,11 +1,11 @@
 # What to take from T3 Code, Orca, OpenBot, OpenMausBot and Hermes Agent (2026-11)
 
-Date: 2026-11-25, updated 2026-11-28
-Status: planned, queued after the backend port to Rust. 0.8.0 is the last
-Node.js release; this work starts on the Rust backend
-([roadmap](../../ROADMAP.md#big-break-the-backend-moves-to-rust)). Nothing here is started.
-File references (`src/...`) point to the Node.js backend as of 0.7.0. They move
-with the port; the behaviour they describe remains the requirement.
+Date: 2026-11-25, updated 2026-12-23
+Status: next in line now that the Rust backend is on `main` (PR #634; `v0.8.0`
+is the last Node.js release). Checked against `main` at `095edf6` on
+2026-12-23; see [where it stands](#where-it-stands-on-the-rust-backend-2026-12-23).
+File references point to the Rust backend (`rust/crates/...`) and the
+clients (`web/`, `src/`).
 
 Decided 2026-11-25:
 - Codex moves to the app-server and Antigravity to ACP, through a generic ACP
@@ -23,6 +23,45 @@ subscriptions. This plan keeps only what Octipus lacks or does worse, checked
 against the Octipus code on 2026-11-25. Ideas that only one project has rank
 lower than ideas several projects converged on. Section G adds Hermes Agent
 (NousResearch), checked on 2026-11-28 for product direction and adoption.
+
+## Where it stands on the Rust backend (2026-12-23)
+
+No item is done. Two commits moved items partway: the Studio mascots and the
+draggable in-window companion (#643, refreshed in #660), and the "Needs you"
+status in the session list and launcher (#644, #648).
+
+| Item | Status | Where it stands |
+|---|---|---|
+| A1 usage-limit wait | Partial (base) | Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
+| A2 cache-timed compaction | Not started | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
+| A3 schedule gates | **Regressed in the port** | `octipus-api/src/schedule_fire.rs:17-18`: a schedule `watch` is not probed and the run always goes ahead. Watch kinds are only validated (`routes/hooks/rules.rs:99`). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
+| B1 avatar | Partial | Studio characters with frames for working, listening and waiting (`web/components/companion/companion-avatar.tsx`, `web/public/desktop-companion/`); reduced motion and hidden tabs honoured; `followPointer` still unused; no beats, blink, shared clock or per-state pictures |
+| B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
+| B3 approvals from the tray | Partial | Animated tray icon (`web/src-tauri/src/companion.rs`), no approvals in its menu; the in-window companion is not always on top |
+| B4–B6 | Not started | Suggestions are still a static list (`octipus-api/src/routes/hooks/suggestions.rs`); the away digest exists (`web/components/dashboard/away-digest.tsx`) |
+| C1–C7 | Not started | MCP clients use static headers (`octipus-tools/src/mcp_client/config.rs:140-255`); inline UI exists for C3 (`web/components/chat/inline-ui/`); no deep links, ICS feed, Discord or Mattermost |
+| D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
+| D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
+| E1–E5 | Not started | |
+| F2 Codex app-server | Not started | Root runs use `codex exec --json` (`cli_agent/args.rs:769-773`) |
+| F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
+| F5 Claude owner only | Not started | Row rules in `octipus-models/src/resolve.rs:118-156`; `sharedUse` honoured (`resolve.rs:155`, `octipus-agent/src/swarm/routing.rs:119`); install rows always receive the server's `CLAUDE_CODE_OAUTH_TOKEN` (`worker.rs:364-366`), as in Node |
+| F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
+| F7, F8 | Not started | Backup bindings check only that the backup differs (`octipus-api/src/routes/topics.rs:615`); no vendor rule at run time (`octipus-agent/src/swarm/attempts.rs:243`) |
+| G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
+| G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
+
+Found in the check and not in the known-issues register:
+
+1. **Schedule `watch` probing is gone** (A3 above). Restore it before adding a
+   `command` kind.
+2. **OpenTelemetry export is gone.** Node 0.8.0 exported OTLP traces
+   (`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing (OpenTelemetry)"); the Rust
+   backend has no OTLP code and the doc now covers Prometheus only. The
+   accepted deviations of the port do not list it. This blocks the Langfuse
+   recipe in the [store plugins plan](store-plugins-and-core-extensions-2026-11.md).
+3. **The plugin store cannot run on the Rust host**
+   ([store plugins plan, P0](store-plugins-and-core-extensions-2026-11.md#p0-bring-the-plugin-store-onto-the-rust-host)).
 
 ## Licences
 
@@ -52,8 +91,8 @@ Multi-repo projects (top request at Orca #1099 and T3 #1453), a headless
 server with a web client (Orca #4280, #10687), Telegram/Teams/WhatsApp
 channels (Orca users still ask), Tauri instead of Electron (Orca's memory and
 GPU leaks #19831, #38108, #42961), Docker execution environments, explicit
-send modes (`auto | queue | steer | restart`), and schedule gates for
-url/file/tasks/inbox/github_prs (`src/hooks/schedule-watch.ts`).
+and explicit send modes (`auto | queue | steer | restart`). Schedule gates
+for url/file/tasks/inbox/github_prs existed in Node but were not ported (A3).
 
 ---
 
@@ -63,8 +102,11 @@ url/file/tasks/inbox/github_prs (`src/hooks/schedule-watch.ts`).
 
 Seen in: T3 `UsageLimitRecoveryWorker.ts`, Orca `bot-item-usage-limit-wait.ts`.
 
-Exists: `src/models/quota-tracker.ts` stores `exhausted` and `resetsAt`;
-`cli-agent-worker.ts` falls back to another provider when one is bound.
+Exists: the quota entry stores `exhausted` and `resetsAt`
+(`octipus-api/src/cli_host.rs:1078-1125`); the CLI worker refuses while
+exhausted and falls back to another provider when one is bound
+(`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with
+`providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`).
 
 Change:
 1. When a CLI run fails on a usage limit and no backup lane is bound (or the
@@ -87,7 +129,9 @@ Effort: low–medium.
 
 Seen in: T3 `IdleCompaction.ts`, OpenBot `cache-expiry-compaction.ts`.
 
-Exists: `src/core/cli-compaction.ts`, `src/core/agent/session-compaction.ts`.
+Exists: `octipus-tools/src/cli_agent/compaction.rs`,
+`octipus-agent/src/session_compaction.rs`; TTLs in
+`octipus-models/src/prompt_cache.rs:30-50`.
 
 Change:
 1. Measure first: log, per CLI session, idle gaps against the cache TTL
@@ -105,11 +149,18 @@ Effort: low.
 Seen in: Orca `--precheck`, OpenMausBot proactive routines, OpenBot
 `no_update` / `report_failure`.
 
-Exists: schedule `watch` sources (url, file, tasks, inbox, github_prs);
-Companion report gate.
+Exists: the Companion report gate and a once-per-streak `schedule_failed`
+notice (`octipus-api/src/schedule_fire.rs:10`). The schedule `watch` sources
+(url, file, tasks, inbox, github_prs) are validated
+(`routes/hooks/rules.rs:99`) but, since the port, never probed
+(`schedule_fire.rs:17-18`).
 
 Change:
-1. New watch kind `command`: runs in the schedule's execution environment,
+0. **Restore watch probing** in `schedule_fire.rs`, so an unchanged source
+   skips the run again, as it did in Node 0.8.0, and update `docs/HOOKS.md`
+   ("Watch") with it.
+1. New watch kind `command`. Reuse the task queue's `command` wake gate
+   (`octipus-api/src/task_queue.rs`) for the evaluation: runs in the schedule's execution environment,
    non-zero exit records `skipped_precheck`, no tokens spent.
 2. Tools for scheduled and Companion background runs: `no_update` (the run ends
    quietly, no unread count, no notification) and `report_failure` (the turn
@@ -180,10 +231,11 @@ Effort: medium.
 
 Seen in: Orca `bot-look-around-prompt.ts`, `bot-look-around-policy.ts`.
 
-Exists: `src/hooks/suggestions.ts` is a static, integration-based list.
+Exists: `octipus-api/src/routes/hooks/suggestions.rs` is a static,
+integration-based list.
 
 Change:
-1. A read-only Companion sweep (existing `companion/tool-policy.ts`; read
+1. A read-only Companion sweep (existing `octipus-tools/src/companion.rs` tool policy; read
    tools only, enforced at the tool layer) once or twice a day.
 2. Output cards `{title, why, ask, link}`; `ask` is written as the owner's own
    request. Cards appear on Today and, if enabled, in linked chats.
@@ -231,8 +283,9 @@ Seen in: OpenBot (`docs/architecture/integrations.md`), Orca
 (`bot-mcp-apps.ts`). OpenBot's biggest pain cluster is here (#8726, #5817,
 #13492, #9184).
 
-Exists: OAuth for Google and Microsoft (`src/api/routes/oauth.ts`);
-streamable-HTTP MCP with static headers; a definition-driven connector OAuth
+Exists: OAuth for Google and Microsoft (`octipus-api/src/routes/oauth_rest.rs`,
+`octipus-api/src/oauth.rs`); streamable-HTTP MCP with static headers
+(`octipus-tools/src/mcp_client/config.rs:140-255`); a definition-driven connector OAuth
 path with client registration was built and later removed
 (`docs/plans/daily-driver-gaps.md:230`).
 
@@ -342,7 +395,7 @@ Effort: medium.
 - Browser extension element picker: HTML, styles, selector and a screenshot
   into the chat.
 - Claude and Codex plan-usage meters, tightest limit first, warning at 80 %
-  (extend `src/core/cli-plan-usage.ts`, today zai and moonshot only).
+  (extend `octipus-api/src/routes/models_cli.rs`, today zai and Moonshot only).
 - Side chat (`/btw`) that does not enter the main thread's future context.
 - Large pastes (32 KiB or more) become attachments.
 
@@ -371,7 +424,7 @@ allows).
 Seen in: Orca team policy flags, T3 managed policy.
 
 Change: an admin policy file that locks settings, caps the permission mode, and
-can turn off bots, computer use, community plugins and the relay; `octi policy
+can turn off bots, computer use, community plugins and the relay; `octipus policy
 check` validates it. Fits the "Octipus goes enterprise" track.
 
 Effort: low–medium.
@@ -431,7 +484,8 @@ antigravity.google SDK, headless, ACP and FAQ pages; t3code
 
 Implementation lives in the steering plan, S3. This plan decides the
 direction only: `codex exec` stays as a fallback until the acceptance
-workflows pass, then it is removed. The TS Codex SDK is not used.
+workflows pass, then it is removed. No Codex SDK: the TypeScript one spawns
+`codex exec`, and the backend is Rust.
 
 ### F3. Generic ACP adapter
 
@@ -465,7 +519,7 @@ Scope:
    version check at start. Managed downloads are optional and later.
 8. **Tests:** replay fixtures recorded from real agents, plus a fake ACP
    agent for unit tests.
-9. **Library.** Use the official TypeScript ACP library if its licence fits;
+9. **Library.** Use a Rust ACP crate if one exists and its licence fits;
    otherwise write a small JSON-RPC client.
 
 Not in scope: Octipus as an ACP *agent* for editors (separate item if wanted).
@@ -521,7 +575,9 @@ Which logins count:
 - GLM and Kimi rows use their own vendors' keys and are not affected.
 
 Enforcement, at the place every CLI spawn already passes (the install-models
-check in `agent-manager.ts` / `resolve-model.ts`):
+check in `octipus-models/src/resolve.rs` (`personal_row_allowed`,
+`usable_in_space`), plus the child environment in
+`octipus-tools/src/cli_agent/worker.rs` (`cli_env_for`/`build_child_env`)):
 1. **Install CLI rows record their owner.** That is the account whose login is
    in the install's config dir; the setup wizard sets it, or an admin picks it.
    A Claude subscription row with no owner is refused until one is set.
@@ -684,10 +740,10 @@ Effort: low.
 ### F6. Claude stays on the CLI
 
 The Agent SDK bundles and spawns the same binary under the same terms. Octipus
-keeps `claude -p` stream-json. Revisit the TS Agent SDK only if the
-undocumented control requests (`interrupt`, `priority`, `set_model`) break
-between CLI versions. The SDK documents them; that is its only gain for
-Octipus.
+keeps `claude -p` stream-json (`cli_agent/args.rs:628-632`). The TypeScript
+and Python Agent SDKs cannot run in the Rust backend anyway; their docs remain
+the reference for the control requests (`interrupt`, `priority`,
+`set_model`) that the raw protocol leaves undocumented.
 
 ---
 
@@ -772,7 +828,7 @@ Seen in: `hermes setup` detects OpenClaw, Claude Code, Codex, Cursor, Grok
 Bot and OpenBot, and asks "Import your setup from …?" with a plan per item and
 `--dry-run` (`website/docs/user-guide/import-from-other-agents.md`).
 
-Change: in the setup guide and `octi setup`, detect:
+Change: in the setup guide and `octipus setup`, detect:
 - `~/.claude` (skills, `CLAUDE.md`, MCP servers);
 - `~/.codex` (`config.toml` MCP servers, `AGENTS.md`);
 - OpenClaw and Cursor configurations.

@@ -1,11 +1,14 @@
 # Steering v2: messages sent while a CLI turn runs (2026-11)
 
-Date: 2026-11-25, updated 2026-11-28
-Status: planned, queued after the backend port to Rust. 0.8.0 is the last
-Node.js release; this work starts on the Rust backend
-([roadmap](../../ROADMAP.md#big-break-the-backend-moves-to-rust)). Nothing here is started.
-File references (`src/...`) point to the Node.js backend as of 0.7.0. They move
-with the port; the behaviour they describe remains the requirement.
+Date: 2026-11-25, updated 2026-12-23
+Status: next in line now that the Rust backend is on `main` (PR #634; `v0.8.0`
+is the last Node.js release). Checked against `main` at `095edf6` on
+2026-12-23: **no item is started.** The port carried the Node behaviour over
+almost unchanged, including the double-send race (G4/S1). One thing is
+different by design: Companion and monitor wake-ups do not steer a running
+turn. They wait in the turn queue, and monitor wakes run as their own
+unattended turn ([S9](#s9-other-senders)); this stays as it is. File
+references below point to the Rust backend (`rust/crates/...`).
 Builds on §3 "Explicit send modes" of
 [orchestration-gaps-2026-11](orchestration-gaps-2026-11.md),
 which shipped `mode: auto | queue | steer | restart` and the `chat.delivery`
@@ -20,32 +23,37 @@ What works and stays:
 
 - One server path for every send, four modes, an honest outcome
   (`steered | queued | restarted | refused`) with a reason
-  (`src/core/gateway/protocol.ts:351-362`, `message-handler.ts:369-410`).
-- Steers pass the input guard like a normal turn (`message-handler.ts:116`).
+  (`rust/crates/octipus-api/src/gateway/protocol.rs:20,314,344`,
+  `rust/crates/octipus-agent/src/service/mod.rs:1670-1790`; the client schema
+  is `src/shared/gateway-protocol.ts`).
+- Steers pass the input guard like a normal turn (`service/mod.rs:1602`).
   None of the four projects do this.
 - Only the running root is steered; it decides on `steer_child`. A waiting
   `collect_children` wakes without cancelling children
-  (`src/core/agent/steering-target.ts`).
+  (`service/mod.rs:1564-1631`, `steer_running_root`).
 - Room turns and Companion briefings are never steered.
 - Claude: waits for the running tool, sends a streaming `interrupt`, then one
   user message per batch; `--replay-user-messages` gives `steering_submitted`
   and `steering_delivered`; 30 s fallback; unacknowledged input is kept for up
   to two follow-up runs, then a visible note and `guidance_pending`
-  (`src/core/cli-agent-worker.ts:265-350`, `docs/CLI-AGENTS.md:620-648`).
+  (`rust/crates/octipus-tools/src/cli_agent/worker.rs:968-1060,1954-1977`,
+  follow-ups `cli_agent/agent_run.rs:1434-1485`, `docs/CLI-AGENTS.md:600-641`).
+  The KI #31 fix classifies an interrupted result as a cancellation whatever
+  its `stop_reason` (`worker.rs:1527-1541`).
 
 Gaps:
 
 | # | Gap | Where | What the others do |
 |---|---|---|---|
-| G1 | Codex runs as `codex exec`: no live input. Guidance waits for an Octipus tool call or a follow-up run. | `src/core/cli-adapters.ts:1132-1150` | All four use app-server `turn/steer` with `expectedTurnId` |
-| G2 | Claude steering uses `interrupt`, which aborts the model's current generation. | `cli-agent-worker.ts:287` | T3 sends a user frame with `priority: "next"` (moved off `"now"` after #21895; #25796 shows steers can abort compaction) |
-| G3 | A steer waits behind a long foreground tool (subagent, long shell command). | same | Orca and T3 move foreground subagents and Bash to the background first (5 s cap); OpenMausBot stops the turn after 60 s |
-| G4 | Possible duplicate: the message is pushed, the worker may write it to the CLI at once, then a status check that fails re-routes it as a new turn. Not reproduced. | `message-handler.ts:129-136` | OpenMausBot returns `indeterminate` and never re-queues it |
-| G5 | Queued messages live in an in-memory map; lost on restart; `/stop` drops all. | `src/core/session-turn-lock.ts` | All four store queued messages durably |
+| G1 | Codex runs as `codex exec`: no live input. Guidance waits for an Octipus tool call or a follow-up run. | `cli_agent/args.rs:755-790` | All four use app-server `turn/steer` with `expectedTurnId` |
+| G2 | Claude steering uses `interrupt`, which aborts the model's current generation. | `cli_agent/worker.rs:996` | T3 sends a user frame with `priority: "next"` (moved off `"now"` after #21895; #25796 shows steers can abort compaction) |
+| G3 | A steer waits behind a long foreground tool (subagent, long shell command). | `worker.rs:976-983` | Orca and T3 move foreground subagents and Bash to the background first (5 s cap); OpenMausBot stops the turn after 60 s |
+| G4 | Possible duplicate: the message is pushed, the worker may write it to the CLI at once, then a status check that fails re-routes it as a new turn. Not reproduced; present in Rust as in Node. | `service/mod.rs:1609-1613`, fallback `:1724-1726` | OpenMausBot returns `indeterminate` and never re-queues it |
+| G5 | Queued messages live in an in-memory map; lost on restart; `/stop` drops the caller's queued message turns. | `rust/crates/octipus-agent/src/service/turns.rs` | All four store queued messages durably |
 | G6 | No per-message actions: edit, cancel, reorder, promote to steer. | — | All four (reorder: Orca, OpenBot; API-only at T3) |
-| G7 | Web composer always sends `auto`; no choice, no queued cards, no delivery badge. `steering_*` events are not shown. | `web/app/chat/page.tsx:1778` | Enter = default, Mod+Enter = other, Mod+Shift+Enter = steer the first queued message; "Steer · waiting to be read" badge |
-| G8 | Messages with files are never steered. | `message-handler.ts:387` | Claude accepts images in a steer (OpenMausBot); T3 restarts the turn |
-| G9 | No steer before the vendor turn exists; no steer to buffered CLIs (Vibe, Antigravity) or ACP agents. | `steering-target.ts:40` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
+| G7 | Web composer always sends `auto`; no choice, no queued cards, no delivery badge. `steering_*` events are not shown; the activity strip says only "Queued · N ahead". | `web/app/chat/page.tsx:1736-1745`, `web/components/chat/activity-state.ts` | Enter = default, Mod+Enter = other, Mod+Shift+Enter = steer the first queued message; "Steer · waiting to be read" badge |
+| G8 | Messages with files are never steered. | `service/mod.rs:1702-1706` | Claude accepts images in a steer (OpenMausBot); T3 restarts the turn |
+| G9 | No steer before the vendor turn exists; no steer to buffered CLIs (Vibe) or ACP agents; Antigravity has no live input. A steer sent before the CLI takes input waits in the root queue (the CLI watcher polls every 500 ms), untested. | `octipus-api/src/cli_host.rs:596-626`, `agent_run.rs:497,540`, `args.rs:1023` | T3 and OpenBot park the steer until the turn starts; ACP strategies per agent |
 
 ## Principles
 
@@ -56,9 +64,10 @@ Gaps:
    re-queued, shown as "delivery not confirmed").
 3. Every message gets a stable id before any delivery attempt; retries are
    keyed on it.
-4. People's messages may wake a waiting model. Messages from Companion,
-   monitors, schedules and other agents wait for running tools and never
-   interrupt.
+4. People's messages may wake a waiting model. Background senders never
+   steer a running turn. Monitor wakes and Companion messages wait for the
+   turn to end and run as their own turn (decided, see S9); schedules and
+   other agents follow the same rule.
 5. Steers keep passing the input guard and stay root-only.
 6. Each adapter declares its capabilities; nothing is decided by adapter name.
 
@@ -66,13 +75,30 @@ Gaps:
 
 ## S1. Three-state steer result (fixes G4)
 
+The race as ported (`rust/crates/octipus-agent/src/service/mod.rs:1609-1613`):
+
+```rust
+steering.steer(Message::user(content));
+// It finished between the check and the steer: a normal turn instead.
+if agent.status() != AgentStatus::Running {
+    return SteerAttempt::no(false, "The running turn ended before the message arrived.");
+}
+```
+
+The message is pushed and never taken back. If the check then fails, `chat_send`
+queues it as a new turn (`:1724-1726`). By then the native loop's
+`drain_steering` (`runner.rs:878`) or the CLI watcher may already have handed
+it on, so it can run twice.
+
 Change:
-1. `SteerableRoot.steer()` returns `'steered' | 'refused' | 'indeterminate'`.
-   The CLI worker returns `indeterminate` when the message was written to the
-   CLI's input and the turn ended before acknowledgement.
-2. `steerRunningRootAgent` falls back to the queue only on `refused`. On
-   `indeterminate` it stores the user message as steered, marked unconfirmed,
-   and the delivery says so.
+1. The steering handle returns `Steered | Refused | Indeterminate`. The CLI
+   worker returns `Indeterminate` when the message was written to the CLI's
+   input and the turn ended before acknowledgement; the native loop returns it
+   when `drain_steering` took the message.
+2. `steer_running_root` falls back to the queue only on `Refused`, or after it
+   took the message back out of the steering queue. On `Indeterminate` it
+   stores the user message as steered, marked unconfirmed, and the delivery
+   says so.
 3. Test: a worker that finishes between `steer()` and the status check; the
    message runs once.
 
@@ -90,20 +116,22 @@ Change: each adapter declares:
 | `readReceipts` | the adapter can confirm the model read it |
 | `steerDuringCompaction` | a steer does not abort compaction |
 
-`findSteeringTarget` and `auto` resolve from these flags:
+``steer_running_root` and `auto` resolve from these flags:
 - `native`: steer.
 - `interruptRestart`: queue in `auto`; restart only in an explicit `restart`.
 - `none`: queue.
 
-Replaces the `bufferOutput` check in `acceptsMidTurnSteering`.
+Replaces the adapter-name checks (`"Mistral Vibe"` at `worker.rs:2817`,
+`agent_run.rs:497,540`) and `accepts_mid_turn_steering`.
 
 Effort: low.
 
 ## S3. Codex through the app-server (fixes G1), decided 2026-11-25
 
 Exists: `codex app-server` already runs for compaction
-(`src/core/cli-compaction.ts:97`). The TypeScript Codex SDK is not an option:
-it spawns `codex exec` and gains nothing.
+(`rust/crates/octipus-tools/src/cli_agent/compaction.rs:202-217`). Root runs
+still use `codex exec --json` (`cli_agent/args.rs:769-773`). A Codex SDK is
+not an option: the TypeScript one spawns `codex exec`, and the backend is Rust.
 
 Steps:
 1. Spike against the Codex version Octipus pins:
@@ -233,9 +261,24 @@ Effort: low–medium.
 
 - Channels keep `queue` as the default. Add `/steer <text>` in Telegram, Slack,
   Teams and WhatsApp for an explicit steer; the reply says what happened.
-- Companion, monitors and hooks keep steering through
-  `AgentService.steer`, marked `waitsForTools` (principle 4).
-- `octipus_chat` and the MCP server get `mode` and return the delivery outcome
+- **Monitors and Companion do not steer: decided, keep as is.**
+  - **Monitors.** A monitor wake waits behind an active user turn in the
+    session turn queue (`octipus-api/src/monitor_delivery.rs:1`,
+    `docs/MONITORS.md`). It then runs as its own root turn on the
+    conversation's model, vendor CLIs included (d7ce985).
+  - **Monitor tools and attendance.** The wake gets the root's tools
+    (527b22c) and runs unattended: approval-needing actions are refused, and
+    its children and pipelines run unattended too (70032c8).
+  - **Companion** holds its message until the turn ends and sends it as a
+    message (`octipus-agent/src/companion_dispatch.rs:19,124`).
+  - **Why.** This avoids the KI #31 failure, where a monitor wake-up
+    delivered as steering broke a running turn. Steering v2 does not change
+    it.
+- Channels call `handle_message` directly
+  (`octipus-api/src/routes/channels/inbound.rs:343`, `group.rs:935`), so they
+  always queue.
+- `octipus_chat` (`rust/crates/octipus-mcp/src/tools.rs:284-355`, no `mode` today)
+  gets `mode` and returns the delivery outcome
   (T3 `t3_thread_send`).
 
 Effort: low.
@@ -308,13 +351,14 @@ adapter; Claude stays on the CLI.
 ## Appendix: how the five apps compare (2026-11-25)
 
 Read from the code of each project (T3 Code, Orca, OpenBot and OpenMausBot,
-shallow clones of 2026-11-25) and of Octipus 0.7.0.
+shallow clones of 2026-11-25) and of Octipus 0.7.0. The Octipus column was
+re-checked on the Rust backend at `095edf6` (2026-12-23) and still holds.
 
 | | Octipus | T3 Code | Orca | OpenBot | OpenMausBot |
 |---|---|---|---|---|---|
 | Default while a turn runs | `auto` (steer if possible, else queue) | steer | queue | steer, per-agent override | steer |
 | Per-message choice | none in the web UI | Mod+Enter | Mod+Enter, 150 ms preview | Tab steers | Mod+Enter, double Enter |
-| Queued messages | in memory; `/stop` drops all | stored; edit, cancel, send now | stored; edit, reorder, delete, steer, pause | stored; edit, reorder, steer, side thread | stored; edit, delete |
+| Queued messages | in memory; `/stop` drops the caller's queued turns | stored; edit, cancel, send now | stored; edit, reorder, delete, steer, pause | stored; edit, reorder, steer, side thread | stored; edit, delete |
 | Claude | interrupt after the running tool, then a user frame; replay receipt; 30 s fallback | SDK, `priority: "next"` | stream-json, `priority: "now"` after backgrounding foreground work | SDK, `"now"` for people, agents wait | plain user frame; result held 2 s |
 | Codex | `codex exec`, no live input | `turn/steer` | `turn/steer`, retry, then `turn/start` | `turn/steer` | `turn/steer` |
 | ACP agents | none | cancel + re-prompt or native | one cancel, then resend | three strategies | three strategies |
@@ -322,12 +366,13 @@ shallow clones of 2026-11-25) and of Octipus 0.7.0.
 | Read receipt | events exist, not shown | badge "waiting to be read" | dispatch state | read once the agent acts | steered / refused / indeterminate |
 | Channels | always queue | n/a | Slack and Linear steer | never automatically | Slack always queues |
 
-Octipus is ahead in three places:
+Octipus is ahead in two places, and a third design choice differs:
 - **Input guard:** steers pass the same input guard as a normal turn.
 - **Root-only steering:** user steering goes to the root, which decides on
   `steer_child`.
-- **One targeting rule:** Companion and monitors use the same rule as user
-  messages.
+- **Background senders do not steer.** Monitor wakes and Companion messages
+  wait for the turn and run as their own unattended turn (S9), instead of
+  sharing the user's steering rule as in Node.
 
 Vendor SDKs (checked 2026-11-25) change little here:
 - **Codex:** the TS Codex SDK spawns `codex exec`.
