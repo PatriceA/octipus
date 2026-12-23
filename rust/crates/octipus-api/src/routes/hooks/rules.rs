@@ -96,7 +96,7 @@ pub(crate) async fn role_heartbeat_error(
 
 /// `WATCH_MAX_SOURCES` (src/shared/schedule-watch.ts).
 const WATCH_MAX_SOURCES: usize = 5;
-const KINDS: &str = "'url' | 'file' | 'tasks' | 'inbox' | 'github_prs'";
+const KINDS: &str = "'url' | 'file' | 'command' | 'tasks' | 'inbox' | 'github_prs'";
 
 fn zod_type(v: Option<&Value>) -> &'static str {
     match v {
@@ -127,6 +127,7 @@ fn watch_source(v: &Value) -> Result<Value, (Option<&'static str>, String)> {
     let (allowed, field): (&[&str], Option<&'static str>) = match kind {
         Some("url") => (&["kind", "url"], Some("url")),
         Some("file") => (&["kind", "path"], Some("path")),
+        Some("command") => (&["kind", "command"], Some("command")),
         Some("tasks" | "inbox" | "github_prs") => (&["kind"], None),
         _ => {
             return Err((
@@ -166,7 +167,11 @@ fn watch_source(v: &Value) -> Result<Value, (Option<&'static str>, String)> {
         } else if len > 500 {
             Some("Too big: expected string to have <=500 characters")
         } else if s.contains('\0') {
-            Some("The path contains a null byte")
+            Some(if f == "path" {
+                "The path contains a null byte"
+            } else {
+                "The command contains a null byte"
+            })
         } else {
             None
         };
@@ -256,6 +261,15 @@ pub(crate) fn check_schedule_watch(h: &WatchHook<'_>) -> Result<Option<Vec<Value
         return Err("A digest (awayDigestHours) runs every time and cannot watch sources: remove `watch` from triggerConfig".into());
     }
     Ok(Some(list))
+}
+
+/// `triggerConfig.maxRunsPerDay`: a whole number from 1, or absent.
+pub(crate) fn run_limit_error(trigger_config: &Value) -> Option<String> {
+    match &trigger_config["maxRunsPerDay"] {
+        Value::Null => None,
+        v if v.as_i64().is_some_and(|n| n > 0) => None,
+        _ => Some("maxRunsPerDay must be a whole number of at least 1, or left out".into()),
+    }
 }
 
 /// `Number(v)` (`NaN` compares false).
@@ -497,7 +511,7 @@ mod tests {
             ),
             (
                 json!([{}]),
-                "Invalid watch: 0.kind: Invalid discriminator value. Expected 'url' | 'file' | 'tasks' | 'inbox' | 'github_prs'",
+                "Invalid watch: 0.kind: Invalid discriminator value. Expected 'url' | 'file' | 'command' | 'tasks' | 'inbox' | 'github_prs'",
             ),
             (
                 json!([{ "kind": "tasks", "a": 1, "b": 2 }]),

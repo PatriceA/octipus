@@ -3,11 +3,11 @@
  * the sources a model-free probe reads before the run, so a run whose sources
  * did not change since the last successful one is skipped. The shapes the API
  * stores and the web editor writes; dependency-free, like the rest of `src/shared`.
- * The server validates with Zod in src/hooks/schedule-watch.ts.
+ * The server validates in rust/crates/octipus-api/src/routes/hooks/rules.rs.
  */
 
 /** The source kinds a watch can name: each already has a cheap probe that calls no model. */
-export const WATCH_KINDS = ['url', 'file', 'tasks', 'inbox', 'github_prs'] as const;
+export const WATCH_KINDS = ['url', 'file', 'command', 'tasks', 'inbox', 'github_prs'] as const;
 export type WatchKind = (typeof WATCH_KINDS)[number];
 
 export type WatchSource =
@@ -15,6 +15,8 @@ export type WatchSource =
   | { kind: 'url'; url: string }
   /** A file or directory in the owner's workspace: content hash, or the directory's entries. */
   | { kind: 'file'; path: string }
+  /** A shell command run with the owner's permissions: exit 0 means run, another code means no run is needed. */
+  | { kind: 'command'; command: string }
   /** The owner's task board: how many tasks there are and when one last changed. */
   | { kind: 'tasks' }
   /** The owner's connected inbox: the ids of recent inbox mail (the heartbeat's inbox probe). */
@@ -44,6 +46,7 @@ export interface WatchState {
 export function formatWatchSource(source: WatchSource): string {
   if (source.kind === 'url') return `url ${source.url}`;
   if (source.kind === 'file') return `file ${source.path}`;
+  if (source.kind === 'command') return `command ${source.command}`;
   return source.kind;
 }
 
@@ -59,9 +62,9 @@ export function parseWatchLines(text: string): { sources: WatchSource[] } | { er
     const space = line.search(/\s/);
     const kind = space === -1 ? line : line.slice(0, space);
     const arg = space === -1 ? '' : line.slice(space).trim();
-    if (kind === 'url' || kind === 'file') {
-      if (!arg) return { error: `"${line}": ${kind} needs a ${kind === 'url' ? 'URL' : 'path'}` };
-      sources.push(kind === 'url' ? { kind, url: arg } : { kind, path: arg });
+    if (kind === 'url' || kind === 'file' || kind === 'command') {
+      if (!arg) return { error: `"${line}": ${kind} needs a ${{ url: 'URL', file: 'path', command: 'command' }[kind]}` };
+      sources.push(kind === 'url' ? { kind, url: arg } : kind === 'file' ? { kind, path: arg } : { kind, command: arg });
     } else if (kind === 'tasks' || kind === 'inbox' || kind === 'github_prs') {
       if (arg) return { error: `"${line}": ${kind} takes no argument` };
       sources.push({ kind });

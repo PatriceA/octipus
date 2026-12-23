@@ -62,6 +62,17 @@ interface HookExecution {
   createdAt: string;
 }
 
+/** Why a run was skipped (docs/HOOKS.md#watch). */
+function skipText(result: Record<string, unknown> = {}): string {
+  if (result.reason === 'unchanged') return 'skipped — unchanged (watched sources, no model call)';
+  switch (result.skipped) {
+    case 'precheck': return `skipped — "${result.command}" said no run is needed (exit code ${result.exitCode})`;
+    case 'backoff': return `skipped — waiting until ${new Date(String(result.until)).toLocaleString()} after ${result.failures} failed run${result.failures === 1 ? '' : 's'} in a row`;
+    case 'daily_limit': return `skipped — your limit of ${result.limit} run${result.limit === 1 ? '' : 's'} in 24 hours is reached`;
+    default: return 'skipped';
+  }
+}
+
 // Simple markdown-like renderer for execution results
 function FormattedResult({ text }: { text: string }) {
   const lines = text.split('\n');
@@ -293,7 +304,7 @@ function ExecutionLog({ hookId }: { hookId?: string }) {
               )}
               {exec.status === 'skipped' && (
                 <p className="text-xs text-on-surface-variant truncate mt-0.5">
-                  {exec.result?.reason === 'unchanged' ? 'skipped — unchanged (watched sources, no model call)' : 'skipped'}
+                  {skipText(exec.result)}
                 </p>
               )}
             </div>
@@ -464,13 +475,32 @@ function WatchField({ value, setValue }: { value: string; setValue: (v: string) 
         onChange={e => setValue(e.target.value)}
         rows={3}
         className="w-full bg-surface-container-high border border-outline-variant rounded-md py-3 px-4 text-on-surface text-sm font-mono focus:ring-1 focus:ring-primary"
-        placeholder={'url https://example.com/status\nfile reports/today.md\ntasks\ninbox\ngithub_prs'}
+        placeholder={'url https://example.com/status\nfile reports/today.md\ncommand test -s inbox.csv\ntasks\ninbox\ngithub_prs'}
       />
       <p className="mt-1 text-xs text-on-surface-variant">
         One source per line (at most 5). Before each run they are checked without a model; when nothing changed since the last
-        successful run, the run is skipped. A source that cannot be read never counts as unchanged. Needs "Route through rootAgent".
+        successful run, the run is skipped. A source that cannot be read never counts as unchanged. A command decides by its exit
+        code: 0 runs, another code skips. Nobody can approve it then, so allow it for the shell tool under{' '}
+        <a href="/permissions" className="text-primary hover:underline">Permissions</a> first. Needs "Route through rootAgent".
       </p>
     </div>
+  );
+}
+
+/** What a recurring agent schedule may leave out: its message when nothing is new, and runs past a daily limit. */
+function ScheduleLimits({ quiet, setQuiet, maxRuns, setMaxRuns }: { quiet: boolean; setQuiet: (v: boolean) => void; maxRuns: string; setMaxRuns: (v: string) => void }) {
+  return (
+    <>
+      <label className="flex items-center gap-2 text-sm text-on-surface">
+        <input type="checkbox" checked={quiet} onChange={e => setQuiet(e.target.checked)} className="rounded" />
+        Send nothing when there is nothing new
+      </label>
+      <label className="flex flex-wrap items-center gap-2 text-sm text-on-surface">
+        At most
+        <input type="number" min={1} step={1} value={maxRuns} onChange={e => setMaxRuns(e.target.value)} placeholder="any number of" className="w-32 rounded-lg border border-outline-variant bg-surface px-3 py-1.5 text-on-surface" />
+        runs in 24 hours (optional)
+      </label>
+    </>
   );
 }
 
@@ -509,6 +539,8 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
   const [webhookUrl, setWebhookUrl] = useState('');
   const [runOnce, setRunOnce] = useState(false);
   const [watchText, setWatchText] = useState('');
+  const [quiet, setQuiet] = useState(false);
+  const [maxRuns, setMaxRuns] = useState('');
   const [userChannels, setUserChannels] = useState<{ channelType: string; channelUserName?: string }[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -554,6 +586,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         }
         triggerConfig.watch = parsed.watch;
       }
+      if (trigger === 'schedule' && !scheduledAt && action === 'spawn_agent' && maxRuns) triggerConfig.maxRunsPerDay = Number(maxRuns);
 
       const actionConfig: Record<string, unknown> = {};
       if (action === 'spawn_agent') {
@@ -561,6 +594,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
         if (projectPath.trim()) actionConfig.projectPath = projectPath.trim();
         actionConfig.orchestrated = orchestrated;
         actionConfig.notifyOwner = notifyOwner;
+        if (trigger === 'schedule' && !scheduledAt && quiet) actionConfig.quietWhenNothingNew = true;
         Object.assign(actionConfig, threadConfig(trigger, threadKey, threadEndActions, readOnly, onlyOnChange));
       }
       if (action === 'notify') {
@@ -604,6 +638,8 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
       setNotifyMessage('');
       setWebhookUrl('');
       setWatchText('');
+      setQuiet(false);
+      setMaxRuns('');
     } catch (err) {
       setError((err as Error).message);
     }
@@ -798,7 +834,10 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
                 Route through rootAgent (recommended — enables multi-stage pipelines)
               </label>
               {trigger === 'schedule' && !scheduledAt && (
-                <WatchField value={watchText} setValue={setWatchText} />
+                <>
+                  <WatchField value={watchText} setValue={setWatchText} />
+                  <ScheduleLimits quiet={quiet} setQuiet={setQuiet} maxRuns={maxRuns} setMaxRuns={setMaxRuns} />
+                </>
               )}
               <label className="flex items-center gap-2 text-sm text-on-surface">
                 <input
@@ -958,6 +997,8 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
 
   const [runOnce, setRunOnce] = useState(hook.maxExecutions === 1);
   const [watchText, setWatchText] = useState(((hook.triggerConfig?.watch as WatchSource[] | undefined) ?? []).map(formatWatchSource).join('\n'));
+  const [quiet, setQuiet] = useState(hook.actionConfig?.quietWhenNothingNew === true);
+  const [maxRuns, setMaxRuns] = useState(String(hook.triggerConfig?.maxRunsPerDay ?? ''));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -990,6 +1031,7 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
       if ('error' in parsed) throw new Error(parsed.error);
       cfg.watch = parsed.watch;
     }
+    if (trigger === 'schedule' && !editScheduledAt && maxRuns) cfg.maxRunsPerDay = Number(maxRuns);
     return cfg;
   };
 
@@ -1001,6 +1043,7 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
         if (projectPath.trim()) cfg.projectPath = projectPath.trim();
         cfg.orchestrated = orchestrated;
         cfg.notifyOwner = notifyOwner;
+        if (trigger === 'schedule' && !editScheduledAt && quiet) cfg.quietWhenNothingNew = true;
         if (agentTopic) cfg.agentTopic = agentTopic;
         if (agentModel) cfg.agentModel = agentModel;
         Object.assign(cfg, threadConfig(trigger, threadKey, threadEndActions, readOnly, onlyOnChange));
@@ -1165,7 +1208,10 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
                 <ThreadFields threadKey={threadKey} setThreadKey={setThreadKey} endActions={threadEndActions} setEndActions={setThreadEndActions} readOnly={readOnly} setReadOnly={setReadOnly} onlyOnChange={onlyOnChange} setOnlyOnChange={setOnlyOnChange} />
               )}
               {trigger === 'schedule' && !editScheduledAt && (
-                <WatchField value={watchText} setValue={setWatchText} />
+                <>
+                  <WatchField value={watchText} setValue={setWatchText} />
+                  <ScheduleLimits quiet={quiet} setQuiet={setQuiet} maxRuns={maxRuns} setMaxRuns={setMaxRuns} />
+                </>
               )}
               <label className="flex items-center gap-2 text-sm text-on-surface">
                 <input type="checkbox" checked={orchestrated} onChange={e => setOrchestrated(e.target.checked)} className="rounded" />

@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::response::{IntoResponse, Response};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use octipus_api::pipeline::Native;
 use octipus_api::schedule_fire::Outcome;
 use octipus_api::{AppState, cron, router, schedule_actions};
@@ -26,6 +26,9 @@ const ALICE: &str = "11111111-1111-4111-8111-1111111110a1";
 /// SQL the model runs while it answers: what the run itself changes.
 type During = Arc<Mutex<Option<String>>>;
 
+/// What the model answers.
+type Says = Arc<Mutex<&'static str>>;
+
 struct Install {
     _pg: common::Pg,
     pool: PgPool,
@@ -34,6 +37,8 @@ struct Install {
     _dir: tempfile::TempDir,
     calls: Arc<AtomicUsize>,
     during: During,
+    says: Says,
+    prompts: Arc<Mutex<String>>,
 }
 
 async fn exec(pool: &PgPool, sql: &str) {
@@ -43,16 +48,16 @@ async fn exec(pool: &PgPool, sql: &str) {
         .unwrap();
 }
 
-fn answer(body: &Value) -> Response {
+fn answer(body: &Value, says: &str) -> Response {
     let usage = json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
     if body["stream"] != json!(true) {
         return axum::Json(json!({"id": "c", "object": "chat.completion", "created": 0, "model": body["model"],
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": says}, "finish_reason": "stop"}],
             "usage": usage}))
         .into_response();
     }
     let text: String = [
-        json!([{"index": 0, "delta": {"role": "assistant", "content": "done"}, "finish_reason": null}]),
+        json!([{"index": 0, "delta": {"role": "assistant", "content": says}, "finish_reason": null}]),
         json!([{"index": 0, "delta": {}, "finish_reason": "stop"}]),
         json!([]),
     ]
@@ -78,18 +83,23 @@ async fn install() -> Install {
         .join(format!("users/{ALICE}/workspaces/default/files"));
     std::fs::create_dir_all(&files).unwrap();
     let (calls, during) = (Arc::new(AtomicUsize::new(0)), During::default());
+    let (says, prompts): (Says, Arc<Mutex<String>>) =
+        (Arc::new(Mutex::new("done")), Arc::default());
     let (seen, act, db) = (Arc::clone(&calls), Arc::clone(&during), pool.clone());
+    let (say, asked) = (Arc::clone(&says), Arc::clone(&prompts));
     let app = Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
             let (seen, act, db) = (Arc::clone(&seen), Arc::clone(&act), db.clone());
+            let say = *say.lock().unwrap();
+            *asked.lock().unwrap() = body.to_string();
             async move {
                 seen.fetch_add(1, Ordering::SeqCst);
                 let sql = act.lock().unwrap().take();
                 if let Some(sql) = sql {
                     exec(&db, &sql).await;
                 }
-                answer(&body)
+                answer(&body, say)
             }
         }),
     );
@@ -101,7 +111,8 @@ async fn install() -> Install {
         &format!(
             "INSERT INTO users (id, username, is_admin, is_active) VALUES ('{ALICE}', 'alice', false, true);
              INSERT INTO settings (key, value, value_type, category)
-               VALUES ('workspace.rootPath', '{}', 'string', 'test');
+               VALUES ('workspace.rootPath', '{}', 'string', 'test'),
+                      ('permissions.rules', '{{\"allow\": [\"shell(*)\"], \"deny\": [\"shell(forbidden:*)\"]}}', 'json', 'test');
              INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default, supports_tools)
                VALUES ('m', 'custom-openai', 'm', '{endpoint}',
                  '{{\"customProvider\": {{\"auth\": {{\"type\": \"none\"}}, \"pathOverride\": \"/chat/completions\"}},
@@ -132,6 +143,8 @@ async fn install() -> Install {
         _dir: dir,
         calls,
         during,
+        says,
+        prompts,
     }
 }
 
@@ -153,6 +166,10 @@ impl Install {
     /// Make the hook due and fire it: how it came out, and whether the model
     /// was called.
     async fn fire(&self, id: &str) -> (Outcome, bool) {
+        self.fire_at(id, Utc::now()).await
+    }
+
+    async fn fire_at(&self, id: &str, now: DateTime<Utc>) -> (Outcome, bool) {
         sqlx::query(
             "UPDATE hooks SET next_run_at = now() - interval '1 minute' WHERE id = $1::uuid",
         )
@@ -161,7 +178,7 @@ impl Install {
         .await
         .unwrap();
         let before = self.calls.load(Ordering::SeqCst);
-        let mut runs = cron::tick(&self.pool, &Arc::new(Env::new()), Utc::now())
+        let mut runs = cron::tick(&self.pool, &Arc::new(Env::new()), now)
             .await
             .unwrap();
         assert_eq!(runs.len(), 1);
@@ -313,7 +330,8 @@ async fn what_is_uncertain_always_runs() {
     let state = t.watch_state(&id).await;
     assert_ne!(state["outcome"], "success");
     assert_eq!(state["fingerprint"], Value::Null);
-    let (outcome, _) = t.fire(&id).await;
+    let later = Utc::now() + chrono::Duration::minutes(20);
+    let (outcome, _) = t.fire_at(&id, later).await;
     assert_ne!(outcome, Outcome::Skipped);
 }
 
@@ -347,4 +365,154 @@ async fn a_watched_page_is_compared_by_its_article_text() {
     *article.lock().unwrap() = "One system is down.";
     assert_eq!(t.fire(&id).await, RAN);
     assert_eq!(t.fire(&id).await, SKIPPED);
+}
+
+impl Install {
+    /// Titles of the hook's notifications, oldest first.
+    async fn notices(&self, id: &str) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT title FROM notifications WHERE metadata->>'hookId' = $1 ORDER BY created_at",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn problem(&self, id: &str) -> Option<String> {
+        sqlx::query_scalar(
+            "SELECT (trigger_config->'runState'->'problem')::text FROM hooks WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_one(&self.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn set(&self, id: &str, column: &str, patch: &Value) {
+        exec(
+            &self.pool,
+            &format!("UPDATE hooks SET {column} = {column} || '{patch}'::jsonb WHERE id = '{id}'"),
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_decides_by_its_exit_code_with_the_owners_permissions() {
+    let t = install().await;
+    let now = Utc::now();
+    let later = |minutes| now + chrono::Duration::minutes(minutes);
+    let command = |c: &str| json!({"watch": [{"kind": "command", "command": c}]});
+    let id = t.hook(&json!([])).await;
+    // A command the owner may not run, then one that does not exist: neither
+    // says anything about the task, so the schedule runs. The owner hears of
+    // it once, when it lasts.
+    t.set(&id, "trigger_config", &command("forbidden thing"))
+        .await;
+    assert_eq!(t.fire_at(&id, later(0)).await, RAN);
+    let problem = t.problem(&id).await.unwrap();
+    assert!(!problem.contains("exit code"), "never started: {problem}");
+    t.set(
+        &id,
+        "trigger_config",
+        &command("no-such-program-here || exit 127"),
+    )
+    .await;
+    assert_eq!(t.fire_at(&id, later(5)).await, RAN);
+    let problem = t.problem(&id).await.unwrap();
+    assert!(problem.contains("exit code 127"), "{problem}");
+    assert!(t.notices(&id).await.is_empty());
+    assert_eq!(t.fire_at(&id, later(11)).await, RAN);
+    assert_eq!(t.fire_at(&id, later(30)).await, RAN);
+    assert_eq!(
+        t.notices(&id).await,
+        ["Scheduled task \"w\" cannot check what it watches"]
+    );
+
+    t.set(&id, "trigger_config", &command("test -s todo.txt && true"))
+        .await;
+    assert_eq!(t.fire_at(&id, later(31)).await, SKIPPED);
+    let (_, result) = t.log(&id).await.pop().unwrap();
+    assert_eq!(result["skipped"], "precheck", "{result}");
+    assert_eq!(result["exitCode"], 1);
+    std::fs::write(t.files.join("todo.txt"), "x").unwrap();
+    // Exit 0 runs every time: a command alone has nothing to compare.
+    assert_eq!(t.fire_at(&id, later(32)).await, RAN);
+    assert_eq!(t.fire_at(&id, later(33)).await, RAN);
+    assert_eq!(t.problem(&id).await, None, "over and forgotten");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn failed_runs_pause_and_a_limit_applies_only_when_set() {
+    let t = install().await;
+    let now = Utc::now();
+    let later = |minutes| now + chrono::Duration::minutes(minutes);
+    let id = t.hook(&json!([])).await;
+    *t.says.lock().unwrap() = "I looked.\nTASK_FAILED: the server did not answer";
+    assert_eq!(t.fire_at(&id, later(0)).await, (Outcome::Failed, true));
+    assert!(t.prompts.lock().unwrap().contains("SCHEDULED RUN"));
+    let (status, result) = t.log(&id).await.pop().unwrap();
+    assert_eq!(
+        (status.as_str(), &result["response"]),
+        ("error", &json!("I looked."))
+    );
+    // Paused for 15 minutes, then 30.
+    assert_eq!(t.fire_at(&id, later(5)).await, SKIPPED);
+    assert_eq!(t.fire_at(&id, later(10)).await, SKIPPED);
+    let log = t.log(&id).await;
+    assert_eq!(log.len(), 2, "the pause is logged once: {log:?}");
+    assert_eq!(log[1].1["skipped"], "backoff");
+    assert_eq!(t.fire_at(&id, later(16)).await, (Outcome::Failed, true));
+    assert_eq!(t.fire_at(&id, later(45)).await, SKIPPED);
+    assert_eq!(t.notices(&id).await.len(), 1, "one notice per streak");
+    // An edit of what it does ends the pause at once.
+    *t.says.lock().unwrap() = "All good.";
+    t.set(
+        &id,
+        "action_config",
+        &json!({"agentPrompt": "Try the other server"}),
+    )
+    .await;
+    assert_eq!(t.fire_at(&id, later(46)).await, RAN);
+    // A success ends the streak, and without a limit it runs at full pace.
+    for minute in 47..50 {
+        assert_eq!(t.fire_at(&id, later(minute)).await, RAN);
+    }
+
+    t.set(&id, "trigger_config", &json!({"maxRunsPerDay": 7}))
+        .await;
+    assert_eq!(t.fire_at(&id, later(50)).await, RAN);
+    assert_eq!(t.fire_at(&id, later(51)).await, SKIPPED);
+    assert_eq!(t.log(&id).await.pop().unwrap().1["skipped"], "daily_limit");
+    assert_eq!(t.fire_at(&id, later(60 * 25)).await, RAN);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_ends_quietly_only_where_the_owner_allows_it() {
+    let t = install().await;
+    let id = t.hook(&json!([])).await;
+    *t.says.lock().unwrap() = "NO_UPDATE";
+    assert_eq!(t.fire(&id).await, RAN);
+    assert!(!t.prompts.lock().unwrap().contains("NO_UPDATE"));
+    let (_, result) = t.log(&id).await.pop().unwrap();
+    // Kept as the answer it is, footer included.
+    assert!(
+        result["response"]
+            .as_str()
+            .unwrap()
+            .starts_with("NO_UPDATE")
+    );
+    assert_eq!(result["noUpdate"], Value::Null);
+
+    t.set(&id, "action_config", &json!({"quietWhenNothingNew": true}))
+        .await;
+    assert_eq!(t.fire(&id).await, RAN);
+    assert!(t.prompts.lock().unwrap().contains("NO_UPDATE"));
+    let (status, result) = t.log(&id).await.pop().unwrap();
+    assert_eq!(status, "success");
+    assert_eq!(
+        (&result["response"], &result["noUpdate"]),
+        (&json!(""), &json!(true))
+    );
 }
