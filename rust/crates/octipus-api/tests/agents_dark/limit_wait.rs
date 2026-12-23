@@ -57,6 +57,14 @@ async fn a_usage_limit_waits_for_its_reset_and_continues() {
         "string",
     )
     .await;
+    let root = tempfile::tempdir().unwrap();
+    setting(
+        &pool,
+        "workspace.rootPath",
+        root.path().to_str().unwrap(),
+        "string",
+    )
+    .await;
     exec(
         &pool,
         "INSERT INTO model_config (name, provider, model_id, is_enabled, is_default, supports_tools)
