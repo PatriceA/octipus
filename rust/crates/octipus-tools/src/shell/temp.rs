@@ -8,6 +8,10 @@
 //! released it or is dead, a child was recorded (or the owner released it
 //! before spawning), and that child (or its process group) is gone; anything
 //! else is retained, so a background job keeps its scratch until it exits.
+//!
+//! Every Octipus process of this user sweeps the same base, so a finished
+//! root is first renamed to `done-<uuid>`: one process wins it, and its old
+//! path is gone at once instead of half deleted.
 
 use std::fs;
 use std::io::Write as _;
@@ -19,6 +23,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 const OWNER_FILE: &str = "owner.json";
+const DONE_PREFIX: &str = "done-";
 
 fn uid() -> u32 {
     rustix::process::getuid().as_raw()
@@ -169,8 +174,14 @@ fn remove_if_finished(root: &Path, expected_token: Option<&str>) -> bool {
     if child_alive(&owner) {
         return false;
     }
-    match fs::remove_dir_all(root) {
-        Ok(()) => true,
+    let done = root.with_file_name(format!("{DONE_PREFIX}{}", uuid::Uuid::new_v4()));
+    match fs::rename(root, &done) {
+        Ok(()) => {
+            remove_done(&done);
+            true
+        }
+        // Another process took it first.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => {
             tracing::warn!(root = %root.display(), error = %e, "Temporary directory cleanup failed; will retry");
             false
@@ -178,8 +189,19 @@ fn remove_if_finished(root: &Path, expected_token: Option<&str>) -> bool {
     }
 }
 
+/// Delete a root already taken out of use. A sweep repeats it when a process
+/// died halfway, so another one may be deleting the same files.
+fn remove_done(done: &Path) {
+    if let Err(e) = fs::remove_dir_all(done)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(root = %done.display(), error = %e, "Temporary directory cleanup failed; will retry");
+    }
+}
+
 /// `sweepTemporaryDirectories(base)`: remove every finished `run-*` root of
-/// the private base. Never matches arbitrary `/tmp` names.
+/// the private base, and what an interrupted removal left. Never matches
+/// arbitrary `/tmp` names.
 #[must_use]
 pub fn sweep(base: &Path) -> usize {
     let Ok(stat) = fs::symlink_metadata(base) else {
@@ -191,16 +213,21 @@ pub fn sweep(base: &Path) -> usize {
     let Ok(entries) = fs::read_dir(base) else {
         return 0;
     };
-    entries
-        .flatten()
-        .filter(|e| {
-            e.file_name().to_str().is_some_and(|n| {
-                n.strip_prefix("run-")
-                    .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric()))
-            })
-        })
-        .filter(|e| remove_if_finished(&e.path(), None))
-        .count()
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.strip_prefix(DONE_PREFIX).is_some_and(is_token) {
+            remove_done(&entry.path());
+        } else if name
+            .strip_prefix("run-")
+            .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+            && remove_if_finished(&entry.path(), None)
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 /// Bases swept every minute (`setInterval(…, 60_000)`).
@@ -395,6 +422,58 @@ mod tests {
         let base = root.parent().unwrap();
         assert_eq!(sweep(base), 1);
         assert!(!root.exists());
+    }
+
+    /// Other processes sweep the same base every minute and before each command.
+    #[test]
+    fn a_disposed_directory_is_gone_at_once_while_others_sweep() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let tmp = tempfile::tempdir().unwrap();
+        let first = ManagedTemp::create_in(tmp.path()).unwrap();
+        let base = first.root.parent().unwrap().to_owned();
+        drop(first);
+        let stop = AtomicBool::new(false);
+        let left = std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = sweep(&base);
+                    }
+                });
+            }
+            let left = (0..300)
+                .filter(|_| {
+                    let mut t = ManagedTemp::create_in(tmp.path()).unwrap();
+                    for i in 0..20 {
+                        fs::write(t.dir.join(i.to_string()), "x").unwrap();
+                    }
+                    t.dispose();
+                    t.root.exists()
+                })
+                .count();
+            stop.store(true, Ordering::Relaxed);
+            left
+        });
+        assert_eq!(left, 0, "disposed directories still there");
+        let _ = sweep(&base);
+        assert_eq!(
+            fs::read_dir(&base).unwrap().count(),
+            0,
+            "nothing left behind"
+        );
+    }
+
+    #[test]
+    fn a_sweep_finishes_an_interrupted_removal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = ManagedTemp::create_in(tmp.path()).unwrap();
+        let base = t.root.parent().unwrap().to_owned();
+        let done = base.join(format!("{DONE_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(done.join("files")).unwrap();
+        fs::create_dir(base.join("done-other")).unwrap();
+        assert_eq!(sweep(&base), 0);
+        assert!(!done.exists());
+        assert!(t.root.exists() && base.join("done-other").exists());
     }
 
     #[test]
