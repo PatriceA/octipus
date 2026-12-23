@@ -154,8 +154,8 @@ were compared exactly with Node; five of Node's values are pinned in
 checkout's path are masked in the CLI agent run, as they already were in its
 saved answers.
 
-The SSH tests in `environment_runtime_parity` still need `node` on the machine, because
-the product itself starts it (see "Found on the way").
+The SSH tests in `environment_runtime_parity` needed `node` on the machine until the
+product stopped starting it (see "Found on the way").
 
 ### Step 4. Remove the reference
 
@@ -194,8 +194,7 @@ check fails if a Rust test starts Node again.
 `run_skill_script` started `node` for a skill's `.js` file when the host had it.
 Fixed on 2026-12-22: JavaScript skill scripts are refused, only Python runs.
 
-**Open:** when someone uses a "Remote machine" (SSH) environment, the Rust backend
-runs its commands and file operations on that machine through `node -e`
-(`REMOTE_COMMAND_PROGRAM` in `environment.rs`, `REMOTE_FILESYSTEM_PROGRAM` in
-`remote_fs.rs`). That breaks D14 and must become native. Until then the full
-test run cannot pass without `node`, so it has to be fixed before step 4 is done.
+In a "Remote machine" (SSH) environment, the Rust backend ran its commands and file
+operations on that machine through `node -e`. Fixed on 2026-12-23: it now starts only
+the remote account's `sh`, and the logic is in Rust (`environment.rs`, `remote_fs.rs`).
+Node's saved answers for SSH stay the check; `tests/remote_fs.rs` adds the edges.

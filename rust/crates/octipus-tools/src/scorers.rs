@@ -1251,8 +1251,8 @@ impl ToolScorerHost {
         self.scope.tree_root.as_deref()
     }
 
-    /// `snapshotWorkspace(root, { context })`: over SSH the remote
-    /// program's walk (same pruning, suffixes and cap). A remote failure
+    /// `snapshotWorkspace(root, { context })`: over SSH the walk
+    /// on that host (same pruning, suffixes and cap). A remote failure
     /// is no snapshot, so nothing is diffed.
     // ponytail: Node lets a remote failure throw out of the gate; here it
     // only withholds the files-touched evidence (the counters still apply).
@@ -1260,21 +1260,14 @@ impl ToolScorerHost {
         if !self.remote() {
             return snapshot(root.to_owned()).await;
         }
-        let mut args = Map::new();
-        args.insert("path".into(), json!(root));
-        args.insert(
-            "config".into(),
-            crate::workspace_snapshot::snapshot_config(SNAPSHOT_MAX_FILES),
-        );
-        let ctx = self.scope.ctx.clone();
-        let answer = tokio::task::spawn_blocking(move || {
-            crate::remote_fs::remote_filesystem_operation("snapshot", &args, &ctx)
+        let (root, ctx) = (root.to_owned(), self.scope.ctx.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::remote_fs::remote_snapshot(&root, SNAPSHOT_MAX_FILES, &ctx)
         })
         .await
         .ok()?
         .map_err(|e| tracing::warn!(error = e.message(), "Remote workspace snapshot failed"))
-        .ok()?;
-        crate::workspace_snapshot::from_remote(&answer)
+        .ok()
     }
 }
 

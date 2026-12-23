@@ -400,7 +400,7 @@ fn received(v: Option<&Value>) -> String {
 }
 
 /// `readFile(path, { encoding })` decoding.
-fn decode(bytes: &[u8], encoding: &str) -> Option<String> {
+pub(crate) fn decode(bytes: &[u8], encoding: &str) -> Option<String> {
     Some(match encoding.to_ascii_lowercase().as_str() {
         "utf8" | "utf-8" => String::from_utf8_lossy(bytes).into_owned(),
         "latin1" | "binary" => bytes.iter().map(|b| char::from(*b)).collect(),
@@ -918,11 +918,6 @@ impl Call<'_> {
         let fs = self.workspace()?;
         let path = self.resolve_session_aware(self.path_arg("path")?, &fs)?;
         let m = fs::metadata(&path).map_err(|e| fs_error(&e, "stat", &path, None))?;
-        let iso = |secs: i64, nanos: i64| {
-            chrono::DateTime::from_timestamp(secs, u32::try_from(nanos).unwrap_or(0))
-                .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-                .unwrap_or_default()
-        };
         let (born_secs, born_nanos) = m
             .created()
             .ok()
@@ -940,8 +935,8 @@ impl Call<'_> {
             "isFile": m.is_file(),
             "isDirectory": m.is_dir(),
             "size": m.len(),
-            "created": iso(born_secs, born_nanos),
-            "modified": iso(m.mtime(), m.mtime_nsec()),
+            "created": iso_time(born_secs, born_nanos),
+            "modified": iso_time(m.mtime(), m.mtime_nsec()),
             "permissions": &mode[mode.len().saturating_sub(3)..],
         }))
     }
@@ -1047,6 +1042,13 @@ impl Call<'_> {
         search(&dir, &pattern, limit, &fs.root, &mut results)?;
         Ok(json!({ "pattern": pattern_arg, "results": results }))
     }
+}
+
+/// `Date.toISOString()` of a file time.
+pub(crate) fn iso_time(secs: i64, nanos: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, u32::try_from(nanos).unwrap_or(0))
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
+        .unwrap_or_default()
 }
 
 /// The search pattern as Node builds it: a bare `*`/`?` pattern without
