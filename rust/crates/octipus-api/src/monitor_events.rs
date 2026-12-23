@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::mpsc;
 
-use crate::{AppState, pipeline::workspace::is_uuid};
+use crate::{AppState, monitor_sample, pipeline::workspace::is_uuid};
 
 /// `canonical`: JSON with sorted keys.
 pub(crate) fn canonical(v: &Value) -> String {
@@ -66,9 +66,10 @@ pub(crate) fn condition_matches(
     let wanted = condition.get("value");
     match condition.get("operator").and_then(Value::as_str) {
         Some("equals") => wanted.is_some_and(|w| canonical(value) == canonical(w)),
-        Some("in") => wanted
-            .and_then(Value::as_array)
-            .is_some_and(|a| a.iter().any(|w| canonical(w) == canonical(value))),
+        Some("in") => wanted.and_then(Value::as_array).is_some_and(|a| {
+            let actual = canonical(value);
+            a.iter().any(|w| canonical(w) == actual)
+        }),
         Some("contains") => {
             matches!((value, wanted), (Value::String(v), Some(Value::String(w))) if v.contains(w.as_str()))
         }
@@ -90,7 +91,8 @@ pub(crate) async fn record(
 ) -> Result<(), sqlx::Error> {
     let mut tx = db.begin().await?;
     let candidates: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT m.id::text, coalesce(m.source->'condition', 'null'::jsonb)::text, m.previous::text
+        "SELECT m.id::text, coalesce(m.source->'condition', 'null'::jsonb)::text, CASE WHEN jsonb_typeof(m.source->'fallback') = 'object'
+              THEN (m.previous->'event')::text ELSE m.previous::text END
          FROM monitors m JOIN sessions s ON s.id = m.session_id
          JOIN users u ON u.id = m.user_id
          LEFT JOIN workspaces w ON w.id = s.workspace_id
@@ -129,35 +131,37 @@ pub(crate) async fn record(
         let Some(selected) = field(Some(value), path) else {
             continue;
         };
-        if octipus_models::js::utf16_len(&octipus_models::js::stringify(selected)) > 16_000 {
+        let prior = previous.as_ref();
+        let outcome =
+            monitor_sample::evaluate(&condition, selected, prior.and_then(|v| v.get("value")));
+        // A nonmatch only needs a write to establish a changed baseline
+        // or clear an error. Rewriting it invalidates a concurrent fallback.
+        if matches!(outcome, Ok((_, false)))
+            && prior.is_none_or(|v| v.get("failure").is_none())
+            && (condition["operator"] != "changed"
+                || prior.is_some_and(|v| v.get("value").is_some()))
+        {
             continue;
         }
-        let previous = previous.as_ref().and_then(|item| item.get("value"));
-        if condition_matches(&condition, Some(selected), previous) {
-            let observation = json!({
-                "reason": "matched",
-                "observedAt": observed_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                "value": selected,
-            });
-            sqlx::query(
-                "UPDATE monitors SET status = 'ready', observation = $2::jsonb, last_error = NULL,
-                   last_checked_at = $3::timestamptz, lease_token = NULL, lease_until = NULL,
-                   updated_at = now() WHERE id = $1::uuid",
-            )
-            .bind(id)
-            .bind(observation.to_string())
-            .bind(observed_at.to_rfc3339())
-            .execute(&mut *tx)
-            .await?;
-        } else if condition["operator"] == "changed" {
-            sqlx::query(
-                "UPDATE monitors SET previous = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
-            )
-            .bind(id)
-            .bind(json!({ "value": selected }).to_string())
-            .execute(&mut *tx)
-            .await?;
-        }
+        let reading = monitor_sample::record(prior, outcome, observed_at);
+        sqlx::query(
+            "UPDATE monitors SET status = CASE WHEN $2::jsonb IS NULL THEN status ELSE 'ready' END,
+               observation = coalesce($2::jsonb, observation), previous = CASE
+                 WHEN jsonb_typeof(source->'fallback') = 'object'
+                 THEN jsonb_build_object('event', $4::jsonb, 'fallback', previous->'fallback')
+                 ELSE $4::jsonb END,
+               last_error = $5, last_checked_at = $3::timestamptz,
+               lease_token = CASE WHEN $2::jsonb IS NULL THEN lease_token END,
+               lease_until = CASE WHEN $2::jsonb IS NULL THEN lease_until END,
+               updated_at = now() WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .bind(reading.observation.map(|v| v.to_string()))
+        .bind(observed_at.to_rfc3339())
+        .bind(reading.previous.to_string())
+        .bind(reading.error)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await
 }
