@@ -60,9 +60,13 @@ delivery. Matching is deterministic and uses no model calls.
 Ready wake-ups survive restart. Claiming delivery is atomic, and session turns share an in-process queue so a monitor waits behind an active user turn. Duplicate events cannot deliver a one-shot monitor twice. Interactive `/stop`, `/clear`, `/status`, `/cancel`, and `/help` bypass the turn queue. Replies are published to webchat/gateway clients and sent back to the original messaging conversation/thread. Failed or cancelled continuations appear as Needs review even when an agent ID was assigned. A stopped/crashed delivery has an uncertain outcome: after its lease expires it becomes `blocked` (Needs review), rather than blindly repeating external actions. Review the session and create another monitor if appropriate.
 
 Monitors use the unattended `monitor` channel. They inherit normal tool
-permissions, and actions needing fresh approval require review. Continuations
-currently require an API or local model and an active personal conversation.
-Vendor CLI and enrolled group-channel continuations go to **Needs review**.
+permissions, and actions needing fresh approval require review. A continuation
+runs live in the conversation on the conversation's own model, a vendor CLI
+included. Native tool calls that would need approval are refused, not
+prompted. It needs an active
+personal conversation; enrolled group-channel continuations go to **Needs
+review**. With no model configured, the monitor posts a plain notice with what
+it observed and the saved follow-up instead.
 External observations are marked as data in the continuation message.
 
 The gateway event bus is in-memory: events lost before persistence are not replayed after a crash. Use a tool fallback for important event waits, or have an external sender retry the authenticated event endpoint. Session turn serialization currently assumes the existing single Octipus agent-server process; running multiple agent servers against the same database requires distributed session coordination before it is supported. Browser push/DOM subscriptions, screenshot interpretation, recurring monitors, and composite boolean conditions are not part of this first version. For a recurring agent run that should only spend a model call when something changed, use a scheduled hook with `watch` instead ([Hooks](./HOOKS.md#watch-skip-unchanged-runs)): it probes before each run and skips unchanged ones, but does not wake on a change between runs.

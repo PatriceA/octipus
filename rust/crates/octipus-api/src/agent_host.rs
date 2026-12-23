@@ -61,9 +61,6 @@ const DEFAULT_LITE_ITERATIONS: usize = 20;
 const DEFAULT_LITE_MAX_PARAMS: f64 = 30_000_000_000.0;
 pub(crate) const NO_DEFAULT_MODEL: &str =
     "No default model configured. Set one in the Models page.";
-/// Why a monitor wake did not run; the monitor then posts a plain notice.
-pub(crate) const MONITOR_NEEDS_MODEL: &str =
-    "An unattended monitor wake needs an API or local model";
 
 /// What `selectForRootAgent` and the composer read from the install.
 #[derive(Debug, Clone, Default)]
@@ -433,6 +430,7 @@ impl KeyedProvider {
             topic: "general".into(),
             role: "general".into(),
             attended: None,
+            email: false,
         });
         self
     }
@@ -451,10 +449,12 @@ impl KeyedProvider {
     }
 
     /// Whether anyone can answer the CLI run's approvals (after
-    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail turn.
-    pub(crate) fn with_cli_attended(mut self, attended: Option<bool>) -> Self {
+    /// [`Self::with_cli_turn`]): `Some(false)` for an e-mail or monitor turn;
+    /// `email` for the one that came in by e-mail.
+    pub(crate) fn with_cli_attended(mut self, attended: Option<bool>, email: bool) -> Self {
         if let Some(c) = self.cli.as_mut() {
             c.attended = attended;
+            c.email = email;
         }
         self
     }
@@ -1110,9 +1110,6 @@ async fn root_setup(
     if group && row.provider == "cli" {
         return Err("A public group turn needs an API or local model".into());
     }
-    if monitor_delivery && row.provider == "cli" {
-        return Err(MONITOR_NEEDS_MODEL.into());
-    }
     // A vendor CLI may run its own tools without asking, which Octipus could
     // not refuse (agent-manager.ts).
     if read_only && row.provider == "cli" {
@@ -1201,7 +1198,7 @@ async fn root_setup(
         .with_read_only_mark(ro_session.as_deref().map(ReadOnlyMark::begin))
         .with_cli_turn(executor.clone(), true)
         .with_cli_scope(None, lane, "general")
-        .with_cli_attended((email || monitor_delivery).then_some(false));
+        .with_cli_attended((email || monitor_delivery).then_some(false), email);
     // Unattended Companion turns stay bounded (`companionControllerLimits`).
     let (mut max_iterations, mut budget) = (
         if lite {

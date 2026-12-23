@@ -64,19 +64,13 @@ fn wake_message(row: &monitors::Monitor, current: &Value) -> String {
     )
 }
 
-/// The turn failed only because no model may run it unattended (the error
-/// reply ends with the reason, `turn_failed`'s "I encountered an error …: {e}").
+/// The turn failed only because no model is configured (the error reply
+/// ends with the reason, `turn_failed`'s "I encountered an error …: {e}").
 fn no_model(outcome: Option<TurnOutcome>, response: &str) -> bool {
-    outcome != Some(TurnOutcome::Success)
-        && [
-            agent_host::MONITOR_NEEDS_MODEL,
-            agent_host::NO_DEFAULT_MODEL,
-        ]
-        .iter()
-        .any(|why| response.ends_with(why))
+    outcome != Some(TurnOutcome::Success) && response.ends_with(agent_host::NO_DEFAULT_MODEL)
 }
 
-/// What the user reads when no model may run the wake.
+/// What the user reads when no model can run the wake.
 fn notice(row: &monitors::Monitor) -> String {
     let observed = row
         .observation
@@ -90,7 +84,7 @@ fn notice(row: &monitors::Monitor) -> String {
         })
         .unwrap_or_default();
     format!(
-        "Monitor \"{}\" fired.{observed}\nSaved follow-up: {}\n\nThe follow-up was not run: this conversation's model cannot run unattended (it is a CLI model, or none is set). Reply here to continue.",
+        "Monitor \"{}\" fired.{observed}\nSaved follow-up: {}\n\nThe follow-up was not run: no model is configured. Reply here to continue.",
         row.name, row.continuation
     )
 }
@@ -193,8 +187,7 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
     if destination.group_channel {
         return Err("The conversation now belongs to a group channel".into());
     }
-    // No model may run the wake unattended (the conversation's is a CLI, or
-    // none is configured): the monitor still reports, as a plain notice.
+    // No model is configured: the monitor still reports, as a plain notice.
     let no_model = no_model(result.outcome, &result.response);
     let (event, text) = if no_model {
         let text = notice(row);
@@ -253,12 +246,11 @@ mod tests {
     fn only_a_missing_unattended_model_turns_into_a_notice() {
         let failed = Some(TurnOutcome::Failed);
         let reply = |why: &str| format!("I encountered an error processing your message: {why}");
-        assert!(no_model(failed, &reply(agent_host::MONITOR_NEEDS_MODEL)));
         assert!(no_model(failed, &reply(agent_host::NO_DEFAULT_MODEL)));
         assert!(!no_model(failed, &reply("provider timed out")));
         assert!(!no_model(
             Some(TurnOutcome::Success),
-            agent_host::MONITOR_NEEDS_MODEL
+            agent_host::NO_DEFAULT_MODEL
         ));
     }
 }
