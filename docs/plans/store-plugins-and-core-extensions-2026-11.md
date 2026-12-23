@@ -668,7 +668,7 @@ P5 stays parked; if wanted, it becomes a store plugin.
   is core and plugins cannot replace it.
 - **Phone control, crypto payments, mesh VPNs, anti-detection browsers.**
 - **Model providers that run on consumer subscriptions**
-  ([ecosystem F5](ecosystem-learnings-2026-11.md#f5-a-claude-subscription-login-serves-only-its-owner)).
+  ([ecosystem F5](ecosystem-learnings-2026-11.md#f5-one-subscription-login-used-by-several-people-warn-dont-block)).
 - **Desktop themes and widgets specific to Hermes.**
 
 ## Open questions

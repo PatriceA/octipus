@@ -10,9 +10,14 @@ clients (`web/`, `src/`).
 Decided 2026-11-25:
 - Codex moves to the app-server and Antigravity to ACP, through a generic ACP
   adapter.
-- Claude subscription logins serve their owner only.
-- Other subscription logins get an information bubble and documentation
-  (section F).
+- Subscription logins get an information bubble and documentation (section F).
+
+Decided 2026-12-23, after re-reading the providers' terms:
+- A Claude login that several people use gets the same clear warning as any
+  other vendor's. The block planned on 2026-11-25 is dropped (F5).
+- Octipus gives honest warnings and does not police its users. That also covers
+  pasted Claude tokens (F5) and backup models (F8).
+
 Companion plan: [steering-v2-2026-11.md](steering-v2-2026-11.md).
 
 We read the code of four projects that are close to Octipus, plus their most
@@ -45,7 +50,7 @@ status in the session list and launcher (#644, #648).
 | E1–E5 | Not started | |
 | F2 Codex app-server | Not started | Root runs use `codex exec --json` (`cli_agent/args.rs:769-773`) |
 | F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
-| F5 Claude owner only | Not started | Row rules in `octipus-models/src/resolve.rs:118-156`; `sharedUse` honoured (`resolve.rs:155`, `octipus-agent/src/swarm/routing.rs:119`); install rows always receive the server's `CLAUDE_CODE_OAUTH_TOKEN` (`worker.rs:364-366`), as in Node |
+| F5 shared logins | Not started | No warning anywhere. An install login serves other accounts through the install-models flag and, in spaces, through `sharedUse` (`octipus-models/src/resolve.rs:118-156`, `octipus-agent/src/swarm/routing.rs:119`). A personal CLI row takes a pasted token only (`octipus-api/src/routes/models_me.rs:387-404`, `cli_env_for` in `worker.rs`) |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Not started | Backup bindings check only that the backup differs (`octipus-api/src/routes/topics.rs:615`); no vendor rule at run time (`octipus-agent/src/swarm/attempts.rs:243`) |
 | G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
@@ -81,8 +86,9 @@ Found in the check and not in the known-issues register:
   happened (DESIGN.md).
 - Anything that interrupts the user (overlay, desk pet, sound) is opt-in and
   dismissable.
-- No automatic rotation between subscription accounts to dodge limits; it
-  likely breaks provider terms.
+- Octipus builds nothing that rotates subscription accounts to dodge limits; it
+  likely breaks provider terms. What users set up themselves gets a warning,
+  not a block.
 - Each item lands as its own PR with tests and a review pass.
 
 ## Already in Octipus (no work needed)
@@ -462,7 +468,8 @@ Decisions:
 - Codex moves to `codex app-server`.
 - Antigravity moves to `agy acp`.
 - A generic ACP adapter is built.
-- A Claude subscription login serves only its owner.
+- Subscription logins: warn honestly, never block (F5, F7, F8; changed
+  2026-12-23).
 
 ### F1. SDKs give little; the vendors' interactive protocols give the most
 
@@ -543,81 +550,91 @@ Replaces the `agy -p` stream-json adapter.
      (`oauth-personal`) and AI Studio or Gemini Enterprise / Vertex keys.
    - The personal login carries the information bubble from F7. Nothing is
      blocked.
+   - Google permits this setup (read on 2026-12-23,
+     [terms](https://antigravity.google/terms) item 6 and
+     [FAQ](https://antigravity.google/docs/faq)): the unmodified CLI in
+     headless mode called from another harness, a third-party interface over
+     ACP, and configuration through custom agents and MCP servers.
+   - Not permitted: using the login's tokens outside `agy`, modifying or
+     bypassing its runtime, using it as "a raw model proxy for an external
+     agent loop", and sharing a login across users. So `agy` keeps running
+     its own agent loop, and Octipus never calls Google with its token.
+   - Neither page says whether an agent without native tools is fine. The
+     spike in step 2 keeps to documented settings.
 5. Keep the current private HOME and settings isolation.
 6. Remove the stream-json adapter once ACP passes the live opt-in test
    (`OCTIPUS_LIVE_CLI=antigravity`).
 
 Effort: medium, on top of F3.
 
-### F5. A Claude subscription login serves only its owner
+### F5. One subscription login used by several people: warn, don't block
 
-Anthropic's legal page forbids routing requests through Free/Pro/Max/Ultra
-credentials on behalf of other users, and forbids developers from
-collecting, storing or intermediating Claude.ai credentials. It allows an end
-user to sign in to the unmodified binary with their own subscription, also
-where a platform hosts it.
+Decided 2026-12-23. This replaces the owner-only rule for Claude from
+2026-11-25.
 
-**Rule:**
-- A Claude subscription credential runs only turns requested by the account
-  that owns it.
-- This covers a Claude Code CLI login and a `CLAUDE_CODE_OAUTH_TOKEN`.
-- An install with one user is unaffected.
+**Why.** The machine holds one login per CLI, and a household shares it like
+other family services. Whether to accept the risk is up to the person who runs
+the install. Octipus says plainly what the terms are and does not police it.
 
-**Rooms are unaffected:** each member's turn runs on that member's own model
-and credentials. Verify that a room turn resolves the requester's model, never
-the room creator's or the host's.
+**What the terms say** (read on 2026-12-23). None of the pages mentions family
+or household, so there is no exception to point to:
 
-Which logins count:
-- Any Claude Code login counts as a subscription unless the row explicitly
-  supplies an API key (`sk-ant-api…`, `inheritApiKeys`, Bedrock, Vertex or
-  Foundry).
-- When unsure, apply the rule.
-- GLM and Kimi rows use their own vendors' keys and are not affected.
+| Provider | Wording |
+|---|---|
+| Anthropic, [consumer terms](https://www.anthropic.com/legal/consumer-terms) | "You also may not make your Account available to anyone else." |
+| Anthropic, [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance) | Developers may not "route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users" |
+| OpenAI, [terms of use](https://openai.com/policies/terms-of-use/) | "You may not share your account credentials or make your account available to anyone else" |
+| Google, [Antigravity FAQ](https://antigravity.google/docs/faq) | "sharing, pooling, or reselling individual entitlements across multiple users is not permitted" |
 
-Enforcement, at the place every CLI spawn already passes (the install-models
-check in `octipus-models/src/resolve.rs` (`personal_row_allowed`,
-`usable_in_space`), plus the child environment in
-`octipus-tools/src/cli_agent/worker.rs` (`cli_env_for`/`build_child_env`)):
-1. **Install CLI rows record their owner.** That is the account whose login is
-   in the install's config dir; the setup wizard sets it, or an admin picks it.
-   A Claude subscription row with no owner is refused until one is set.
-2. **Install-models flag:** other accounts with the flag on can no longer run
-   on the owner's Claude subscription row; they get API rows only.
-3. **`sharedUse: true`** is refused for Claude subscription rows. A migration
-   turns it off and tells the admin why.
-4. **Sponsored space turns and remote/federated turns** never run another
-   person's request on the sponsor's Claude subscription.
-5. **Group channels** (Telegram, Slack and Teams groups): a message from anyone
-   other than the owner does not run on the owner's Claude subscription.
-6. **Requests through the Octipus API** (`/v1`, `octipus_chat`, the MCP
-   server) and future guest links run on it only with the owner's own token.
-7. **Allowed:** the owner's own background work (Companion, hooks,
-   schedules, monitors, webhooks the owner set up).
+**How several people reach one login today:**
+- the install-models flag is on for their account (the default for accounts an
+  admin creates; off for people who sign up themselves);
+- `sharedUse` is on, in shared spaces;
+- sponsored turns, group chats and the API.
 
-Refusals name the reason and the fix ("This Claude login belongs to Ana. Add
-your own Claude login under Settings → My models, or pick an API model"). There
-is never a silent fallback to another model.
+**What Octipus does:**
+1. Routing stays as it is. No row is refused, no migration changes a setting.
+2. The shared-row warning (F7) appears where an admin opens a login to others.
+   It names the provider and says the account can be suspended.
+3. An install with one account sees only the plain information bubble.
 
-UI and docs:
-- The Models page and the personal-model form say "Your Claude login serves
-  only you".
-- CLI-AGENTS.md and SPACES.md get the rule and the legal page link.
+**Fix with it: the My models form.** For a CLI it asks for a "CLI token" and
+explains nothing. A second person cannot add a second ChatGPT or Google
+subscription at all.
+- Say per CLI what goes in the field: Claude takes a token from
+  `claude setup-token` or an API key; Codex takes an API key. No other CLI is
+  accepted as a personal model (`check_model_id` in `routes/models_me.rs`
+  refuses Antigravity and Vibe).
+- Test the Claude token path with a second account. It is unverified.
 
-Tests: one per enforcement point; single-user install unchanged; room turns
-by two members each use their own row.
+**Pasted Claude tokens stay** (decided 2026-12-23). Anthropic says developers
+may not "collect, store, or intermediate Claude.ai credentials or session
+tokens" and that sign-in "must complete through Anthropic's own flow". Whether
+that covers a self-hosted install is unclear. The field keeps working. Next to
+it the form says: "Octipus stores this token encrypted on this server.
+Anthropic's terms say sign-in should go through its own flow. An API key avoids
+the question."
 
-Effort: medium. Comes first in this section: it is a compliance fix.
+**Optional, for convenience only:** start the vendor's own sign-in inside a
+person's private CLI home (`users/<id>/cli-home`), so each person can have their
+own Codex or Antigravity login on one machine. It would add a way to sign in and
+replace none. Needs a trial per CLI on a server without a browser.
 
-### F7. Other subscription logins: inform, don't enforce
+Tests: routing is unchanged with and without a warning; the form's text per
+CLI.
 
-Decided 2026-11-25: only Claude logins are enforced (F5). Every other vendor
-subscription login gets an information bubble in the UI and a section in the
-documentation. That covers Codex with a ChatGPT login, Antigravity with a
-Google login, Grok Build, Muse Code and Mistral Vibe.
+Effort: low; the optional sign-in is medium.
 
-The concern is one install serving several people, for example an Octipus
-hosted for colleagues or a company. A private install where each person
-signs in their own account is the low-risk case.
+### F7. Subscription logins: information bubble and documentation
+
+Every vendor subscription login, Claude included, gets an information bubble in
+the UI and a section in the documentation. That covers Claude Code, Codex with
+a ChatGPT login, Antigravity with a Google login, Grok Build, Muse Code and
+Mistral Vibe.
+
+The main concern is one install serving several people, above all an Octipus
+hosted for colleagues or a company. An install with one user is the low-risk
+case.
 
 **Where the bubble appears:**
 1. **On every subscription CLI row** (install and personal), a small ⓘ next
@@ -641,12 +658,14 @@ Draft texts. These describe the providers' terms; they are not legal advice.
   terms usually cover your own use. If other people use this install, check
   the provider's terms first. → Subscription logins and provider terms"
 - **Shared row:** "Other accounts on this install can run on this login.
-  Subscription plans are usually for one person; sharing them can break the
-  provider's terms and get the account suspended. Prefer an API key, or let
-  each person add their own login under Settings → My models."
-- **Antigravity personal login:** "Google's Antigravity FAQ says wrapping
-  `agy` inside third-party applications is not supported under consumer
-  plans. An AI Studio or Gemini Enterprise key avoids that question."
+  {Provider}'s terms do not allow making a personal account available to
+  others, and mention no exception for families. The provider can suspend the
+  account. An API key or a local model avoids this. The choice is yours."
+  Only for Anthropic, OpenAI and Google, whose terms were read; the others get
+  "Check whether {provider}'s terms allow this."
+- **Antigravity personal login:** "Google permits running the unmodified
+  Antigravity CLI from other tools. Sharing one login across several people is
+  not permitted."
 
 **Documentation:**
 - New section "Subscription logins and provider terms" in `docs/CLI-AGENTS.md`.
@@ -658,25 +677,26 @@ for structure only, its licence is noncommercial):
 
 1. **Opening statement:** "Octipus does not sell, resell or pay for model
    usage. Each CLI signs in with your own account or key, and your agreement
-   with that provider covers all use through Octipus. Octipus enforces one
-   rule, that a Claude subscription serves only its owner. Beyond that it does
-   not check whether your use fits a provider's terms. A provider can limit or
-   close an account that breaks them. This page is not legal advice."
+   with that provider covers all use through Octipus. Octipus does not check
+   whether your use fits a provider's terms. It tells you what they say, and
+   the choice is yours. A provider can limit or close an account that breaks
+   its terms. This page is not legal advice."
 2. **Per vendor:**
    - how Octipus runs the CLI (unmodified binary, the vendor's own sign-in
      flow, where the credential stays);
    - what the provider says, quoted, with link and "read on" date;
-   - what Octipus enforces.
+   - what Octipus warns about.
 3. **Risk by use**, one table for all vendors:
 
    | How the install is used | Risk with a personal subscription | What Octipus does |
    |---|---|---|
-   | Only you, on your own machine or server | Low. You sign in to the unmodified CLI through the vendor's page. Antigravity: Google's FAQ says wrapping `agy` in third-party apps is not supported under consumer plans, whoever uses it | Information bubble only (Antigravity: its specific text) |
+   | Only you, on your own machine or server | Low. You sign in to the unmodified CLI through the vendor's page. Google explicitly permits running the unmodified `agy` from another tool | Information bubble only |
    | Private or family install, each person signs in their own account | Low. Each request uses its requester's own plan | Information bubble only |
+   | Family on one person's login, private install | Outside the wording of Anthropic's, OpenAI's and Google's terms; no family exception is mentioned. How strictly a household is treated is unknown. The account owner carries the risk | Visible warning, no block (F5) |
    | Automations running for you (Companion, schedules, webhooks, many parallel agents) | Moderate. Plans assume ordinary individual use; heavy unattended use can exceed that | Information bubble; spend and turn limits apply as usual |
-   | Others run on one person's login (install models, `sharedUse`, sponsor, group chat) | High. One person's plan serves other people's requests | Claude: refused (F5). Others: visible warning where the admin enables it |
+   | People outside the household run on one person's login (install models, `sharedUse`, sponsor, group chat) | High. One person's plan serves other people's requests | Visible warning where the admin enables it, no block (F5) |
    | Hosted for colleagues or a company | High with shared logins | Recommend API keys, or each person their own login |
-   | Several logins of one vendor to get past usage limits | High. Providers name account rotation explicitly | Refused (F8) |
+   | Several logins of one vendor to get past usage limits | High. It works around the limit of the plan | Visible warning, no block; no feature that does it for you (F8) |
 
 4. **Recommended setups:** API key, Bedrock, Vertex or Foundry for Claude; AI
    Studio or Gemini Enterprise keys for Antigravity; each person their own
@@ -698,42 +718,31 @@ How the others handle it (checked 2026-11-28 in their repositories):
 | t3code | FAQ "Will I get banned?": "No… within the TOS of Claude Code, Codex, and Google Antigravity… If it works in T3 Code, you can trust it is safe." Partnerships not verifiable. Refuses an auto-switcher, yet links a subscription-pooling guide ("Early apologies if it gets you banned") |
 | Orca | Silent: "bring your own subscription". Offers one-click account hot-swap for Claude, Codex and Antigravity |
 
-We take OpenBot's honesty and structure and OpenMausBot's rule in code. We
-avoid t3code's guarantee, which Octipus cannot give and Google's FAQ
-contradicts for Antigravity.
+We take OpenBot's honesty and structure. We avoid t3code's guarantee, which Octipus cannot give.
 
-### F8. Never rotate subscription logins to get past a limit
+### F8. Backup on the same login: say so, don't refuse
 
-Seen in: OpenMausBot `server/limit-failover.ts`. Providers' terms name account
-rotation explicitly (Google's Antigravity FAQ; OpenMausBot's code comment;
-t3code's FAQ).
+Changed 2026-12-23: the refusal planned on 2026-11-28 is dropped.
 
-Rule: a backup for a run that hit a usage limit may be:
-- a different vendor;
-- an API key, Bedrock, Vertex or Foundry credential of the same vendor.
+Seen in: OpenMausBot `server/limit-failover.ts`, whose code comment warns that
+rotation breaks the terms and can get accounts closed; t3code builds no
+auto-switcher for the same reason. The Anthropic, OpenAI and Google pages read
+on 2026-12-23 do not name rotation in so many words; Google's names "pooling".
 
-It may never be another subscription login of the same vendor.
+1. **Octipus builds no account switcher:** nothing that collects several logins
+   of one vendor and moves between them at a limit.
+2. **A backup the user sets works as configured.** Topics bind install models
+   only, and a machine holds one login per CLI. Two models of one CLI therefore
+   share a login, and a second login cannot be set there. The Topics page says
+   so: "Primary and backup both run on this machine's {CLI} login, so a usage
+   limit can stop both."
+3. **The risk of a second login** (accounts can be closed) is described in the
+   documentation.
+4. **At run time** fallback follows the configured backup. Waiting for the
+   reset (A1) stays available.
 
-Enforcement:
-1. **Saving a topic backup binding:** a binding whose backup is another
-   subscription login of the primary's vendor is refused, with the reason and
-   the alternatives.
-2. **At run time:** when the quota tracker reports a limit, fallback skips
-   such a backup. With no allowed backup, the run waits for the reset (A1)
-   instead of rotating.
-3. **Account switching is not offered.** There is no "switch account" action
-   for a single person's model rows beyond signing out and in again, which
-   stays possible.
-4. **Separate purposes are allowed.** A person may keep a personal and a work
-   login of one vendor as two rows, each bound to its own sessions or spaces;
-   only automatic fallback between them is refused.
-
-The UI copy at a refused backup reads: "A second login of the same
-subscription can't be a backup: rotating accounts past a usage limit breaks
-the provider's terms. Pick another vendor or an API key, or let the run wait
-for the limit to reset."
-
-Tests: binding validation; runtime fallback skips; A1 waits instead.
+Tests: the note appears for two models on one login and not for an API key or
+another vendor; the binding is saved either way.
 
 Effort: low.
 
@@ -922,9 +931,9 @@ extensions they need are in their own plan:
 
 ## Order
 
-1. **Compliance:** F5 (Claude login serves only its owner), F7 (information
-   bubble and documentation for the other subscription logins) and F8 (no
-   login rotation past limits).
+1. **Provider terms:** F7 with F5 (information bubble, shared-login warning,
+   documentation, clearer My models form) and F8 (note for a backup on the
+   same login).
 2. **Quick wins:** A1, A3, E4, C6, G4 (the decision table), then A2 once
    measured.
 3. **Adoption:** G2 (first real task), G3 (import), G1 (consent cards), G4
@@ -937,7 +946,8 @@ extensions they need are in their own plan:
 
 ## Not doing
 
-- Automatic rotation between subscription accounts (now enforced, F8).
+- An account switcher that rotates subscription logins (F8).
+- Blocking a user's setup because of a provider's terms (F5, F8).
 - Copying OpenBot code or catalog data.
 - Star, follow or referral nudges in the app.
 - Per-worktree VMs (execution environments cover this).
@@ -949,10 +959,10 @@ extensions they need are in their own plan:
 2. Avatar: vendor the OpenMausBot engine (after a licence check) or write our own?
 3. Should idle compaction run for sessions the user may not return to?
 4. Which 30 hosted MCP servers come first?
-Decided 2026-11-25: the owner-only rule stays limited to Claude (F5); Codex,
-Antigravity and the other subscription logins get information only (F7). Multi-user
-installs where each person signs in their own login are documented, not
-confirmed with Anthropic in writing.
+
+Decided 2026-12-23: every subscription login gets information and warnings
+only, Claude included (F5, F7, F8). Multi-user installs where each person signs
+in their own login are documented, not confirmed with Anthropic in writing.
 
 ## Sources
 
