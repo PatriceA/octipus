@@ -1,7 +1,9 @@
 'use client';
 
 import { AlertCircle, CheckCircle, Cpu, Pencil, Terminal, Trash2, XCircle } from 'lucide-react';
+import { subscriptionLogin } from '@/lib/subscription-login';
 import type { Model } from '@/lib/types/models';
+import { SubscriptionLoginInfo } from './subscription-login';
 
 export interface ModelCardProps {
   model: Model;
@@ -54,6 +56,8 @@ function ProviderBadge({ provider }: { provider: string }) {
 export { HealthBadge, ProviderBadge };
 
 export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly = false }: ModelCardProps) {
+  // The redacted row carries no metadata, so it cannot say what the CLI runs on.
+  const login = readOnly ? null : subscriptionLogin(model);
   return (
     <div
       className={`bg-surface-container min-w-0 rounded-2xl border border-outline-variant/60${model.isEnabled ? '' : ' opacity-60'} p-4 relative group`}
@@ -125,6 +129,7 @@ export function ModelCard({ model, onEdit, onToggleEnabled, onDelete, readOnly =
             <span className="text-tertiary text-xs font-medium">Subscription/Provider pricing</span>
           </div>
         )}
+        {login && <SubscriptionLoginInfo login={login} />}
         {model.priority != null && (
           <div className="flex justify-between">
             <span className="text-on-surface-variant">Priority</span>

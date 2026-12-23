@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Models, Users and Topic assignments now say when other accounts can run on a
+  CLI's subscription login, what the provider's terms say about it, and when a
+  backup shares the primary's login. Nothing is blocked. My models says which
+  credential Claude Code and Codex take.
+
 - Startup now recovers from disconnected SSH agent sockets such as stale
   Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
   agent and checks existing Windows bridges in WSL2. Docker users can share
