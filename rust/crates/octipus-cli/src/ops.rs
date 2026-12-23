@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 
 use octipus_core::config::Env;
 
+#[cfg(target_os = "linux")]
+mod ssh_agent;
+
 const RED: &str = "\x1b[0;31m";
 const GREEN: &str = "\x1b[0;32m";
 const YELLOW: &str = "\x1b[1;33m";
@@ -497,13 +500,16 @@ fn diagnose(ctx: &Ctx) {
 }
 
 /// Start `octipus serve` detached, as `start_detached`.
-fn start_detached(ctx: &Ctx) -> std::io::Result<std::process::Child> {
+async fn start_detached(ctx: &Ctx) -> std::io::Result<std::process::Child> {
     let log = OpenOptions::new()
         .create(true)
         .append(true)
         .open(ctx.file("backend.log"))?;
+    let mut backend = Command::new(&ctx.exe);
+    #[cfg(target_os = "linux")]
+    ssh_agent::configure(&mut backend).await;
     let child = detached(
-        Command::new(&ctx.exe)
+        backend
             .arg("serve")
             .current_dir(&ctx.project)
             .env("OCTIPUS_STATE_DIR", &ctx.state)
@@ -524,7 +530,7 @@ async fn start_backend(ctx: &Ctx) -> i32 {
     let _ = fs::write(ctx.file("backend.log"), "");
     // Ours until this command exits: `try_wait` reaps it, where `kill -0`
     // would take an unreaped exit for a live backend.
-    let mut child = match start_detached(ctx) {
+    let mut child = match start_detached(ctx).await {
         Ok(child) => child,
         Err(e) => {
             error(&format!("Could not start the backend: {e}"));

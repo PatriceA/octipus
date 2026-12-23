@@ -407,8 +407,19 @@ rather than treating the historical failure as a current environment failure.
 
 Personal shell runs can opt into the host SSH agent with
 `security.shellSshAgent: true` (or `SHELL_SSH_AGENT=true`). This is a separate
-boolean from the existing `security.shellSandbox` mode. Start Octipus with a
-live, absolute `SSH_AUTH_SOCK`; a missing or invalid socket produces an explicit
+boolean from the existing `security.shellSandbox` mode.
+
+On Linux, `octi start` and `octi restart` keep a working `SSH_AUTH_SOCK`,
+including an empty agent. If the socket is missing or broken (for example
+a disconnected Herdr relay), the launcher checks the systemd user manager's
+`SSH_AUTH_SOCK` and `$XDG_RUNTIME_DIR/ssh-agent.socket`. It prefers a fallback
+with identities, prints the selected path, and warns if the agent is empty.
+Discovery uses `ssh-add -l`. It never loads keys or starts an agent. If
+needed, use `SSH_AUTH_SOCK=/path/printed/at/startup ssh-add` to load your
+usual keys into that same agent.
+
+For direct `octipus serve` and other platforms, provide a live, absolute
+`SSH_AUTH_SOCK`. Forwarding without a valid socket produces an explicit
 error. The sandbox exposes only that socket and `~/.ssh/known_hosts` read-only,
 allowing agent-backed signing without mounting private keys or all of `~/.ssh`.
 With bubblewrap forwarding, optional `/etc/ssh/ssh_config.d` includes are masked

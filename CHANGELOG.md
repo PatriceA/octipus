@@ -9,6 +9,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- Linux startup now recovers from missing or disconnected SSH agent sockets
+  such as stale Herdr relays. It checks the desktop and systemd user agents
+  and reports when the selected fallback has no identities.
+
 - Session tools opens with a compact agent timeline. Expand a run for its
   recorded details or open Session updates for narration. Plan stays in the
   header, Usage separates totals from breakdowns, and chat avatars stay still.
