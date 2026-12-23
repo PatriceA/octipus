@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a
