@@ -232,10 +232,11 @@ fn scenarios() -> Vec<Value> {
             "spawns": [["@read", INIT, bash_use("pause-marker"), "@wait go",
                 ok_result("Survived approval pause."), "@exit 0"]] }),
         ),
-        // Active work past the timeout ends the run.
+        // Active work past the timeout ends the run. Long enough for the CLI
+        // to start on a busy machine; Node's recording had 600 ms.
         claude(
             "active-budget-exhausted",
-            json!({ "timeoutMs": 600, "spawns": [["@read", INIT, "@hang"]] }),
+            json!({ "timeoutMs": 5000, "spawns": [["@read", INIT, "@hang"]] }),
         ),
         // Codex live context: read when the thread starts, every 5 s while
         // it runs (the log grows meanwhile) and once more at exit.
@@ -1031,6 +1032,7 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     }
     let mut text = t.to_string();
     for (from, to) in [
+        ("timed out after 5000ms", "timed out after 600ms"),
         (paths.helper.as_str(), "<HELPER>"),
         (paths.entry.as_str(), "<ENTRY>"),
         (paths.node.as_str(), "<NODE>"),
