@@ -47,7 +47,8 @@ status in the session list and launcher (#644, #648).
 | C1–C7 | Not started | MCP clients use static headers (`octipus-tools/src/mcp_client/config.rs:140-255`); inline UI exists for C3 (`web/components/chat/inline-ui/`); no deep links, ICS feed, Discord or Mattermost |
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
-| E1–E5 | Not started | |
+| E1, E2, E3, E5 | Not started | |
+| E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Not started | Root runs use `codex exec --json` (`cli_agent/args.rs:769-773`) |
 | F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
