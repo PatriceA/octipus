@@ -1,0 +1,1514 @@
+{
+ "GET /api/voice/voices?model=local%20kokoro ": {
+  "answer": {
+   "status": 200,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "model": "local kokoro",
+    "voices": [
+     "af_heart",
+     "bf_emma"
+    ],
+    "active": "",
+    "profiles": []
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":\"Guten Tag\",\"model\":\"local kokoro\",\"format\":\"wav\",\"speed\":1.25}": {
+  "answer": {
+   "status": 200,
+   "contentType": "audio/wav",
+   "speechModel": "local%20kokoro",
+   "body": {
+    "len": 944,
+    "sum": 107169
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":\"Hi\",\"model\":\"local kokoro\",\"format\":\"mp3\"}": {
+  "answer": {
+   "status": 400,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Speech synthesis failed: local kokoro: writes wav only, not mp3"
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":\"Hi\",\"model\":\"local kokoro\",\"format\":\"wav\",\"voice\":\"bf_emma\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "audio/wav",
+   "speechModel": "local%20kokoro",
+   "body": {
+    "len": 244,
+    "sum": 22343
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":\"Stream me\",\"format\":\"pcm\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "audio/L16;rate=24000;channels=1",
+   "speechModel": "parity%20tts",
+   "body": {
+    "len": 8640,
+    "sum": 1072315
+   }
+  },
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "auth": null,
+    "body": {
+     "model": "parity-speech",
+     "input": "Stream me",
+     "voice": "default",
+     "response_format": "pcm"
+    }
+   }
+  ]
+ },
+ "POST /api/voice/transcribe {\"model\":\"local fw\",\"format\":\"wav\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "text": "window 5 of 16000 bytes",
+    "model": "local fw",
+    "language": "en",
+    "duration": "<seconds>"
+   }
+  },
+  "upstream": []
+ },
+ "conversation &mode=conversation": {
+  "answer": [
+   {
+    "type": "error",
+    "message": "A conversation needs the chat session it belongs to (?session=)."
+   },
+   {
+    "close": [
+     4002,
+     "A conversation needs the chat session it belongs to (?session=)."
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "http": [],
+    "socket": []
+   }
+  ]
+ },
+ "conversation &mode=conversation&session=44444444-4444-4444-8444-444444444444&partials=0&engine=live%20openai": {
+  "answer": [
+   {
+    "type": "ready",
+    "mode": "conversation",
+    "engine": "openai",
+    "live": true,
+    "speak": true
+   },
+   {
+    "step": "say"
+   },
+   {
+    "type": "speaking",
+    "on": true
+   },
+   {
+    "type": "audio",
+    "seq": 0,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 200,
+    "text": "Hello there."
+   },
+   {
+    "binary": {
+     "len": 9600,
+     "sum": 1194141
+    }
+   },
+   {
+    "type": "audio",
+    "seq": 1,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 40
+   },
+   {
+    "binary": {
+     "len": 1920,
+     "sum": 242934
+    }
+   },
+   {
+    "type": "audio",
+    "seq": 2,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 200,
+    "text": "How are you?"
+   },
+   {
+    "binary": {
+     "len": 9600,
+     "sum": 1194141
+    }
+   },
+   {
+    "type": "audio",
+    "seq": 3,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 40
+   },
+   {
+    "binary": {
+     "len": 1920,
+     "sum": 242934
+    }
+   },
+   {
+    "type": "speaking",
+    "on": false
+   },
+   {
+    "step": "playback ended"
+   },
+   {
+    "step": "spoken turn"
+   },
+   {
+    "type": "speech_start"
+   },
+   {
+    "type": "utterance",
+    "text": "part1 part2 part3 part4 part5 part6 part7 part8 part9 part10 part11 part12 part13 part14 part15 part16 part17 part18 part19 part20 part21 part22 part23 part24 part25 part26 part27 part28 part29 part30 part31 part32 part33 part34 part35 part36 part37 part38 part39 part40 part41 part42 part43 part44 part45 part46 part47 part48 part49 part50 part51 part52 part53 part54 part55 part56 part57 part58 part59 part60 part61 part62 part63 part64 part65 part66 part67 part68"
+   },
+   {
+    "step": "interrupt"
+   },
+   {
+    "step": "stop"
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "http": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "auth": null,
+      "body": {
+       "model": "parity-speech",
+       "input": "Hello there.",
+       "voice": "default",
+       "response_format": "pcm",
+       "stream": true
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "auth": null,
+      "body": {
+       "model": "parity-speech",
+       "input": "How are you?",
+       "voice": "default",
+       "response_format": "pcm",
+       "stream": true
+      }
+     }
+    ],
+    "socket": [
+     {
+      "socket": "/v1/realtime",
+      "query": "intent=transcription",
+      "auth": "Bearer sk-openai-parity"
+     },
+     {
+      "frame": {
+       "type": "session.update",
+       "session": {
+        "type": "transcription",
+        "audio": {
+         "input": {
+          "format": {
+           "type": "audio/pcm",
+           "rate": 24000
+          },
+          "transcription": {
+           "model": "gpt-4o-transcribe",
+           "language": "en"
+          },
+          "turn_detection": {
+           "type": "server_vad"
+          }
+         }
+        }
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1918,
+        "sum": 244964
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 245280
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 376
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 1920,
+        "sum": 0
+       }
+      }
+     },
+     {
+      "frame": {
+       "type": "input_audio_buffer.append",
+       "audio": {
+        "len": 960,
+        "sum": 0
+       }
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "conversation &mode=conversation&session=44444444-4444-4444-8444-444444444444&partials=0&silence=400": {
+  "answer": [
+   {
+    "type": "ready",
+    "mode": "conversation",
+    "engine": "compatible",
+    "live": false,
+    "speak": true
+   },
+   {
+    "step": "say"
+   },
+   {
+    "type": "speaking",
+    "on": true
+   },
+   {
+    "type": "audio",
+    "seq": 0,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 200,
+    "text": "Hello there."
+   },
+   {
+    "binary": {
+     "len": 9600,
+     "sum": 1194141
+    }
+   },
+   {
+    "type": "audio",
+    "seq": 1,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 40
+   },
+   {
+    "binary": {
+     "len": 1920,
+     "sum": 242934
+    }
+   },
+   {
+    "type": "audio",
+    "seq": 2,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 200,
+    "text": "How are you?"
+   },
+   {
+    "binary": {
+     "len": 9600,
+     "sum": 1194141
+    }
+   },
+   {
+    "type": "audio",
+    "seq": 3,
+    "format": "pcm",
+    "sampleRate": 24000,
+    "ms": 40
+   },
+   {
+    "binary": {
+     "len": 1920,
+     "sum": 242934
+    }
+   },
+   {
+    "type": "speaking",
+    "on": false
+   },
+   {
+    "step": "playback ended"
+   },
+   {
+    "step": "spoken turn"
+   },
+   {
+    "type": "speech_start"
+   },
+   {
+    "type": "utterance",
+    "text": "turn on the lights"
+   },
+   {
+    "step": "interrupt"
+   },
+   {
+    "step": "stop"
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "http": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "auth": null,
+      "body": {
+       "model": "parity-speech",
+       "input": "Hello there.",
+       "voice": "default",
+       "response_format": "pcm",
+       "stream": true
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "auth": null,
+      "body": {
+       "model": "parity-speech",
+       "input": "How are you?",
+       "voice": "default",
+       "response_format": "pcm",
+       "stream": true
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "auth": null,
+      "body": {
+       "multipart": true
+      }
+     }
+    ],
+    "socket": []
+   }
+  ]
+ },
+ "conversation &mode=conversation&session=44444444-4444-4444-8444-444444444444&speak=0&partials=0&silence=400&audio=wav": {
+  "answer": [
+   {
+    "type": "ready",
+    "mode": "conversation",
+    "engine": "compatible",
+    "live": false,
+    "speak": false
+   },
+   {
+    "step": "say"
+   },
+   {
+    "step": "playback ended"
+   },
+   {
+    "step": "spoken turn"
+   },
+   {
+    "type": "speech_start"
+   },
+   {
+    "type": "utterance",
+    "text": "turn on the lights"
+   },
+   {
+    "step": "interrupt"
+   },
+   {
+    "step": "stop"
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "http": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "auth": null,
+      "body": {
+       "multipart": true
+      }
+     }
+    ],
+    "socket": []
+   }
+  ]
+ },
+ "conversation &mode=conversation&session=not-a-uuid": {
+  "answer": [
+   {
+    "type": "error",
+    "message": "A conversation needs the chat session it belongs to (?session=)."
+   },
+   {
+    "close": [
+     4002,
+     "A conversation needs the chat session it belongs to (?session=)."
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "http": [],
+    "socket": []
+   }
+  ]
+ },
+ "dictation live mistral": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "mistral"
+   },
+   {
+    "type": "transcript",
+    "text": "part1 ",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "part1 part2 ",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "part1 part2 part3 ",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "part1 part2 part3 ",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "socket": "/v1/audio/transcriptions/realtime",
+    "query": "model=voxtral-mini-transcribe-realtime-2602",
+    "auth": "Bearer mistral-parity"
+   },
+   {
+    "frame": {
+     "type": "input_audio.append",
+     "audio": {
+      "len": 3200,
+      "sum": 408800
+     }
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio.append",
+     "audio": {
+      "len": 6400,
+      "sum": 817600
+     }
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio.append",
+     "audio": {
+      "len": 1920,
+      "sum": 0
+     }
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio.flush"
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio.end"
+    }
+   }
+  ]
+ },
+ "dictation live openai": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "openai"
+   },
+   {
+    "type": "transcript",
+    "text": "part1 ",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "part1 part2 ",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "part1 part2 part3 ",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "part1 part2 part3 ",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "socket": "/v1/realtime",
+    "query": "intent=transcription",
+    "auth": "Bearer sk-openai-parity"
+   },
+   {
+    "frame": {
+     "type": "session.update",
+     "session": {
+      "type": "transcription",
+      "audio": {
+       "input": {
+        "format": {
+         "type": "audio/pcm",
+         "rate": 24000
+        },
+        "transcription": {
+         "model": "gpt-4o-transcribe",
+         "language": "en"
+        },
+        "turn_detection": {
+         "type": "server_vad"
+        }
+       }
+      }
+     }
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio_buffer.append",
+     "audio": {
+      "len": 4798,
+      "sum": 612884
+     }
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio_buffer.append",
+     "audio": {
+      "len": 9600,
+      "sum": 1226400
+     }
+    }
+   },
+   {
+    "frame": {
+     "type": "input_audio_buffer.append",
+     "audio": {
+      "len": 2880,
+      "sum": 376
+     }
+    }
+   }
+  ]
+ },
+ "dictation local fw": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "fasterwhisper"
+   },
+   {
+    "type": "transcript",
+    "text": "window 1 of 11564 bytes",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "window 1 of 11564 bytes",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": []
+ },
+ "dictation local fw windows": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "fasterwhisper"
+   },
+   {
+    "type": "transcript",
+    "text": "window 2 of 64000 bytes",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "window 2 of 64000 bytes window 3 of 64000 bytes",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "window 2 of 64000 bytes window 3 of 64000 bytes window 4 of 6400 bytes",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "window 2 of 64000 bytes window 3 of 64000 bytes window 4 of 6400 bytes",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": []
+ },
+ "install {\"engine\":\"fasterwhisper\",\"size\":\"base\"}": {
+  "answer": {
+   "started": {
+    "status": 200,
+    "contentType": "application/json;charset=utf-8",
+    "speechModel": null,
+    "body": {
+     "job": {
+      "engine": "fasterwhisper",
+      "size": "base",
+      "stage": "running",
+      "log": [],
+      "startedAt": "<t>"
+     }
+    }
+   },
+   "jobs": [
+    {
+     "engine": "fasterwhisper",
+     "size": "base",
+     "stage": "done",
+     "log": [
+      "Downloading faster-whisper \"base\" …",
+      "Resolved 3 packages",
+      "Installed 3 packages",
+      "faster-whisper \"base\" ready."
+     ],
+     "startedAt": "<t>",
+     "model": "local faster-whisper base",
+     "bound": "not-bound",
+     "finishedAt": "<t>"
+    }
+   ]
+  },
+  "upstream": []
+ },
+ "install {\"engine\":\"fasterwhisper\",\"size\":\"base\"} rows": {
+  "answer": [
+   [
+    "local faster-whisper base",
+    "local-audio",
+    "faster-whisper:base",
+    {},
+    {
+     "capabilitiesDetectedAt": "<t>"
+    }
+   ]
+  ],
+  "upstream": []
+ },
+ "install {\"engine\":\"kokoro\",\"makePrimary\":false}": {
+  "answer": {
+   "started": {
+    "status": 200,
+    "contentType": "application/json;charset=utf-8",
+    "speechModel": null,
+    "body": {
+     "job": {
+      "engine": "kokoro",
+      "stage": "running",
+      "log": [],
+      "startedAt": "<t>"
+     }
+    }
+   },
+   "jobs": [
+    {
+     "engine": "fasterwhisper",
+     "size": "base",
+     "stage": "done",
+     "log": [
+      "Downloading faster-whisper \"base\" …",
+      "Resolved 3 packages",
+      "Installed 3 packages",
+      "faster-whisper \"base\" ready."
+     ],
+     "startedAt": "<t>",
+     "model": "local faster-whisper base",
+     "bound": "not-bound",
+     "finishedAt": "<t>"
+    },
+    {
+     "engine": "kokoro",
+     "stage": "done",
+     "log": [
+      "kokoro-v1.0.onnx already present.",
+      "voices-v1.0.bin already present.",
+      "Kokoro ready."
+     ],
+     "startedAt": "<t>",
+     "model": "local kokoro",
+     "bound": "not-bound",
+     "finishedAt": "<t>"
+    }
+   ]
+  },
+  "upstream": []
+ },
+ "install {\"engine\":\"kokoro\",\"makePrimary\":false} rows": {
+  "answer": [],
+  "upstream": []
+ },
+ "usage": [
+  [
+   "speech",
+   "local kokoro",
+   2
+  ],
+  [
+   "speech",
+   "parity tts",
+   5
+  ],
+  [
+   "transcription",
+   "live mistral",
+   1
+  ],
+  [
+   "transcription",
+   "live openai",
+   2
+  ],
+  [
+   "transcription",
+   "local fw",
+   3
+  ],
+  [
+   "transcription",
+   "parity stt",
+   2
+  ]
+ ],
+ "uv command lines (dictation)": {
+  "answer": [
+   [
+    "run",
+    "--python",
+    "3.12",
+    "--with",
+    "faster-whisper",
+    "faster_whisper_worker.py",
+    "--model",
+    "small",
+    "--language",
+    "en",
+    "--device",
+    "cpu"
+   ]
+  ],
+  "upstream": []
+ },
+ "uv command lines (http)": {
+  "answer": [
+   [
+    "run",
+    "--python",
+    "3.12",
+    "--with",
+    "kokoro-onnx",
+    "--with",
+    "soundfile",
+    "kokoro_tts_worker.py",
+    "--model-dir",
+    "<root>"
+   ]
+  ],
+  "upstream": []
+ },
+ "uv command lines (install)": {
+  "answer": [
+   [
+    "run",
+    "--python",
+    "3.12",
+    "--with",
+    "faster-whisper",
+    "python",
+    "-c",
+    "import sys; from faster_whisper import WhisperModel; WhisperModel(sys.argv[1], device=\"cpu\", compute_type=\"int8\"); print(\"ok\")",
+    "base"
+   ]
+  ],
+  "upstream": []
+ }
+}

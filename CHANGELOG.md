@@ -112,6 +112,14 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- When several work items were postponed to the same time, the run named a
+  random one as the reason for the pause. It now names the first in the plan.
+
+- `octipus plugin build` gave a WebAssembly plugin different bytes depending on
+  the folder of the Octipus checkout, so a store could refuse an honest build.
+
+- Temporary folders of finished commands could be left behind half deleted.
+
 - **A schedule with a Watch list skips unchanged runs again.** Since the Rust
   port every run went ahead, whatever the list said. Now a recurring agent
   schedule whose watched pages, files, tasks, mail or pull requests did not

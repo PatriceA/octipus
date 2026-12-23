@@ -1,20 +1,18 @@
 //! QA verdict gate, handoff and attempt-ledger parity: the reply shapes of
 //! src/core/agent/pipeline-loop.test.ts (and the verdict shapes the gate's own
-//! tests pin) run through Node (tests/qa-gate-peer.ts, the real
-//! `parseQAResult`, `gateQaVerdict`, prompts, `createHandoffContext`,
-//! `formatHandoffChain`, ledger) and through `octipus_agent::{qa_gate,
-//! handoff}`; every answer must be equal, prompts byte for byte.
-//! `fixtures/qa-gate.json` is Node's answer, recorded from the pinned
-//! reference.
+//! tests pin) run through `octipus_agent::{qa_gate, handoff}`; every answer
+//! must equal the one saved from Node's `parseQAResult`, `gateQaVerdict`,
+//! prompts, `createHandoffContext`, `formatHandoffChain` and ledger, prompts
+//! byte for byte (`fixtures/qa-gate.json`,
+//! `fixtures/node-answers/qa-gate.json`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use common::{node_command, repo_root};
 use octipus_agent::handoff::{
     HandoffEnd, create_handoff_context, format_handoff_chain, parse_structured_handoff,
     strip_handoff_block, strip_pipeline_control_blocks,
@@ -332,35 +330,6 @@ async fn run_rust(ops: &[Value]) -> Vec<Value> {
     out
 }
 
-fn node(ops: &[Value]) -> Vec<Value> {
-    use std::io::Write;
-    use std::process::Stdio;
-    let mut child = node_command(
-        "postgres://unused",
-        &repo_root().join("rust/crates/octipus-agent/tests/qa-gate-peer.ts"),
-    )
-    .env("LOG_LEVEL", "silent")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(Value::from(ops.to_vec()).to_string().as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "qa gate peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Vec<Value> {
     let text = std::fs::read_to_string(fixture()).expect("fixtures/qa-gate.json");
     serde_json::from_str(&text).unwrap()
@@ -381,8 +350,8 @@ async fn rust_matches_the_recorded_fixture() {
     assert_ops_equal(&run_rust(&ops).await, &recorded(), &ops, "the fixture");
 }
 
-/// Fresh adversarial boundaries, compared to the real Node functions without
-/// replacing the implementation stage's recorded regression fixture.
+/// Adversarial boundaries, beside the implementation stage's recorded
+/// regression fixture.
 #[tokio::test]
 async fn node_parity_for_criteria_and_handoff_boundaries() {
     let mut ops = vec![];
@@ -450,8 +419,9 @@ async fn node_parity_for_criteria_and_handoff_boundaries() {
         ops.push(json!({"fn": "incomplete", "text": report}));
     }
     let rust = run_rust(&ops).await;
-    let peer = node(&ops);
-    assert_ops_equal(&rust, &peer, &ops, "Node boundary cases");
+    let peer = saved::saved("qa-gate", "boundaries");
+    let rust: Vec<Value> = rust.iter().map(|v| saved::stable(v, "<none>")).collect();
+    assert_ops_equal(&rust, peer.as_array().unwrap(), &ops, "the saved answers");
     assert_eq!(ops.len(), 34);
 }
 

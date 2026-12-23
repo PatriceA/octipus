@@ -1,22 +1,28 @@
-//! Differential check of the pipeline walker (`octipus_agent::pipeline_walk`)
-//! against Node's `PipelineManager`: every scenario runs through Node
-//! (`tests/pipeline-walk-peer.ts`, the real `src/` manager with the worker,
-//! approval channel and replay review stubbed) and through the Rust walker
-//! with the same scripted stage replies and answers, on one throwaway
+//! The pipeline walker (`octipus_agent::pipeline_walk`) against the answers
+//! saved from Node's `PipelineManager` (`fixtures/node-answers/pipeline-walk.json`):
+//! every scenario runs with scripted stage replies and answers on one throwaway
 //! Postgres (Docker, labelled `octipus-rust-test=1`, removed on drop). The
 //! traces compared are the worker calls, the questions asked, and what each
 //! run persisted: pipeline status and summary head, node visits and status,
 //! plan-item statuses, edge traversals and every checkpoint's node, step,
 //! item and traversal counters.
+//!
+//! Five answers are Rust's own, on purpose: `qa_decision_bare_approval`,
+//! `qa_decision_blank_answer`, `decision_declined`, `decision_declined_resume`
+//! and `deferred`. Node paused the run at once; here an unanswered decision or
+//! a deferral holds only its own item and the run pauses when no other item
+//! can go on (`pipeline_sched`, known issues #3, #7 and #43).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_agent::pipeline::Stage;
 use octipus_agent::pipeline_evidence::{EvidenceHookResult, EvidenceRun};
 use octipus_agent::pipeline_stops::StageCounters;
@@ -919,24 +925,6 @@ async fn migrated() -> (Pg, PgPool) {
     (pg, pool)
 }
 
-fn node_runs(url: &str) -> Vec<Value> {
-    let arg = json!({ "userId": USER, "sessionId": SESSION, "templates": templates(), "scenarios": scenarios() });
-    let out = node_command(
-        url,
-        &repo_root().join("rust/crates/octipus-agent/tests/pipeline-walk-peer.ts"),
-    )
-    .arg(arg.to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "walk peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn config(scenario: &Value) -> RunConfig {
     RunConfig {
         root_agent_id: "orch-parity".into(),
@@ -1328,15 +1316,8 @@ async fn trace(pool: &PgPool, run: &Value) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "needs Docker and the Node reference (npm ci at the repo root)"]
 async fn walker_matches_node() {
-    let (pg, pool) = migrated().await;
-    let from_node = node_runs(&pg.url);
-    assert_eq!(
-        from_node.len(),
-        scenarios().len(),
-        "Node must run every scenario"
-    );
+    let (_pg, pool) = migrated().await;
     let fx = Fx {
         pool: pool.clone(),
         script: Mutex::new(Script::default()),
@@ -1346,12 +1327,11 @@ async fn walker_matches_node() {
     manager.effects().manager.set(Arc::downgrade(&manager)).ok();
 
     let mut by_name = HashMap::new();
-    for (scenario, node_run) in scenarios().iter().zip(&from_node) {
+    for scenario in &scenarios() {
         let name = scenario["name"].as_str().unwrap();
-        assert_eq!(node_run["name"], name);
         let rust = rust_run(&manager, scenario).await;
-        let expected = trace(&pool, node_run).await;
         let got = trace(&pool, &rust).await;
+        let expected = saved::saved("pipeline-walk", name);
         assert_eq!(
             got.as_object().unwrap().len(),
             expected.as_object().unwrap().len()
@@ -1359,7 +1339,7 @@ async fn walker_matches_node() {
         for (field, value) in expected.as_object().unwrap() {
             assert_eq!(
                 &got[field], value,
-                "scenario {name}: Rust differs from Node in {field}"
+                "scenario {name}: {field} differs from the saved answer"
             );
         }
         by_name.insert(name.to_owned(), got);
@@ -1385,7 +1365,8 @@ async fn walker_matches_node() {
     for name in ["qa_decision_bare_approval", "qa_decision_blank_answer"] {
         assert_eq!(t(name)["status"], "paused", "{name}");
         assert_eq!(t(name)["asks"], json!(["human"]), "{name}");
-        assert_eq!(t(name)["items"][0][1], "running", "{name}");
+        assert_eq!(t(name)["items"][0][1], "pending", "{name}: held");
+        assert_eq!(t(name)["items"][1][1], "done", "{name}: went on");
         assert_eq!(t(name)["stops"]["userDecisions"], Value::Null, "{name}");
         assert_eq!(
             t(name)["stops"]["pendingDecision"]["question"],
@@ -1520,7 +1501,7 @@ async fn walker_matches_node() {
     assert_eq!(t("deferred")["status"], "paused");
     assert_eq!(
         t("deferred")["summaryHead"],
-        "Item item one deferred until 2099-01-01T00:00:00.000Z: not before the freeze"
+        "No plan item can start: \"item one\" Item item one deferred until 2099-01-01T00:00:00.000Z: not before the freeze; \"item two\" Item item two deferred until 2099-01-01T00:00:00.000Z: not before the freeze. Resume once the holds are settled."
     );
     assert_eq!(
         (
@@ -1531,7 +1512,7 @@ async fn walker_matches_node() {
     );
     assert_eq!(
         t("deferred")["nodes"][2],
-        json!(["Implement", 1, "pending"])
+        json!(["Implement", 2, "pending"])
     );
     assert_eq!(t("deferred_past")["status"], "completed");
     assert_eq!(t("decision_answered")["status"], "completed");

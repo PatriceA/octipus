@@ -1,12 +1,9 @@
-//! Differential tests of the streamed-call pieces: the same inputs through
-//! Node's modules (media-bridge, endpointer, speech-text, reply,
-//! media-wire, wav, session, assistant — run with the repo's `tsx`) and
-//! through the Rust port, compared output for output.
+//! The streamed-call pieces (media-bridge, endpointer, speech-text, reply,
+//! media-wire, wav, session, assistant): fixed inputs, compared output for
+//! output with Node's saved answers
+//! (`tests/fixtures/node-answers/voice.json`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
@@ -20,101 +17,6 @@ use super::media::{
     Wire, WireEvent, parse_wav, unspoken,
 };
 use super::reply::ReplyPiece;
-
-/// The frozen Node reference (conformance/scripts/node-reference.sh): env
-/// `OCTIPUS_NODE_REFERENCE` or `<repo>/conformance/node-reference`.
-pub(super) fn node_reference() -> PathBuf {
-    std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/node-reference"),
-        PathBuf::from,
-    )
-}
-
-/// Run `script` (an ES module) with Node's `tsx`, `input` on stdin; its stdout as JSON.
-pub(super) fn node(script: &str, input: &Value) -> Value {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("parity.mts");
-    std::fs::write(&file, script).unwrap();
-    let root = node_reference().canonicalize().unwrap();
-    let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(&file)
-        .arg(&root)
-        .current_dir(&root)
-        .env("LOG_LEVEL", "silent")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.to_string().as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    assert!(
-        out.status.success(),
-        "node failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = String::from_utf8_lossy(&out.stdout);
-    let last = text
-        .lines()
-        .rev()
-        .find(|l| l.starts_with('{'))
-        .unwrap_or("{}");
-    serde_json::from_str(last).unwrap()
-}
-
-const PIECES: &str = r"
-const root = process.argv[2];
-const mb = await import(`${root}/src/voice/telephony/media-bridge.ts`);
-const st = await import(`${root}/src/shared/speech-text.ts`);
-const rp = await import(`${root}/src/voice/telephony/reply.ts`);
-const ep = await import(`${root}/src/voice/endpointer.ts`);
-const mw = await import(`${root}/src/voice/telephony/media-wire.ts`);
-const wav = await import(`${root}/src/voice/wav.ts`);
-const se = await import(`${root}/src/voice/session.ts`);
-const as = await import(`${root}/src/voice/telephony/assistant.ts`);
-let raw = '';
-for await (const c of process.stdin) raw += c;
-const input = JSON.parse(raw);
-const b64 = (u) => Buffer.from(u).toString('base64');
-const from = (s) => Uint8Array.from(Buffer.from(s, 'base64'));
-const sum = (u) => u.reduce((a, b) => (a + b) >>> 0, 0);
-const out = {};
-const dec = new mb.TelephonyInboundDecoder();
-out.decoder = input.decoder.map((p) => b64(dec.push(p)));
-out.encoder = input.encoder.map((c) => {
-  const e = new mb.TelephonyOutboundEncoder();
-  const frames = c.chunks.flatMap((x) => e.push(from(x), c.rate).map(b64));
-  return { frames, flush: (() => { const f = e.flush(); return f ? b64(f) : null; })() };
-});
-const end = new ep.Endpointer({ silenceMs: input.endpointer.silenceMs, bargeIn: input.endpointer.bargeIn });
-out.endpointer = input.endpointer.steps.map((s) => {
-  if (s.speaking !== undefined) end.setSpeaking(s.speaking);
-  return end.push(from(s.pcm)).map((e) => e.type === 'speech_end' ? { type: e.type, len: e.pcm.length, sum: sum(e.pcm) } : { type: e.type });
-});
-out.chunker = input.chunker.map((deltas) => {
-  const c = new st.SentenceChunker();
-  return [...deltas.flatMap((d) => c.push(d)), ...c.flush()];
-});
-out.endcall = input.endcall.map((deltas) => {
-  const f = new rp.EndCallFilter();
-  const parts = deltas.map((d) => f.push(d));
-  parts.push(f.flush());
-  return { parts, endCall: f.endCall };
-});
-out.wire = Object.fromEntries(Object.entries(input.wire).map(([p, frames]) => {
-  const w = mw.mediaWireFor(p);
-  return [p, { read: frames.map((f) => w.read(f)), audio: w.audio('S1', 'QUJD'), clear: w.clear('S1'), mark: w.mark('S1', 'reply-1') }];
-}));
-out.wav = input.wav.map((x) => { try { const r = wav.parseWav(from(x)); return { rate: r.sampleRate, pcm: b64(r.pcm) }; } catch (e) { return { error: e.message }; } });
-out.unspoken = input.unspoken.map(([f, s]) => se.unspoken(f, s));
-out.spoken = input.spoken.map((t) => as.spokenAnswer(t));
-console.log(JSON.stringify(out));
-";
 
 /// A deterministic, broadband test signal (no trigonometry in the input).
 fn signal(n: usize, seed: i64, amp: i64) -> Vec<u8> {
@@ -219,7 +121,7 @@ fn media_pieces_match_node() {
         ],
         "spoken": ["Yes, please!", "  OK. ", "Nein danke", "don't", "yes but first", "Go ahead.", "", "klar"],
     });
-    let n = node(PIECES, &input);
+    let n = crate::saved::saved("voice", "media pieces");
 
     let mut dec = InboundDecoder::default();
     let decoder: Vec<_> = input["decoder"]
@@ -377,50 +279,6 @@ fn media_pieces_match_node() {
         .collect();
     assert_eq!(json!(spoken), n["spoken"], "spokenAnswer");
 }
-
-/// One call's assistant, scripted the same way in both: the replies it
-/// speaks, the turns it sends, the questions it answers.
-const ASSISTANT: &str = r"
-const root = process.argv[2];
-const as = await import(`${root}/src/voice/telephony/assistant.ts`);
-let raw = '';
-for await (const c of process.stdin) raw += c;
-const input = JSON.parse(raw);
-const log = [];
-let handler = null;
-const tick = () => new Promise((r) => setTimeout(r, 5));
-const gates = {};
-const deps = {
-  send: async (text) => {
-    log.push(['send', text]);
-    const script = input.turns[text] ?? { events: [], response: '' };
-    await tick();
-    for (const step of script.events) {
-      if (step.waitFor) { await new Promise((r) => { gates[step.waitFor] = r; }); continue; }
-      handler(step);
-      await tick();
-    }
-    if (script.fail) throw new Error(script.fail);
-    return { response: script.response };
-  },
-  subscribe: (h) => { handler = h; return () => { handler = () => {}; }; },
-  answerPermission: async (id, allow) => { log.push(['permission', id, allow]); gates[id]?.(); },
-  answerApproval: async (id, approve, said) => { log.push(['approval', id, approve, said]); gates[id]?.(); },
-};
-const a = new as.PhoneAssistant({ callId: 'c1', userId: 'u1', sessionId: 's1', language: input.language }, deps);
-const replies = [];
-for (const said of input.said) {
-  a.heard(said);
-  const parts = [];
-  try {
-    for await (const d of a.reply(new AbortController().signal)) parts.push(d);
-  } catch (e) { parts.push(`FAILED:${e.message}`); }
-  replies.push(parts.join(''));
-  await tick();
-}
-await a.close();
-console.log(JSON.stringify({ replies, log }));
-";
 
 #[derive(Default)]
 struct FakeDeps {
@@ -584,7 +442,7 @@ async fn phone_assistant_matches_node() {
             },
         },
     });
-    let n = node(ASSISTANT, &input);
+    let n = crate::saved::saved("voice", "phone assistant");
     let r = rust_assistant(&input).await;
     assert_eq!(r, n, "\nrust: {r:#}\nnode: {n:#}");
     // The script reached every branch: a refused approval, an open
@@ -599,38 +457,6 @@ async fn phone_assistant_matches_node() {
 
 /// Exercise lifecycle transitions without concurrent event delivery:
 /// each injected event finishes before the next utterance or close.
-const ASSISTANT_LIFECYCLE: &str = r"
-const root = process.argv[2];
-const { PhoneAssistant } = await import(`${root}/src/voice/telephony/assistant.ts`);
-let raw = '';
-for await (const c of process.stdin) raw += c;
-const output = [];
-for (const test of JSON.parse(raw)) {
-  const log = [];
-  let handler = () => {};
-  const a = new PhoneAssistant({ callId: 'c1', userId: 'u1', sessionId: 's1' }, {
-    send: async (text) => { log.push(['send', text]); return { response: '' }; },
-    subscribe: (h) => { handler = h; return () => { handler = () => {}; }; },
-    answerPermission: async (id, yes) => { log.push(['permission', id, yes]); },
-    answerApproval: async (id, yes, said) => { log.push(['approval', id, yes, said]); },
-  });
-  const replies = [];
-  for (const step of test.steps) {
-    if (step.event) handler(step.event);
-    if (step.heard !== undefined) a.heard(step.heard);
-    if (step.reply) {
-      let text = '';
-      for await (const part of a.reply(new AbortController().signal)) text += part;
-      replies.push(text);
-    }
-    if (step.close) await a.close();
-  }
-  await a.close();
-  output.push({ log, replies });
-}
-console.log(JSON.stringify({ cases: output }));
-";
-
 #[tokio::test]
 async fn phone_assistant_lifecycle_boundaries_match_node() {
     let permission = json!({ "type": "permission.request", "sessionId": "s1", "userId": "u1", "payload": { "requestId": "p1", "toolName": "shell__run" } });
@@ -731,7 +557,7 @@ async fn phone_assistant_lifecycle_boundaries_match_node() {
             "expected": { "log": [], "replies": [""] },
         }),
     ]);
-    let reference = node(ASSISTANT_LIFECYCLE, &json!(cases));
+    let reference = crate::saved::saved("voice", "phone assistant lifecycle");
     for (index, case) in cases.iter().enumerate() {
         let deps = Arc::new(FakeDeps::default());
         let a = PhoneAssistant::new(
