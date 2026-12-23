@@ -49,6 +49,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Turn a chat into a to-do, a goal or a pipeline.** **Session tools → Turn
+  into…** fills in your request. A to-do keeps the last answer and a link to
+  the chat in its notes, a goal takes the chat over as its work, and a pipeline
+  starts in the same chat. See [Chat commands](docs/CHAT-COMMANDS.md#turn-a-chat-into-other-work-web).
+
 - **A chat continues by itself after a usage limit.** When Claude Code, Codex
   or another CLI model reaches its subscription limit during your chat,
   Octipus waits for the reset and then continues the request. The chat shows
