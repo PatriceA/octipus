@@ -50,7 +50,7 @@ const ROW: &str = r#"json_build_object(
 /// `SERVER_TRIGGER_CONFIG_KEYS` (src/db/schema/hooks.ts): kept from the
 /// stored row on an update, never taken from the caller.
 const SERVER_KEYS: &str = "'heartbeatDayKey', 'heartbeatRunsToday', 'heartbeatSeen', \
-    'heartbeatPermissionNotified', 'heartbeatInFlightUntil', 'heartbeatInFlightToken', 'watchState'";
+    'heartbeatPermissionNotified', 'heartbeatInFlightUntil', 'heartbeatInFlightToken', 'watchState', 'runState'";
 
 /// The `scheduling` group on a database pool. Handlers run on the blocking
 /// pool (see `middleware::run_handler`) and block on the runtime there.
@@ -502,6 +502,7 @@ impl Scheduling {
                 "heartbeatInFlightUntil",
                 "heartbeatInFlightToken",
                 "watchState",
+                "runState",
             ] {
                 c.remove(key);
             }

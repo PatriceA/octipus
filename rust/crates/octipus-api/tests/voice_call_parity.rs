@@ -1,15 +1,13 @@
-//! Telnyx calls and streamed (media-bridge) calls against Node: the same
-//! database, the same fake speech/chat server and the same fake Telnyx Call
-//! Control API, the same signed webhooks and carrier media frames to Node's
-//! backend and to the Rust front with `voice` dark. Compared per step: the
-//! webhook replies, every Call Control command, every speech/chat request,
-//! the frames sent back on the media socket (audio bytes, marks, close),
-//! the calls list and the cost rows.
+//! Telnyx calls and streamed (media-bridge) calls: signed webhooks and
+//! carrier media frames to the Rust front with `voice` dark, a fake
+//! speech/chat server and a fake Telnyx Call Control API. Per step these must
+//! equal what Node's backend did (`fixtures/node-answers/voice-calls.json`):
+//! the webhook replies, every Call Control command, every speech/chat
+//! request, the frames sent back on the media socket (audio bytes, marks,
+//! close), the calls list and the cost rows.
 //!
-//! Node hardcodes `https://api.telnyx.com/v2`; a preload
-//! (`telnyx-fetch-redirect.mjs`) sends its requests to the fake. The Rust
-//! front reads `OCTIPUS_TELNYX_API_BASE`, so the test re-runs itself in a
-//! child process with that variable set (no `unsafe` `set_var`).
+//! The Rust front reads `OCTIPUS_TELNYX_API_BASE`, so the test re-runs itself
+//! in a child process with that variable set (no `unsafe` `set_var`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -20,6 +18,8 @@
 )]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -227,7 +227,7 @@ async fn seed(pool: &PgPool, fake: SocketAddr, streaming: bool) {
             "boolean",
         ),
         // Another language per run: the Rust process keeps its stock clips
-        // (greeting, re-prompts) across both runs, a fresh Node does not.
+        // (greeting, re-prompts) across both runs.
         (
             "voice.language",
             if streaming { "de" } else { "en" },
@@ -693,25 +693,14 @@ async fn calls(base: &str, streaming: bool) -> Value {
 
 async fn run(fake_port: u16) {
     let listener = bind_reserved(fake_port);
-    let (pg, url, pool) = common::start_pg().await;
+    let (pg, _url, pool) = common::start_pg().await;
     let fake = listener.local_addr().unwrap();
     let seen = fake_server(listener);
     let signer = Signer::new();
-    let preload = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/telnyx-fetch-redirect.mjs")
-        .canonicalize()
-        .unwrap();
-    let node_options = format!("--import={}", url::Url::from_file_path(&preload).unwrap());
-    let telnyx_base = std::env::var("OCTIPUS_TELNYX_API_BASE").unwrap();
-    let extra = [
-        ("NODE_OPTIONS", node_options.as_str()),
-        ("OCTIPUS_TELNYX_API_BASE", telnyx_base.as_str()),
-    ];
     let mut diffs = vec![];
     for streaming in [false, true] {
         seed(&pool, fake, streaming).await;
-        let node = common::Node::start_with(&url, None, &extra);
-        let node_base = format!("http://127.0.0.1:{}", node.port);
+        let rust = format!("http://{}", rust_front(&pool).await);
         if !streaming {
             for (name, value) in [
                 ("telnyx_api_key", "KEY-parity".to_owned()),
@@ -720,7 +709,7 @@ async fn run(fake_port: u16) {
                 ("phone_model_key", "sk-parity".to_owned()),
             ] {
                 let r = reqwest::Client::new()
-                    .post(format!("{node_base}/api/vault"))
+                    .post(format!("{rust}/api/vault"))
                     .bearer_auth(TOKEN)
                     .json(&json!({ "name": name, "value": value, "credentialType": "api_key", "systemLevel": true }))
                     .send()
@@ -729,21 +718,14 @@ async fn run(fake_port: u16) {
                 assert_eq!(r.status(), 200, "{}", r.text().await.unwrap());
             }
         }
-        let rust = format!("http://{}", rust_front(&pool).await);
         drain(&seen);
-        let (n, r) = if streaming {
-            let n = streamed_call(&node_base, &signer, &seen).await;
-            let r = streamed_call(&rust, &signer, &seen).await;
-            (n, r)
+        let r = if streaming {
+            streamed_call(&rust, &signer, &seen).await
         } else {
-            let n = telnyx_call(&node_base, &signer, &seen).await;
-            let r = telnyx_call(&rust, &signer, &seen).await;
-            (n, r)
+            telnyx_call(&rust, &signer, &seen).await
         };
-        eprintln!(
-            "node (streaming {streaming}): {}",
-            serde_json::to_string_pretty(&n).unwrap()
-        );
+        let n = saved::saved("voice-calls", &format!("streaming {streaming}"));
+        let n = n.as_array().unwrap();
         for (i, (a, b)) in n.iter().zip(&r).enumerate() {
             if a != b {
                 diffs.push(format!(
@@ -754,23 +736,11 @@ async fn run(fake_port: u16) {
         if n.len() != r.len() {
             diffs.push(format!("step counts {} vs {}", n.len(), r.len()));
         }
-        let (nc, rc) = (
-            calls(&node_base, streaming).await,
-            calls(&rust, streaming).await,
-        );
+        let rc = calls(&rust, streaming).await;
+        let nc = saved::saved("voice-calls", &format!("list, streaming {streaming}"));
         if nc != rc {
             diffs.push(format!("calls\n  node: {nc:#}\n  rust: {rc:#}"));
         }
-        if !diffs.is_empty() {
-            let log = node.log_text();
-            let tail: String = log
-                .lines()
-                .filter(|l| l.contains("rror") || l.contains("phone") || l.contains("media"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            eprintln!("node log:\n{}", &tail[tail.len().saturating_sub(8000)..]);
-        }
-        drop(node);
     }
     assert!(diffs.is_empty(), "{}", diffs.join("\n\n"));
     let usage: Vec<(String, String, i64)> = sqlx::query_as(
@@ -779,15 +749,7 @@ async fn run(fake_port: u16) {
     .fetch_all(&pool)
     .await
     .unwrap();
-    eprintln!("cost_log: {usage:?}");
-    assert!(!usage.is_empty());
-    for (kind, model, n) in &usage {
-        assert_eq!(
-            n % 2,
-            0,
-            "{kind} {model}: {n} rows, not the same from both backends"
-        );
-    }
+    assert_eq!(json!(usage), saved::saved("voice-calls", "usage"));
     pool.close().await;
     drop(pg);
 }

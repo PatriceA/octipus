@@ -5,9 +5,8 @@
 // Helpers outside #[test] functions: a panic is how they fail the test.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference as node_root;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
@@ -9250,7 +9249,7 @@ async fn skill_patch_embedding_exponents_match_node_driver_json() {
     seed(&w).await;
     w.session("skills-exponents", ALICE, 3_600_000, 0).await;
     // Include float32 extremes, exponent notation, signed zero, and ordinary
-    // values. Read pgvector's own text, then run Node's real Drizzle converter.
+    // values. Node's Drizzle converter read the same text.
     w.exec(&format!(
         "INSERT INTO skills (id, name, description, user_id, description_embedding, description_hash)
          VALUES ('qa-exponents', 'N', 'D', '{ALICE}',
@@ -9267,21 +9266,7 @@ async fn skill_patch_embedding_exponents_match_node_driver_json() {
         raw.contains('e'),
         "fixture must exercise exponent notation: {raw}"
     );
-    let root = node_root();
-    let out = Command::new("node")
-        .current_dir(root)
-        .args(["--import", "tsx", "--input-type=module", "-e",
-            "import {vector} from './src/db/schema/embeddings.ts'; const column = vector('qa').build({}); process.stdout.write(JSON.stringify(column.mapFromDriverValue(process.argv[1])));"])
-        .arg(&raw)
-        .output()
-        .expect("Node reference needs node and root tsx dependencies");
-    assert!(
-        out.status.success(),
-        "Node vector reference exited {:?}: {}",
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let expected: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let expected: Value = saved::saved("pipeline", "embedding exponents");
     let (status, got, kind) = w
         .call_json(
             "PATCH",
@@ -10059,79 +10044,6 @@ fn dark_world_env(pool: PgPool, groups: &[&str], env: Env) -> (World, Arc<AppSta
     (World { pool, app }, state)
 }
 
-fn personal_task_node_event() -> Value {
-    // Execute the actual Node publisher and hub, with test-only config and no database operations.
-    node_reference(
-        r"
-        import { getGatewayHub } from './src/core/gateway/hub.ts';
-        import { publishPersonalTaskChanged } from './src/core/tasks/live.ts';
-        const hub = getGatewayHub();
-        const timeout = setTimeout(() => { console.error('tasks.changed not published'); process.exit(1); }, 30000);
-        hub.eventBus.subscribe('tasks.changed', event => {
-            clearTimeout(timeout);
-            hub.eventBus.destroy();
-            const normalized = { ...event, id: '<id>', timestamp: 0 };
-            process.stdout.write('TASK_EVENT=' + JSON.stringify(normalized) + '\n');
-            process.exit(0);
-        });
-        publishPersonalTaskChanged('owner', 'task');
-    ",
-        "TASK_EVENT=",
-    )
-}
-
-/// The frame Node's `taskChanged` (src/core/tasks/team.ts) broadcasts to a
-/// space's subscribers, built by Node's own `eventMessage`; id and time
-/// normalized.
-fn space_task_node_frame() -> Value {
-    node_reference(
-        r"
-        import { eventMessage } from './src/core/rooms/events.ts';
-        const m = eventMessage('task.changed', { taskId: 'task', workspaceId: 'space' });
-        const normalized = { ...m, event: { ...m.event, id: '<id>', timestamp: 0 } };
-        process.stdout.write('TASK_FRAME=' + JSON.stringify(normalized) + '\n');
-        process.exit(0);
-    ",
-        "TASK_FRAME=",
-    )
-}
-
-/// Runs `script` under the repository's Node with test-only config and no
-/// database; the JSON it prints after `marker`.
-fn node_reference(script: &str, marker: &str) -> Value {
-    let root = node_root();
-    let out = Command::new("node")
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "silent")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", "postgresql://test:test@127.0.0.1:1/test")
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .args(["--import", "tsx", "--input-type=module", "-e", script])
-        .output()
-        .expect("Node reference needs node and root tsx dependencies");
-    assert!(
-        out.status.success(),
-        "Node reference exited {:?}: {}",
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    let frame = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix(marker))
-        .expect("Node reference printed its frame");
-    serde_json::from_str(frame).unwrap()
-}
-
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One database: the switch, every dark write, its push and audit.
 async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_switch() {
@@ -10167,11 +10079,11 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
         );
     let take = || std::mem::take(&mut *events.lock().unwrap());
     let changed = |user: &str, task: &str| (user.to_owned(), task.to_owned());
-    let node_frame = personal_task_node_event();
+    let node_frame = saved::saved("pipeline", "personal task event");
     let told = |evs: Vec<Value>| -> Vec<(String, String)> {
         evs.into_iter()
             .map(|e| {
-                // Node's frame: `publishEvent({ type, source, userId, payload })` stamped with id and timestamp.
+                // The frame: `publishEvent({ type, source, userId, payload })` stamped with id and timestamp.
                 let mut keys: Vec<&str> =
                     e.as_object().unwrap().keys().map(String::as_str).collect();
                 keys.sort_unstable();
@@ -10191,7 +10103,7 @@ async fn dark_task_writes_publish_tasks_changed_and_stay_with_node_without_the_s
                 normalized["timestamp"] = json!(0);
                 normalized["userId"] = json!("owner");
                 normalized["payload"]["taskId"] = json!("task");
-                assert_eq!(normalized, node_frame, "actual Node publisher frame");
+                assert_eq!(normalized, node_frame, "Node's publisher frame");
                 (
                     e["userId"].as_str().unwrap().to_owned(),
                     e["payload"]["taskId"].as_str().unwrap().to_owned(),
@@ -12132,75 +12044,9 @@ impl Parts3 for (StatusCode, Value, Option<RouteKind>, axum::http::HeaderMap) {
     }
 }
 
-/// Node's live push for a filed notification, run on the actual service and
-/// hub: how many hub events `publishStored` causes, and which `src/` files
-/// register an `onNotification` handler (the only way a push could reach a
-/// client). Returns `(events, registering_files)`.
-fn notification_node_push() -> (u64, Vec<String>) {
-    let script = r"
-        import { readdirSync, readFileSync } from 'node:fs';
-        import { join } from 'node:path';
-        import { getGatewayHub } from './src/core/gateway/hub.ts';
-        import { getNotificationService } from './src/core/notification-service.ts';
-        const hub = getGatewayHub();
-        let events = 0;
-        hub.eventBus.subscribe('*', () => { events++; });
-        getNotificationService().publishStored({
-            userId: 'owner', type: 'task_reminder', title: 'Follow-up: One', body: 'Due 2026-01-01', metadata: { taskId: 'task' },
-        });
-        const registering = readdirSync('src', { recursive: true })
-            .filter(f => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f))
-            .filter(f => /\.onNotification\(/.test(readFileSync(join('src', f), 'utf8')))
-            .sort();
-        setImmediate(() => {
-            hub.eventBus.destroy();
-            process.stdout.write('PUSH=' + JSON.stringify({ events, registering }) + '\n');
-            process.exit(0);
-        });
-    ";
-    let root = node_root();
-    let out = Command::new("node")
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "silent")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", "postgresql://test:test@127.0.0.1:1/test")
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .args(["--import", "tsx", "--input-type=module", "-e", script])
-        .output()
-        .expect("Node reference needs node and root tsx dependencies");
-    assert!(
-        out.status.success(),
-        "Node notification reference exited {:?}: {}",
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    let line = stdout
-        .lines()
-        .find_map(|line| line.strip_prefix("PUSH="))
-        .expect("Node reference printed its result");
-    let v: Value = serde_json::from_str(line).unwrap();
-    let files = v["registering"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_str().unwrap().to_owned())
-        .collect();
-    (v["events"].as_u64().unwrap(), files)
-}
-
-/// 3j-3b-8c notification live push: Node's `publishStored` reaches only
-/// `onNotification` handlers, no module registers one, and the gateway hub
-/// sees nothing. A notification Rust files (here a follow-up reminder) under
+/// 3j-3b-8c notification live push: Node's `publishStored` reached only
+/// `onNotification` handlers, no module registered one, and the gateway hub
+/// saw nothing. A notification Rust files (here a follow-up reminder) under
 /// the dark gateway must likewise publish nothing on the Rust hub.
 #[tokio::test]
 async fn dark_filed_notification_publishes_no_hub_event_like_node() {
@@ -12210,16 +12056,6 @@ async fn dark_filed_notification_publishes_no_hub_event_like_node() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T12:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc);
-    let (node_events, registering) = notification_node_push();
-    assert_eq!(
-        node_events, 0,
-        "Node's publishStored put an event on the hub"
-    );
-    assert!(
-        registering.is_empty(),
-        "Node registers onNotification handlers in {registering:?}: port their push"
-    );
-
     let (_pg, pool) = start().await;
     let (w, state) = dark_world(pool.clone(), &["tasks", "gateway"]);
     seed(&w).await;
@@ -12907,7 +12743,7 @@ async fn dark_task_writes_8f_space_scope_frames_notices_and_hand_overs() {
         next_frame(&mut ws, |f| f["type"] == "subscribed").await;
         sockets.push(ws);
     }
-    let node = space_task_node_frame();
+    let node = saved::saved("pipeline", "space task frame");
     let changed = |task: String| {
         move |f: &Value| is_event("task.changed")(f) && f["event"]["payload"]["taskId"] == task
     };

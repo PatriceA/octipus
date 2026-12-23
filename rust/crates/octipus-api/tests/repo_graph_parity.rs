@@ -1,7 +1,7 @@
-//! `loadRepoGraph` parity: the same owners run through Node's
-//! `loadRepoGraph` (tests/repo-graph-peer.ts) and through
-//! [`octipus_api::repo_graph::load_repo_graph`], against one migrated
-//! database and one filesystem layout, under three path configurations:
+//! `loadRepoGraph` parity: several owners run through
+//! [`octipus_api::repo_graph::load_repo_graph`] against one migrated
+//! database and one filesystem layout, with the answers saved from Node's
+//! `loadRepoGraph`, under three path configurations:
 //! an additional path, none (a removed root), and an additional path that
 //! is a symlink to a directory of repos.
 //!
@@ -11,9 +11,9 @@
 //! (hidden), a workspace root that is itself a repo, another user's rows,
 //! a personal workspace of another user, a space and a malformed id.
 //!
-//! `fixtures/repo_graph.json` is Node's result, recorded from the pinned
-//! reference. Needs Docker (label `octipus-rust-test=1`, removed on drop); the
-//! tests that still run Node also need the repository's `node_modules`.
+//! The answers are in `fixtures/repo_graph.json` and
+//! `fixtures/node-answers/repo-graph.json`. Needs Docker (label
+//! `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,10 +22,11 @@
 )]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use octipus_api::pipeline::Failure;
 use octipus_api::repo_graph::{WorkspacePaths, load_repo_graph};
@@ -41,7 +42,6 @@ const SPACE: &str = "99999999-9999-4999-8999-999999999993";
 struct Env {
     _pg: common::Pg,
     db: PgPool,
-    url: String,
     /// The canonical temp root: `data/`, `extra/`, `extra-link`, `outside/`.
     root: tempfile::TempDir,
 }
@@ -92,7 +92,7 @@ fn touch(p: &Path, content: &str) {
 }
 
 async fn env() -> Env {
-    let (pg, url, db) = common::start_pg().await;
+    let (pg, _url, db) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let u1 = base.join(format!("data/users/{U1}/workspaces/default/files"));
@@ -273,54 +273,7 @@ async fn env() -> Env {
         .unwrap();
     }
     tx.commit().await.unwrap();
-    Env {
-        _pg: pg,
-        db,
-        url,
-        root,
-    }
-}
-
-fn node(env: &Env, additional: &[String]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let owners: Vec<Value> = owners()
-        .into_iter()
-        .map(|(u, w)| json!({ "userId": u, "workspaceId": w }))
-        .collect();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-api/tests/repo-graph-peer.ts"))
-        .arg(Value::Array(owners).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", &env.url)
-        .env("WORKSPACE_PATH", env.base().join("data"))
-        .env("WORKSPACE_ADDITIONAL_PATHS", additional.join(","))
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "repo graph peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+    Env { _pg: pg, db, root }
 }
 
 async fn rust(env: &Env, additional: &[String]) -> Vec<Value> {
@@ -472,7 +425,7 @@ async fn stored_metadata_and_nodes_survive_loading() {
 }
 
 /// A stored row and a symlink cannot keep a repo visible after its marker
-/// disappears. Compare changed state live, without rewriting the fixture.
+/// disappears.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_repository_markers_and_dangling_links_match_node() {
     let env = env().await;
@@ -491,8 +444,8 @@ async fn stale_repository_markers_and_dangling_links_match_node() {
     .unwrap();
     std::fs::rename(files.join("alpha/.git"), files.join("alpha/former-git")).unwrap();
     for (additional, label) in env.configs() {
-        let expected = node(&env, &additional);
-        assert_eq!(rust(&env, &additional).await, expected, "{label}");
+        let expected = saved::saved("repo-graph", label);
+        assert_eq!(json!(rust(&env, &additional).await), expected, "{label}");
         assert!(
             !names(&expected[0])
                 .iter()

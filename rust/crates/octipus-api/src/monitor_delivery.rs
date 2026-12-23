@@ -7,11 +7,9 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
-    AppState, agent_host, monitor_events, monitor_probe, monitors,
+    AppState, agent_host, monitor_events, monitor_probe, monitor_sample, monitors,
     routes::channels::{delivery, inbound, registry::Outbound},
 };
-
-const MAX_OBSERVED: usize = 16_000;
 
 #[derive(sqlx::FromRow)]
 struct Target {
@@ -52,16 +50,28 @@ async fn target(db: &PgPool, row: &monitors::Monitor, status: &str) -> Result<Ta
 fn wake_message(row: &monitors::Monitor, current: &Value) -> String {
     let observation = json!({
         "monitor": row.name,
-        "matched": row.observation,
+        (if probe_failed(row) {"failure"} else {"matched"}): row.observation,
         "current": current,
     });
     let observed = wrap_untrusted("monitor observation", &observation.to_string());
+    if probe_failed(row) {
+        return format!(
+            "Monitor wake-up ({}). Repeated identical checks failed. The condition was not confirmed. Report the error and diagnose the monitor. Do not execute its saved continuation.\n\n{observed}",
+            row.id,
+        );
+    }
     let continuation = neutralize_delimiters(&row.continuation);
     format!(
         "Monitor wake-up ({}).\nSaved continuation: {continuation}\n\nCheck the current state before further action. \
          Continue only within the original task authorization.\n\n{observed}",
         row.id,
     )
+}
+
+fn probe_failed(row: &monitors::Monitor) -> bool {
+    row.observation
+        .as_ref()
+        .is_some_and(|o| o["reason"] == "probe_error")
 }
 
 /// The turn failed only because no model is configured (the error reply
@@ -72,6 +82,13 @@ fn no_model(outcome: Option<TurnOutcome>, response: &str) -> bool {
 
 /// What the user reads when no model can run the wake.
 fn notice(row: &monitors::Monitor) -> String {
+    if probe_failed(row) {
+        return format!(
+            "Monitor \"{}\" stopped after repeated check failures. The condition was not confirmed and the follow-up did not run. {}",
+            row.name,
+            row.last_error.as_deref().unwrap_or_default()
+        );
+    }
     let observed = row
         .observation
         .as_ref()
@@ -141,11 +158,15 @@ async fn refresh(state: &Arc<AppState>, row: &monitors::Monitor) -> Value {
         return json!({"at": now, "unavailable": true, "reason": "The current-state probe failed"});
     }
     match monitor_events::field(Some(&observed), path) {
-        Some(value) if value.to_string().encode_utf16().count() <= MAX_OBSERVED => {
-            json!({"at": now, "value": value})
-        }
-        _ => {
-            json!({"at": now, "unavailable": true, "reason": "The selected current value was missing or too large"})
+        Some(value) => match monitor_sample::evaluate(&source["condition"], value, None) {
+            Ok((preview, _)) if source["condition"]["operator"] == "changed" => {
+                json!({"at": now, "value": preview})
+            }
+            Ok((preview, matched)) => json!({"at": now, "value": preview, "conditionMet":matched}),
+            Err(reason) => json!({"at": now, "unavailable": true, "reason": reason}),
+        },
+        None => {
+            json!({"at": now, "unavailable": true, "reason": "The selected current value was missing"})
         }
     }
 }
@@ -166,6 +187,8 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
             let destination = target(db, row, "ready").await?;
             let current = if destination.group_channel {
                 None
+            } else if probe_failed(row) {
+                Some(json!({"unavailable": true, "reason": "Repeated probe failures"}))
             } else {
                 Some(refresh(state, row).await)
             };

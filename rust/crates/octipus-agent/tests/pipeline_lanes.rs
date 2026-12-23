@@ -5634,48 +5634,13 @@ fn touches_fixture() -> PathBuf {
 }
 
 /// Node's `touchesOverlap` / `touchesAlwaysSerial` answers for every ordered
-/// pair of [`TOUCH_ENTRIES`], recorded by tests/touches-overlap-peer.ts with
-/// `RECORD_TOUCHES_FIXTURE=1`; the Rust port must give each one. A pair Node
+/// pair of [`TOUCH_ENTRIES`], saved; the Rust port must give each one. A pair Node
 /// throws on (an invalid glob) must overlap in Rust.
 #[test]
 fn touches_overlap_matches_node_vectors() {
     use octipus_agent::pipeline_lanes::{touches_always_serial, touches_overlap};
-    if std::env::var_os("RECORD_TOUCHES_FIXTURE").is_some() {
-        use std::io::Write;
-        let mut child = common::node_command(
-            "postgres://unused",
-            &repo_root().join("rust/crates/octipus-agent/tests/touches-overlap-peer.ts"),
-        )
-        .env("LOG_LEVEL", "silent")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(json!({ "entries": TOUCH_ENTRIES }).to_string().as_bytes())
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(
-            out.status.success(),
-            "touches peer failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let table: Value =
-            serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap())
-                .unwrap();
-        std::fs::write(
-            touches_fixture(),
-            serde_json::to_string_pretty(&table).unwrap() + "\n",
-        )
-        .unwrap();
-    }
     let table: Value = serde_json::from_str(
-        &std::fs::read_to_string(touches_fixture())
-            .expect("fixtures/touches-overlap.json (record with RECORD_TOUCHES_FIXTURE=1)"),
+        &std::fs::read_to_string(touches_fixture()).expect("fixtures/touches-overlap.json"),
     )
     .unwrap();
     assert_eq!(

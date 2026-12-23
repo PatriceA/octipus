@@ -5,7 +5,9 @@
 //! Absolute paths that end up in the binary (panic locations) are remapped:
 //! the crate's own directory to `/plugin`, the SDK to `/octipus-plugin-sdk`,
 //! the cargo home to `/cargo`; the standard library already appears under
-//! `/rustc/<commit>`. The crate's `[profile.release]` should set
+//! `/rustc/<commit>`. What a store compares is built with a copy of the SDK
+//! inside the crate (`authoring::write_entry`, `authoring::check_build`):
+//! cargo puts the location of an SDK outside it into the crate ids. The crate's `[profile.release]` should set
 //! `codegen-units = 1` (the templates do).
 
 use std::path::{Path, PathBuf};
@@ -117,7 +119,10 @@ pub fn fetch(crate_dir: &Path, cargo_home: &Path) -> Result<(), PluginError> {
 }
 
 /// The root manifest of the workspace that owns the crate in `crate_dir`.
-fn workspace_manifest(cargo: &std::ffi::OsStr, crate_dir: &Path) -> Result<PathBuf, PluginError> {
+pub(crate) fn workspace_manifest(
+    cargo: &std::ffi::OsStr,
+    crate_dir: &Path,
+) -> Result<PathBuf, PluginError> {
     // An ancestor may have an unrelated lockfile: templates declare their
     // own workspace even when created inside another checkout. Ask Cargo
     // which workspace owns this manifest instead of scanning ancestors.

@@ -9,9 +9,10 @@
 //!   copied to `fixtures/agent-rows-node.json`), written by the Rust registry
 //!   for the same events, equal after the conformance normalization.
 //! - `boot_reconciles_a_crashed_ledger_like_node` and
-//!   `permission_round_trip_matches_node`: the same seed or the same calls on
-//!   two databases, one through Node (`tests/agent-persist-peer.ts`), one
-//!   through Rust; rows and events equal after normalization.
+//!   `permission_round_trip_matches_node`: rows and events equal, after
+//!   normalization, to the ones saved from Node for the same seed and calls
+//!   (`fixtures/agent-persist-boot.json`,
+//!   `fixtures/node-answers/permissions.json`).
 //! - zombie stop, DB cascade, stop rows, content-storage-off and Companion
 //!   muting, `stop_all`, the environment recheck, admission, the reaper's
 //!   view of the registry, swarm events and narration on the hub.
@@ -25,13 +26,15 @@
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use futures_util::future::BoxFuture;
 use octipus_agent::agent_manager::{
     AgentEventKind, AgentManager, AgentStatus, SpawnAdmission, SpawnOptions, SpawnRefused,
@@ -957,21 +960,7 @@ async fn swarm_events_and_narration_reach_the_hub() {
     );
 }
 
-// ── Node peer parity ─────────────────────────────────────────────────
-
-fn node_peer(url: &str, args: &[&str]) -> Value {
-    let out = node_command(url, &manifest().join("tests/agent-persist-peer.ts"))
-        .args(args)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "Node peer {args:?} failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap()
-}
+// ── Against Node's saved answers ─────────────────────────────────────
 
 /// A previous process's crash: agent rows left running, a pending and an
 /// answered request, old and fresh events, a root with an in-flight child
@@ -1403,11 +1392,10 @@ async fn permission_batch_benchmark_and_competing_answers_settle_once() {
 
 #[tokio::test]
 async fn boot_reconciles_a_crashed_ledger_like_node() {
-    let (pg_node, node_pool) = migrated().await;
-    seed_crash(&node_pool).await;
-    let node = node_peer(&pg_node.url, &["boot", &OLDER_THAN.as_millis().to_string()]);
-    let node_tables = boot_tables(&node_pool).await;
-
+    // What Node's boot returned and left behind.
+    let path = manifest().join("tests/fixtures/agent-persist-boot.json");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let node = &saved["node"];
     let (_pg, pool) = migrated().await;
     seed_crash(&pool).await;
     let manager = AgentManager::new(4);
@@ -1440,25 +1428,10 @@ async fn boot_reconciles_a_crashed_ledger_like_node() {
         "run_events",
     ] {
         assert_eq!(
-            rust_tables[table], node_tables[table],
+            rust_tables[table], saved["tables"][table],
             "{table}: Rust boot differs from Node's"
         );
     }
-    // The fixture: what Node's boot left, recorded with RECORD_AGENT_PERSIST_FIXTURE=1.
-    let path = manifest().join("tests/fixtures/agent-persist-boot.json");
-    if std::env::var_os("RECORD_AGENT_PERSIST_FIXTURE").is_some() {
-        std::fs::write(
-            &path,
-            serde_json::to_string_pretty(&json!({"node": node, "tables": node_tables})).unwrap()
-                + "\n",
-        )
-        .unwrap();
-    }
-    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        fixture["tables"], rust_tables,
-        "Rust boot differs from the recorded Node fixture"
-    );
 }
 
 /// Request ids by first appearance; Node's `undefined` fields dropped.
@@ -1495,16 +1468,8 @@ async fn permission_tables(pool: &PgPool) -> Vec<Value> {
 
 #[tokio::test]
 async fn permission_round_trip_matches_node() {
-    let (pg_node, node_pool) = migrated().await;
-    let node = node_peer(&pg_node.url, &["permissions", U1, U2, S]);
-    let mut node_ids = Vec::new();
-    let node_events = canon_permission(&node["events"], &mut node_ids);
-    let node_answers = canon_permission(&node["answers"], &mut node_ids);
-    let node_rows = canon_permission(
-        &Value::Array(permission_tables(&node_pool).await),
-        &mut node_ids,
-    );
-    let flow = node_rows[0]["context"]["flowConsent"].clone();
+    let want = saved::saved("permissions", "round trip");
+    let flow = want["rows"][0]["context"]["flowConsent"].clone();
 
     let (_pg, pool) = migrated().await;
     let hub = Hub::new(100);
@@ -1622,12 +1587,12 @@ async fn permission_round_trip_matches_node() {
     let rust_answers = canon_permission(&Value::Array(answers), &mut ids);
     let rust_rows = canon_permission(&Value::Array(permission_tables(&pool).await), &mut ids);
     assert_eq!(
-        rust_events, node_events,
+        rust_events, want["events"],
         "listener events differ from Node's"
     );
-    assert_eq!(rust_answers, node_answers);
+    assert_eq!(rust_answers, want["answers"]);
     assert_eq!(
-        rust_rows, node_rows,
+        rust_rows, want["rows"],
         "permission rows / audit differ from Node's"
     );
 

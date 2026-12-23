@@ -1,20 +1,18 @@
-//! Notes tool parity: the same calls run through Node's handlers
-//! (tests/notes-tool-peer.ts, src/tools/notes/index.ts) and through
-//! [`octipus_api::notes_tool::Notes`], each against its own copy of one
-//! migrated and seeded database. Answers and the resulting `notes`,
-//! `knowledge_links` and `index_backlog` rows must be equal, with fresh times,
+//! Notes tool parity: calls run through [`octipus_api::notes_tool::Notes`]
+//! against a migrated and seeded database. Answers and the resulting `notes`,
+//! `knowledge_links` and `index_backlog` rows must equal the ones saved from
+//! Node's handlers (src/tools/notes/index.ts) for the same seed, with fresh times,
 //! capture clock times (`- HH:MM`) and new ids masked (ids numbered by first
 //! appearance across answers and rows together, so an edge that points at the
-//! wrong new note differs). `fixtures/notes_tool.json` is Node's result,
-//! recorded from the pinned reference.
+//! wrong new note differs). They are in `fixtures/notes_tool.json` and
+//! `fixtures/node-answers/notes.json`.
 //!
 //! The calls Rust refuses on purpose (unported dependencies, known issue
 //! #10) are checked by `rust_refuses_what_it_does_not_serve` and
-//! `rust_fixes_node_defects`; the ones it once refused and now serves, live
-//! against Node, by `ported_calls_match_node`.
+//! `rust_fixes_node_defects`; the ones it once refused and now serves by
+//! `ported_calls_match_node`.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -23,9 +21,10 @@
 )]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_api::AppState;
@@ -409,42 +408,6 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
     mask(&json!({ "answers": answers, "rows": rows }))
 }
 
-fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-api/tests/notes-tool-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "notes peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn rust(db: &PgPool, ops: &[Value]) -> Vec<Value> {
     // The front's state: `export_canvas` reads the graph route through it.
     let state = AppState::new(None, None).unwrap().with_native(Native::new(
@@ -510,30 +473,22 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+/// A seeded database, copied from the migrated one.
+async fn database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    let url = url.replace("/octipus", "/rust_side");
+    let db = PgPool::connect(&url).await.unwrap();
+    sqlx::raw_sql(SEED).execute(&db).await.unwrap();
+    db.close().await;
+    url
 }
 
 fn recorded() -> Value {
@@ -545,7 +500,7 @@ fn recorded() -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
     assert_eq!(got, recorded());
@@ -556,7 +511,7 @@ async fn rust_matches_the_recorded_fixture() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_refuses_what_it_does_not_serve() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let (ops, starts): (Vec<Value>, Vec<&str>) = refused().into_iter().unzip();
@@ -663,14 +618,11 @@ async fn rust_refuses_what_it_does_not_serve() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ported_calls_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
+    let rust_url = database(&url, pool).await;
     let ops = ported();
-    let node_db = PgPool::connect(&node_url).await.unwrap();
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    for db in [&node_db, &rust_db] {
-        sqlx::raw_sql(MEETING_SEED).execute(db).await.unwrap();
-    }
-    let got = snapshot(node(&node_url, &ops), rows(&node_db).await);
+    sqlx::raw_sql(MEETING_SEED).execute(&rust_db).await.unwrap();
+    let got = saved::saved("notes", "ported calls");
     let rust_got = snapshot(rust(&rust_db, &ops).await, rows(&rust_db).await);
     assert_eq!(got["answers"].as_array().unwrap().len(), ops.len());
     for (i, op) in ops.iter().enumerate() {
@@ -717,7 +669,7 @@ async fn ported_calls_match_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_fixes_node_defects() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let (ops, expected): (Vec<Value>, Vec<Value>) = fixed().into_iter().unzip();
@@ -729,8 +681,7 @@ async fn rust_fixes_node_defects() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn workspace_less_reads_keep_id_and_slug_scopes_distinct() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     // Even a member's space notes are absent from personal-scope reads.
     let shared = "INSERT INTO workspaces (id, kind, name, slug, files_dir) VALUES
@@ -740,9 +691,7 @@ async fn workspace_less_reads_keep_id_and_slug_scopes_distinct() {
          INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256) VALUES
           ('cccccccc-cccc-4ccc-8ccc-ccccccccccca', '11111111-1111-4111-8111-111111111111',
            'dddddddd-dddd-4ddd-8ddd-ddddddddddd3', 'shared-secret', 'Shared', '', 'x');";
-    for db in [&node_db, &rust_db] {
-        sqlx::raw_sql(shared).execute(db).await.unwrap();
-    }
+    sqlx::raw_sql(shared).execute(&rust_db).await.unwrap();
     let c = || ctx(U1, None, false);
     let calls = [
         op(c(), "list_notes", json!({})),
@@ -772,7 +721,8 @@ async fn workspace_less_reads_keep_id_and_slug_scopes_distinct() {
         calls.len(),
         started.elapsed()
     );
-    assert_eq!(answers, node(&node_url, &calls));
+    let want = saved::saved("notes", "reads without a workspace");
+    assert_eq!(mask(&json!(answers)), want);
     for answer in &answers[..2] {
         let mut slugs: Vec<_> = answer["result"]["notes"]
             .as_array()
@@ -814,12 +764,11 @@ async fn workspace_less_reads_keep_id_and_slug_scopes_distinct() {
 
 /// `assertNoCredentialTemplates` runs on the assembled save input: a
 /// capture into a daily note whose stored text holds a template is refused
-/// like Node, and neither side writes anything.
+/// like Node, and nothing is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     let daily = r"INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256, note_kind, note_date,
                             created_at, updated_at)
@@ -827,9 +776,7 @@ async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
           'dddddddd-dddd-4ddd-8ddd-ddddddddddd1', 'daily/2020-01-04', '2020-01-04',
           E'# 2020-01-04\n\nkey {{ Secret :api}}\n', 'x', 'daily', '2020-01-04',
           '2020-01-04 10:00:00+00', '2020-01-04 10:00:00+00');";
-    for db in [&node_db, &rust_db] {
-        sqlx::raw_sql(daily).execute(db).await.unwrap();
-    }
+    sqlx::raw_sql(daily).execute(&rust_db).await.unwrap();
     let a = || ctx(U1, Some(WS1), false);
     let calls = [
         // The line is clean; the stored body is not.
@@ -850,7 +797,10 @@ async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
         ),
     ];
     let before = rows(&rust_db).await;
-    let node_answers = node(&node_url, &calls);
+    let node_answers = saved::saved("notes", "credential templates")
+        .as_array()
+        .unwrap()
+        .clone();
     let rust_answers = rust(&rust_db, &calls).await;
     for (i, (n, r)) in node_answers.iter().zip(&rust_answers).enumerate() {
         let message = n["error"].as_str().unwrap_or_default();
@@ -861,7 +811,6 @@ async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
         assert_eq!(r["notExecuted"].as_str(), Some(message), "op {i}: Rust {r}");
     }
     assert_eq!(rust_answers.len(), calls.len());
-    assert_eq!(rows(&node_db).await, before, "Node wrote");
     assert_eq!(rows(&rust_db).await, before, "Rust wrote");
 }
 
@@ -869,8 +818,7 @@ async fn credential_templates_in_the_assembled_save_are_refused_like_node() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn capture_checks_stored_title_before_saving() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     let calls = [op(
         ctx(U1, Some(WS1), false),
@@ -878,8 +826,7 @@ async fn capture_checks_stored_title_before_saving() {
         json!({ "text": "clean capture", "date": "2040-01-05" }),
     )];
     for title in ["{{secret:title}}", "${vault.title}", "{{ Secret :title}}"] {
-        for db in [&node_db, &rust_db] {
-            sqlx::query(
+        sqlx::query(
                 "INSERT INTO notes (id, user_id, workspace_id, slug, title, body, body_sha256,
                                     tags, frontmatter, note_kind, note_date, created_at, updated_at)
                  VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccb', $1::uuid, $2::uuid,
@@ -892,15 +839,13 @@ async fn capture_checks_stored_title_before_saving() {
             .bind(title)
             .bind(Vec::<String>::new())
             .bind("{}")
-            .execute(db)
+            .execute(&rust_db)
             .await
             .unwrap();
-        }
         let before = rows(&rust_db).await;
-        assert_eq!(rows(&node_db).await, before);
-        let n = node(&node_url, &calls);
+        let n = saved::saved("notes", &format!("capture into {title}"));
         let r = rust(&rust_db, &calls).await;
-        assert_eq!(n.len(), 1);
+        assert_eq!(n.as_array().unwrap().len(), 1);
         assert_eq!(r.len(), 1);
         assert_eq!(
             n[0]["error"],
@@ -908,17 +853,13 @@ async fn capture_checks_stored_title_before_saving() {
             "title={title}"
         );
         assert_eq!(r[0]["notExecuted"], n[0]["error"]);
-        assert_eq!(rows(&node_db).await, before, "Node wrote");
         assert_eq!(rows(&rust_db).await, before, "Rust wrote");
     }
-    // Clean metadata remains usable after a refusal. Both peers append once.
-    for db in [&node_db, &rust_db] {
-        sqlx::query("UPDATE notes SET title = 'Daily', tags = '{}', frontmatter = '{}' WHERE slug = 'daily/2040-01-05'")
-            .execute(db)
+    // Clean metadata remains usable after a refusal. It is appended once.
+    sqlx::query("UPDATE notes SET title = 'Daily', tags = '{}', frontmatter = '{}' WHERE slug = 'daily/2040-01-05'")
+            .execute(&rust_db)
             .await
             .unwrap();
-    }
-    let node_answers = node(&node_url, &calls);
     let started = std::time::Instant::now();
     let rust_answers = rust(&rust_db, &calls).await;
     eprintln!(
@@ -926,10 +867,9 @@ async fn capture_checks_stored_title_before_saving() {
         started.elapsed()
     );
     assert_eq!(rust_answers[0]["result"]["captured"], true);
-    assert_eq!(rust_answers, node_answers);
     assert_eq!(
         snapshot(rust_answers, rows(&rust_db).await),
-        snapshot(node_answers, rows(&node_db).await)
+        saved::saved("notes", "capture into a clean note")
     );
 }
 
@@ -937,7 +877,7 @@ async fn capture_checks_stored_title_before_saving() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_personal_handler_refuses_space_without_mutation() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let before = rows(&db).await;
     let c = || json!({ "userId": U1, "workspaceId": WS1, "role": "general", "root": false, "space": true });

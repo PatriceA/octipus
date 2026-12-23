@@ -1,0 +1,33 @@
+{
+ "missing-path": [
+  500,
+  {
+   "error": "Internal server error"
+  }
+ ],
+ "missing-path, with a valid source": [
+  500,
+  {
+   "error": "Internal server error"
+  }
+ ],
+ "null-body": [
+  500,
+  {
+   "error": "Internal server error"
+  }
+ ],
+ "null-body, with a valid source": [
+  500,
+  {
+   "error": "Internal server error"
+  }
+ ],
+ "refresh": {
+  "refreshed": 2,
+  "payloads": [
+   "{\"items\":[{\"title\":\"A & B\",\"link\":\"https://example.invalid/a\",\"pubDate\":null,\"summary\":\"summary\"}]}",
+   "{\"value\":false}"
+  ]
+ }
+}

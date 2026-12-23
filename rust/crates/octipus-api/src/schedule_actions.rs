@@ -33,6 +33,7 @@ use crate::cron::{DueHook, truthy};
 use crate::routes::channels::delivery::{self, EXTERNAL, Reason};
 use crate::routes::channels::registry::{self, Outbound};
 use crate::schedule_fire::{ActionResult, interpolate, js_str};
+use crate::schedule_guard::{self, Closing};
 
 static STATE: RwLock<Weak<AppState>> = RwLock::new(Weak::new());
 
@@ -43,7 +44,7 @@ pub fn bind(state: &Arc<AppState>) {
     *STATE.write().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(state);
 }
 
-fn state() -> Option<Arc<AppState>> {
+pub(crate) fn state() -> Option<Arc<AppState>> {
     STATE
         .read()
         .unwrap_or_else(PoisonError::into_inner)
@@ -393,6 +394,20 @@ pub(crate) async fn notify(
             }
         }),
     }
+}
+
+/// The hook's last run already failed, so its owner knows.
+async fn failing(db: &PgPool, hook: &str) -> bool {
+    sqlx::query_scalar(
+        "SELECT last_error IS NOT NULL AND last_error NOT LIKE $2 FROM hooks WHERE id = $1::uuid",
+    )
+    .bind(hook)
+    .bind(format!("{}%", crate::schedule_fire::NOT_STARTED_PREFIX))
+    .fetch_optional(db)
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or(false)
 }
 
 /// `notifyOwnerWithResult`, not awaited by its caller.
@@ -783,6 +798,9 @@ pub(crate) async fn spawn_agent(
             octipus_tools::read_only_turn::instructions(&user)
         );
     }
+    // A scheduled turn is told how to end when it failed or has no news.
+    let scheduled = orchestrated && trigger == "schedule";
+    let quiet = schedule_guard::may_stay_quiet(config);
     // A schedule context carries no message: the turn runs on the prompt.
     let message = prompt.clone();
 
@@ -796,6 +814,7 @@ pub(crate) async fn spawn_agent(
                 MessageOptions {
                     channel: Some("hook".into()),
                     read_only,
+                    closing: scheduled.then(|| schedule_guard::instructions(quiet)),
                     ..MessageOptions::default()
                 },
             )
@@ -822,16 +841,28 @@ pub(crate) async fn spawn_agent(
                 error: Some(slice(&r.response)),
             };
         }
+        let (answer, closing) = if scheduled {
+            schedule_guard::closing(&r.response, quiet)
+        } else {
+            (r.response.as_str(), Closing::Answer)
+        };
+        let tell = match closing {
+            Closing::Answer => true,
+            Closing::NoUpdate => false,
+            // Once per streak, like the `schedule_failed` notice.
+            Closing::Failed(_) => !failing(db, &hook.id).await,
+        };
         // A read-only turn's answer stays in its session: `send_to_user` is
         // its only way out.
-        if !read_only
+        if tell
+            && !read_only
             && (truthy(config.get("notifyRoot")) || truthy(config.get("notifyOwner")))
-            && !r.response.is_empty()
+            && !answer.is_empty()
         {
             tokio::spawn(notify_owner_with_result(
                 db.clone(),
                 user.clone(),
-                r.response.clone(),
+                answer.to_owned(),
             ));
         }
         let outcome = r.outcome.map(octipus_agent::root_turn::TurnOutcome::as_str);
@@ -840,7 +871,10 @@ pub(crate) async fn spawn_agent(
         if let Some(id) = &r.agent_id {
             data.insert("agentId".into(), id.clone().into());
         }
-        data.insert("response".into(), r.response.clone().into());
+        data.insert("response".into(), answer.into());
+        if closing == Closing::NoUpdate {
+            data.insert("noUpdate".into(), true.into());
+        }
         data.insert("orchestrated".into(), true.into());
         if read_only {
             data.insert("readOnly".into(), true.into());
@@ -848,6 +882,14 @@ pub(crate) async fn spawn_agent(
         data.insert("outcome".into(), outcome.map_or(Value::Null, Value::from));
         if let Some(t) = &thread_data {
             data.insert("thread".into(), t.clone());
+        }
+        if let (false, Closing::Failed(why)) = (failed_turn, closing) {
+            data.insert("outcome".into(), "failed".into());
+            return ActionResult {
+                success: false,
+                error: Some(slice(&why)),
+                data: Some(Value::Object(data)),
+            };
         }
         return ActionResult {
             success: !failed_turn,

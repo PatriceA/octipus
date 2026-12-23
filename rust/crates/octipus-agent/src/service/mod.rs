@@ -189,6 +189,8 @@ pub struct TurnPlan<'a> {
     pub output_forced: bool,
     /// The reply is read aloud (the spoken-reply directive).
     pub spoken: bool,
+    /// How the turn is to end its answer ([`MessageOptions::closing`]).
+    pub closing: Option<&'a str>,
     /// The slot `send_status_update` writes (the empty-answer fallback).
     pub last_status: Arc<Mutex<Option<String>>>,
     /// The message's attached files ([`MessageOptions::attached_files`]).
@@ -389,6 +391,9 @@ pub struct MessageOptions {
     pub forced_output_mode: Option<&'static str>,
     /// The reply is read aloud.
     pub spoken: bool,
+    /// How the turn is to end its answer. It goes to the turn's prompt, not
+    /// to the message, which routes the turn and is kept in the session.
+    pub closing: Option<String>,
     /// A place in the session's queue the caller took (a `restart` send).
     pub reservation: Option<TurnReservation>,
     /// The workspace files attached to the message (`AttachedFileRef[]`:
@@ -1170,6 +1175,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 output_mode,
                 output_forced: opts.forced_output_mode.is_some(),
                 spoken: opts.spoken || opts.channel.as_deref() == Some("mobile-voice"),
+                closing: opts.closing.as_deref(),
                 last_status: Arc::clone(&last_status),
                 attached_files: &opts.attached_files,
                 channel: opts.channel.as_deref(),
@@ -1790,6 +1796,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             channel: Some(conn.client_type.clone()),
             forced_output_mode: forced,
             spoken: send.spoken,
+            closing: None,
             reservation,
             attached_files: Vec::new(),
             group_context: None,

@@ -1,0 +1,594 @@
+{
+ "list, streaming false": [
+  {
+   "status": "ended",
+   "direction": "inbound",
+   "provider": "telnyx",
+   "streaming": false,
+   "turns": 4,
+   "from": "+49111",
+   "id": "inbound"
+  }
+ ],
+ "list, streaming true": [
+  {
+   "status": "ended",
+   "direction": "inbound",
+   "provider": "telnyx",
+   "streaming": true,
+   "turns": 4,
+   "from": "+49111",
+   "id": "inbound"
+  }
+ ],
+ "streaming false": [
+  {
+   "step": "call.initiated",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aturns/actions/answer",
+      "body": {}
+     }
+    ],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.initiated",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.answered",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aturns/actions/transcription_start",
+      "body": {
+       "transcription_engine": "Google",
+       "transcription_engine_config": {
+        "transcription_engine": "Google",
+        "language": "en"
+       },
+       "transcription_tracks": "inbound"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aturns/actions/playback_start",
+      "body": {
+       "audio_url": "https://octipus.example/api/voice/webhook/audio/CLIP",
+       "audio_type": "mp3",
+       "cache_audio": false,
+       "client_state": "b2N0aXB1czpsaXN0ZW4="
+      }
+     }
+    ],
+    "speech": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "Go ahead, I'm listening.",
+       "voice": "default",
+       "response_format": "mp3"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "Hello, how can I help you?",
+       "voice": "default",
+       "response_format": "mp3"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "I didn't catch that. Are you still there?",
+       "voice": "default",
+       "response_format": "mp3"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "step": "call.transcription",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.transcription",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aturns/actions/playback_start",
+      "body": {
+       "audio_url": "https://octipus.example/api/voice/webhook/audio/CLIP",
+       "audio_type": "mp3",
+       "cache_audio": false,
+       "client_state": "b2N0aXB1czpsaXN0ZW4="
+      }
+     }
+    ],
+    "speech": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "It is sunny today. Anything else?",
+       "voice": "default",
+       "response_format": "mp3"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+       "model": "phone-model",
+       "stream": false,
+       "messages": [
+        {
+         "role": "system",
+         "content": "You are on a live phone call. The person only hears you and has no screen: nothing can be shown or sent in writing during the call, so say what matters. This reply is SPOKEN aloud to the person, not read. Answer the way you would say it to someone in the room: start with the answer, in short natural sentences, usually one to three. No markdown, headings, bullet lists, tables, code blocks, links or emoji, and do not read out URLs, file paths or long identifiers; say what they are instead. Write numbers, dates and units the way they are spoken. When the full answer is long or is something to look at (code, a table, a document), say the gist in a sentence or two and offer the rest in writing. Keep the language the person is speaking.\n\nWhen the caller says goodbye or clearly wants to hang up, answer with a brief farewell and end your reply with the exact marker [END_CALL]. Never say the marker in any other reply."
+        },
+        {
+         "role": "user",
+         "content": "What is the weather?"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "step": "call.playback.ended",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.transcription",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aturns/actions/playback_start",
+      "body": {
+       "audio_url": "https://octipus.example/api/voice/webhook/audio/CLIP",
+       "audio_type": "mp3",
+       "cache_audio": false,
+       "client_state": "b2N0aXB1czpoYW5ndXA="
+      }
+     }
+    ],
+    "speech": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "Goodbye!",
+       "voice": "default",
+       "response_format": "mp3"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+       "model": "phone-model",
+       "stream": false,
+       "messages": [
+        {
+         "role": "system",
+         "content": "You are on a live phone call. The person only hears you and has no screen: nothing can be shown or sent in writing during the call, so say what matters. This reply is SPOKEN aloud to the person, not read. Answer the way you would say it to someone in the room: start with the answer, in short natural sentences, usually one to three. No markdown, headings, bullet lists, tables, code blocks, links or emoji, and do not read out URLs, file paths or long identifiers; say what they are instead. Write numbers, dates and units the way they are spoken. When the full answer is long or is something to look at (code, a table, a document), say the gist in a sentence or two and offer the rest in writing. Keep the language the person is speaking.\n\nWhen the caller says goodbye or clearly wants to hang up, answer with a brief farewell and end your reply with the exact marker [END_CALL]. Never say the marker in any other reply."
+        },
+        {
+         "role": "user",
+         "content": "What is the weather?"
+        },
+        {
+         "role": "assistant",
+         "content": "It is **sunny** today. Anything else?"
+        },
+        {
+         "role": "user",
+         "content": "Thanks, bye"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "step": "call.playback.ended",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aturns/actions/hangup",
+      "body": {}
+     }
+    ],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.hangup",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.transcription",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Aunknown/actions/hangup",
+      "body": {}
+     }
+    ],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.initiated",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  },
+  {
+   "step": "forged",
+   "reply": {
+    "status": 403,
+    "contentType": "application/json;charset=utf-8",
+    "body": "{\"error\":\"Webhook signature verification failed\"}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  }
+ ],
+ "streaming true": [
+  {
+   "step": "call.initiated",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Astream/actions/answer",
+      "body": {}
+     }
+    ],
+    "speech": []
+   }
+  },
+  {
+   "step": "call.answered",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Astream/actions/playback_start",
+      "body": {
+       "audio_url": "https://octipus.example/api/voice/webhook/audio/CLIP",
+       "audio_type": "mp3",
+       "cache_audio": false,
+       "client_state": "b2N0aXB1czpzdHJlYW0="
+      }
+     }
+    ],
+    "speech": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "Hallo, wie kann ich Ihnen helfen?",
+       "voice": "default",
+       "response_format": "mp3"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "step": "call.playback.ended",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Astream/actions/streaming_start",
+      "body": {
+       "stream_url": "wss://octipus.example/voice/media/telnyx?token=TOKEN",
+       "stream_track": "inbound_track",
+       "stream_bidirectional_mode": "rtp",
+       "stream_bidirectional_codec": "PCMU",
+       "enable_reconnect": false
+      }
+     }
+    ],
+    "speech": []
+   }
+  },
+  {
+   "step": "bad token",
+   "frames": [
+    {
+     "close": [
+      4001,
+      "Invalid or expired stream token"
+     ]
+    }
+   ]
+  },
+  {
+   "step": "turn 1",
+   "frames": [
+    {
+     "audio": {
+      "frames": 30,
+      "bytes": 4800,
+      "hash": 168351087606588844
+     }
+    },
+    {
+     "event": "mark",
+     "mark": {
+      "name": "reply-1"
+     }
+    }
+   ],
+   "upstream": {
+    "telnyx": [],
+    "speech": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "Anything else?",
+       "voice": "default",
+       "response_format": "wav"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "It is sunny today.",
+       "voice": "default",
+       "response_format": "wav"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "body": {
+       "file": 45496
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+       "model": "phone-model",
+       "stream": true,
+       "messages": [
+        {
+         "role": "system",
+         "content": "You are on a live phone call. The person only hears you and has no screen: nothing can be shown or sent in writing during the call, so say what matters. This reply is SPOKEN aloud to the person, not read. Answer the way you would say it to someone in the room: start with the answer, in short natural sentences, usually one to three. No markdown, headings, bullet lists, tables, code blocks, links or emoji, and do not read out URLs, file paths or long identifiers; say what they are instead. Write numbers, dates and units the way they are spoken. When the full answer is long or is something to look at (code, a table, a document), say the gist in a sentence or two and offer the rest in writing. Keep the language the person is speaking.\n\nWhen the caller says goodbye or clearly wants to hang up, answer with a brief farewell and end your reply with the exact marker [END_CALL]. Never say the marker in any other reply."
+        },
+        {
+         "role": "user",
+         "content": "What is the weather?"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "step": "turn 2",
+   "frames": [
+    {
+     "audio": {
+      "frames": 15,
+      "bytes": 2400,
+      "hash": 10762976048283635685
+     }
+    },
+    {
+     "event": "mark",
+     "mark": {
+      "name": "reply-2"
+     }
+    },
+    {
+     "close": [
+      1000,
+      "end call"
+     ]
+    }
+   ],
+   "upstream": {
+    "telnyx": [
+     {
+      "method": "POST",
+      "path": "/v2/calls/v3%3Astream/actions/hangup",
+      "body": {}
+     }
+    ],
+    "speech": [
+     {
+      "method": "POST",
+      "path": "/v1/audio/speech",
+      "body": {
+       "model": "parity-speech",
+       "input": "Goodbye!",
+       "voice": "default",
+       "response_format": "wav"
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/audio/transcriptions",
+      "body": {
+       "file": 88700
+      }
+     },
+     {
+      "method": "POST",
+      "path": "/v1/chat/completions",
+      "body": {
+       "model": "phone-model",
+       "stream": true,
+       "messages": [
+        {
+         "role": "system",
+         "content": "You are on a live phone call. The person only hears you and has no screen: nothing can be shown or sent in writing during the call, so say what matters. This reply is SPOKEN aloud to the person, not read. Answer the way you would say it to someone in the room: start with the answer, in short natural sentences, usually one to three. No markdown, headings, bullet lists, tables, code blocks, links or emoji, and do not read out URLs, file paths or long identifiers; say what they are instead. Write numbers, dates and units the way they are spoken. When the full answer is long or is something to look at (code, a table, a document), say the gist in a sentence or two and offer the rest in writing. Keep the language the person is speaking.\n\nWhen the caller says goodbye or clearly wants to hang up, answer with a brief farewell and end your reply with the exact marker [END_CALL]. Never say the marker in any other reply."
+        },
+        {
+         "role": "user",
+         "content": "What is the weather?"
+        },
+        {
+         "role": "assistant",
+         "content": "It is sunny today. Anything else?"
+        },
+        {
+         "role": "user",
+         "content": "Thanks, bye"
+        }
+       ]
+      }
+     }
+    ]
+   }
+  },
+  {
+   "step": "call.hangup",
+   "reply": {
+    "status": 200,
+    "contentType": "application/json",
+    "body": "{}"
+   },
+   "upstream": {
+    "telnyx": [],
+    "speech": []
+   }
+  }
+ ],
+ "usage": [
+  [
+   "chat",
+   "parity phone",
+   4
+  ],
+  [
+   "speech",
+   "parity tts",
+   9
+  ],
+  [
+   "transcription",
+   "parity stt",
+   2
+  ]
+ ]
+}

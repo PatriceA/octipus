@@ -879,6 +879,8 @@ pub struct ComposeInput<'a> {
     pub output_mode: &'a str,
     pub output_forced: bool,
     pub spoken: bool,
+    /// How the turn is to end its answer (a scheduled run).
+    pub closing: Option<&'a str>,
     /// The lite prompt tier (`resolvePromptTier`).
     pub lite: bool,
     /// The model runs on the user's own hardware: [`direct_tools`] are shown.
@@ -1035,6 +1037,9 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             "Spoken reply",
             format!("\n\n{SPOKEN_REPLY_DIRECTIVE}"),
         );
+    }
+    if let Some(closing) = input.closing {
+        push("turn", "Closing line", format!("\n\n{closing}"));
     }
 
     // The static tiers: role prompt and delegation (install), persona
@@ -1647,6 +1652,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             output_mode: plan.output_mode,
             output_forced: plan.output_forced,
             spoken: plan.spoken,
+            closing: plan.closing,
             lite: m.lite,
             local: m.local,
             model: &m.model,

@@ -3,14 +3,11 @@
 //! rules), `resolveChildModel`'s routing (requested lane vs role lane,
 //! executor only with a plan, unbound-lane and unknown-executor refusals,
 //! the pre-spawn availability check) with the spawn's two refusals after
-//! it, and `routeAroundUnavailable`, run through Node
-//! (tests/swarm-lane-routing-peer.ts, the real `src/` modules) and through
-//! `octipus_agent::swarm` on the same throwaway Postgres. Node's answer is
-//! recorded in `fixtures/swarm-lane-routing.json` (`RECORD_SWARM_FIXTURE=1`)
-//! and checked even when the peer is gone.
+//! it, and `routeAroundUnavailable`, run through `octipus_agent::swarm` on a
+//! throwaway Postgres and must equal Node's answers for the same database,
+//! saved in `fixtures/swarm-lane-routing.json`.
 //!
-//! Needs Docker; the Node comparison also needs the repository's
-//! `node_modules`.
+//! Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -814,26 +811,6 @@ fn same(rust: &Value, node: &Value) -> bool {
     rust == node
 }
 
-fn node(url: &str, ops: &[Value]) -> Value {
-    // Too long for argv.
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), Value::Array(ops.to_vec()).to_string()).unwrap();
-    let out = common::node_command(
-        url,
-        &common::repo_root().join("rust/crates/octipus-agent/tests/swarm-lane-routing-peer.ts"),
-    )
-    .arg(file.path())
-    .output()
-    .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "swarm lane routing peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 #[tokio::test]
 async fn lane_routing_matches_node_on_a_seeded_registry() {
     let pg = common::Pg::start();
@@ -875,30 +852,13 @@ async fn lane_routing_matches_node_on_a_seeded_registry() {
     });
 
     let ops = ops();
-    let peer = common::node_reference().join("src/core/swarm/spawner.ts");
-    let from_node = peer.exists().then(|| node(&pg.url, &ops));
-    let recorded: Value = if std::env::var_os("RECORD_SWARM_FIXTURE").is_some() {
-        let n = from_node.clone().expect("recording needs the Node peer");
-        let mut text = serde_json::to_string_pretty(&n).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-        n
-    } else {
-        serde_json::from_str(
-            &std::fs::read_to_string(fixture())
-                .expect("fixtures/swarm-lane-routing.json (record with RECORD_SWARM_FIXTURE=1)"),
-        )
-        .unwrap()
-    };
+    let recorded: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture()).expect("fixtures/swarm-lane-routing.json"),
+    )
+    .unwrap();
     let facts = &recorded["host"];
     let answers = recorded["answers"].as_array().unwrap();
     assert_eq!(answers.len(), ops.len(), "fixture and ops out of step");
-    if let Some(n) = &from_node {
-        assert_eq!(
-            n, &recorded,
-            "Node's answer drifted from the recorded fixture"
-        );
-    }
     let mut diffs = Vec::new();
     for (i, op) in ops.iter().enumerate() {
         let r = rust(&reg, facts, op).await;

@@ -1,0 +1,490 @@
+{
+ "GET /api/voice/voices null": {
+  "answer": {
+   "status": 200,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "model": "parity tts",
+    "voices": [
+     "alpha",
+     "beta",
+     "gamma"
+    ],
+    "active": "",
+    "profiles": []
+   }
+  },
+  "upstream": [
+   {
+    "method": "GET",
+    "path": "/v1/audio/voices",
+    "body": null
+   }
+  ]
+ },
+ "POST /api/voice/speak {\"text\":\"\"}": {
+  "answer": {
+   "status": 422,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Invalid request data"
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":\"Hello **there**, see `x`.\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "audio/mpeg",
+   "speechModel": "parity%20tts",
+   "body": "AUDIO:Hello there, see x."
+  },
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "Hello there, see x.",
+     "voice": "default",
+     "response_format": "mp3"
+    }
+   }
+  ]
+ },
+ "POST /api/voice/speak {\"text\":\"No profile\",\"profile\":\"missing\"}": {
+  "answer": {
+   "status": 400,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Speech synthesis failed: parity tts: No voice profile named \"missing\"."
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":\"Plain words\",\"format\":\"wav\",\"voice\":\"alpha\",\"speed\":1.25,\"instructions\":\"warm\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "audio/wav",
+   "speechModel": "parity%20tts",
+   "body": "AUDIO:Plain words"
+  },
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "Plain words",
+     "voice": "alpha",
+     "response_format": "wav",
+     "instructions": "warm",
+     "speed": 1.25
+    }
+   }
+  ]
+ },
+ "POST /api/voice/speak {\"text\":\"Strict\",\"format\":\"flac\"}": {
+  "answer": {
+   "status": 400,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Speech synthesis failed: parity tts: writes mp3/wav only, not flac"
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {\"text\":42}": {
+  "answer": {
+   "status": 422,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Invalid request data"
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/speak {}": {
+  "answer": {
+   "status": 422,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Invalid request data"
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/transcribe {\"audio\":\"\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "text": "hello world",
+    "model": "parity stt",
+    "language": "en",
+    "duration": "<seconds>"
+   }
+  },
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "body": {
+     "model": "parity-transcribe",
+     "file": "audio.webm:0",
+     "response_format": "verbose_json",
+     "language": "en"
+    }
+   }
+  ]
+ },
+ "POST /api/voice/transcribe {\"audio\":\"UklGRi4uLi5XQVZFZmFrZS1jbGlw\",\"format\":\"wav\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "text": "hello world",
+    "model": "parity stt",
+    "language": "en",
+    "duration": "<seconds>"
+   }
+  },
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "body": {
+     "model": "parity-transcribe",
+     "file": "audio.wav:21",
+     "response_format": "verbose_json",
+     "language": "en"
+    }
+   }
+  ]
+ },
+ "POST /api/voice/transcribe {\"audio\":\"UklGRi4uLi5XQVZFZmFrZS1jbGlw\",\"model\":\"no such engine\"}": {
+  "answer": {
+   "status": 200,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "\"no such engine\" is not a speech-to-text engine on this install."
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/transcribe {\"audio\":42}": {
+  "answer": {
+   "status": 422,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Invalid request data"
+   }
+  },
+  "upstream": []
+ },
+ "POST /api/voice/transcribe {}": {
+  "answer": {
+   "status": 422,
+   "contentType": "application/json;charset=utf-8",
+   "speechModel": null,
+   "body": {
+    "error": "Invalid request data"
+   }
+  },
+  "upstream": []
+ },
+ "dictation, 0 chunks": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "compatible"
+   },
+   {
+    "type": "transcript",
+    "text": "",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": []
+ },
+ "dictation, 1 chunks": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "compatible"
+   },
+   {
+    "type": "transcript",
+    "text": "hello world",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "hello world",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "body": {
+     "model": "parity-transcribe",
+     "file": "audio.wav:10046",
+     "response_format": "verbose_json",
+     "language": "en"
+    }
+   }
+  ]
+ },
+ "dictation, 8 chunks": {
+  "answer": [
+   {
+    "type": "ready",
+    "engine": "compatible"
+   },
+   {
+    "type": "transcript",
+    "text": "hello world",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "hello world hello world",
+    "final": false
+   },
+   {
+    "type": "transcript",
+    "text": "hello world hello world",
+    "final": true
+   },
+   {
+    "close": [
+     1000,
+     "done"
+    ]
+   }
+  ],
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "body": {
+     "model": "parity-transcribe",
+     "file": "audio.wav:64050",
+     "response_format": "verbose_json",
+     "language": "en"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "body": {
+     "model": "parity-transcribe",
+     "file": "audio.wav:16050",
+     "response_format": "verbose_json",
+     "language": "en"
+    }
+   }
+  ]
+ },
+ "twilio call": {
+  "answer": [
+   {
+    "status": 200,
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"en-US\" enhanced=\"true\">\n    <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  </Gather>\n  <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"en-US\" enhanced=\"true\">\n    <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  </Gather>\n  <Hangup/>\n</Response>",
+    "clips": [
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:Hello, how can I help you?"
+     },
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:I didn't catch that. Are you still there?"
+     },
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:Go ahead, I'm listening."
+     }
+    ]
+   },
+   {
+    "status": 200,
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"en-US\" enhanced=\"true\">\n    <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  </Gather>\n  <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  <Gather input=\"speech\" action=\"https://octipus.example/api/voice/webhook/twilio\" speechTimeout=\"auto\" language=\"en-US\" enhanced=\"true\">\n    <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  </Gather>\n  <Hangup/>\n</Response>",
+    "clips": [
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:It is sunny today."
+     },
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:I didn't catch that. Are you still there?"
+     },
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:Go ahead, I'm listening."
+     }
+    ]
+   },
+   {
+    "status": 200,
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response>\n  <Play>https://octipus.example/api/voice/webhook/audio/CLIP</Play>\n  <Hangup/>\n</Response>",
+    "clips": [
+     {
+      "status": 200,
+      "contentType": "audio/mpeg",
+      "body": "AUDIO:Goodbye!"
+     }
+    ]
+   },
+   {
+    "status": 200,
+    "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Response></Response>",
+    "clips": []
+   }
+  ],
+  "upstream": [
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "Hello, how can I help you?",
+     "voice": "default",
+     "response_format": "mp3"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "Go ahead, I'm listening.",
+     "voice": "default",
+     "response_format": "mp3"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "I didn't catch that. Are you still there?",
+     "voice": "default",
+     "response_format": "mp3"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": {
+     "model": "phone-model",
+     "temperature": 0.2,
+     "max_tokens": 64,
+     "messages": [
+      {
+       "role": "system",
+       "content": "You are on a live phone call. The person only hears you and has no screen: nothing can be shown or sent in writing during the call, so say what matters. This reply is SPOKEN aloud to the person, not read. Answer the way you would say it to someone in the room: start with the answer, in short natural sentences, usually one to three. No markdown, headings, bullet lists, tables, code blocks, links or emoji, and do not read out URLs, file paths or long identifiers; say what they are instead. Write numbers, dates and units the way they are spoken. When the full answer is long or is something to look at (code, a table, a document), say the gist in a sentence or two and offer the rest in writing. Keep the language the person is speaking.\n\nWhen the caller says goodbye or clearly wants to hang up, answer with a brief farewell and end your reply with the exact marker [END_CALL]. Never say the marker in any other reply."
+      },
+      {
+       "role": "user",
+       "content": "What is the weather?"
+      }
+     ]
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "It is sunny today.",
+     "voice": "default",
+     "response_format": "mp3"
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": {
+     "model": "phone-model",
+     "temperature": 0.2,
+     "max_tokens": 64,
+     "messages": [
+      {
+       "role": "system",
+       "content": "You are on a live phone call. The person only hears you and has no screen: nothing can be shown or sent in writing during the call, so say what matters. This reply is SPOKEN aloud to the person, not read. Answer the way you would say it to someone in the room: start with the answer, in short natural sentences, usually one to three. No markdown, headings, bullet lists, tables, code blocks, links or emoji, and do not read out URLs, file paths or long identifiers; say what they are instead. Write numbers, dates and units the way they are spoken. When the full answer is long or is something to look at (code, a table, a document), say the gist in a sentence or two and offer the rest in writing. Keep the language the person is speaking.\n\nWhen the caller says goodbye or clearly wants to hang up, answer with a brief farewell and end your reply with the exact marker [END_CALL]. Never say the marker in any other reply."
+      },
+      {
+       "role": "user",
+       "content": "What is the weather?"
+      },
+      {
+       "role": "assistant",
+       "content": "It is **sunny** today."
+      },
+      {
+       "role": "user",
+       "content": "Thanks, bye"
+      }
+     ]
+    }
+   },
+   {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "body": {
+     "model": "parity-speech",
+     "input": "Goodbye!",
+     "voice": "default",
+     "response_format": "mp3"
+    }
+   }
+  ]
+ },
+ "usage": [
+  [
+   "chat",
+   "parity phone",
+   2
+  ],
+  [
+   "speech",
+   "parity tts",
+   8
+  ],
+  [
+   "transcription",
+   "parity stt",
+   5
+  ]
+ ]
+}

@@ -1,7 +1,8 @@
 # Remove Node from the backend tests
 
-Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`
-(2026-12-23); the other crates and step 4 are not started.
+Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`,
+`octipus-agent` and `octipus-api` (2026-12-23). The smaller crates, 22 test files,
+and step 4 are not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -14,7 +15,8 @@ with Node tools and are not the backend.
 
 Before step 1, about 320 of 3,600 Rust tests, in 101 test binaries, called Node.
 After step 2 about 222 did (groups B1 and B2, one test from D, one from E), and
-about 135 do since the tools tests of step 3. The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
+about 135 did after the tools tests of step 3. The agent and API tests no longer do.
+The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
 run without Node: no test was missed, and up to 9 of 49 were false alarms.
 
 | Group | Tests | What replaces Node |
@@ -157,6 +159,30 @@ saved answers.
 The SSH tests in `environment_runtime_parity` needed `node` on the machine until the
 product stopped starting it (see "Found on the way").
 
+**`octipus-agent` and `octipus-api` (done 2026-12-23).** No test in these crates
+starts the old backend, checked by running the converted tests with a trap in place
+of `node`. That includes nine tests that started the whole Node backend. The 282 new
+answers were recorded twice, the second time in another time zone and temporary
+folder. Values that depend on the run (a temporary path, the to-do sort order, the end
+date of a rejected proposal) are masked or fixed in the test.
+
+Three tests and one part of a test are gone:
+
+| Test | Why |
+|---|---|
+| `swarm_collect_parity::node_answer_above_pipe_buffer_arrives_whole` | Only tested the Node helper program |
+| `tasks_parity::node_answer_above_pipe_buffer_arrives_whole` | Same |
+| `prompt_sources::constants_match_the_node_sources` | `prompt_snapshots` pins the same text |
+| Part of `pipeline_pg::dark_filed_notification_publishes_no_hub_event_like_node` | Only described Node; the check of Rust stays |
+
+`pipeline_walk_parity::walker_matches_node` was marked `#[ignore]`, so CI never ran
+it. It runs now. Five of its 108 scenarios keep Rust's answer on purpose: a decision
+or a deferral holds only its own item (known issues #3, #7 and #43).
+
+**Still to do:** `octipus-db`, `octipus-models`, `octipus-memory`, `octipus-rag`,
+`octipus-plugins`, `octipus-artifacts`, `octipus-core`, `octipus-collab`,
+`octipus-cli` and the `octipus` binary.
+
 ### Step 4. Remove the reference
 
 - Move the few files Rust tests still read (seven `conformance/baseline/`
@@ -202,3 +228,7 @@ Node's saved answers for SSH stay the check; `tests/remote_fs.rs` adds the edges
 The five templates an agent starts a plugin from (`plugin_dev__plugin_template`) and
 the skill "Write an Octipus plugin" made Node servers. Fixed on 2026-12-23: the
 templates are Python with the standard library only, and the skill says so.
+
+Work items deferred to the same time woke in random order. Fixed on 2026-12-23: the
+first in plan order is named. A finished temporary folder could also be left half
+deleted when a command ended at the same moment; it is now renamed first.

@@ -1,0 +1,253 @@
+{
+ "round trip": {
+  "events": [
+   {
+    "on": "wait",
+    "agentId": "agent-a",
+    "waiting": true,
+    "requestId": "<req:1>"
+   },
+   {
+    "on": "request",
+    "requestId": "<req:1>",
+    "userId": "00000000-0000-4000-8000-0000000000a1",
+    "agentId": "agent-a",
+    "toolId": "shell",
+    "action": "execute",
+    "toolName": "run_command",
+    "args": {
+     "command": "ls"
+    },
+    "sessionId": "00000000-0000-4000-8000-0000000000c1"
+   },
+   {
+    "on": "resolved",
+    "requestId": "<req:1>",
+    "userId": "00000000-0000-4000-8000-0000000000a1",
+    "agentId": "agent-a",
+    "sessionId": "00000000-0000-4000-8000-0000000000c1",
+    "status": "approved"
+   },
+   {
+    "on": "wait",
+    "agentId": "agent-a",
+    "waiting": false,
+    "requestId": "<req:1>"
+   },
+   {
+    "on": "wait",
+    "agentId": "agent-a",
+    "waiting": true,
+    "requestId": "<req:2>"
+   },
+   {
+    "on": "request",
+    "requestId": "<req:2>",
+    "userId": "00000000-0000-4000-8000-0000000000a1",
+    "agentId": "agent-a",
+    "toolId": "files",
+    "action": "write",
+    "toolName": "write",
+    "args": {
+     "path": "/x"
+    },
+    "sessionId": "00000000-0000-4000-8000-0000000000c1"
+   },
+   {
+    "on": "resolved",
+    "requestId": "<req:2>",
+    "userId": "00000000-0000-4000-8000-0000000000a1",
+    "agentId": "agent-a",
+    "sessionId": "00000000-0000-4000-8000-0000000000c1",
+    "status": "denied"
+   },
+   {
+    "on": "wait",
+    "agentId": "agent-a",
+    "waiting": false,
+    "requestId": "<req:2>"
+   },
+   {
+    "on": "wait",
+    "agentId": "agent-b",
+    "waiting": true,
+    "requestId": "<req:3>"
+   },
+   {
+    "on": "request",
+    "requestId": "<req:3>",
+    "userId": "00000000-0000-4000-8000-0000000000a1",
+    "agentId": "agent-b",
+    "toolId": "shell",
+    "action": "execute",
+    "toolName": "run_command",
+    "args": {
+     "command": "rm"
+    },
+    "sessionId": "00000000-0000-4000-8000-0000000000c1"
+   },
+   {
+    "on": "wait",
+    "agentId": "agent-b",
+    "waiting": false,
+    "requestId": "<req:3>"
+   },
+   {
+    "on": "resolved",
+    "requestId": "<req:3>",
+    "userId": "00000000-0000-4000-8000-0000000000a1",
+    "agentId": "agent-b",
+    "sessionId": "00000000-0000-4000-8000-0000000000c1",
+    "status": "expired"
+   }
+  ],
+  "answers": [
+   {
+    "step": "approve",
+    "recorded": true,
+    "approved": true
+   },
+   {
+    "step": "approve-again",
+    "recorded": false
+   },
+   {
+    "step": "deny-foreign",
+    "recorded": false
+   },
+   {
+    "step": "deny",
+    "recorded": true,
+    "approved": false
+   },
+   {
+    "step": "cancel",
+    "released": 1,
+    "approved": false
+   },
+   {
+    "step": "pending",
+    "pending": 0
+   }
+  ],
+  "rows": [
+   {
+    "id": "<req:1>",
+    "action": "execute",
+    "status": "approved",
+    "context": {
+     "toolName": "run_command",
+     "flowConsent": {
+      "secret": false,
+      "private": false,
+      "suspicious": false
+     },
+     "toolArguments": {
+      "command": "ls"
+     }
+    },
+    "agent_id": "agent-a",
+    "resolved": true,
+    "skill_id": "shell",
+    "resolution": "fine",
+    "resolved_by": "00000000-0000-4000-8000-0000000000a1"
+   },
+   {
+    "id": "<req:2>",
+    "action": "write",
+    "status": "denied",
+    "context": {
+     "toolName": "write",
+     "flowConsent": {
+      "secret": false,
+      "private": false,
+      "suspicious": false
+     },
+     "toolArguments": {
+      "path": "/x"
+     }
+    },
+    "agent_id": "agent-a",
+    "resolved": true,
+    "skill_id": "files",
+    "resolution": "too risky",
+    "resolved_by": "00000000-0000-4000-8000-0000000000a1"
+   },
+   {
+    "id": "<req:3>",
+    "action": "execute",
+    "status": "expired",
+    "context": {
+     "toolName": "run_command",
+     "flowConsent": {
+      "secret": false,
+      "private": false,
+      "suspicious": false
+     },
+     "toolArguments": {
+      "command": "rm"
+     }
+    },
+    "agent_id": "agent-b",
+    "resolved": false,
+    "skill_id": "shell"
+   },
+   {
+    "action": "permission_requested",
+    "details": {
+     "action": "execute",
+     "toolId": "shell",
+     "agentId": "agent-a"
+    },
+    "session_id": "00000000-0000-4000-8000-0000000000c1",
+    "resource_id": "<req:1>",
+    "resource_type": "permission"
+   },
+   {
+    "action": "permission_granted",
+    "details": {
+     "action": "execute",
+     "toolId": "shell",
+     "resolvedBy": "00000000-0000-4000-8000-0000000000a1"
+    },
+    "session_id": "00000000-0000-4000-8000-0000000000c1",
+    "resource_id": "<req:1>",
+    "resource_type": "permission"
+   },
+   {
+    "action": "permission_requested",
+    "details": {
+     "action": "write",
+     "toolId": "files",
+     "agentId": "agent-a"
+    },
+    "session_id": "00000000-0000-4000-8000-0000000000c1",
+    "resource_id": "<req:2>",
+    "resource_type": "permission"
+   },
+   {
+    "action": "permission_denied",
+    "details": {
+     "action": "write",
+     "reason": "too risky",
+     "toolId": "files",
+     "resolvedBy": "00000000-0000-4000-8000-0000000000a1"
+    },
+    "session_id": "00000000-0000-4000-8000-0000000000c1",
+    "resource_id": "<req:2>",
+    "resource_type": "permission"
+   },
+   {
+    "action": "permission_requested",
+    "details": {
+     "action": "execute",
+     "toolId": "shell",
+     "agentId": "agent-b"
+    },
+    "session_id": "00000000-0000-4000-8000-0000000000c1",
+    "resource_id": "<req:3>",
+    "resource_type": "permission"
+   }
+  ]
+ }
+}

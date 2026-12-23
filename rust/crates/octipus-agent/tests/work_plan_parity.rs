@@ -1,10 +1,9 @@
 //! Work-plan store parity: one scripted sequence of coordinator updates and
 //! patches, user feedback, stored-state loads and terminal views runs through
-//! Node (tests/work-plan-peer.ts, `src/shared/work-plan.ts`) and through
 //! `octipus_agent::work_plan`; every resulting state (what
-//! `sessions.metadata.workPlan` stores) and every answer must be equal.
-//! `fixtures/work-plan.json` is Node's answer, recorded from the pinned
-//! reference.
+//! `sessions.metadata.workPlan` stores) and every answer must equal the ones
+//! saved from Node's `src/shared/work-plan.ts` (`fixtures/work-plan.json` and
+//! `fixtures/node-answers/work-plan.json`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -12,12 +11,11 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::path::PathBuf;
 
-use common::{node_command, repo_root};
 use octipus_agent::work_plan::{
     PlanUpdate, WorkPlanState, add_plan_feedback, format_work_plan, parse_work_plan_input,
     revise_work_plan,
@@ -269,23 +267,6 @@ fn run_rust(ops: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn node(ops: &[Value]) -> Vec<Value> {
-    let out = node_command(
-        "postgres://unused@127.0.0.1:1/unused",
-        &repo_root().join("rust/crates/octipus-agent/tests/work-plan-peer.ts"),
-    )
-    .arg(Value::Array(ops.to_vec()).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "work plan peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Vec<Value> {
     let text = std::fs::read_to_string(fixture()).expect("fixtures/work-plan.json");
     serde_json::from_str(&text).unwrap()
@@ -296,6 +277,38 @@ fn assert_ops_equal(got: &[Value], want: &[Value], ops: &[Value], what: &str) {
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(got[i], want[i], "op {i} differs from {what}: {op}");
     }
+}
+
+/// Rust's answers against the ones saved from Node for case `key`.
+fn assert_saved(got: &[Value], key: &str, ops: &[Value]) {
+    // A long state is saved as its hash, over sorted keys.
+    fn sorted(v: &Value) -> String {
+        match v {
+            Value::Object(o) => {
+                let mut fields: Vec<String> = o
+                    .iter()
+                    .map(|(k, x)| format!("{k:?}:{}", sorted(x)))
+                    .collect();
+                fields.sort_unstable();
+                format!("{{{}}}", fields.join(","))
+            }
+            Value::Array(a) => {
+                format!("[{}]", a.iter().map(sorted).collect::<Vec<_>>().join(","))
+            }
+            other => other.to_string(),
+        }
+    }
+    let short = |v: &Value| {
+        let text = sorted(v);
+        if text.len() > 4000 {
+            saved::stable(&Value::String(text), "<none>")
+        } else {
+            v.clone()
+        }
+    };
+    let want = saved::saved("work-plan", key);
+    let got: Vec<Value> = got.iter().map(short).collect();
+    assert_ops_equal(&got, want.as_array().unwrap(), ops, key);
 }
 
 /// The crate alone against the recorded fixture.
@@ -343,7 +356,7 @@ fn unicode_update_boundaries_match_node() {
         let actual = run_rust(&sequence);
         assert_eq!(actual[0], json!({"invalid": true}), "{field}");
         assert_eq!(actual[1]["state"]["revision"], 1, "{field}");
-        assert_ops_equal(&actual, &node(&sequence), &sequence, field);
+        assert_saved(&actual, &format!("unicode {field}"), &sequence);
     }
     for (field, limit) in [("id", 80), ("title", 240), ("evidence", 2000)] {
         let mut valid = json!({"revision": 0, "title": "T", "goal": "G",
@@ -356,7 +369,7 @@ fn unicode_update_boundaries_match_node() {
         let actual = run_rust(&sequence);
         assert_eq!(actual[0], json!({"invalid": true}), "step {field}");
         assert_eq!(actual[1]["state"]["revision"], 1, "step {field}");
-        assert_ops_equal(&actual, &node(&sequence), &sequence, field);
+        assert_saved(&actual, &format!("unicode step {field}"), &sequence);
     }
 }
 
@@ -401,7 +414,7 @@ fn feedback_failure_is_atomic_and_limit_matches_node() {
     assert_eq!(current["feedback"][0]["status"], "applied");
     assert_eq!(current["feedback"][1]["status"], "pending");
     assert_eq!(current["feedback"].as_array().unwrap().len(), 50);
-    assert_ops_equal(&actual, &node(&sequence), &sequence, "Node feedback limits");
+    assert_saved(&actual, "feedback limits", &sequence);
 }
 
 /// Retention drops oldest entries, preserving revision and newest evidence.
@@ -439,13 +452,19 @@ fn history_and_previous_retention_match_node() {
     assert_eq!(state["previous"].as_array().unwrap().len(), 20);
     assert_eq!(state["previous"][0]["id"], "id-3");
     assert_eq!(state["current"]["id"], "id-23");
-    assert_ops_equal(&actual, &node(&sequence), &sequence, "Node retention");
+    assert_saved(&actual, "retention", &sequence);
 }
 
 /// A schema-valid astral string can still exceed Node's explicit JS guard.
 #[test]
 fn completed_evidence_uses_utf16_even_without_concatenation() {
-    for evidence in ["😀".repeat(1001), format!("old{}", "😀".repeat(999))] {
+    for (case, evidence) in [
+        ("evidence alone", "😀".repeat(1001)),
+        (
+            "evidence after old text",
+            format!("old{}", "😀".repeat(999)),
+        ),
+    ] {
         let sequence = vec![
             update(
                 "t0",
@@ -466,7 +485,7 @@ fn completed_evidence_uses_utf16_even_without_concatenation() {
             "Step \"a\" evidence exceeds 2000 characters. Add a follow-up step instead."})
         );
         assert_eq!(actual[2]["state"]["current"]["steps"][0]["evidence"], "old");
-        assert_ops_equal(&actual, &node(&sequence), &sequence, "Node evidence guard");
+        assert_saved(&actual, case, &sequence);
     }
 }
 
@@ -507,7 +526,7 @@ fn stored_collection_boundaries_match_node() {
         let actual = run_rust(&sequence);
         assert!(actual[0].get("state").is_some(), "{field}");
         assert_eq!(actual[1], json!({"invalid": true}), "{field}");
-        assert_ops_equal(&actual, &node(&sequence), &sequence, field);
+        assert_saved(&actual, &format!("stored {field}"), &sequence);
     }
     let mut valid = base.clone();
     valid["previous"] = json!(vec![base["current"].clone(); 20]);
@@ -523,7 +542,7 @@ fn stored_collection_boundaries_match_node() {
     let actual = run_rust(&sequence);
     assert!(actual[0].get("state").is_some());
     assert_eq!(actual[1], json!({"invalid": true}));
-    assert_ops_equal(&actual, &node(&sequence), &sequence, "previous plans");
+    assert_saved(&actual, "previous plans", &sequence);
 }
 
 /// Required nullable current is distinct from an absent key; empty stored
@@ -543,12 +562,7 @@ fn stored_optional_and_empty_fields_match_node() {
         json!({"fn": "format"}),
         json!({"fn": "format", "compact": true}),
     ];
-    assert_ops_equal(
-        &run_rust(&sequence),
-        &node(&sequence),
-        &sequence,
-        "Node stored fields",
-    );
+    assert_saved(&run_rust(&sequence), "stored fields", &sequence);
 }
 
 /// serde also reads a struct from a JSON array and a unit enum from a
@@ -620,16 +634,10 @@ fn malformed_shapes_are_rejected_like_node() {
             .all(|r| r.get("state").is_none()),
         "a malformed op was accepted: {actual:?}"
     );
-    assert_ops_equal(
-        &actual,
-        &node(&sequence),
-        &sequence,
-        "Node malformed shapes",
-    );
+    assert_saved(&actual, "malformed shapes", &sequence);
 }
 
-/// Large details are checked locally without exceeding argv's per-argument
-/// limit in the Node peer. Updates trim details; persisted details do not.
+/// Updates trim details; persisted details do not.
 #[test]
 fn details_limits_and_trim_are_distinct_for_updates_and_storage() {
     let mut args = json!({"revision": 0, "title": "T", "goal": "G", "summary": "S",

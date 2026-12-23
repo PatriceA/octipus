@@ -1,5 +1,5 @@
-//! Prompt constants copied verbatim from the Node sources; `tests/prompt_sources.rs`
-//! fails when the two drift apart.
+//! Prompt constants, first copied verbatim from the Node sources;
+//! `tests/prompt_snapshots.rs` shows every change to them.
 
 /// Rule set prepended to every role prompt (sacred, `DESIGN.md` rule 6).
 pub const SECURITY_PREAMBLE: &str = r#"SECURITY RULES:

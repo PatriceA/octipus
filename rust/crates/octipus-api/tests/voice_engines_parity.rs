@@ -1,12 +1,14 @@
-//! Dark voice engines against Node: the same database, the same fake
-//! OpenAI-compatible speech and chat server, the same requests to Node's
-//! backend and to the Rust front with `voice` dark. Compared: the HTTP
+//! Dark voice engines: requests to the Rust front with `voice` dark and a fake
+//! OpenAI-compatible speech and chat server, compared with what Node's backend
+//! did (`fixtures/node-answers/voice-engines.json`): the HTTP
 //! replies of transcribe/speak/voices, what each sends to the speech server,
 //! the `/voice` dictation frames, and a Twilio call (greeting, phone reply,
 //! farewell) with its engine-spoken lines.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -397,7 +399,7 @@ async fn dictation(host: &str, chunks: usize) -> Vec<Value> {
     let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{host}/voice?token={TOKEN}"))
         .await
         .unwrap();
-    // Node drops PCM that arrives before its async `open` is done: wait for `ready`.
+    // As the web client does: wait for `ready`.
     let mut frames = vec![];
     while let Ok(Some(Ok(msg))) = tokio::time::timeout(Duration::from_secs(30), ws.next()).await {
         if let Message::Text(t) = msg {
@@ -433,22 +435,20 @@ async fn dictation(host: &str, chunks: usize) -> Vec<Value> {
 
 #[tokio::test]
 async fn dark_voice_engines_answer_like_node() {
-    let (pg, url, pool) = common::start_pg().await;
+    let (pg, _url, pool) = common::start_pg().await;
     let (fake, seen) = fake_server().await;
     seed(&pool, fake).await;
-    let node = common::Node::start(&url, None);
-    let node_base = format!("http://127.0.0.1:{}", node.port);
-    // Carrier credentials in the system vault, written by Node, read by both.
+    let (rust, _) = rust_front(&pool).await;
+    let rust_base = format!("http://{rust}");
+    // Carrier credentials in the system vault.
     for (name, value) in [
         ("twilio_account_sid", "AC-parity"),
         ("twilio_auth_token", AUTH_TOKEN),
         ("phone_model_key", "sk-parity"),
     ] {
-        let r = call(&node_base, "POST", "/api/vault", Some(json!({ "name": name, "value": value, "credentialType": "api_key", "systemLevel": true }))).await;
+        let r = call(&rust_base, "POST", "/api/vault", Some(json!({ "name": name, "value": value, "credentialType": "api_key", "systemLevel": true }))).await;
         assert_eq!(r["status"], 200, "{r}");
     }
-    let (rust, _) = rust_front(&pool).await;
-    let rust_base = format!("http://{rust}");
     let wav = base64::engine::general_purpose::STANDARD.encode(b"RIFF....WAVEfake-clip");
 
     let requests: Vec<(&str, &str, Option<Value>)> = vec![
@@ -502,71 +502,58 @@ async fn dark_voice_engines_answer_like_node() {
     ];
     let mut diffs = vec![];
     for (method, path, body) in &requests {
-        let n = call(&node_base, method, path, body.clone()).await;
-        let n_up = drain(&seen);
         let r = call(&rust_base, method, path, body.clone()).await;
         let r_up = drain(&seen);
-        if n != r {
+        let want = saved::saved(
+            "voice-engines",
+            &format!("{method} {path} {}", body.clone().unwrap_or_default()),
+        );
+        let (n, n_up) = (&want["answer"], &want["upstream"]);
+        if *n != json!(r) {
             diffs.push(format!(
                 "{method} {path} {body:?}\n  node: {n}\n  rust: {r}"
             ));
         }
-        if n_up != r_up {
+        if *n_up != json!(r_up) {
             diffs.push(format!(
-                "{method} {path} upstream\n  node: {n_up:?}\n  rust: {r_up:?}"
+                "{method} {path} upstream\n  node: {n_up}\n  rust: {r_up:?}"
             ));
         }
-        eprintln!("{method} {path}: {n}");
     }
 
     for chunks in [0, 1, 8] {
-        let n = dictation(&format!("127.0.0.1:{}", node.port), chunks).await;
-        let n_up = drain(&seen);
         let r = dictation(&rust.to_string(), chunks).await;
         let r_up = drain(&seen);
-        eprintln!("dictation {chunks} chunks: {n:?}");
-        assert_eq!(n.last().unwrap()["close"], json!([1000, "done"]), "{n:?}");
+        let want = saved::saved("voice-engines", &format!("dictation, {chunks} chunks"));
+        let (n, n_up) = (&want["answer"], &want["upstream"]);
         assert_eq!(r.last().unwrap()["close"], json!([1000, "done"]), "{r:?}");
-        if n != r {
+        if *n != json!(r) {
             diffs.push(format!(
-                "/voice dictation {chunks} chunks\n  node: {n:?}\n  rust: {r:?}"
+                "/voice dictation {chunks} chunks\n  node: {n}\n  rust: {r:?}"
             ));
         }
-        if n_up != r_up {
+        if *n_up != json!(r_up) {
             diffs.push(format!(
-                "/voice dictation {chunks} chunks upstream\n  node: {n_up:?}\n  rust: {r_up:?}"
+                "/voice dictation {chunks} chunks upstream\n  node: {n_up}\n  rust: {r_up:?}"
             ));
         }
     }
 
-    let n = twilio_call(&node_base).await;
-    let n_up = phone_requests(&seen);
     let r = twilio_call(&rust_base).await;
     let r_up = phone_requests(&seen);
-    eprintln!("twilio: {}", serde_json::to_string_pretty(&n).unwrap());
-    if n != r {
+    let want = saved::saved("voice-engines", "twilio call");
+    let (n, n_up) = (&want["answer"], &want["upstream"]);
+    if *n != json!(r) {
         diffs.push(format!(
             "twilio call\n  node: {}\n  rust: {}",
             serde_json::to_string_pretty(&n).unwrap(),
             serde_json::to_string_pretty(&r).unwrap()
         ));
     }
-    if n_up != r_up {
+    if *n_up != json!(r_up) {
         diffs.push(format!(
             "twilio call upstream\n  node: {n_up:#?}\n  rust: {r_up:#?}"
         ));
-    }
-    if !diffs.is_empty() {
-        let log = node.log_text();
-        let tail: String = log
-            .lines()
-            .filter(|l| l.contains("rror") || l.contains("reply") || l.contains("voice"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        eprintln!(
-            "node log (errors):\n{}",
-            &tail[tail.len().saturating_sub(6000)..]
-        );
     }
     assert!(diffs.is_empty(), "{}", diffs.join("\n\n"));
     // The phone reply was spoken, not the trouble line.
@@ -580,22 +567,14 @@ async fn dark_voice_engines_answer_like_node() {
         "{r:?}"
     );
 
-    // Usage rows: the same per backend (transcription, speech, chat).
+    // Usage rows (transcription, speech, chat).
     let usage: Vec<(String, String, i64)> = sqlx::query_as(
         "SELECT request_type, model_name, count(*) FROM cost_log GROUP BY 1, 2 ORDER BY 1, 2",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
-    eprintln!("cost_log: {usage:?}");
-    for (kind, model, n) in &usage {
-        assert_eq!(
-            n % 2,
-            0,
-            "{kind} {model}: {n} rows, not the same count from both backends"
-        );
-    }
-    drop(node);
+    assert_eq!(json!(usage), saved::saved("voice-engines", "usage"));
     pool.close().await;
     drop(pg);
 }
