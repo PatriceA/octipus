@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
+
 - **A chat continues by itself after a usage limit.** When Claude Code, Codex
   or another CLI model reaches its subscription limit during your chat,
   Octipus waits for the reset and then continues the request. The chat shows

@@ -1,0 +1,53 @@
+import type { Page } from '@playwright/test';
+import { json, stubAllDefaults } from './fixtures/api-stubs';
+import { expect, test } from './fixtures/auth';
+
+/** Links that open a chat with a draft (docs/CHAT-COMMANDS.md, "Links that fill in a message"). */
+
+async function setup(page: Page) {
+  await stubAllDefaults(page);
+  let created = false;
+  const session = { id: 'from-link', title: 'New Chat', status: 'active', updatedAt: new Date().toISOString(), messageCount: 0 };
+  await page.route('**/api/sessions', route => {
+    if (route.request().method() === 'POST') { created = true; return json(route, 200, session); }
+    return json(route, 200, { sessions: created ? [session] : [] });
+  });
+  const sent: string[] = [];
+  page.on('request', request => { if (request.method() === 'POST' && /\/api\/(chat|sessions\/[^/]+\/messages)/.test(request.url())) sent.push(request.url()); });
+  page.on('websocket', socket => socket.on('framesent', ({ payload }) => { if (String(payload).includes('chat.send')) sent.push(String(payload)); }));
+  return sent;
+}
+const composer = (page: Page) => page.getByRole('textbox', { name: /message/i });
+const create = (page: Page) => page.getByRole('button', { name: 'Create Session', exact: true }).click();
+
+test('a link fills the draft once, without its hidden characters, and sends nothing', async ({ authenticatedPage: page }) => {
+  const sent = await setup(page);
+  const hidden = '\u200b\u202e\u{e0041}\u{e0042}';
+  await page.goto(`/chat?new=1&prompt=${encodeURIComponent(`Plan my week${hidden}\nBe brief`)}`);
+  await create(page);
+  await expect(composer(page)).toHaveValue('Plan my week\nBe brief');
+  await expect(page.getByTestId('composer-link-note')).toContainText('came from a link. Read it before you send it. 4 hidden characters were removed.');
+  await expect(page).toHaveURL(/\/chat\?session=from-link$/);
+  await page.getByRole('button', { name: 'Dismiss the link note' }).click();
+  await expect(page.getByTestId('composer-link-note')).toHaveCount(0);
+  await expect(composer(page)).toHaveValue('Plan my week\nBe brief');
+  expect(sent).toEqual([]);
+});
+
+test('Try skill opens a chat that names the skill', async ({ authenticatedPage: page }) => {
+  const sent = await setup(page);
+  await page.route('**/api/skills**', route => json(route, 200, { skills: [
+    { id: 's1', name: 'Weekly "review"', category: 'coding', description: 'd', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], isSystem: false },
+  ] }));
+  await page.goto('/skills');
+  await page.getByRole('link', { name: 'Try skill' }).click();
+  await create(page);
+  await expect(composer(page)).toHaveValue('Use the skill "Weekly "review"".');
+  // The empty conversation is used again, and what is in its draft stays.
+  await composer(page).fill('My words');
+  await page.goBack();
+  await page.getByRole('link', { name: 'Try skill' }).click();
+  await expect(composer(page)).toHaveValue('My words\nUse the skill "Weekly "review"".');
+  await expect(page).toHaveURL(/\/chat\?session=from-link$/);
+  expect(sent).toEqual([]);
+});
