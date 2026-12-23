@@ -291,6 +291,24 @@ The **Calendar tab** in the Hooks & Tasks page shows a weekly grid of scheduled 
 - Navigate weeks with arrow buttons, "Today" resets to current week
 - Server timezone is displayed for reference
 
+### Proposed schedules
+
+When you ask for a schedule or reminder, the agent creates it (with your
+approval, as the `write` action of the Scheduling tool asks by default). When
+you did not ask, but the conversation shows recurring work or something you owe
+later, it may only **offer** one with `propose_schedule`. A card above the
+message box then shows the reason, the time, the full task or message, where
+the result goes and what the job may do:
+
+- **Schedule** switches it on at the time shown. **Change** picks another time.
+- **No thanks** deletes it.
+
+Until then the schedule exists switched off, marked **proposed** in Hooks &
+Tasks, and never runs. An offer gives the agent no way around `write`:
+switching any hook on is that action. Only the agent you talk to can make one, with one open offer per conversation and ten in
+total. To get no offers, set **propose** of the Scheduling tool to deny in the
+tool permissions.
+
 ### Schedule-Specific Fields
 
 | Field | Purpose |

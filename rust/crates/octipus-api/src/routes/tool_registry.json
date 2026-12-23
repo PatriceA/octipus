@@ -11886,6 +11886,11 @@
       "action": "write",
       "description": "Create, update, delete hooks",
       "defaultLevel": "ASK"
+     },
+     {
+      "action": "propose",
+      "description": "Offer a schedule in the chat; nothing runs until you accept it",
+      "defaultLevel": "ALLOW"
      }
     ],
     "tools": [
@@ -11916,6 +11921,41 @@
        }
       },
       "returns": "Created hook"
+     },
+     {
+      "name": "propose_schedule",
+      "description": "Offer the user a schedule they did not ask for, when the conversation shows work that recurs or that they owe someone later. A card in the chat lets them accept, change the time or decline; nothing runs before that. Offer once, and not again after a no. When the user asks for a schedule or reminder, use create_hook.",
+      "parameters": {
+       "name": {
+        "type": "string",
+        "description": "Short name of the job",
+        "required": true
+       },
+       "kind": {
+        "type": "string",
+        "description": "reminder (a message to the user) or agent (you do the task and report)",
+        "required": true
+       },
+       "text": {
+        "type": "string",
+        "description": "The reminder's message, or the complete task for the agent, which will not see this conversation",
+        "required": true
+       },
+       "reason": {
+        "type": "string",
+        "description": "One sentence for the user: what in the conversation this is for",
+        "required": true
+       },
+       "cron_expression": {
+        "type": "string",
+        "description": "For recurring work, five fields (e.g. \"0 9 * * 1\")"
+       },
+       "at": {
+        "type": "string",
+        "description": "For one time: ISO 8601 with offset (e.g. \"2026-12-24T09:00:00+01:00\")"
+       }
+      },
+      "returns": "Whether the card is shown"
      },
      {
       "name": "update_hook",
@@ -12007,6 +12047,45 @@
        "name",
        "trigger",
        "action"
+      ]
+     }
+    },
+    {
+     "name": "scheduling__propose_schedule",
+     "description": "Offer the user a schedule they did not ask for, when the conversation shows work that recurs or that they owe someone later. A card in the chat lets them accept, change the time or decline; nothing runs before that. Offer once, and not again after a no. When the user asks for a schedule or reminder, use create_hook.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string",
+        "description": "Short name of the job"
+       },
+       "kind": {
+        "type": "string",
+        "description": "reminder (a message to the user) or agent (you do the task and report)"
+       },
+       "text": {
+        "type": "string",
+        "description": "The reminder's message, or the complete task for the agent, which will not see this conversation"
+       },
+       "reason": {
+        "type": "string",
+        "description": "One sentence for the user: what in the conversation this is for"
+       },
+       "cron_expression": {
+        "type": "string",
+        "description": "For recurring work, five fields (e.g. \"0 9 * * 1\")"
+       },
+       "at": {
+        "type": "string",
+        "description": "For one time: ISO 8601 with offset (e.g. \"2026-12-24T09:00:00+01:00\")"
+       }
+      },
+      "required": [
+       "name",
+       "kind",
+       "text",
+       "reason"
       ]
      }
     },

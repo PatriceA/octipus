@@ -40,6 +40,7 @@ import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from 
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
 import DistillNudge from '@/components/chat/distill-nudge';
+import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
 import ContextPanel from '@/components/chat/context-panel';
 import { ChatActivityDetails, ChatActivityStrip, type SessionActivity } from '@/components/chat/activity-strip';
@@ -2152,6 +2153,9 @@ export default function ChatPage() {
 
         {/* Prompt input */}
         <div className="session-composer order-3 shrink-0">
+          {activeSessionId && !remoteWorkspace && (
+            <ScheduleProposal key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} />
+          )}
           {attachedFiles.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map(file => <span key={file.path} title={file.path}
               className="flex items-center gap-1 rounded-full border border-outline-variant/30 bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant">

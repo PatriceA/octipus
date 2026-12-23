@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The agent can offer a schedule.** When a conversation shows recurring work,
+  or something you owe later, a card asks "Schedule this job?" with the time,
+  the task and what it may do. Nothing runs before you press **Schedule**. Turn
+  offers off by denying the `propose` action of the Scheduling tool. See
+  [Hooks](docs/HOOKS.md#proposed-schedules).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a

@@ -4654,6 +4654,46 @@
    "toolId": "scheduling"
   },
   {
+   "name": "scheduling__propose_schedule",
+   "description": "Offer the user a schedule they did not ask for, when the conversation shows work that recurs or that they owe someone later. A card in the chat lets them accept, change the time or decline; nothing runs before that. Offer once, and not again after a no. When the user asks for a schedule or reminder, use create_hook.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Short name of the job"
+     },
+     "kind": {
+      "type": "string",
+      "description": "reminder (a message to the user) or agent (you do the task and report)"
+     },
+     "text": {
+      "type": "string",
+      "description": "The reminder's message, or the complete task for the agent, which will not see this conversation"
+     },
+     "reason": {
+      "type": "string",
+      "description": "One sentence for the user: what in the conversation this is for"
+     },
+     "cron_expression": {
+      "type": "string",
+      "description": "For recurring work, five fields (e.g. \"0 9 * * 1\")"
+     },
+     "at": {
+      "type": "string",
+      "description": "For one time: ISO 8601 with offset (e.g. \"2026-12-24T09:00:00+01:00\")"
+     }
+    },
+    "required": [
+     "name",
+     "kind",
+     "text",
+     "reason"
+    ]
+   },
+   "toolId": "scheduling"
+  },
+  {
    "name": "scheduling__update_hook",
    "description": "Update an existing hook. Only provided fields are changed.",
    "parameters": {
