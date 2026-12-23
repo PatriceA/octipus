@@ -150,6 +150,26 @@ A typing indicator is also sent while the agent works (refreshes every 4 seconds
 
 ---
 
+## Links that fill in a message
+
+A link can open a new web chat with a text already in the message field:
+
+```text
+https://<your-octipus>/chat?new=1&prompt=Plan%20my%20week
+https://<your-octipus>/chat?new=1&skill=weekly-review&prompt=For%20this%20week
+```
+
+- Nothing is sent. The text waits in the message field, with a note that it came
+  from a link.
+- Hidden characters, such as zero-width and direction marks, are removed, and
+  the note says how many.
+- A text you already typed stays; the link's text is added below it. Texts over
+  8,000 characters are cut, and the note says so.
+
+**Try skill** on the Skills page uses such a link.
+
+---
+
 ## Troubleshooting
 
 ### Command not recognized
