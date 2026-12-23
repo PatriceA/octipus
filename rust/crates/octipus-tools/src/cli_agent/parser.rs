@@ -51,7 +51,7 @@ pub enum CliSignal {
     /// `onVendorReply()`: the vendor answered this run's prompt.
     VendorReply,
     /// `onAllowance({ usedPercent, resetsAt? })`: the vendor's subscription
-    /// allowance (Muse Code); `resetsAt` as `JSON.stringify` prints a `Date`.
+    /// allowance (Muse Code, Claude Code); `resetsAt` as `JSON.stringify` prints a `Date`.
     Allowance(Value),
 }
 
@@ -1018,6 +1018,12 @@ impl CliOutputParser {
                 None
             }
             Some("result") => self.parse_claude_result(event, vendor),
+            Some("rate_limit_event") => {
+                if let Some(a) = event.get("rate_limit_info").and_then(claude_allowance) {
+                    self.signal(CliSignal::Allowance(a));
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -1799,6 +1805,24 @@ fn js_number(v: Option<&Value>) -> f64 {
     }
 }
 
+/// A spent subscription from Claude Code's `rate_limit_event`, as
+/// `{ usedPercent, resetsAt? }`. `None` while requests still go through,
+/// also on paid extra usage.
+fn claude_allowance(info: &Value) -> Option<Value> {
+    let status = |k: &str| str_of(info, k);
+    if status("status") != Some("rejected")
+        || status("overageStatus").is_some_and(|s| s.starts_with("allowed"))
+    {
+        return None;
+    }
+    // Unix seconds.
+    let resets = info.get("resetsAt").and_then(Value::as_f64);
+    Some(obj([
+        ("usedPercent", Some(json!(100))),
+        ("resetsAt", resets.map(|s| js_date(s * 1000.0))),
+    ]))
+}
+
 /// `museAllowance`: the fuller of the `window`/`weekly` periods (`snake_case`
 /// from `muse exec`, camelCase from MSP) as `{ usedPercent, resetsAt? }`.
 #[must_use]
@@ -1839,6 +1863,20 @@ pub fn muse_allowance(allowance: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_reports_a_spent_subscription() {
+        let info = |status: &str, overage: Value| {
+            claude_allowance(&json!({"status": status, "resetsAt": 1_798_040_700,
+                "rateLimitType": "five_hour", "overageStatus": overage}))
+        };
+        assert_eq!(
+            info("rejected", json!("rejected")),
+            Some(json!({"usedPercent": 100, "resetsAt": "2026-12-23T15:45:00.000Z"}))
+        );
+        assert_eq!(info("rejected", json!("allowed")), None);
+        assert_eq!(info("allowed_warning", Value::Null), None);
+    }
 
     #[test]
     fn hook_trust_warning_matches_both_spellings() {

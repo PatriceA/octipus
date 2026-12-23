@@ -37,8 +37,8 @@ status in the session list and launcher (#644, #648).
 
 | Item | Status | Where it stands |
 |---|---|---|
-| A1 usage-limit wait | Partial (base) | Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
-| A2 cache-timed compaction | Measuring query ready, waiting for real data | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
+| A1 usage-limit wait | Done for conversations; pipelines still resume on approval | A one-shot `time` monitor continues the chat after the reset (`octipus-api/src/limit_wait.rs`, [MONITORS.md](../MONITORS.md#waiting-for-a-usage-limit)). Before: Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
+| A2 cache-timed compaction | Not started | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
 | A3 schedule gates | Done | Watch probing, `command` checks, closing lines, pause after failures, optional daily limit (`octipus-api/src/schedule_watch.rs`, `schedule_guard.rs`; [HOOKS.md](../HOOKS.md#watch)). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Partial | Studio characters with frames for working, listening and waiting (`web/components/companion/companion-avatar.tsx`, `web/public/desktop-companion/`); reduced motion and hidden tabs honoured; `followPointer` still unused; no beats, blink, shared clock or per-state pictures |
 | B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
@@ -54,8 +54,7 @@ status in the session list and launcher (#644, #648).
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Built, except the Antigravity sign-in picker (F4) | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
-| G1, G4, G5, G6 | Not started | The table of G4 is in a PR of its own |
-| G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts. Not offered: "Turn my notes into a wiki", because the guide does not know whether there are notes |
+| G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
 | G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
 
 Found in the check and not in the known-issues register:

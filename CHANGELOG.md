@@ -49,16 +49,22 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
-- **The setup guide ends with a first real task.** It offers up to four requests
-  that fit what is set up, such as a briefing on today or explaining one of your
-  projects. Each opens a chat with the text filled in. See
-  [The setup guide](docs/ONBOARDING.md#what-it-asks).
-
 - **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
   chat with the text in the message field. Nothing is sent, hidden characters
   are removed, and a note says that the text came from a link. The Skills page
   has a **Try skill** button. See
   [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
+
+- **A chat continues by itself after a usage limit.** When Claude Code, Codex
+  or another CLI model reaches its subscription limit during your chat,
+  Octipus waits for the reset and then continues the request. The chat shows
+  the time, and you can cancel the wait. See
+  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
+
+- **The setup guide ends with a first real task.** It offers up to four requests
+  that fit what is set up, such as a briefing on today or explaining one of your
+  projects. Each opens a chat with the text filled in. See
+  [The setup guide](docs/ONBOARDING.md#what-it-asks).
 
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
@@ -122,6 +128,15 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- Terminal chat and editor: the screen could stay half blank when the window
+  shrank and grew back while the app was busy, such as a pane zoomed and
+  unzoomed. Every size change now draws the whole screen again.
+
+- **Claude Code's usage limit is recognised.** Its current message ("You've hit
+  your session limit · resets 3:45pm") was treated as an ordinary error, and
+  the reset time it reports was ignored. Reset times in plain words are read
+  for the other CLIs too.
 
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.

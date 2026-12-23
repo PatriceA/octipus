@@ -14,6 +14,9 @@ mod sessions_qa;
 #[path = "agents_dark/chat_qa.rs"]
 mod chat_qa;
 
+#[path = "agents_dark/limit_wait.rs"]
+mod limit_wait;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
