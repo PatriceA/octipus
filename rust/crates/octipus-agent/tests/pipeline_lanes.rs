@@ -3398,6 +3398,13 @@ async fn settled(pool: &PgPool, id: &str) -> Outcome {
     .expect("the resumed walk never ended")
 }
 
+/// A walk writes its last status before the manager lets go of the run: a
+/// resume in that gap is refused without having done anything.
+fn still_held(refusal: &str) -> bool {
+    refusal.contains("already awaiting resume or running")
+        || refusal.contains("already being walked")
+}
+
 fn ran(manager: &PipelineManager<Fx>, run: &str) -> usize {
     let log = manager.effects().log.lock().unwrap();
     log.runs.iter().filter(|r| *r == run).count()
@@ -3670,11 +3677,17 @@ async fn sibling_pause_keeps_the_first_lanes_recovery_gate_issue27() {
     let resume = |item: &str| {
         let (manager, id, item) = (manager.clone(), id.clone(), item.to_owned());
         async move {
-            manager
-                .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&item))
-                .await
-                .unwrap()
-                .remove(0)
+            loop {
+                let r = manager
+                    .resume_lanes(&config(), &id, &specs(&body), std::slice::from_ref(&item))
+                    .await
+                    .unwrap()
+                    .remove(0);
+                if !r.reason.as_deref().is_some_and(still_held) {
+                    return r;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
     };
     let r = resume(&b).await;
@@ -3698,9 +3711,15 @@ async fn sibling_pause_keeps_the_first_lanes_recovery_gate_issue27() {
     assert_eq!(o.lanes["B"]["state"], "done", "{}", o.summary);
     assert_eq!(ran(&manager, "Review:A"), 1, "A ran past its record");
     // A plain resume neither reviews A's record nor runs A.
-    let r = manager
-        .resume(&config(), &id, &specs(&body), None, false)
-        .await;
+    let r = loop {
+        let r = manager
+            .resume(&config(), &id, &specs(&body), None, false)
+            .await;
+        if !r.as_ref().is_err_and(|e| still_held(&e.to_string())) {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     let o = settled(&pool, &id).await;
     assert_eq!(o.lanes["A"]["state"], "blocked", "{r:?} {}", o.summary);
     assert_eq!(ran(&manager, "Review:A"), 1, "A ran past its record");
