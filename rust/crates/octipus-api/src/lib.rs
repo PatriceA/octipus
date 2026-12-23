@@ -53,6 +53,7 @@ mod root_tools;
 mod routes;
 pub mod schedule_actions;
 pub mod schedule_fire;
+mod schedule_watch;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;

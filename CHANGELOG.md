@@ -104,6 +104,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A schedule with a Watch list skips unchanged runs again.** Since the Rust
+  port every run went ahead, whatever the list said. Now a recurring agent
+  schedule whose watched pages, files, tasks, mail or pull requests did not
+  change since its last successful run starts no agent and spends no tokens.
+  See [Watch](docs/HOOKS.md#watch).
+
 - Session monitors now check full tool results and events before shortening
   large observations. Three consecutive identical probe errors wake the
   session with a diagnostic. The `changed` operator still requires an exact

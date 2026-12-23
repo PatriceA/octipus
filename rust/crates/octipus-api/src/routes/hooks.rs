@@ -33,7 +33,7 @@ use crate::schedule_fire::{self, Fire};
 use crate::{AppState, NativeRoute};
 
 #[path = "hooks/rules.rs"]
-pub(super) mod rules;
+pub(crate) mod rules;
 #[path = "hooks/suggestions.rs"]
 mod suggestions;
 #[path = "hooks/webhooks.rs"]
