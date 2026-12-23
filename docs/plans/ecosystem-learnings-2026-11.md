@@ -54,8 +54,7 @@ status in the session list and launcher (#644, #648).
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Built, except the Antigravity sign-in picker (F4) | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
-| G4 | Promote actions done; the table is its own PR; one status vocabulary waits for D1 | `web/components/chat/hand-over.tsx` |
-| G1, G2, G5, G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
+| G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
 | G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
 
 Found in the check and not in the known-issues register:
