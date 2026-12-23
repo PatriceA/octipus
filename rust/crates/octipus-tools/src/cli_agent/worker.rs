@@ -155,7 +155,9 @@ pub struct CliTool {
     quota: &'static str,
 }
 
-const CLAUDE_QUOTA: &str = "rate.?limit|quota|exceeded|too many";
+// Claude Code says "You've hit your session limit · resets 3:45pm".
+const CLAUDE_QUOTA: &str =
+    "rate.?limit|quota|exceeded|too many|hit your .{0,20}limit|usage limit|limit reached";
 
 static CLI_TOOLS: [CliTool; 8] = [
     CliTool {
@@ -614,14 +616,63 @@ pub fn configured_cli_effort(settings: &CliSettings, adapter: &str) -> Option<St
 #[must_use]
 pub fn provider_reset_at(message: &str) -> Option<String> {
     static AT: LazyLock<regress::Regex> =
-        LazyLock::new(|| js_regex(r"(?:try again at|resets? at)\s+(.+?)(?:\n|$)"));
+        LazyLock::new(|| js_regex(r"(?:try again at|resets?(?: at)?)\s+(.+?)(?:\n|$)"));
     let m = AT.find(message)?;
-    let text = &message[m.group(1)?];
-    // ponytail: RFC 3339 only; Date.parse also reads free-form dates (scheduling.rs has the same ceiling).
-    let text = text.trim_end_matches(['.', '!']);
+    let text = message[m.group(1)?].trim_end_matches(['.', '!']);
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()
-        .map(|d| iso(d.with_timezone(&chrono::Utc)))
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .or_else(|| spoken_reset(text, chrono::Local::now()))
+        .map(iso)
+}
+
+/// The reset as the CLIs print it for people, in this machine's time:
+/// `3:45pm`, `Mon 12:00am`, `Oct 27th, 2026 9:20 AM`. A named time zone is
+/// not read, so its text gives no time rather than a wrong one.
+fn spoken_reset<Z: chrono::TimeZone>(
+    text: &str,
+    now: chrono::DateTime<Z>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::Datelike;
+    static SPOKEN: LazyLock<regress::Regex> = LazyLock::new(|| {
+        js_regex(
+            r"^(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*$",
+        )
+    });
+    let m = SPOKEN.find(text)?;
+    let part = |i: usize| m.group(i).map(|r| text[r].to_lowercase());
+    let index = |names: &str, name: &str| {
+        names
+            .split(' ')
+            .position(|n| n == name)
+            .and_then(|i| u32::try_from(i).ok())
+    };
+    let hour: u32 = part(5)?.parse().ok().filter(|h| (1..=12).contains(h))?;
+    let hour = hour % 12 + if part(7)? == "pm" { 12 } else { 0 };
+    let minute = part(6).map_or(Some(0), |t| t.parse().ok())?;
+    let at = |day: chrono::NaiveDate| {
+        now.timezone()
+            .from_local_datetime(&day.and_hms_opt(hour, minute, 0)?)
+            .earliest()
+    };
+    let today = now.date_naive();
+    let found = if let (Some(month), Some(day)) = (part(2), part(3)) {
+        let month = index("jan feb mar apr may jun jul aug sep oct nov dec", &month)? + 1;
+        let day = day.parse().ok()?;
+        let year = part(4).map_or(Some(today.year()), |y| y.parse().ok())?;
+        let dated = |y| at(chrono::NaiveDate::from_ymd_opt(y, month, day)?);
+        dated(year)
+            .filter(|t| *t > now || part(4).is_some())
+            .or_else(|| dated(year + 1))
+    } else {
+        let weekday = part(1).and_then(|d| index("sun mon tue wed thu fri sat", &d));
+        today
+            .iter_days()
+            .take(8)
+            .filter(|d| weekday.is_none_or(|w| d.weekday().num_days_from_sunday() == w))
+            .find_map(|d| at(d).filter(|t| *t > now))
+    }?;
+    Some(found.with_timezone(&chrono::Utc))
 }
 
 fn iso(at: chrono::DateTime<chrono::Utc>) -> String {
@@ -3218,6 +3269,35 @@ mod tests {
         assert!(kept[1].contains("2 earlier messages of this conversation are"));
         assert_eq!(kept.last().map(String::as_str), Some("cccc"));
         assert_eq!(bound_cold_history(&parts, 1000), parts);
+    }
+
+    #[test]
+    fn a_limit_in_plain_words_is_read() {
+        let claude = cli_tool_for("cli/claude").unwrap();
+        for text in [
+            "You've hit your session limit · resets 3:45pm",
+            "You've hit your weekly limit · resets Mon 12:00am",
+        ] {
+            assert!(claude.is_quota_error(text), "{text}");
+            assert!(provider_reset_at(text).is_some(), "{text}");
+        }
+        assert!(!claude.is_quota_error("The file hit the size of the screen"));
+        // Wednesday, 14:00 at UTC+1.
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let at = |text: &str| spoken_reset(text, now).map(iso);
+        for (text, want) in [
+            ("3:45pm", "2026-12-23T14:45:00.000Z"),
+            ("2pm", "2026-12-24T13:00:00.000Z"),
+            ("12am", "2026-12-23T23:00:00.000Z"),
+            ("Mon 12:00am", "2026-12-27T23:00:00.000Z"),
+            ("Oct 27th, 2027 9:20 AM", "2027-10-27T08:20:00.000Z"),
+            ("Jan 2 at 9am", "2027-01-02T08:00:00.000Z"),
+        ] {
+            assert_eq!(at(text).as_deref(), Some(want), "{text}");
+        }
+        for text in ["3pm (America/New_York)", "13pm", "soon", "Feb 30 9am"] {
+            assert_eq!(at(text), None, "{text}");
+        }
     }
 
     #[test]
