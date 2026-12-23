@@ -170,6 +170,31 @@ Acceptance:
 
 Effort: medium–high. Largest item; do the spike first.
 
+### Step 1, recorded on 2026-12-23
+
+Codex 0.180.0 against a fake model server (no account, no real model). Octipus
+pins no Codex version. The recordings are in
+`rust/crates/octipus-tools/tests/fixtures/codex-app-server/`.
+
+| Case | What Codex does |
+|---|---|
+| `turn/steer` while a command runs | Accepted at once with the same `turnId`. The command is not stopped; the model reads the message with its next request (3.9 s later here) |
+| `turn/steer` while the model writes | Accepted; one more model request in the same turn |
+| Read receipt | `item/started` with `userMessage` and our `clientUserMessageId` as `clientId`, when the message goes to the model |
+| Wrong `expectedTurnId`, or no active turn | Error `-32600`, nothing taken: safe to queue |
+| `turn/interrupt` with an unread steer | The turn ends as `interrupted` at once, without a receipt. The message is not in the thread later either: safe to queue |
+| Approval | Server request `item/commandExecution/requestApproval`; answer `{"decision": "decline"}` and the turn goes on |
+| Resume in a new process | `thread/resume` keeps the thread id. Pass `excludeTurns: true`; loading the full history is deprecated |
+| Settings | `thread/start` takes sandbox, approval policy, `developerInstructions` and a `config` table (MCP servers, writable roots, features). No `-c` flags needed; they are deprecated for the app-server |
+| Limits | `account/rateLimits/read` needs a signed-in account; not recorded |
+
+So the receipt decides S1's three results for Codex: receipt means steered, an
+error or an end without a receipt means refused, and `Indeterminate` is left for
+a process that dies in between.
+
+Still open for step 2: a real account and model, MCP tool approvals, and older
+Codex versions without these methods (check at start, then fall back to `exec`).
+
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 
 Steps:
