@@ -382,6 +382,7 @@ Reasons:
 | `chat-scroll.spec.ts` | whole spec | C |
 | `chat-selection.spec.ts` | whole spec | A |
 | `chat-streaming.spec.ts` | whole spec | C |
+| `chat-worker-activity.spec.ts` | whole spec | drives worker lifecycle events through the stubbed gateway socket |
 | `chat-turn-media.spec.ts` | 2 tests | C |
 | `chat.spec.ts` | whole spec | C |
 | `cocoindex.spec.ts` | 5 tests | A |
@@ -462,7 +463,7 @@ Reasons:
 | `skills-management.spec.ts` | whole spec | A |
 | `skills.spec.ts` | 1 test | A |
 | `slash-commands.spec.ts` | whole spec | A |
-| `smoke.spec.ts` | 1 test | B |
+| `smoke.spec.ts` | 1 test | selects a named conversation from the browser fixture; live session panes are tested with seeded sessions in workspace-launcher.spec.ts |
 | `space-bridge.spec.ts` | whole spec | A |
 | `space-funding.spec.ts` | 3 tests | A |
 | `spaces.spec.ts` | 10 tests | A, C |

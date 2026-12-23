@@ -1299,8 +1299,10 @@ pub(crate) async fn monitor_event(
             let db = state.db()?;
             let s = find_scoped(db, &p, &id).await?.ok_or_else(not_found)?;
             repos_can(&p, "run_agent")?;
-            let payload = b.get("payload").cloned().unwrap_or(Value::Null);
-            if payload.to_string().chars().count() > 16_000 {
+            // Bound incoming events independently of the stored observation preview.
+            if b.get("payload")
+                .is_some_and(|payload| payload.to_string().len() > 1_048_576)
+            {
                 return Err(reply(
                     StatusCode::BAD_REQUEST,
                     json!({ "error": "Event payload is too large" }),

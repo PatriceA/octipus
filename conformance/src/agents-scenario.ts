@@ -199,7 +199,7 @@ export async function testAgentsRecording(runner: TestRunner, _client: APIClient
   await step('PUT /sessions/:id/model-controls bad body', 'PUT', `/sessions/${sid}/model-controls`, { revision: -1, overrides: [] }, any);
   await bob('PUT /sessions/:id/model-controls admin session', 'PUT', `/sessions/${sid}/model-controls`, { revision: 0, overrides: [] }, any);
   await step('POST /sessions/:id/monitors/events', 'POST', `/sessions/${sid}/monitors/events`, { type: 'conf.event', payload: { n: 1 } }, any);
-  await step('POST /sessions/:id/monitors/events too large', 'POST', `/sessions/${sid}/monitors/events`, { type: 'conf.event', payload: 'x'.repeat(16_001) }, any);
+  await step('POST /sessions/:id/monitors/events too large', 'POST', `/sessions/${sid}/monitors/events`, { type: 'conf.event', payload: 'x'.repeat(1_048_577) }, any);
   await step('POST /sessions/:id/monitors/events bad body', 'POST', `/sessions/${sid}/monitors/events`, { type: '' }, any);
   await bob('POST /sessions/:id/monitors/events admin session', 'POST', `/sessions/${sid}/monitors/events`, { type: 'x', payload: null }, any);
   await step('POST /sessions/:id/monitors/:monitorId/control unknown', 'POST', `/sessions/${sid}/monitors/${UNKNOWN}/control`, { action: 'cancel' }, any);

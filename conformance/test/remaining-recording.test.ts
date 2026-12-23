@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { computeCoverage, groupCoverage, httpOpsByTag, nativeGateFailures, observedFrom } from '../src/coverage.ts';
 
 type Json = Record<string, unknown>;
@@ -19,7 +20,7 @@ const GROUPS = ['records', 'cases', 'evaluations', 'eval', 'graph', 'digest', 'n
 const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
 const contract = read('../../contract/openapi.json') as Json;
 const recording = read('../baseline/52-remaining-recording.json') as Recording;
-const coverage = () => computeCoverage(contract, {}, {}, observedFrom(new URL('../baseline', import.meta.url).pathname));
+const coverage = () => computeCoverage(contract, {}, {}, observedFrom(fileURLToPath(new URL('../baseline', import.meta.url))));
 
 describe('remaining route groups: recorded evidence and D13 boundaries', () => {
   it('covers every group operation with actual HTTP traffic and no unplanned provider call', () => {

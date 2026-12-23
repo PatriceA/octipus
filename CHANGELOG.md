@@ -104,6 +104,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Session monitors now check full tool results and events before shortening
+  large observations. Three consecutive identical probe errors wake the
+  session with a diagnostic. The `changed` operator still requires an exact
+  baseline. The HTTP monitor event endpoint accepts JSON payloads up to 1 MiB.
+
 - **Trajectory records hide vault values.** The user's message, the final answer
   and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for
   personal data, so an answer that repeated a password was stored with it. Lines

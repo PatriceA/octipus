@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::task::JoinSet;
 
-use crate::{AppState, monitor_delivery, monitor_events, monitor_probe};
+use crate::{AppState, monitor_delivery, monitor_events, monitor_probe, monitor_sample};
 
 const CHECKS: usize = 5;
 const DELIVERIES: usize = 10;
@@ -132,7 +132,7 @@ fn iso(now: DateTime<Utc>) -> String {
     now.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn observation(reason: &str, now: DateTime<Utc>, value: &Value) -> Value {
+pub(super) fn observation(reason: &str, now: DateTime<Utc>, value: &Value) -> Value {
     json!({"reason": reason, "observedAt": iso(now), "value": value})
 }
 
@@ -144,6 +144,13 @@ fn parsed_time(value: &str) -> Result<DateTime<Utc>, String> {
 
 async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
     let now = Utc::now();
+    let previous = monitor.previous.as_ref();
+    let fallback = monitor.source["kind"] == "event" && monitor.source["fallback"].is_object();
+    let baseline = if fallback {
+        previous.and_then(|v| v.get("fallback"))
+    } else {
+        previous
+    };
     let deadline = parsed_time(&monitor.deadline).unwrap_or(now);
     if deadline <= now {
         return Check {
@@ -151,7 +158,9 @@ async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
                 "timeout",
                 now,
                 &json!({
-                    "lastError": monitor.last_error, "lastObservation": monitor.previous,
+                    "lastError": monitor.last_error,
+                    "lastObservation": baseline.and_then(|v| v.get("value")).or_else(|| previous?.get("event")?.get("value"))
+                        .map(|value| json!({"value": value})),
                 }),
             )),
             checked_at: Some(iso(now)),
@@ -189,7 +198,7 @@ async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
                 ..Check::default()
             };
         }
-        Some("tool" | "browser" | "event") => observe_probe(state, monitor).await,
+        Some("tool" | "browser" | "event") => observe_probe(state, monitor, baseline).await,
         _ => Err("Unsupported monitor source".into()),
     };
 
@@ -197,24 +206,27 @@ async fn observe(state: &Arc<AppState>, monitor: &Monitor) -> Check {
         + chrono::TimeDelta::seconds(i64::from(monitor.interval_seconds)))
     .min(deadline)));
     let checked_at = Some(iso(now));
-    match outcome {
-        Ok((value, matched)) => Check {
-            observation: matched.then(|| observation("matched", now, &value)),
-            previous: Some(json!({"value": value})),
-            next_at,
-            checked_at,
-            error: None,
-        },
-        Err(error) => Check {
-            next_at,
-            checked_at,
-            error: Some(short_error(&error)),
-            ..Check::default()
-        },
+    let mut reading = monitor_sample::record(baseline, outcome, now);
+    // An event and its fallback probe can select different fields. Never
+    // compare a shortened fallback preview with an event's changed baseline.
+    if fallback {
+        reading.previous =
+            json!({"fallback":reading.previous, "event": previous.and_then(|v| v.get("event"))});
+    }
+    Check {
+        observation: reading.observation,
+        previous: Some(reading.previous),
+        next_at,
+        checked_at,
+        error: reading.error,
     }
 }
 
-async fn observe_probe(state: &Arc<AppState>, monitor: &Monitor) -> Result<(Value, bool), String> {
+async fn observe_probe(
+    state: &Arc<AppState>,
+    monitor: &Monitor,
+    baseline: Option<&Value>,
+) -> Result<(Value, bool), String> {
     let value = tokio::time::timeout(PROBE_TIMEOUT, monitor_probe::observe(state, monitor))
         .await
         .map_err(|_| "Monitor probe timed out".to_owned())??;
@@ -237,20 +249,11 @@ async fn observe_probe(state: &Arc<AppState>, monitor: &Monitor) -> Result<(Valu
     };
     let path = condition["path"].as_str().unwrap_or_default();
     let selected = monitor_events::field(Some(&value), path).ok_or("Observed field is missing")?;
-    if octipus_models::js::utf16_len(&octipus_models::js::stringify(selected)) > 16_000 {
-        return Err("Observed value too large; select a more specific condition.path".into());
-    }
-    let previous = monitor
-        .previous
-        .as_ref()
-        .and_then(|value| value.get("value"));
-    Ok((
-        selected.clone(),
-        monitor_events::condition_matches(condition, Some(selected), previous),
-    ))
+    let previous = baseline.and_then(|value| value.get("value"));
+    monitor_sample::evaluate(condition, selected, previous)
 }
 
-fn short_error(error: &str) -> String {
+pub(super) fn short_error(error: &str) -> String {
     error.chars().filter(|ch| *ch != '\0').take(1000).collect()
 }
 
@@ -328,7 +331,9 @@ async fn finish(db: &PgPool, monitor: &Monitor, error: Option<String>) -> Result
             status = CASE WHEN NOT {LIVE_SCOPE} THEN CASE WHEN status = 'delivering' THEN 'blocked' ELSE 'cancelled' END
                         WHEN status = 'ready' THEN 'ready'
                         WHEN $3::text IS NULL THEN 'completed' ELSE 'blocked' END,
-            last_error = CASE WHEN NOT {LIVE_SCOPE} THEN CASE WHEN status = 'delivering' THEN $5 ELSE $4 END ELSE $3 END,
+            last_error = CASE WHEN NOT {LIVE_SCOPE} THEN CASE WHEN status = 'delivering' THEN $5 ELSE $4 END
+                        WHEN $3::text IS NULL AND observation->>'reason' = 'probe_error' THEN observation->'value'->>'error'
+                        ELSE $3 END,
             updated_at = now(),
             lease_token = NULL, lease_until = NULL
          WHERE id = $1::uuid AND lease_token = $2::uuid AND lease_until > now()
