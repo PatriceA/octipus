@@ -1,13 +1,11 @@
 //! Live dictation (OpenAI and Mistral realtime), the local engines
 //! (faster-whisper and Kokoro behind a fake `uv`), the install jobs and the
-//! conversation socket against Node: the same database, the same fake
-//! providers, the same client frames to Node's backend and to the Rust front
-//! with `voice` dark. Compared per step: the frames each side sends back,
-//! every request and realtime frame the providers see, the `uv` command
+//! conversation socket of the Rust front with `voice` dark, against fake
+//! providers. Per step these must equal what Node's backend did for the same
+//! client frames (`fixtures/node-answers/voice-live.json`): the frames sent
+//! back, every request and realtime frame the providers see, the `uv` command
 //! lines, the install jobs and the rows they leave.
 //!
-//! Node hardcodes the OpenAI and Mistral hosts; a preload
-//! (`speech-cloud-redirect.mjs`) sends its requests and sockets to the fake.
 //! The Rust front reads `OCTIPUS_OPENAI_API_BASE` / `OCTIPUS_MISTRAL_API_BASE`
 //! and finds `uv` on `PATH`, so the test re-runs itself in a child process
 //! with those set (no `unsafe` `set_var`).
@@ -26,6 +24,8 @@
 )]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
@@ -663,7 +663,7 @@ fn uv_log(path: &Path) -> Vec<Value> {
 }
 
 async fn run(fake_port: u16) {
-    let (pg, url, pool) = common::start_pg().await;
+    let (pg, _url, pool) = common::start_pg().await;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", fake_port))
         .await
         .unwrap();
@@ -675,50 +675,24 @@ async fn run(fake_port: u16) {
         std::fs::write(Path::new(&kokoro_dir).join(f), b"fake").unwrap();
     }
     let rust_log = std::path::PathBuf::from(std::env::var("FAKE_UV_LOG").unwrap());
-    let node_log = rust_log.with_extension("node");
-    let preload = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/speech-cloud-redirect.mjs")
-        .canonicalize()
-        .unwrap();
-    let node_options = format!("--import={}", url::Url::from_file_path(&preload).unwrap());
-    let env = |k: &str| std::env::var(k).unwrap();
-    let (openai, mistral, kd) = (
-        env("OCTIPUS_OPENAI_API_BASE"),
-        env("OCTIPUS_MISTRAL_API_BASE"),
-        kokoro_dir.clone(),
-    );
-    let (ok, mk, nl) = (
-        env("OPENAI_API_KEY"),
-        env("MISTRAL_API_KEY"),
-        node_log.to_string_lossy().into_owned(),
-    );
-    let extra = [
-        ("NODE_OPTIONS", node_options.as_str()),
-        ("OCTIPUS_OPENAI_API_BASE", openai.as_str()),
-        ("OCTIPUS_MISTRAL_API_BASE", mistral.as_str()),
-        ("OPENAI_API_KEY", ok.as_str()),
-        ("MISTRAL_API_KEY", mk.as_str()),
-        ("KOKORO_MODEL_DIR", kd.as_str()),
-        ("FAKE_UV_LOG", nl.as_str()),
-    ];
-    let node = common::Node::start_with(&url, None, &extra);
-    let node_host = format!("127.0.0.1:{}", node.port);
     let (rust, _state) = rust_front(&pool).await;
     let rust_host = rust.to_string();
     drain(&seen);
     let mut diffs = vec![];
-    let mut compare = |label: String, n: Value, r: Value, n_up: Vec<Value>, r_up: Vec<Value>| {
-        eprintln!("{label}: {}", serde_json::to_string(&n).unwrap());
-        if n != r {
+    let mut compare = |label: String, r: Value, r_up: Vec<Value>| {
+        let r = saved::stable(&r, &kokoro_dir);
+        let want = saved::saved("voice-live", &label);
+        let (n, n_up) = (&want["answer"], &want["upstream"]);
+        if *n != r {
             diffs.push(format!("{label}\n  node: {n:#}\n  rust: {r:#}"));
-        } else if label.starts_with("dictation ") && !dictation_done(&n)
-            || label.starts_with("conversation ") && !conversation_done(&n)
+        } else if label.starts_with("dictation ") && !dictation_done(n)
+            || label.starts_with("conversation ") && !conversation_done(n)
         {
-            // Equal is not enough: both sides closing early, failing or
-            // staying silent is a failure too.
-            diffs.push(format!("{label} ended early on both sides\n  {n:#}"));
+            // Equal is not enough: closing early, failing or staying silent
+            // is a failure too.
+            diffs.push(format!("{label} ended early\n  {n:#}"));
         }
-        if n_up != r_up {
+        if *n_up != json!(r_up) {
             diffs.push(format!(
                 "{label} upstream\n  node: {n_up:#?}\n  rust: {r_up:#?}"
             ));
@@ -738,17 +712,9 @@ async fn run(fake_port: u16) {
     let chunks = [first, second, pcm(200, true), pcm(60, false)];
     for engine in ["live openai", "live mistral", "local fw"] {
         let q = format!("&engine={}&language=de", urlencode(engine));
-        let n = dictation(&node_host, &q, &chunks).await;
-        let n_up = drain(&seen);
         let r = dictation(&rust_host, &q, &chunks).await;
         let r_up = drain(&seen);
-        compare(
-            format!("dictation {engine}"),
-            json!(n),
-            json!(r),
-            n_up,
-            r_up,
-        );
+        compare(format!("dictation {engine}"), json!(r), r_up);
     }
     // Node drops PCM sent before its realtime socket is open (voice-ws.ts
     // `st.push` is set only after the async open); Rust keeps it. Rust only:
@@ -778,20 +744,11 @@ async fn run(fake_port: u16) {
     }
     // A windowed local engine fills whole windows.
     let windows_in = [pcm(2500, true), pcm(1700, false)];
-    let n = dictation(&node_host, "&engine=local%20fw", &windows_in).await;
     let r = dictation(&rust_host, "&engine=local%20fw", &windows_in).await;
-    compare(
-        "dictation local fw windows".into(),
-        json!(n),
-        json!(r),
-        vec![],
-        vec![],
-    );
+    compare("dictation local fw windows".into(), json!(r), vec![]);
     compare(
         "uv command lines (dictation)".into(),
-        json!(uv_log(&node_log)),
         json!(uv_log(&rust_log)),
-        vec![],
         vec![],
     );
 
@@ -834,27 +791,24 @@ async fn run(fake_port: u16) {
         ),
     ];
     for (method, path, body) in &requests {
-        let n = call(&format!("http://{node_host}"), method, path, body.clone()).await;
-        let n_up = drain(&seen);
         let r = call(&format!("http://{rust_host}"), method, path, body.clone()).await;
         let r_up = drain(&seen);
         compare(
             format!(
                 "{method} {path} {}",
-                body.as_ref()
-                    .map_or(String::new(), |b| b["model"].to_string())
+                body.as_ref().map_or(String::new(), |b| {
+                    let mut b = b.clone();
+                    b.as_object_mut().unwrap().remove("audio");
+                    b.to_string()
+                })
             ),
-            n,
             r,
-            n_up,
             r_up,
         );
     }
     compare(
         "uv command lines (http)".into(),
-        json!(uv_log(&node_log)),
         json!(uv_log(&rust_log)),
-        vec![],
         vec![],
     );
 
@@ -866,73 +820,46 @@ async fn run(fake_port: u16) {
         "&mode=conversation".to_owned(),
         "&mode=conversation&session=not-a-uuid".to_owned(),
     ] {
-        let n = conversation(&node_host, &q).await;
-        let n_up = drain(&seen);
         let r = conversation(&rust_host, &q).await;
         let r_up = drain(&seen);
         compare(
             format!("conversation {q}"),
-            json!(n),
             json!(r),
-            prefetch_unordered(n_up),
             prefetch_unordered(r_up),
         );
     }
 
-    // Install jobs: Node's, its rows taken away, then Rust's.
+    // Install jobs, each with the rows it leaves.
     for body in [
         json!({ "engine": "fasterwhisper", "size": "base" }),
         json!({ "engine": "kokoro", "makePrimary": false }),
     ] {
-        let n = install(&format!("http://{node_host}"), body.clone()).await;
-        let n_rows = take_new_rows(&pool).await;
         let r = install(&format!("http://{rust_host}"), body.clone()).await;
         let r_rows = take_new_rows(&pool).await;
-        compare(format!("install {body}"), n, r, vec![], vec![]);
-        compare(
-            format!("install {body} rows"),
-            json!(n_rows),
-            json!(r_rows),
-            vec![],
-            vec![],
-        );
+        compare(format!("install {body}"), r, vec![]);
+        compare(format!("install {body} rows"), json!(r_rows), vec![]);
     }
     compare(
         "uv command lines (install)".into(),
-        json!(uv_log(&node_log)),
         json!(uv_log(&rust_log)),
-        vec![],
         vec![],
     );
 
-    if !diffs.is_empty() {
-        let node_text = node.log_text();
-        let tail: String = node_text
-            .lines()
-            .filter(|l| l.contains("rror") || l.contains("voice") || l.contains("speech"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        eprintln!("node log:\n{}", &tail[tail.len().saturating_sub(8000)..]);
-    }
-    drop(node);
     octipus_api::stop_speech_workers().await;
     assert!(diffs.is_empty(), "{}", diffs.join("\n\n"));
-    let usage: Vec<(String, String, i64)> = sqlx::query_as(
+    let mut usage: Vec<(String, String, i64)> = sqlx::query_as(
         "SELECT request_type, model_name, count(*) FROM cost_log GROUP BY 1, 2 ORDER BY 1, 2",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
-    eprintln!("cost_log: {usage:?}");
-    for (kind, model, n) in &usage {
-        // The Rust-only early-PCM dictation adds one row.
-        let extra = i64::from(kind == "transcription" && model == "live mistral");
-        assert_eq!(
-            (n - extra) % 2,
-            0,
-            "{kind} {model}: {n} rows, not the same from both backends"
-        );
-    }
+    // The early-PCM dictation above, which Node was not asked, adds one row.
+    let early = usage
+        .iter_mut()
+        .find(|(kind, model, _)| kind == "transcription" && model == "live mistral")
+        .unwrap();
+    early.2 -= 1;
+    assert_eq!(json!(usage), saved::saved("voice-live", "usage"));
     pool.close().await;
     drop(pg);
 }

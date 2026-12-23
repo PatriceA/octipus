@@ -15,7 +15,8 @@ Only `runtime: wasm` manifest support (#626) arrived meanwhile.
 - **The plugin store cannot run on the Rust host yet**
   ([P0](#p0-bring-the-plugin-store-onto-the-rust-host)). Its tooling now
   runs on the Rust CLI and accepts WASM (store #12); the three listed plugins
-  still need porting from Node.
+  are ported to WebAssembly on a branch of the store (2026-12-23) and wait for
+  review, signing and publishing.
 - **Video → notes moved to core** ([E13](#e13-video-and-podcast-notes)) for
   local files, direct media links and podcast feeds: plugins cannot
   transcribe, and core already does. Video platforms such as YouTube stay out
@@ -102,7 +103,7 @@ Rules for every plugin in this plan:
 
 | # | Plugin | Needs from core | Effort |
 |---|---|---|---|
-| P0 | Bring the plugin store onto the Rust host | — (tooling done; the three plugins still to port) | Medium |
+| P0 | Bring the plugin store onto the Rust host | — (tooling done; the three plugins are ported, not yet published) | Medium |
 | P1 | Home Assistant | E1, E12 | Medium |
 | P2 | Board views | E3 | Low |
 | P3 | Video platform transcripts (optional) | E13 for the notes | Low–medium |
@@ -117,7 +118,8 @@ Rules for every plugin in this plan:
 ### P0. Bring the plugin store onto the Rust host
 
 **Status (store repository checked at `c621fb9`, 2026-12-23):** the tooling
-is ported; the plugins are not.
+is ported. The three plugins are ported to WebAssembly on a branch and wait for
+review, signing and publishing.
 
 Done, in store #11 and #12:
 - **The tooling.** The store tool runs only the Rust `octipus plugin` CLI

@@ -10,6 +10,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -205,7 +207,7 @@ async fn open_addr(addr: SocketAddr, token: &str, got: &mut Vec<Value>) -> Ws {
     )
     .await;
     // Node answers any frame that arrives while its session lookup is still
-    // running with AUTH_REQUIRED, so a live Node peer needs auth_ok first.
+    // running with AUTH_REQUIRED: wait for auth_ok first.
     until(&mut ws, got, |v| v["type"] == "auth_ok").await;
     send(&mut ws, json!({"type": "subscribe", "patterns": ["*"]})).await;
     until(&mut ws, got, |v| v["type"] == "permission.pending").await;
@@ -271,12 +273,7 @@ async fn eventually(cond: impl Fn() -> bool) {
 }
 
 async fn world() -> (common::Pg, PgPool) {
-    let (pg, _, pool) = world_with_url().await;
-    (pg, pool)
-}
-
-async fn world_with_url() -> (common::Pg, String, PgPool) {
-    let (pg, url, pool) = common::start_pg().await;
+    let (pg, _, pool) = common::start_pg().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{ADMIN}', 'conformance_user', true),
            ('{BOB}', 'bob', false);
@@ -290,7 +287,7 @@ async fn world_with_url() -> (common::Pg, String, PgPool) {
     .unwrap_or_else(|e| panic!("seed: {e}"));
     session_token(&pool, "admin-token", ADMIN).await;
     session_token(&pool, "bob-token", BOB).await;
-    (pg, url, pool)
+    (pg, pool)
 }
 
 #[tokio::test]
@@ -523,16 +520,13 @@ fn result(v: &Value) -> &str {
         .unwrap_or_else(|| panic!("no result: {v}"))
 }
 
-/// Compare actual Node command results, rather than source-derived strings.
+/// Node's saved command results, rather than source-derived strings.
 #[tokio::test]
-async fn command_registry_stateless_results_match_live_node_peer() {
-    let (_pg, url, pool) = world_with_url().await;
-    let node = common::Node::start(&url, Some("0"));
+async fn command_registry_stateless_results_match_node() {
+    let (_pg, pool) = world().await;
     let f = front(&pool, &[]).await;
     let mut got = vec![];
     let mut rust = open(&f, "admin-token", &mut got).await;
-    let mut reference =
-        open_addr(([127, 0, 0, 1], node.port).into(), "admin-token", &mut got).await;
     for name in [
         "Expert",
         " ",
@@ -549,12 +543,11 @@ async fn command_registry_stateless_results_match_live_node_peer() {
         "?",
     ] {
         let frame = json!({"name": name});
-        let want = command(&mut reference, frame.clone()).await;
         let actual = command(&mut rust, frame).await;
+        let want = saved::saved("commands", name);
         assert_eq!(actual, want, "command {name:?}");
     }
     rust.close(None).await.unwrap();
-    reference.close(None).await.unwrap();
 }
 
 /// Privilege changes must take effect on an already authenticated socket.
@@ -923,7 +916,7 @@ async fn commands_answer_with_node_texts() {
     );
 
     // Session compaction runs in Rust (compared with Node in
-    // `compact_with_a_session_matches_live_node_peer`): an empty session has
+    // `compact_with_a_session_matches_node`): an empty session has
     // nothing to summarise.
     let r = command(&mut admin, json!({"name": "compact"})).await;
     assert_eq!(
@@ -1007,7 +1000,7 @@ async fn reset_command_state(pool: &PgPool) {
     .unwrap();
 }
 
-/// A `/skills` reply with its lines sorted: both backends list the skills in
+/// A `/skills` reply with its lines sorted: the skills are listed in
 /// table order, and [`reset_command_state`] may put its rows into space that
 /// Postgres freed in between.
 fn any_order(mut reply: Value) -> Value {
@@ -1030,7 +1023,7 @@ async fn command_state(pool: &PgPool) -> Value {
                'content', content, 'category', category, 'system', is_system, 'edited', owner_edited_at IS NOT NULL,
                'embedded', description_hash IS NOT NULL) ORDER BY name, description), '[]') FROM skills WHERE user_id = '{ADMIN}'),
            'proposals', (SELECT json_agg(json_build_object('id', p.id, 'status', p.status, 'skill', s.name,
-               'until', (p.rejected_until AT TIME ZONE 'UTC')::date) ORDER BY p.id) FROM skill_proposals p
+               'untilDays', round(extract(epoch FROM p.rejected_until - now()) / 86400)) ORDER BY p.id) FROM skill_proposals p
                LEFT JOIN skills s ON s.id = p.promoted_skill_id),
            'selections', (SELECT coalesce(json_agg(json_build_object('skill', skill_id, 'scope', scope, 'mode', mode)
                ORDER BY skill_id, scope), '[]') FROM skill_selections),
@@ -1053,11 +1046,13 @@ fn git(dir: &std::path::Path, args: &[&str]) {
 }
 
 /// `/skills`, `/proposals` and `/changes` change and read real state: each
-/// step starts both backends from the same rows, and the reply and the rows
-/// afterwards must equal the live Node peer's.
+/// step starts from the same rows, and the reply and the rows afterwards must
+/// equal the ones saved from Node.
 #[tokio::test]
-async fn stateful_commands_match_live_node_peer() {
-    let (_pg, url, pool) = world_with_url().await;
+async fn stateful_commands_match_node() {
+    let (_pg, pool) = world().await;
+    // The built-in skills are there from the first boot on.
+    assert!(octipus_db::seed::seed(&pool).await.is_empty());
     let ws = tempfile::tempdir().unwrap();
     let root = ws
         .path()
@@ -1083,12 +1078,9 @@ async fn stateful_commands_match_live_node_peer() {
     std::fs::remove_file(root.join("gone.txt")).unwrap();
     std::fs::write(root.join("dir with space/new file.md"), "hi\n").unwrap();
     let ws_path = ws.path().to_str().unwrap();
-    let node = common::Node::start_with(&url, Some("0"), &[("WORKSPACE_PATH", ws_path)]);
     let f = front(&pool, &[("WORKSPACE_PATH", ws_path)]).await;
     let mut got = vec![];
     let mut rust = open(&f, "admin-token", &mut got).await;
-    let mut reference =
-        open_addr(([127, 0, 0, 1], node.port).into(), "admin-token", &mut got).await;
     let steps: Vec<Value> = [
         json!({"name": "proposals"}),
         json!({"name": "proposals", "args": {"action": "approve", "index": "1"}}),
@@ -1123,25 +1115,22 @@ async fn stateful_commands_match_live_node_peer() {
     .into();
     for frame in steps {
         reset_command_state(&pool).await;
-        let want = command(&mut reference, frame.clone()).await;
-        let want_state = command_state(&pool).await;
-        reset_command_state(&pool).await;
         let actual = command(&mut rust, frame.clone()).await;
-        assert_eq!(any_order(actual), any_order(want), "reply to {frame}");
+        let want = saved::saved("commands", &frame.to_string());
+        assert_eq!(any_order(actual), want["reply"], "reply to {frame}");
         assert_eq!(
             command_state(&pool).await,
-            want_state,
+            want["state"],
             "state after {frame}"
         );
     }
     // Outside a git repository.
     std::fs::remove_dir_all(root.join(".git")).unwrap();
     let frame = json!({"name": "changes"});
-    let want = command(&mut reference, frame.clone()).await;
+    let want = saved::saved("commands", "changes outside a repository");
     assert_eq!(command(&mut rust, frame).await, want);
     assert_eq!(result(&want), "Not a git repository — no changes to show.");
     rust.close(None).await.unwrap();
-    reference.close(None).await.unwrap();
 }
 
 /// Records what reaches the chat service.
@@ -1768,10 +1757,10 @@ async fn compaction_state(pool: &PgPool) -> Value {
 }
 
 /// `/compact` and `/compact <focus>` with a session: the reply and what it
-/// wrote equal the live Node peer's on the same database and summary model.
+/// wrote equal the ones saved from Node for the same rows and summary model.
 #[tokio::test]
-async fn compact_with_a_session_matches_live_node_peer() {
-    let (_pg, url, pool) = world_with_url().await;
+async fn compact_with_a_session_matches_node() {
+    let (_pg, pool) = world().await;
     let model = fake_summarizer().await;
     sqlx::query(
         "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, is_default)
@@ -1783,12 +1772,9 @@ async fn compact_with_a_session_matches_live_node_peer() {
     .await
     .unwrap();
     let key = [("CUSTOM_OPENAI_API_KEY", "k")];
-    let node = common::Node::start_with(&url, Some("0"), &key);
     let f = front(&pool, &key).await;
     let mut got = vec![];
     let mut rust = open(&f, "admin-token", &mut got).await;
-    let mut reference =
-        open_addr(([127, 0, 0, 1], node.port).into(), "admin-token", &mut got).await;
     let steps = [
         json!({"name": "compact", "sessionId": SESSION}),
         json!({"name": "compact", "sessionId": CHAIN, "args": {"a": "keep", "b": "the", "c": "file", "d": "names"}}),
@@ -1800,18 +1786,21 @@ async fn compact_with_a_session_matches_live_node_peer() {
     let mut states = vec![];
     for frame in steps {
         reset_compaction_state(&pool).await;
-        let want = command(&mut reference, frame.clone()).await;
-        let want_state = compaction_state(&pool).await;
-        reset_compaction_state(&pool).await;
         let actual = command(&mut rust, frame.clone()).await;
-        assert_eq!(actual, want, "reply to {frame}");
+        let want = saved::saved("commands", &frame.to_string());
+        assert_eq!(actual, want["reply"], "reply to {frame}");
         assert_eq!(
             compaction_state(&pool).await,
-            want_state,
+            want["state"],
             "state after {frame}"
         );
-        texts.push(want["result"].as_str().unwrap_or_default().to_owned());
-        states.push(want_state);
+        texts.push(
+            want["reply"]["result"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        );
+        states.push(want["state"].clone());
     }
     // Each outcome is covered: compacted, failed, not compacted; a room of
     // no space is refused before the command (`Session not found`).
@@ -1859,5 +1848,4 @@ async fn compact_with_a_session_matches_live_node_peer() {
     assert_eq!(entry["instructions"], "keep the file names");
     assert_eq!(entry["trigger"], "force");
     rust.close(None).await.unwrap();
-    reference.close(None).await.unwrap();
 }

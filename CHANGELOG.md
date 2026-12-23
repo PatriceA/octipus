@@ -99,6 +99,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- When several work items were postponed to the same time, the run named a
+  random one as the reason for the pause. It now names the first in the plan.
+- Temporary folders of finished commands could be left behind half deleted.
+
 - **Trajectory records hide vault values.** The user's message, the final answer
   and the error in `trajectories/YYYY-MM-DD.jsonl` were only filtered for
   personal data, so an answer that repeated a password was stored with it. Lines
