@@ -146,8 +146,11 @@ test('stale refresh cannot erase a live answer while activity history is loading
   await selectChatSession(page, 'sess-1');
   await expect.poll(() => gateway.subscribed()).toBe(1);
   hold = true;
-  await page.clock.fastForward(10_000);
-  await expect.poll(() => held.length).toBeGreaterThan(0);
+  // The page may set its refresh timer only after the first jump.
+  await expect.poll(async () => {
+    if (!held.length) await page.clock.fastForward(10_000);
+    return held.length;
+  }).toBeGreaterThan(0);
   gateway.event('chat.response', { response: { response: 'This answer must stay visible.' } }, 'sess-1');
   await expect(page.getByText('This answer must stay visible.')).toBeVisible();
   hold = false;
