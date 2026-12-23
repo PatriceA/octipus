@@ -112,6 +112,18 @@ test('a monitor stays visible after the turn ends and opens its controls directl
   await expect(strip).toHaveCount(0);
 });
 
+test('a chat that hit its usage limit says when it continues', async ({ authenticatedPage: page }) => {
+  await stubGateway(page);
+  const at = new Date(Date.now() + 3 * 3_600_000).toISOString();
+  await page.route('**/api/sessions/sess-1/monitors', route => json(route, 200, {
+    monitors: [{ id: 'm1', name: 'Wait for the claude usage limit', status: 'armed', nextCheckAt: at, deadline: at,
+      source: { kind: 'time', at, usageLimit: { model: 'claude' } } }],
+  }));
+  await page.goto('/chat?session=sess-1');
+  await expect(page.getByRole('region', { name: 'Chat activity' })
+    .getByRole('button', { name: /Waiting for the usage limit to reset Continues at/ })).toBeVisible();
+});
+
 test('idle monitors reflect queued and delivering wake-ups and clear on completion', async ({ authenticatedPage: page }) => {
   await page.clock.install();
   await stubGateway(page);

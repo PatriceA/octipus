@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A chat continues by itself after a usage limit.** When Claude Code, Codex
+  or another CLI model reaches its subscription limit during your chat,
+  Octipus waits for the reset and then continues the request. The chat shows
+  the time, and you can cancel the wait. See
+  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a
@@ -111,6 +117,11 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **Claude Code's usage limit is recognised.** Its current message ("You've hit
+  your session limit · resets 3:45pm") was treated as an ordinary error, and
+  the reset time it reports was ignored. Reset times in plain words are read
+  for the other CLIs too.
 
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.
