@@ -38,7 +38,7 @@ status in the session list and launcher (#644, #648).
 | Item | Status | Where it stands |
 |---|---|---|
 | A1 usage-limit wait | Partial (base) | Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
-| A2 cache-timed compaction | Not started | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
+| A2 cache-timed compaction | Measuring query ready, waiting for real data | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
 | A3 schedule gates | Done | Watch probing, `command` checks, closing lines, pause after failures, optional daily limit (`octipus-api/src/schedule_watch.rs`, `schedule_guard.rs`; [HOOKS.md](../HOOKS.md#watch)). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Partial | Studio characters with frames for working, listening and waiting (`web/components/companion/companion-avatar.tsx`, `web/public/desktop-companion/`); reduced motion and hidden tabs honoured; `followPointer` still unused; no beats, blink, shared clock or per-state pictures |
 | B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
@@ -148,6 +148,33 @@ Change:
    100k tokens), arm a timer at ~90 % of the TTL; compact if still idle.
 3. Record the estimated saving in spend budgets; setting per session and
    global (OpenBot #10521, #9309 ask for a per-agent threshold).
+
+Status, 2026-12-23: step 1 is a query, not new logging. `cost_log` and `agents`
+already hold every turn's start, end and cache tokens, so
+`scripts/measure-cache-expiry.sql` reads up to 90 days back. Only CLI sessions
+can profit: Octipus compacts its own chats at 64k tokens at the latest
+(`COMPACTION_TRIGGER_MAX_TOKENS`), below the 100k threshold.
+
+Decide with the query's output. Compacting a context of `K` tokens before the
+cache expires costs one cached read and a summary, about `0.05 K + 5 S`, counted
+in input tokens. It saves `w (K - R)` if the chat is continued after the expiry,
+where `R` is what remains, and nothing if it is not. `w` is the cache write
+price: 2 for the 1 h cache, 1.25 for 5 min. Claude Code uses the 1 h cache on a
+subscription within its plan, and 5 min with an API key or on extra usage
+([Claude Code](https://code.claude.com/docs/en/prompt-caching),
+[prices](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+read 2026-12-23; a cached read costs 0.05 on Opus and Sonnet 5.5 and 5.6, 0.1 on
+most older models). With `S` = 3k and `R` = 10k:
+
+| Context | 1 h cache: pays if continued more often than | 5 min cache |
+|---|---|---|
+| 50k | 22 % | 35 % |
+| 100k | 11 % | 18 % |
+| 200k | 7 % | 11 % |
+
+Build step 2 only if chats writing 100k or more on return are frequent, and
+`percent_continued` is clearly above the limit: a compacted chat also loses
+detail, which the table does not count.
 
 Effort: low.
 
