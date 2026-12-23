@@ -137,6 +137,11 @@ labels reflect blast radius, not contract guarantees.
   such as "ignoring 1 unrecognized configuration setting" as error items. A
   correct answer after one was reported as a failed run.
 
+- **A lost Codex session starts fresh.** When Codex no longer had the session of a
+  chat, every further message in that chat failed. Octipus now starts a new
+  session with the chat's history, as it does for Claude Code. The same goes for a
+  session that no longer fits the model's context window.
+
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.
 
