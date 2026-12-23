@@ -42,6 +42,7 @@ export async function stubHealth(page: Page): Promise<void> {
 
 export async function stubSessions(page: Page): Promise<void> {
   await page.route('**/api/sessions/*/execution-environment', route => json(route, 200, { environment: { backend: 'legacy' }, selectedEnvironmentId: null, available: [] }));
+  await page.route('**/api/sessions/*/monitors', route => json(route, 200, { monitors: [] }));
   await page.route('**/api/sessions/*/plan', route => json(route, 200, { revision: 0, current: null, previous: [], planMode: false }));
   // List sessions
   await page.route('**/api/sessions', (route) => {

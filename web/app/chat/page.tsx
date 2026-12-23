@@ -194,6 +194,7 @@ export default function ChatPage() {
   const requestedTool = search.get('tool');
   const companionChat = useCompanionChat();
   const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
+  const toolsButton = useRef<HTMLButtonElement>(null);
   const toolsOpener = useRef<HTMLElement | null>(null);
   const reviewRequestRef = useRef<HTMLDivElement>(null);
   const reviewActiveRequest = useCallback(() => reviewRequestRef.current?.focus(), []);
@@ -1995,7 +1996,12 @@ export default function ChatPage() {
 
   function closeTools() {
     setToolSelection(null);
-    requestAnimationFrame(() => toolsOpener.current?.focus());
+    requestAnimationFrame(() => {
+      // The user may already have focused the composer after dismissing the dialog.
+      if (document.activeElement !== document.body) return;
+      const opener = toolsOpener.current;
+      (opener?.isConnected ? opener : toolsButton.current)?.focus();
+    });
   }
 
   function openFileFromTools(path: string) {
@@ -2065,7 +2071,7 @@ export default function ChatPage() {
     <h1 className="min-w-0 flex-1 truncate text-base font-semibold" data-testid="current-session-title" title={activeSessionTitle}>
         {activeSessionTitle}
     </h1>
-    {destinationReady && <PaneControl aria-label="Session tools" aria-haspopup="dialog"
+    {destinationReady && <PaneControl ref={toolsButton} aria-label="Session tools" aria-haspopup="dialog"
         aria-expanded={!!tool} className="rounded-md p-2 text-on-surface-variant hover:bg-surface-container-high"
         onClick={event => openTools('activity', event.currentTarget)}><Ellipsis size={18} aria-hidden /></PaneControl>}
   </>;
@@ -2105,6 +2111,8 @@ export default function ChatPage() {
             activity={activityBySession[activeSessionId]}
             requests={activityRequests}
             onReview={reviewActiveRequest}
+            watchMonitors={paneVisible && destinationReady && tool !== 'monitor'}
+            onShowMonitors={button => openTools('monitor', button)}
             onShowActivity={() => openTools('activity', document.activeElement instanceof HTMLElement ? document.activeElement : null)}
           />
         )}
