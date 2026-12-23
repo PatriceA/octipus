@@ -13,6 +13,10 @@ labels reflect blast radius, not contract guarantees.
   plugins with no longer produce Node.js servers, which the Octipus image
   cannot run. Plugins you already have are not changed.
 
+- Chat now shows when monitors are waiting to wake the session, when the
+  next check is due and when a wake-up is queued. Click the indicator to
+  open monitor controls.
+
 - Session tools opens with a compact agent timeline. Expand a run for its
   recorded details or open Session updates for narration. Plan stays in the
   header, Usage separates totals from breakdowns, and chat avatars stay still.
