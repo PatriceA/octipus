@@ -56,6 +56,12 @@ labels reflect blast radius, not contract guarantees.
   stay switched off until you review them. See
   [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
 
+- **A chat continues by itself after a usage limit.** When Claude Code, Codex
+  or another CLI model reaches its subscription limit during your chat,
+  Octipus waits for the reset and then continues the request. The chat shows
+  the time, and you can cancel the wait. See
+  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a
@@ -118,6 +124,11 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **Claude Code's usage limit is recognised.** Its current message ("You've hit
+  your session limit · resets 3:45pm") was treated as an ordinary error, and
+  the reset time it reports was ignored. Reset times in plain words are read
+  for the other CLIs too.
 
 - When several work items were postponed to the same time, the run named a
   random one as the reason for the pause. It now names the first in the plan.
@@ -2033,7 +2044,6 @@ The detailed notes below preserve the implementation and operator history.
 The curated release notes above are used for the GitHub release.
 
 ### Changed
-
 
 - **Learned skills can be repaired, owner-edited skills are locked.** A
   learning check may propose a patch to a learned skill the session used: one
@@ -4077,7 +4087,6 @@ test files.
 - Custom Anthropic endpoint discovery, vault secrets with surrounding
   whitespace, and the Voyage model list.
 
-
 ## Earlier — the backlog these releases drew from (2026-05 – 2026-08)
 
 ### The orchestrator hop is gone — one agent loop per turn (2026-08-23)
@@ -4133,7 +4142,6 @@ write filter in the product, meaning the read-only `qa`, `review` and
 `architecture` roles regained file-writing tools after startup — along with
 `coreToolIds`, which disabled lazy tool discovery everywhere. Both are now
 preserved, pinned by a database-backed test.
-
 
 ### Hermes v0.18 adoption — learning loop, verification, Vertex (2026-07-16/17, PRs #237–#245)
 
@@ -5162,8 +5170,6 @@ session 404 status leak, missing `multiuser.orgWorkspaces` registry
 entry, env-var fallback dead in `settings-service.warmCache`, admin
 sidebar nav, impersonation banner placement, and `session.token`
 splicing for `/admin/impersonate/*`.
-
-
 
 ### TUI rewrite on pi-tui
 

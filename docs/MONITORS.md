@@ -57,6 +57,23 @@ Conditions select a dotted `path` (empty means the whole result) and support `eq
 
 Authenticated integrations can post an event to `POST /api/sessions/:id/monitors/events` with `{ "type": "ci.completed", "payload": { "id": 123 } }`. The session scope and owner are checked before accepting the event. `GET /api/sessions/:id/monitors` lists monitors; `POST /api/sessions/:id/monitors/:monitorId/control` accepts `{ "action": "pause" | "resume" | "cancel" }`.
 
+## Waiting for a usage limit
+
+When a CLI model such as Claude Code or Codex reaches the usage limit of its
+subscription during your chat, Octipus arms a `time` monitor for that
+conversation. A minute or two after the reset it continues the interrupted
+request without a new message from you, also after a restart. The chat shows
+**Waiting for the usage limit to reset** with the time.
+
+- If the CLI does not say when the limit resets, Octipus tries again every
+  hour. One conversation waits at most 24 times in 25 hours.
+- To stop it, cancel the wait under **Session tools → Monitors**. Any later
+  turn that works, for example on another model, ends the wait too.
+- The continuation is unattended: a step that needs your approval is refused
+  and reported.
+- Schedules, API requests, e-mail, group chats and shared rooms do not wait.
+  A schedule simply runs again at its next time.
+
 ## Persistence and continuation
 
 Migration `0110_session_monitors` stores monitor definitions, check leases,
