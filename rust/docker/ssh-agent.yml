@@ -1,0 +1,12 @@
+# Optional Compose overlay. Only mount a socket explicitly shared by the host.
+services:
+  octipus:
+    environment:
+      SSH_AUTH_SOCK: /run/octipus-ssh-agent.sock
+    volumes:
+      - type: bind
+        source: ${OCTIPUS_SSH_AGENT_SOCKET:?Set OCTIPUS_SSH_AGENT_SOCKET to an accessible Unix agent socket}
+        target: /run/octipus-ssh-agent.sock
+        read_only: true
+        bind:
+          create_host_path: false
