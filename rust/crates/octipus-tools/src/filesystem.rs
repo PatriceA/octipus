@@ -468,6 +468,55 @@ fn find_project_root(abs_path: &str, workspace_root: &str) -> Option<String> {
     None
 }
 
+/// `sessionDirPath`: where a run without a project keeps its new files.
+fn session_dir(config: &WorkspaceConfig, ctx: &ToolContext, root: &str) -> Option<String> {
+    if !config.session_folders || ctx.session_id.is_empty() {
+        return None;
+    }
+    let date = chrono::Utc::now().format("%Y-%m-%d");
+    let topic = ctx
+        .topic
+        .as_deref()
+        .filter(|t| !t.is_empty())
+        .or(Some(ctx.role.as_str()).filter(|r| !r.is_empty()))
+        .unwrap_or("general");
+    let short: String = ctx.session_id.chars().take(8).collect();
+    Some(resolve(&[
+        root,
+        "sessions",
+        &format!("{date}-{}-{short}", topic_slug(topic)),
+    ]))
+}
+
+/// The folder a shell command starts in when the file tools of the same run
+/// use the session folder: that folder, or `requested` (relative) inside it.
+/// `None` until it exists, and for a run with a project, a pipeline stage
+/// (its approved profile names the folders) or an SSH environment.
+pub(crate) fn session_cwd(
+    requested: Option<&str>,
+    ctx: &ToolContext,
+    config: &WorkspaceConfig,
+) -> Option<String> {
+    let ssh = |e: &crate::environment::ExecutionEnvironment| {
+        e.backend == crate::environment::Backend::Ssh
+    };
+    if ctx.project_path.as_deref().is_some_and(|p| !p.is_empty())
+        || ctx.pipeline_id.is_some()
+        || ctx.environment.as_ref().is_some_and(ssh)
+    {
+        return None;
+    }
+    let fs = WorkspaceFs::for_agent(config, ctx).ok()?;
+    let dir = session_dir(config, ctx, &fs.root)?;
+    let target = match requested.filter(|r| !r.is_empty()) {
+        None => dir.clone(),
+        Some(r) if r.starts_with('/') => return None,
+        Some(r) => Call::session_resolve(r, &fs.root, &dir, true),
+    };
+    (is_inside(&dir, &target) && Path::new(&target).is_dir() && fs.resolve(&target).is_ok())
+        .then_some(target)
+}
+
 /// JavaScript's `.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40)` over UTF-16 units.
 fn topic_slug(topic: &str) -> String {
     topic
@@ -549,25 +598,8 @@ impl Call<'_> {
         self.ctx.project_path.as_deref().filter(|p| !p.is_empty())
     }
 
-    /// `sessionDirPath`.
     fn session_dir(&self, root: &str) -> Option<String> {
-        if !self.config.session_folders || self.ctx.session_id.is_empty() {
-            return None;
-        }
-        let date = chrono::Utc::now().format("%Y-%m-%d");
-        let topic = self
-            .ctx
-            .topic
-            .as_deref()
-            .filter(|t| !t.is_empty())
-            .or(Some(self.ctx.role.as_str()).filter(|r| !r.is_empty()))
-            .unwrap_or("general");
-        let short: String = self.ctx.session_id.chars().take(8).collect();
-        Some(resolve(&[
-            root,
-            "sessions",
-            &format!("{date}-{}-{short}", topic_slug(topic)),
-        ]))
+        session_dir(self.config, self.ctx, root)
     }
 
     /// `resolveSafe`.
