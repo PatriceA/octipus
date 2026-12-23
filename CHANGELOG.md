@@ -61,11 +61,6 @@ labels reflect blast radius, not contract guarantees.
   the time, and you can cancel the wait. See
   [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
 
-- **The setup guide ends with a first real task.** It offers up to four requests
-  that fit what is set up, such as a briefing on today or explaining one of your
-  projects. Each opens a chat with the text filled in. See
-  [The setup guide](docs/ONBOARDING.md#what-it-asks).
-
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a
@@ -73,6 +68,11 @@ labels reflect blast radius, not contract guarantees.
   agent that could not do its task now reports the run as failed. After a
   failure a recurring agent schedule pauses for 15 minutes, growing to 4 hours
   while it keeps failing. See [Hooks](docs/HOOKS.md#watch).
+
+- **The setup guide ends with a first real task.** It offers up to four requests
+  that fit what is set up, such as a briefing on today or explaining one of your
+  projects. Each opens a chat with the text filled in. See
+  [The setup guide](docs/ONBOARDING.md#what-it-asks).
 
 - **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
   turn's root agent on the named model, or answers 400 `model_unavailable`
