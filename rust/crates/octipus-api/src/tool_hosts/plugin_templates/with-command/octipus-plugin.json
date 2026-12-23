@@ -4,7 +4,7 @@
   "apiVersion": "1.0.0",
   "title": "My command",
   "description": "A starting point: a slash command, /wordcount, that calls a read tool as the user who typed it, with no model turn.",
-  "server": { "command": "node", "args": ["server.mjs"] },
+  "server": { "command": "python3", "args": ["-B", "server.py"] },
   "tools": {
     "count_words": { "effect": "read", "description": "Count the words and characters of a text" }
   },

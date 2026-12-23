@@ -32,6 +32,9 @@ labels reflect blast radius, not contract guarantees.
 - **Rust backend on `main` (PR #634).** The `octipus` binary serves HTTP,
   WebSocket traffic and the built web app. The standalone MCP server is
   `octipus-mcp`. The backend and runtime image require no Node.js.
+- **Plugin templates are Python.** The templates and the skill agents write
+  plugins with no longer produce Node.js servers, which the Octipus image
+  cannot run. Plugins you already have are not changed.
 - **Embedded PostgreSQL 18.7 with pgvector** replaces PGlite on Linux x86_64.
   The updater imports existing embedded data with `octipus import-pglite`.
   Windows backend installations use WSL2 or Docker. See the
