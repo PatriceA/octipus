@@ -58,7 +58,7 @@ that environment. Trusted workstation mode avoids these isolation differences.
 |---|---|---|
 | This computer | The machine running the Octipus server, using its OS account. Opt into its existing CLI logins to use normal `gh`, `oc`, SSH and Git configuration. | Opt-in full account access, or tool restrictions with approved file folders. Host processes are not sandboxed. |
 | Isolated workspace | Installed/approved runtimes, selected folders, a separate persistent tool home and explicitly connected credentials. | Requires the supported process sandbox. Missing isolation fails instead of falling back to the host. |
-| Remote machine | SSH account on the chosen server, with that server's installed tools and CLI logins. Commands, filesystem and Git target that machine. | Trusted remote account authority. The SSH execution helpers use Node.js on the remote account. SSH uses the server account's keys/agent and existing known-host trust. |
+| Remote machine | SSH account on the chosen server, with that server's installed tools and CLI logins. Commands, filesystem and Git target that machine. | Trusted remote account authority. The remote account needs a POSIX `sh` and its usual tools (`find`, `stat`, `sed`, `readlink`, `mktemp`, `cksum` or `sha256sum`), as on Linux, macOS and BusyBox; nothing of Octipus and no Node.js. SSH uses the server account's keys/agent and existing known-host trust. |
 
 The host/remote network checkbox is consent policy, not network confinement. Only
 isolated mode enforces network isolation. OS permissions still apply. Host service

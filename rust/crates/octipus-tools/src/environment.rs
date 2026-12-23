@@ -15,7 +15,7 @@
 //! A run goes through the shell's `LocalShellOperations` ([`exec`]): on this
 //! host, under bubblewrap for a sandbox environment, or through the `ssh`
 //! transport for an SSH one (`SshShellOperations`, [`REMOTE_COMMAND_PROGRAM`]
-//! on the remote host).
+//! under the remote host's `sh`).
 //!
 //! Not here: the shell egress proxy (item 3e-3d).
 
@@ -516,20 +516,56 @@ pub fn quote_runtime_arg(value: &str) -> String {
 /// `MIN_INHERITED_SECRET_LENGTH`.
 const MIN_INHERITED_SECRET_LENGTH: usize = 8;
 
-/// `REMOTE_COMMAND_PROGRAM`: what the SSH transport runs on the remote host
-/// (`node -e`). The command, its cwd and its environment travel as JSON over
-/// stdin, never in argv or a persisted command.
+/// What the SSH transport runs on the remote host, with the account's own
+/// POSIX `sh` and nothing else. The first line on stdin ([`remote_request`])
+/// sets the directory, the environment and the command (as `$1`); so none of
+/// them is in the transport's argv. What follows it is the command's stdin:
+/// `read` takes a pipe byte by byte, so it leaves that untouched. A connection
+/// lost inside the line runs nothing.
 ///
-/// Kept byte for byte from Node (item 3e-3c): a remote host that served the
-/// Node backend serves this one unchanged, and Node is the remote account's
-/// runtime, not this server's.
-// ponytail: remote hosts still need `node`; a POSIX-sh program would need its own stdin framing.
-pub const REMOTE_COMMAND_PROGRAM: &str = r"const f=require('node:fs'),c=require('node:child_process');
-const q=JSON.parse(f.readFileSync(0,'utf8'));const child=c.spawn('sh',['-c',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??''].join(require('node:path').delimiter)}:{})},stdio:['pipe','inherit','inherit']});
-child.on('error',e=>{process.stderr.write(e.message);process.exitCode=127});
-child.stdin.on('error',()=>{});child.stdin.end(q.input??'');
-child.on('exit',(code,signal)=>{process.exitCode=code??1});
-for(const signal of ['SIGTERM','SIGINT','SIGHUP'])process.on(signal,()=>child.kill(signal));";
+/// One line without single quotes, so that any login shell passes it on.
+pub const REMOTE_COMMAND_PROGRAM: &str = r#"__octipus_nl=$(printf "\n."); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval "$__octipus_run"; sh -c "$1"; exit $?"#;
+
+/// The line [`REMOTE_COMMAND_PROGRAM`] evaluates. Every value is one quoted
+/// word; a newline in it is the program's `$__octipus_nl`.
+fn remote_request(
+    cwd: &str,
+    path_directories: &[String],
+    env: &[(String, String)],
+    command: &str,
+) -> Result<String, ToolError> {
+    use std::fmt::Write as _;
+    let word = |s: &str| quote_runtime_arg(s).replace('\n', "'\"$__octipus_nl\"'");
+    let mut line = format!("cd -P {} || exit 127; ", word(cwd));
+    for (name, value) in env {
+        let mut chars = name.chars();
+        if !chars
+            .next()
+            .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+            || !chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+        {
+            return Err(ToolError::NotExecuted(format!(
+                "\"{name}\" is not a valid environment variable name"
+            )));
+        }
+        let _ = write!(line, "export {name}={}; ", word(value));
+    }
+    if !path_directories.is_empty() {
+        // Before the run's own PATH, else before the account's.
+        line += "export PATH=";
+        for dir in path_directories {
+            let _ = write!(line, "{}:", word(dir));
+        }
+        line += "\"$PATH\"; ";
+    }
+    let _ = writeln!(line, "set -- {}", word(command));
+    if line.contains('\0') {
+        return Err(ToolError::NotExecuted(
+            "A remote command cannot contain a null character".into(),
+        ));
+    }
+    Ok(line)
+}
 
 /// `pathInEnvironment(root, target)`.
 #[must_use]
@@ -739,23 +775,7 @@ fn ssh_transport(environment: &ExecutionEnvironment) -> Result<String, ToolError
             "Remote execution needs an SSH host and account".into(),
         ));
     };
-    let path = if environment.path_directories.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "PATH={}:\"$PATH\" ",
-            environment
-                .path_directories
-                .iter()
-                .map(|d| quote_runtime_arg(d))
-                .collect::<Vec<_>>()
-                .join(":")
-        )
-    };
-    let payload = format!(
-        "{path}node -e {}",
-        quote_runtime_arg(REMOTE_COMMAND_PROGRAM)
-    );
+    let payload = format!("sh -c {}", quote_runtime_arg(REMOTE_COMMAND_PROGRAM));
     let port = remote.port.to_string();
     let target = format!("{}@{}", remote.user, remote.host);
     Ok([
@@ -777,7 +797,7 @@ fn ssh_transport(environment: &ExecutionEnvironment) -> Result<String, ToolError
 }
 
 /// `SshShellOperations`: the command (tokenised and quoted unless
-/// `useShell`), its cwd and environment as JSON on the transport's stdin.
+/// `useShell`), its cwd and environment on the transport's stdin.
 fn ssh_payload(
     environment: &ExecutionEnvironment,
     command: &str,
@@ -799,35 +819,16 @@ fn ssh_payload(
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let mut input = serde_json::Map::new();
-    input.insert("command".into(), Value::String(command));
-    input.insert(
-        "pathDirectories".into(),
-        serde_json::json!(environment.path_directories),
-    );
-    input.insert(
-        "cwd".into(),
-        Value::String(environment_cwd(environment, Some(cwd), account)?),
-    );
-    // Node sends `env` only when the caller passed one; an empty one changes nothing remotely.
-    if !options.env.is_empty() {
-        input.insert(
-            "env".into(),
-            Value::Object(
-                options
-                    .env
-                    .iter()
-                    .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-                    .collect(),
-            ),
-        );
-    }
-    if let Some(i) = &options.input {
-        input.insert("input".into(), Value::String(i.clone()));
-    }
+    let mut input = remote_request(
+        &environment_cwd(environment, Some(cwd), account)?,
+        &environment.path_directories,
+        &options.env,
+        &command,
+    )?;
+    input += options.input.as_deref().unwrap_or_default();
     let transport = ExecOptions {
         timeout: options.timeout,
-        input: Some(Value::Object(input).to_string()),
+        input: Some(input),
         abort: options.abort.clone(),
         on_data: options.on_data.clone(),
         allow_network: true,
@@ -1197,7 +1198,7 @@ mod tests {
     }
 
     #[test]
-    fn ssh_transport_quotes_path_and_program() {
+    fn ssh_transport_names_only_the_host_and_the_program() {
         let env = ExecutionEnvironment {
             backend: Backend::Ssh,
             path_directories: vec!["/opt/it's".into()],
@@ -1228,11 +1229,77 @@ mod tests {
         );
         assert_eq!(
             argv[11],
-            format!(
-                "PATH='/opt/it'\\''s':\"$PATH\" node -e {}",
-                quote_runtime_arg(REMOTE_COMMAND_PROGRAM)
-            )
+            format!("sh -c {}", quote_runtime_arg(REMOTE_COMMAND_PROGRAM))
         );
+    }
+
+    /// `request` run as `sshd` runs it: by the login shell, on stdin.
+    fn remotely(request: &str) -> std::process::Output {
+        use std::io::Write as _;
+        let mut child = std::process::Command::new("sh")
+            .args([
+                "-c",
+                &format!("sh -c {}", quote_runtime_arg(REMOTE_COMMAND_PROGRAM)),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A refused request may close the pipe first.
+        let _ = child.stdin.take().unwrap().write_all(request.as_bytes());
+        child.wait_with_output().unwrap()
+    }
+
+    #[test]
+    fn a_remote_request_arrives_unchanged() {
+        assert!(!REMOTE_COMMAND_PROGRAM.contains(['\'', '\n']));
+        let odd = "it's \"$HOME\" `id` \\n $(id)\n\nlast 😀 \n";
+        let env = [("ODD".to_owned(), odd.to_owned())];
+        let request = remote_request(
+            "/usr",
+            &["/opt/it's".to_owned(), "/b c".to_owned()],
+            &env,
+            "printf '%s|' \"$ODD\" \"$PWD\" \"$PATH\"\ncat\nexit 7",
+        )
+        .unwrap();
+        assert_eq!(request.matches('\n').count(), 1);
+        let input = "first\nsecond \\ line\n\n";
+        let out = remotely(&format!("{request}{input}"));
+        let path = std::env::var("PATH").unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("{odd}|/usr|/opt/it's:/b c:{path}|{input}")
+        );
+        assert_eq!(out.status.code(), Some(7));
+
+        // The run's own PATH goes after the environment's directories.
+        let env = [("PATH".to_owned(), "/usr/bin:/bin".to_owned())];
+        let request = remote_request("/", &["/x".to_owned()], &env, "echo $PATH").unwrap();
+        assert_eq!(remotely(&request).stdout, b"/x:/usr/bin:/bin\n");
+    }
+
+    #[test]
+    fn a_remote_request_that_cannot_run_as_asked_does_not_run() {
+        let request = remote_request("/no such dir", &[], &[], "echo ran").unwrap();
+        let out = remotely(&request);
+        assert_eq!(
+            (out.status.code(), out.stdout.as_slice()),
+            (Some(127), &b""[..])
+        );
+        assert!(!out.stderr.is_empty());
+        // The connection was lost inside the request.
+        let request = remote_request("/", &[], &[], "echo ran").unwrap();
+        let out = remotely(request.trim_end());
+        assert_eq!(
+            (out.status.code(), out.stdout.as_slice()),
+            (Some(127), &b""[..])
+        );
+        for name in ["", "1A", "A-B", "A=B", "A;id", "É"] {
+            let env = [(name.to_owned(), String::new())];
+            assert!(remote_request("/", &[], &env, "true").is_err(), "{name}");
+        }
+        assert!(remote_request("/", &[], &[], "a\0b").is_err());
     }
 
     #[test]

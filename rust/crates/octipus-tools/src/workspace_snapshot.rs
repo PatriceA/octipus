@@ -8,8 +8,8 @@
 //! caches and bytecode are pruned, a tree over the file cap or with an
 //! unreadable directory is `truncated` and never diffed.
 //!
-//! Not here: the SSH execution environment's remote snapshot (environments
-//! are refused by this server's shell paths).
+//! An SSH execution environment is measured on its host, by the same rules:
+//! [`crate::remote_fs::remote_snapshot`].
 
 use std::collections::HashMap;
 use std::path::{MAIN_SEPARATOR, Path};
@@ -17,7 +17,7 @@ use std::path::{MAIN_SEPARATOR, Path};
 use crate::spill::SPILL_DIR;
 
 /// Directories never walked: huge, or written by running the code.
-const PRUNED_DIRS: [&str; 12] = [
+pub(crate) const PRUNED_DIRS: [&str; 12] = [
     "node_modules",
     ".git",
     "__pycache__",
@@ -33,7 +33,7 @@ const PRUNED_DIRS: [&str; 12] = [
 ];
 
 /// Compiled output wherever it lands.
-const IGNORED_SUFFIXES: [&str; 4] = [".pyc", ".pyo", ".class", ".o"];
+pub(crate) const IGNORED_SUFFIXES: [&str; 4] = [".pyc", ".pyo", ".class", ".o"];
 
 /// What setuptools writes into `<name>.egg-info/`, ignored by exact name.
 const EGG_INFO_FILES: [&str; 8] = [
@@ -81,7 +81,7 @@ fn is_harness_artifact(rel: &str) -> bool {
 }
 
 /// `isEggInfoMetadata`.
-fn is_egg_info_metadata(rel: &str) -> bool {
+pub(crate) fn is_egg_info_metadata(rel: &str) -> bool {
     let mut parts = rel.rsplit('/');
     let (Some(file), Some(dir)) = (parts.next(), parts.next()) else {
         return false;
@@ -175,40 +175,6 @@ impl Walk<'_> {
             }
         }
     }
-}
-
-/// `workspaceSnapshotConfig(maxFiles)`: the walk's rules for the remote
-/// program (`REMOTE_FILESYSTEM_PROGRAM`'s `snapshot`).
-#[must_use]
-pub fn snapshot_config(max_files: usize) -> serde_json::Value {
-    serde_json::json!({
-        "maxFiles": max_files,
-        "pruned": PRUNED_DIRS,
-        "suffixes": IGNORED_SUFFIXES,
-        "egg": EGG_INFO_FILES,
-        "spill": SPILL_DIR,
-    })
-}
-
-/// The remote program's `{ files: [[path, stamp]], truncated }`; `None`
-/// for any other shape.
-#[must_use]
-pub fn from_remote(answer: &serde_json::Value) -> Option<WorkspaceSnapshot> {
-    let files = answer
-        .get("files")?
-        .as_array()?
-        .iter()
-        .map(|f| {
-            Some((
-                f.get(0)?.as_str()?.to_owned(),
-                f.get(1)?.as_str()?.to_owned(),
-            ))
-        })
-        .collect::<Option<HashMap<_, _>>>()?;
-    Some(WorkspaceSnapshot {
-        files,
-        truncated: answer.get("truncated")?.as_bool()?,
-    })
 }
 
 /// `snapshotWorkspace(root)`: a missing root is an empty snapshot (all that

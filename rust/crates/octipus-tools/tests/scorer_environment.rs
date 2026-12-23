@@ -10,10 +10,8 @@
 //! - Host: the command runs in the environment's root; a policy that does
 //!   not approve background work leaves it refused.
 //!
-//! A fake `ssh` first on PATH runs the remote payload (Node's
-//! `REMOTE_COMMAND_PROGRAM` / `REMOTE_FILESYSTEM_PROGRAM` under `node -e`)
-//! on this machine, so the test re-runs itself as a child with that PATH.
-//! Needs Docker and `node`.
+//! A fake `ssh` first on PATH runs the remote payload on this machine, so the
+//! test re-runs itself as a child with that PATH. Needs Docker and `python3`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-api/tests/common/mod.rs"]

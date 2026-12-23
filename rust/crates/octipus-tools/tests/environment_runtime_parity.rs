@@ -2,9 +2,12 @@
 //! recorded from Node's handlers run through this crate. Answers (masked
 //! output, refusals) and what reached the fakes must be equal.
 //!
-//! - SSH: a fake `ssh` first on PATH logs its argv and the JSON it got on
-//!   stdin, then runs the remote payload (Node's `REMOTE_COMMAND_PROGRAM` under
-//!   `node -e`) on this machine as the "remote host".
+//! - SSH: a fake `ssh` first on PATH logs its argv and the request it got on
+//!   stdin, then runs the remote payload on this machine as the "remote host".
+//!   How a run is carried is Rust's on purpose: Node started `node` on the
+//!   remote host, Rust starts only its `sh`. So the saved payload is Rust's, and
+//!   the environment's directories are on `gh`'s PATH once (Node's transport
+//!   added them a second time to find `node`).
 //! - Sandbox: the host's bubblewrap (skipped with a reason when there is none,
 //!   or it cannot create namespaces here).
 //! - `gh` is a fake in the environment's PATH directory that logs argv, cwd and
@@ -39,20 +42,27 @@ const CHILD: &str = "OCTIPUS_ENV_RUNTIME_PARITY_CHILD";
 const USER: &str = "6f1d2c3b-4a59-4e8f-9a0b-1c2d3e4f5a6b";
 static SERIAL: Mutex<()> = Mutex::new(());
 
+/// `sshd` with this machine as the remote host: the account's login shell runs
+/// the payload. The log holds the request as its parts, read back from the
+/// line the payload evaluates.
 const FAKE_SSH: &str = r#"#!/usr/bin/env python3
-import base64, json, os, subprocess, sys
+import json, os, shlex, subprocess, sys
 world = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-def norm(v):
-    return json.loads(json.dumps(v).replace(world, "<W>"))
-data = sys.stdin.read()
-request = json.loads(data)
-try:  # a filesystem call travels as base64 JSON
-    request["input"] = json.loads(base64.b64decode(request.get("input") or "", validate=True))
-except ValueError:
-    pass
+data = sys.stdin.buffer.read()
+line = data.split(b"\n", 1)[0].decode().replace("'\"$__octipus_nl\"'", "\n")
+words = shlex.split(line)
+request = {"command": words[-1], "pathDirectories": [], "cwd": words[2]}
+for i, word in enumerate(words):
+    if word == "export":
+        name, value = words[i + 1].removesuffix(";").split("=", 1)
+        if name == "PATH" and value.endswith(":$PATH"):
+            request["pathDirectories"] = value.split(":")[:-1]
+        else:
+            request.setdefault("env", {})[name] = value
+entry = json.dumps({"argv": sys.argv[1:], "input": request}).replace(world, "<W>")
 with open(os.path.join(world, "ssh-log.jsonl"), "a") as f:
-    f.write(json.dumps({"argv": norm(sys.argv[1:]), "input": norm(request)}) + "\n")
-sys.exit(subprocess.run(["sh", "-c", sys.argv[-1]], input=data, text=True).returncode)
+    f.write(entry + "\n")
+sys.exit(subprocess.run(["sh", "-c", sys.argv[-1]], input=data).returncode)
 "#;
 
 const FAKE_GH: &str = r#"#!/usr/bin/env python3
@@ -488,10 +498,14 @@ fn compare_ops(name: &str, backend: &str, ops: fn(&Path, &str) -> Vec<Value>) ->
             "{backend} op {i} differs from Node: {op}"
         );
     }
-    assert_eq!(
-        got["logs"], want["logs"],
-        "{backend}: what reached ssh/gh differs"
-    );
+    // What each run was asked is Node's; how it is carried there is Rust's.
+    // The remote file scripts are Rust's own, so only their answers are saved.
+    for (name, log) in want["logs"].as_object().unwrap() {
+        assert_eq!(
+            &got["logs"][name], log,
+            "{backend}: what reached {name} differs"
+        );
+    }
     (rust_answers, rust_logs)
 }
 
@@ -575,8 +589,8 @@ fn ssh_runs_match_node() {
     }
 }
 
-/// The filesystem tool in an SSH environment: every handler runs Node's
-/// `REMOTE_FILESYSTEM_PROGRAM` on the "remote host" (`environment-operations.ts`).
+/// The filesystem tool in an SSH environment: every handler runs on the
+/// "remote host" (`src/remote_fs.rs`).
 fn fs_ops(w: &Path, backend: &str) -> Vec<Value> {
     let env = environment(w, backend);
     let op = |tool: &str, args: Value| json!({ "group": "filesystem", "tool": tool, "args": args, "environment": env, "secrets": {}, "userId": USER });
@@ -662,8 +676,9 @@ fn ssh_filesystem_matches_node() {
         "{}",
         a(16)
     );
-    // Every handler but the refused search went over SSH.
-    assert_eq!(logs["ssh"].as_array().unwrap().len(), 16);
+    // Every handler but the refused search went over SSH, an edit that
+    // matched twice: read, then write.
+    assert_eq!(logs["ssh"].as_array().unwrap().len(), 17);
 }
 
 #[test]

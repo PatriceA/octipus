@@ -247,7 +247,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "printf '%s' \"$DEPLOY_TOKEN\"; printf '%s' \"$DEPLOY_TOKEN\" >&2; exit 7",
@@ -273,7 +273,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'printf' '%s' 'space and apostrophe'",
@@ -411,593 +411,6 @@
    }
   ],
   "logs": {
-   "ssh": [
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "write_file",
-       "args": {
-        "path": "notes/a.txt",
-        "content": "hello"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "read_file",
-       "args": {
-        "path": "notes/a.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "edit_file",
-       "args": {
-        "path": "notes/a.txt",
-        "old_string": "hello",
-        "new_string": "bye"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "edit_file",
-       "args": {
-        "path": "notes/a.txt",
-        "old_string": "absent",
-        "new_string": "x"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "append_file",
-       "args": {
-        "path": "notes/a.txt",
-        "content": "!"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "read_file",
-       "args": {
-        "path": "notes/a.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "list_directory",
-       "args": {
-        "path": "notes"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "file_info",
-       "args": {
-        "path": "notes/a.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "create_directory",
-       "args": {
-        "path": "made/deep"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "copy_file",
-       "args": {
-        "source": "notes/a.txt",
-        "destination": "notes/b.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "move_file",
-       "args": {
-        "source": "notes/b.txt",
-        "destination": "notes/c.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "search_files",
-       "args": {
-        "pattern": "*.txt",
-        "_validatedPattern": "^.*\\.txt$"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "delete_file",
-       "args": {
-        "path": "notes/c.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "read_file",
-       "args": {
-        "path": "missing.txt"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "read_file",
-       "args": {
-        "path": "/etc/hostname"
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    },
-    {
-     "argv": [
-      "-o",
-      "BatchMode=yes",
-      "-o",
-      "StrictHostKeyChecking=yes",
-      "-o",
-      "ConnectTimeout=10",
-      "-p",
-      "2222",
-      "--",
-      "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
-     ],
-     "input": {
-      "command": {
-       "bytes": 11113,
-       "sha1": "c429d22518d9d835ec26496bab2e785806aee2b4",
-       "start": "'node' '-e' '\nconst f=require('\\''node:fs'\\''),p=require('\\''node:path'\\''),c=require('\\''node:crypto'\\'');let lock,mutated=false;\ntry {\nconst q=JSON.parse(Buffer.from(f.readFileSync(0,'\\''utf8'\\''),'"
-      },
-      "pathDirectories": [
-       "<root>/extra-bin"
-      ],
-      "cwd": "<root>/root",
-      "input": {
-       "operation": "delete_file",
-       "args": {
-        "path": "."
-       },
-       "roots": [
-        "<root>/root"
-       ],
-       "cwd": "<root>/root"
-      }
-     }
-    }
-   ],
    "gh": []
   }
  },
@@ -1108,7 +521,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'gh' 'repo' 'view' 'o/r' '--json' 'name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests'",
@@ -1147,7 +560,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'gh' 'repo' 'view' 'o/fail' '--json' 'name,owner,description,url,defaultBranchRef,stargazerCount,forkCount,issues,pullRequests'",
@@ -1186,7 +599,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'git' '--no-pager' '-c' 'core.hooksPath=/dev/null' '-c' 'core.fsmonitor=false' '-c' 'core.pager=cat' '-c' 'core.editor=true' '-c' 'sequence.editor=true' '-c' 'protocol.ext.allow=never' 'config' '--list' '--show-scope' '-z'",
@@ -1211,7 +624,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'git' '--no-pager' '-c' 'core.hooksPath=/dev/null' '-c' 'core.fsmonitor=false' '-c' 'core.pager=cat' '-c' 'core.editor=true' '-c' 'sequence.editor=true' '-c' 'protocol.ext.allow=never' 'status' '--porcelain' '-b'",
@@ -1236,7 +649,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'git' '--no-pager' '-c' 'core.hooksPath=/dev/null' '-c' 'core.fsmonitor=false' '-c' 'core.pager=cat' '-c' 'core.editor=true' '-c' 'sequence.editor=true' '-c' 'protocol.ext.allow=never' 'config' '--list' '--show-scope' '-z'",
@@ -1261,7 +674,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'git' '--no-pager' '-c' 'core.hooksPath=/dev/null' '-c' 'core.fsmonitor=false' '-c' 'core.pager=cat' '-c' 'core.editor=true' '-c' 'sequence.editor=true' '-c' 'protocol.ext.allow=never' 'log' '-10' '--oneline'",
@@ -1286,7 +699,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "echo \"$DEPLOY_TOKEN\" && pwd && echo \"$HOME\" && echo \"$OCTI_X\" && echo \"${OCTI_HOST_SECRET:-none}\"",
@@ -1313,7 +726,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'git' 'status' '--short'",
@@ -1339,7 +752,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "command -v 'sh'",
@@ -1361,7 +774,7 @@
       "2222",
       "--",
       "me@remote.test",
-      "PATH='<root>/extra-bin':\"$PATH\" node -e 'const f=require('\\''node:fs'\\''),c=require('\\''node:child_process'\\'');\nconst q=JSON.parse(f.readFileSync(0,'\\''utf8'\\''));const child=c.spawn('\\''sh'\\'',['\\''-c'\\'',q.command],{cwd:q.cwd,env:{...process.env,...q.env,...(q.pathDirectories?.length?{PATH:[...q.pathDirectories,q.env?.PATH??process.env.PATH??'\\'''\\''].join(require('\\''node:path'\\'').delimiter)}:{})},stdio:['\\''pipe'\\'','\\''inherit'\\'','\\''inherit'\\'']});\nchild.on('\\''error'\\'',e=>{process.stderr.write(e.message);process.exitCode=127});\nchild.stdin.on('\\''error'\\'',()=>{});child.stdin.end(q.input??'\\'''\\'');\nchild.on('\\''exit'\\'',(code,signal)=>{process.exitCode=code??1});\nfor(const signal of ['\\''SIGTERM'\\'','\\''SIGINT'\\'','\\''SIGHUP'\\''])process.on(signal,()=>child.kill(signal));'"
+      "sh -c '__octipus_nl=$(printf \"\\n.\"); __octipus_nl=${__octipus_nl%.}; IFS= read -r __octipus_run || exit 127; eval \"$__octipus_run\"; sh -c \"$1\"; exit $?'"
      ],
      "input": {
       "command": "'true'",
@@ -1390,7 +803,7 @@
       "HOME": "<root>/home",
       "GIT_PAGER": "cat",
       "DEPLOY_TOKEN": "deploy-secret-value",
-      "PATH": "<root>/extra-bin:<root>/extra-bin:<root>/bin:<root>/home/.local/bin:<root>/home/.npm-global/bin:<root>/home/.local/go/bin:<root>/home/go/bin"
+      "PATH": "<root>/extra-bin:<root>/bin:<root>/home/.local/bin:<root>/home/.npm-global/bin:<root>/home/.local/go/bin:<root>/home/go/bin"
      }
     },
     {
@@ -1406,7 +819,7 @@
       "HOME": "<root>/home",
       "GIT_PAGER": "cat",
       "DEPLOY_TOKEN": "deploy-secret-value",
-      "PATH": "<root>/extra-bin:<root>/extra-bin:<root>/bin:<root>/home/.local/bin:<root>/home/.npm-global/bin:<root>/home/.local/go/bin:<root>/home/go/bin"
+      "PATH": "<root>/extra-bin:<root>/bin:<root>/home/.local/bin:<root>/home/.npm-global/bin:<root>/home/.local/go/bin:<root>/home/go/bin"
      }
     }
    ]
