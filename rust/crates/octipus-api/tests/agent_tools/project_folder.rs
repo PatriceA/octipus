@@ -131,7 +131,8 @@ async fn a_native_root_works_in_the_sessions_project_folder() {
 }
 
 /// A folder outside the allowed ones, by `..` or by a link, a missing one and
-/// a file: the turn answers why and no model is called.
+/// a file: the turn answers why, no model is called, and the file view
+/// refuses it too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_project_folder_fails_the_turn_with_the_reason() {
     let (pg, _url, pool) = common::start_pg().await;
@@ -171,6 +172,14 @@ async fn a_refused_project_folder_fails_the_turn_with_the_reason() {
         );
         let refused = call.unwrap().await.unwrap_err();
         assert!(refused.contains(why), "{folder:?}: {refused}");
+        let (status, body) = request(
+            &app,
+            "GET",
+            &format!("/api/sessions/{CHAT}/files?path=secret.txt"),
+            Value::Null,
+        )
+        .await;
+        assert_ne!(status, StatusCode::OK, "{folder:?}: {body}");
     }
     assert!(fake.chats.lock().unwrap().is_empty(), "no model was called");
     assert_eq!(f.found("stray.txt"), Vec::<std::path::PathBuf>::new());

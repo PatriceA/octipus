@@ -18,6 +18,9 @@ labels reflect blast radius, not contract guarantees.
   `projectPath` now runs there instead of failing. See
   [Project folder of a chat](docs/MULTI-REPO.md#project-folder-of-a-chat).
 
+- The file view of a chat opens a project folder only inside the same allowed
+  folders. Before, it opened any folder the server could read.
+
 - Models, Users and Topic assignments now say when other accounts can run on a
   CLI's subscription login, what the provider's terms say about it, and when a
   backup shares the primary's login. Nothing is blocked. My models says which

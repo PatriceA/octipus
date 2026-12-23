@@ -16,7 +16,6 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use octipus_models::js;
 use octipus_tools::environment::path_in_environment;
 use octipus_tools::paths::{relative, resolve};
 use octipus_tools::workspace_fs::WorkspaceFs;
@@ -211,13 +210,11 @@ pub(crate) async fn session_fs(
         return Ok(WorkspaceFs::with_root(&root, &allowed));
     }
     extras.extend(companion);
-    if ctx.get("devMode").is_some_and(js::truthy)
-        && let Some(project) = ctx
-            .get("projectPath")
-            .and_then(Value::as_str)
-            .filter(|p| !p.is_empty())
-    {
-        return Ok(WorkspaceFs::with_root(&resolve(&[project]), &extras));
+    if let Some(project) = crate::project_folder::named(&ctx) {
+        let folder = crate::project_folder::resolve(state, s.user_id(), s.workspace_id(), project)
+            .await
+            .map_err(|e| Refusal::Fail(Failure::internal(e)))?;
+        return Ok(WorkspaceFs::with_root(&folder, &extras));
     }
     // `forPrincipal(agentPrincipal(session))`: the owner's workspace.
     let segment = match s.workspace_id() {
