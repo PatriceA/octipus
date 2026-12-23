@@ -480,7 +480,7 @@ async fn model_row(pool: &PgPool, fake: &FakeProvider, name: &str, hosting: &str
     .unwrap();
 }
 
-async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
+pub(super) async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     sqlx::query(
         "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",

@@ -431,6 +431,7 @@ impl KeyedProvider {
             role: "general".into(),
             attended: None,
             email: false,
+            waits_for_reset: false,
         });
         self
     }
@@ -455,6 +456,15 @@ impl KeyedProvider {
         if let Some(c) = self.cli.as_mut() {
             c.attended = attended;
             c.email = email;
+        }
+        self
+    }
+
+    /// The conversation waits when the CLI reaches its usage limit (after
+    /// [`Self::with_cli_turn`]).
+    pub(crate) fn with_cli_limit_wait(mut self, waits: bool) -> Self {
+        if let Some(c) = self.cli.as_mut() {
+            c.waits_for_reset = waits;
         }
         self
     }
@@ -768,6 +778,14 @@ fn finish_root_turn(
             ));
             // `enqueueTurnLearning`: a successful turn that has run enough
             // tool calls queues a learning check.
+            if result.outcome == Some(octipus_agent::root_turn::TurnOutcome::Success) {
+                let (db, session_id) = (db.clone(), session_id.to_owned());
+                tokio::spawn(async move {
+                    if let Err(err) = crate::limit_wait::clear(&db, &session_id).await {
+                        tracing::warn!(%err, %session_id, "Could not end the wait for a usage limit");
+                    }
+                });
+            }
             if result.outcome == Some(octipus_agent::root_turn::TurnOutcome::Success)
                 && let Some(agent_id) = result.agent_id.clone()
             {
@@ -970,6 +988,15 @@ async fn root_setup(
     companion: CompanionTurn,
 ) -> Result<TurnSetup<KeyedProvider>, String> {
     let monitor_delivery = monitor_generation.is_some();
+    // A conversation waits for a usage limit. A schedule has its own next run,
+    // and an API caller its own retry.
+    let waits_for_reset = !group
+        && !email
+        && !companion.internal.hidden()
+        && !matches!(
+            channel.as_deref(),
+            Some("hook" | "heartbeat" | "api" | "remote-room")
+        );
     let s = AgentSettings::read(&state).await;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
@@ -1202,7 +1229,8 @@ async fn root_setup(
         .with_read_only_mark(ro_session.as_deref().map(ReadOnlyMark::begin))
         .with_cli_turn(executor.clone(), true)
         .with_cli_scope(None, lane, "general")
-        .with_cli_attended((email || monitor_delivery).then_some(false), email);
+        .with_cli_attended((email || monitor_delivery).then_some(false), email)
+        .with_cli_limit_wait(waits_for_reset);
     // Unattended Companion turns stay bounded (`companionControllerLimits`).
     let (mut max_iterations, mut budget) = (
         if lite {

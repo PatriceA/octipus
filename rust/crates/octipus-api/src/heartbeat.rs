@@ -2132,7 +2132,7 @@ async fn spawn_agent(
         if own_role.is_some() {
             return refused("Heartbeat role configuration changed before dispatch");
         }
-        return run_task(state, db, &hook.user_id, &role, &task, cancel).await;
+        return Box::pin(run_task(state, db, &hook.user_id, &role, &task, cancel)).await;
     }
     let Some(role) = own_role else {
         return refused(
