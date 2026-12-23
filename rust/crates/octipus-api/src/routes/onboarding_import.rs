@@ -400,7 +400,7 @@ mod tests {
 
     const KEY: &str = "Zx81Qw7RtY55uIoPLkJh93";
 
-    fn one(entry: Value) -> (Map<String, Value>, Vec<String>) {
+    fn one(entry: &Value) -> (Map<String, Value>, Vec<String>) {
         server(entry.as_object().unwrap()).unwrap()
     }
 
@@ -415,7 +415,7 @@ mod tests {
             json!([format!("hunter2-{KEY}")]),
             json!(["https://mcp.example.com/mcp?apiKey=hunter2"]),
         ] {
-            let (body, needs) = one(json!({"command": "npx", "args": args}));
+            let (body, needs) = one(&json!({"command": "npx", "args": args}));
             let text = json!(body).to_string();
             assert!(!text.contains("hunter2"), "{text}");
             assert!(needs.iter().any(|n| n.starts_with("argument")), "{args}");
@@ -427,20 +427,20 @@ mod tests {
             "--port=8080",
             "--allow-write"
         ]);
-        let (body, needs) = one(json!({"command": "npx", "args": plain}));
+        let (body, needs) = one(&json!({"command": "npx", "args": plain}));
         assert_eq!((&body["args"], needs.len()), (&plain, 0));
     }
 
     #[test]
     fn variables_and_headers_are_listed_by_name() {
-        let (body, needs) = one(json!({"command": "srv", "env": {"MY_ID": "hunter2"},
+        let (body, needs) = one(&json!({"command": "srv", "env": {"MY_ID": "hunter2"},
             "env_vars": ["A", {"name": "B"}]}));
         assert_eq!(body["env"], json!({"MY_ID": "", "A": "", "B": ""}));
         assert_eq!(needs, ["variable MY_ID", "variable A", "variable B"]);
         assert_eq!(body["isEnabled"], false);
 
         let url = format!("https://u:hunter2@mcp.example.com/s/{KEY}/mcp?k=hunter2");
-        let (body, needs) = one(json!({"type": "http", "url": url,
+        let (body, needs) = one(&json!({"type": "http", "url": url,
             "headers": {"X-Team": "hunter2"}, "bearer_token_env_var": "T"}));
         assert_eq!(
             body["sseUrl"],
@@ -454,7 +454,7 @@ mod tests {
                 "header Authorization"
             ]
         );
-        let (body, _) = one(json!({"type": "sse", "url": "https://h.example/sse"}));
+        let (body, _) = one(&json!({"type": "sse", "url": "https://h.example/sse"}));
         assert_eq!(body["postUrl"], "https://h.example");
         for bad in [json!({"type": "ws", "url": "wss://h"}), json!({})] {
             assert!(server(bad.as_object().unwrap()).is_err());
