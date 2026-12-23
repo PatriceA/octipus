@@ -12,6 +12,7 @@ import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { useModuleOn } from '@/lib/modules';
+import { subscriptionLogin } from '@/lib/subscription-login';
 import type { SpeechDirection, SpeechEngineRow, SpeechOverview } from '@/lib/types/voice';
 
 interface TopicRow {
@@ -33,6 +34,9 @@ interface TopicRow {
 interface ModelOption {
   name: string;
   isEnabled: boolean;
+  provider?: string;
+  modelId?: string;
+  metadata?: { cliAgent?: { inheritApiKeys?: boolean } } | null;
 }
 
 const KIND_LABELS: Record<TopicRow['kind'], string> = {
@@ -143,6 +147,10 @@ function TopicCard({
   const optionsFor = (current: string) =>
     current && !modelNames.includes(current) ? [current, ...modelNames] : modelNames;
 
+  // A machine holds one login per CLI, so a backup on the same CLI shares its limit.
+  const loginOf = (name: string) => subscriptionLogin(models.find((m) => m.name === name));
+  const sameLogin = loginOf(primary) && loginOf(primary) === loginOf(backup) ? loginOf(primary) : null;
+
   const selectCls =
     'bg-surface-container-low border border-outline-variant/10 rounded text-xs px-2 py-1 text-on-surface disabled:opacity-50 min-w-0 w-48 max-w-full';
   // w-28 + right padding so the number-spinner arrows don't overlap the
@@ -230,6 +238,13 @@ function TopicCard({
         </label>
         </>)}
       </div>
+
+      {sameLogin && (
+        <p className="mt-2 text-xs text-warning" data-testid={`same-login-${topic.value}`}>
+          Primary and backup both run on this machine&apos;s {sameLogin.cli} login, so a usage limit can stop both.
+          A model from another provider or an API key keeps working.
+        </p>
+      )}
 
       {saveError && (
         <p role="alert" data-testid={`save-error-${topic.value}`} className="mt-2 text-xs text-error bg-error/10 px-2 py-1 rounded">{saveError}</p>

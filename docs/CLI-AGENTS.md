@@ -781,6 +781,80 @@ counting the outer MCP envelope a second time. Native vendor telemetry can be
 incomplete, so counts are observed evidence rather than a complete audit of the
 host filesystem.
 
+## Subscription logins and provider terms
+
+Octipus does not sell, resell or pay for model usage. Each CLI signs in with
+your own account or key, and your agreement with that provider covers all use
+through Octipus. Octipus does not check whether your use fits a provider's
+terms. It tells you what they say, and the choice is yours. A provider can
+limit or close an account that breaks its terms. This page is not legal advice.
+
+### One login per CLI
+
+Octipus runs the vendor's unmodified CLI. An install model uses the login the
+CLI has on this machine, under the OS account that runs Octipus, so there is
+one login per CLI. These can run on it:
+
+- every account marked **install** under Administration → Users → Models, which
+  is the default for accounts an admin creates;
+- agents in shared spaces, for a Claude Code or Codex model with
+  `metadata.cliAgent.sharedUse: true`.
+
+Someone who wants their own credential adds a personal model under **Settings →
+My models**. It can be one of two CLIs:
+
+| CLI | What the field takes |
+|---|---|
+| Claude Code | The token that `claude setup-token` prints, or an Anthropic API key |
+| Codex | An OpenAI API key. A ChatGPT subscription cannot be added this way |
+
+Octipus stores that credential encrypted on the server and gives it only to its
+owner's runs. A personal model on a pasted Claude token has not been tested
+with a second Claude account.
+
+### What the providers say
+
+Read on 2026-12-23. None of these pages mentions family or household.
+
+| Provider | Wording |
+|---|---|
+| Anthropic, [consumer terms](https://www.anthropic.com/legal/consumer-terms) | "You also may not make your Account available to anyone else." |
+| Anthropic, [Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance) | Developers may not "route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users", nor "collect, store, or intermediate Claude.ai credentials or session tokens" |
+| OpenAI, [terms of use](https://openai.com/policies/terms-of-use/) | "You may not share your account credentials or make your account available to anyone else" |
+| Google, [Antigravity FAQ](https://antigravity.google/docs/faq) | "sharing, pooling, or reselling individual entitlements across multiple users is not permitted". Running the unmodified `agy` from another tool is permitted |
+
+Whether Anthropic's rule on storing tokens covers a self-hosted install is
+unclear. The terms of Mistral, Meta and xAI have not been read for this page.
+
+### Risk by use
+
+| How the install is used | Risk with a subscription login | What Octipus does |
+|---|---|---|
+| Only you | Low | An ⓘ on the model card |
+| Several people, each on their own credential | Low. Each request uses its requester's own plan or key | An ⓘ on the model card |
+| A household on one person's login | Outside the wording above. How strictly a household is treated is unknown. The account owner carries the risk | A warning, no block |
+| Schedules, webhooks and many parallel agents working for you | Moderate. Plans assume ordinary individual use | The ⓘ; your spend and turn limits apply as usual |
+| Colleagues or other people on one person's login | High. One person's plan serves other people's requests | A warning, no block |
+| A second login of one provider to get past a usage limit | High. The accounts can be closed | Nothing in the app. Octipus has no account switcher |
+
+An API key, Bedrock, Vertex or Foundry for Claude, an API key for the other
+providers, or a local model avoids the question.
+
+### Where the app says so
+
+- **Models:** each install CLI model has an ⓘ next to its login. A warning
+  appears at the top when other accounts can run on a login.
+- **Administration → Users:** the same warning, also while you create an
+  account.
+- **Topic assignments:** a note when the primary and the backup run on the same
+  login, because a usage limit can then stop both.
+- **Settings → My models:** the credential field says what the chosen CLI takes.
+
+An admin can dismiss the warning. It returns when another login is shared. A
+model that passes the server's API keys (`inheritApiKeys`) and the GLM and Kimi
+models, which run on a key set in Octipus, show none of this. No notice changes
+which model runs.
+
 ## In shared spaces
 
 An install CLI model is the operator's personal subscription: it serves agents

@@ -50,9 +50,9 @@ status in the session list and launcher (#644, #648).
 | E1–E5 | Not started | |
 | F2 Codex app-server | Not started | Root runs use `codex exec --json` (`cli_agent/args.rs:769-773`) |
 | F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
-| F5 shared logins | Not started | No warning anywhere. An install login serves other accounts through the install-models flag and, in spaces, through `sharedUse` (`octipus-models/src/resolve.rs:118-156`, `octipus-agent/src/swarm/routing.rs:119`). A personal CLI row takes a pasted token only (`octipus-api/src/routes/models_me.rs:387-404`, `cli_env_for` in `worker.rs`) |
+| F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
-| F7, F8 | Not started | Backup bindings check only that the backup differs (`octipus-api/src/routes/topics.rs:615`); no vendor rule at run time (`octipus-agent/src/swarm/attempts.rs:243`) |
+| F7, F8 | Built, except the Antigravity sign-in picker (F4) | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
 | G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
 | G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
 
@@ -695,7 +695,7 @@ for structure only, its licence is noncommercial):
    | Automations running for you (Companion, schedules, webhooks, many parallel agents) | Moderate. Plans assume ordinary individual use; heavy unattended use can exceed that | Information bubble; spend and turn limits apply as usual |
    | People outside the household run on one person's login (install models, `sharedUse`, sponsor, group chat) | High. One person's plan serves other people's requests | Visible warning where the admin enables it, no block (F5) |
    | Hosted for colleagues or a company | High with shared logins | Recommend API keys, or each person their own login |
-   | Several logins of one vendor to get past usage limits | High. It works around the limit of the plan | Visible warning, no block; no feature that does it for you (F8) |
+   | Several logins of one vendor to get past usage limits | High. It works around the limit of the plan | Documented; no feature that does it for you (F8) |
 
 4. **Recommended setups:** API key, Bedrock, Vertex or Foundry for Claude; AI
    Studio or Gemini Enterprise keys for Antigravity; each person their own

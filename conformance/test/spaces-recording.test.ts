@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { computeCoverage, groupCoverage, nativeGateFailures, observedFrom } from '../src/coverage.ts';
 
 type Row = Record<string, unknown>;
@@ -14,7 +15,7 @@ const read = (file: string): unknown => JSON.parse(readFileSync(new URL(file, im
 const recording = () => read('../baseline/50-spaces-recording.json') as Recording;
 const contract = () => read('../../contract/openapi.json') as Parameters<typeof computeCoverage>[0];
 /** Over the whole baseline, as `npm run coverage` counts it: four `spaces` operations are recorded by gateway-native and remote-link. */
-const coverage = () => computeCoverage(contract(), {}, {}, observedFrom(new URL('../baseline', import.meta.url).pathname));
+const coverage = () => computeCoverage(contract(), {}, {}, observedFrom(fileURLToPath(new URL('../baseline', import.meta.url))));
 
 describe('spaces record-only evidence', () => {
   it('all 97 operations of the six groups covered; the recording has no failures and no provider call', () => {
