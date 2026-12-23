@@ -3,9 +3,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldCheck, UserPlus } from 'lucide-react';
 import { useState } from 'react';
+import { SharedLoginNotice } from '@/components/models/subscription-login';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { installIsShared, subscriptionLogins } from '@/lib/subscription-login';
+import type { Model } from '@/lib/types/models';
 
 interface AdminUser {
   id: string;
@@ -43,6 +46,12 @@ export default function AdminUsersPage() {
     queryKey: ['admin', 'users'],
     queryFn: () => api.get<{ users: AdminUser[] }>('/admin/users'),
   });
+
+  const { data: modelsData } = useQuery({
+    queryKey: ['models'],
+    queryFn: () => api.get<{ models: Model[] }>('/models'),
+  });
+  const logins = subscriptionLogins(modelsData?.models ?? []);
 
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post<AdminUser>('/admin/users', body),
@@ -145,6 +154,11 @@ export default function AdminUsersPage() {
 
       {error && (
         <div className="p-2 bg-error-container/40 border border-error/60 rounded-xs text-sm text-error">! {error}</div>
+      )}
+
+      {/* A new account gets the install's models, so this also shows while one is being created. */}
+      {(showCreate || installIsShared(users)) && (
+        <SharedLoginNotice logins={logins} lead="Accounts marked “install” under Models, new ones included, can run on this machine’s login for" />
       )}
 
       <div className="admin-table-frame term-frame">
