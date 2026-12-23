@@ -59,7 +59,11 @@ const DEFAULT_TOKEN_BUDGET: u64 = 10_000_000;
 const DEFAULT_LITE_ITERATIONS: usize = 20;
 /// `agent.liteModelMaxParams`.
 const DEFAULT_LITE_MAX_PARAMS: f64 = 30_000_000_000.0;
-const NO_DEFAULT_MODEL: &str = "No default model configured. Set one in the Models page.";
+pub(crate) const NO_DEFAULT_MODEL: &str =
+    "No default model configured. Set one in the Models page.";
+/// Why a monitor wake did not run; the monitor then posts a plain notice.
+pub(crate) const MONITOR_NEEDS_MODEL: &str =
+    "An unattended monitor wake needs an API or local model";
 
 /// What `selectForRootAgent` and the composer read from the install.
 #[derive(Debug, Clone, Default)]
@@ -1094,7 +1098,7 @@ async fn root_setup(
         return Err("A public group turn needs an API or local model".into());
     }
     if monitor_delivery && row.provider == "cli" {
-        return Err("An unattended monitor wake needs an API or local model".into());
+        return Err(MONITOR_NEEDS_MODEL.into());
     }
     // A vendor CLI may run its own tools without asking, which Octipus could
     // not refuse (agent-manager.ts).

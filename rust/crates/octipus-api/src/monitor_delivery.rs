@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use crate::{
-    AppState, monitor_events, monitor_probe, monitors,
+    AppState, agent_host, monitor_events, monitor_probe, monitors,
     routes::channels::{delivery, inbound, registry::Outbound},
 };
 
@@ -62,6 +62,63 @@ fn wake_message(row: &monitors::Monitor, current: &Value) -> String {
          Continue only within the original task authorization.\n\n{observed}",
         row.id,
     )
+}
+
+/// The turn failed only because no model may run it unattended (the error
+/// reply ends with the reason, `turn_failed`'s "I encountered an error …: {e}").
+fn no_model(outcome: Option<TurnOutcome>, response: &str) -> bool {
+    outcome != Some(TurnOutcome::Success)
+        && [
+            agent_host::MONITOR_NEEDS_MODEL,
+            agent_host::NO_DEFAULT_MODEL,
+        ]
+        .iter()
+        .any(|why| response.ends_with(why))
+}
+
+/// What the user reads when no model may run the wake.
+fn notice(row: &monitors::Monitor) -> String {
+    let observed = row
+        .observation
+        .as_ref()
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            format!(
+                "\nObserved: {}",
+                v.to_string().chars().take(500).collect::<String>()
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "Monitor \"{}\" fired.{observed}\nSaved follow-up: {}\n\nThe follow-up was not run: this conversation's model cannot run unattended (it is a CLI model, or none is set). Reply here to continue.",
+        row.name, row.continuation
+    )
+}
+
+/// Stored like `create_message` with a generation: only into the
+/// conversation the monitor belongs to, stamped with it.
+async fn post_notice(db: &PgPool, row: &monitors::Monitor, text: &str) -> Result<(), String> {
+    let meta = json!({"monitorNotice": row.id, "sessionGeneration": row.generation});
+    let stored = sqlx::query(
+        "WITH s AS (SELECT id FROM sessions WHERE id = $1::uuid
+                      AND coalesce(context->>'conversationGeneration', context->>'clearedAt', '') = $4
+                      FOR UPDATE),
+              m AS (INSERT INTO messages (session_id, role, content, metadata)
+                    SELECT id, 'assistant', $2, $3::jsonb FROM s)
+         UPDATE sessions SET message_count = message_count + 1, updated_at = now()
+          WHERE id IN (SELECT id FROM s)",
+    )
+    .bind(&row.session_id)
+    .bind(octipus_agent::text::storable(text).as_ref())
+    .bind(octipus_agent::text::storable_json(&meta))
+    .bind(&row.generation)
+    .execute(db)
+    .await
+    .map_err(|error| error.to_string())?;
+    if stored.rows_affected() == 0 {
+        return Err("The conversation was cleared before the monitor notice".into());
+    }
+    Ok(())
 }
 
 async fn refresh(state: &Arc<AppState>, row: &monitors::Monitor) -> Value {
@@ -136,32 +193,42 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
     if destination.group_channel {
         return Err("The conversation now belongs to a group channel".into());
     }
+    // No model may run the wake unattended (the conversation's is a CLI, or
+    // none is configured): the monitor still reports, as a plain notice.
+    let no_model = no_model(result.outcome, &result.response);
+    let (event, text) = if no_model {
+        let text = notice(row);
+        post_notice(db, row, &text).await?;
+        let event = json!({"response": text, "sessionId": row.session_id, "outcome": "success",
+                           "classification": result.classification.to_json()});
+        (event, text)
+    } else {
+        (result.to_json(), result.response.clone())
+    };
     host.service.runner.hub.publish_event(NewEvent::new(
         "chat.response",
         "rootAgent",
         Some(&row.user_id),
         Some(&row.session_id),
-        json!({"response": result.to_json()}),
+        json!({"response": event}),
     ));
     host.service
         .publish_session_stats(&row.user_id, &row.session_id)
         .await;
-    if result.outcome != Some(TurnOutcome::Success) {
-        return Err(if result.response.is_empty() {
+    if !no_model && result.outcome != Some(TurnOutcome::Success) {
+        return Err(if text.is_empty() {
             "The continuation did not complete successfully".into()
         } else {
-            result.response
+            text
         });
     }
-    if delivery::EXTERNAL.contains(&destination.channel_type.as_str())
-        && !result.response.is_empty()
-    {
+    if delivery::EXTERNAL.contains(&destination.channel_type.as_str()) && !text.is_empty() {
         let destination = target(db, row, "delivering").await?;
         if destination.group_channel {
             return Err("The conversation now belongs to a group channel".into());
         }
         let response = Outbound {
-            content: inbound::for_channel(&result.response),
+            content: inbound::for_channel(&text),
             thread_id: destination.thread_id,
             ..Outbound::default()
         };
@@ -176,4 +243,22 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
         .map_err(|(_, error)| error)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_missing_unattended_model_turns_into_a_notice() {
+        let failed = Some(TurnOutcome::Failed);
+        let reply = |why: &str| format!("I encountered an error processing your message: {why}");
+        assert!(no_model(failed, &reply(agent_host::MONITOR_NEEDS_MODEL)));
+        assert!(no_model(failed, &reply(agent_host::NO_DEFAULT_MODEL)));
+        assert!(!no_model(failed, &reply("provider timed out")));
+        assert!(!no_model(
+            Some(TurnOutcome::Success),
+            agent_host::MONITOR_NEEDS_MODEL
+        ));
+    }
 }
