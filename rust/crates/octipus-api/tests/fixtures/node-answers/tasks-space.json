@@ -1,0 +1,385 @@
+{
+ "0: done": {
+  "reply": [
+   200,
+   {
+    "id": "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a1",
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "workspaceId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "title": "a line",
+    "notes": null,
+    "status": "done",
+    "priority": 0,
+    "category": null,
+    "parentId": null,
+    "blockedBy": [],
+    "estimate": null,
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "checkedOutBy": null,
+    "checkedOutAt": null,
+    "checkoutRunId": null,
+    "dueAt": null,
+    "remindAt": null,
+    "remindedAt": null,
+    "completedAt": "<at>",
+    "sortOrder": -1,
+    "repeat": null,
+    "repeatNextId": null,
+    "source": "user",
+    "sourceRef": null,
+    "createdAt": "<at>",
+    "updatedAt": "<at>",
+    "important": false,
+    "myDayOn": null,
+    "linkedNotes": [
+     {
+      "id": "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c1",
+      "title": "Plan",
+      "slug": "plan-n",
+      "noteKind": "note",
+      "noteDate": null,
+      "archived": false,
+      "anchor": "abc123"
+     }
+    ]
+   }
+  ],
+  "state": {
+   "body": "# Plan\n- [x] a line ^todo-abc123\n- [ ] other",
+   "status": "done",
+   "pending": null,
+   "validSha": true,
+   "completed": true,
+   "revisions": [
+    {
+     "ws": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+     "body": "# Plan\n- [x] a line ^todo-abc123\n- [ ] other",
+     "tick": true,
+     "origin": "external",
+     "authors": [
+      "22222222-2222-4222-8222-222222222222"
+     ],
+     "validSha": true,
+     "onBehalfOf": null
+    }
+   ]
+  }
+ },
+ "1: open": {
+  "reply": [
+   200,
+   {
+    "id": "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a1",
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "workspaceId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "title": "a line",
+    "notes": null,
+    "status": "open",
+    "priority": 0,
+    "category": null,
+    "parentId": null,
+    "blockedBy": [],
+    "estimate": null,
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "checkedOutBy": null,
+    "checkedOutAt": null,
+    "checkoutRunId": null,
+    "dueAt": null,
+    "remindAt": null,
+    "remindedAt": null,
+    "completedAt": null,
+    "sortOrder": -1,
+    "repeat": null,
+    "repeatNextId": null,
+    "source": "user",
+    "sourceRef": null,
+    "createdAt": "<at>",
+    "updatedAt": "<at>",
+    "important": false,
+    "myDayOn": null,
+    "linkedNotes": [
+     {
+      "id": "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c1",
+      "title": "Plan",
+      "slug": "plan-n",
+      "noteKind": "note",
+      "noteDate": null,
+      "archived": false,
+      "anchor": "abc123"
+     }
+    ]
+   }
+  ],
+  "state": {
+   "body": "# Plan\n- [ ] a line ^todo-abc123\n- [ ] other",
+   "status": "open",
+   "pending": null,
+   "validSha": true,
+   "completed": false,
+   "revisions": [
+    {
+     "ws": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+     "body": "# Plan\n- [ ] a line ^todo-abc123\n- [ ] other",
+     "tick": true,
+     "origin": "external",
+     "authors": [
+      "22222222-2222-4222-8222-222222222222"
+     ],
+     "validSha": true,
+     "onBehalfOf": null
+    }
+   ]
+  }
+ },
+ "2: done": {
+  "reply": [
+   200,
+   {
+    "id": "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a1",
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "workspaceId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "title": "a line",
+    "notes": null,
+    "status": "done",
+    "priority": 0,
+    "category": null,
+    "parentId": null,
+    "blockedBy": [],
+    "estimate": null,
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "checkedOutBy": null,
+    "checkedOutAt": null,
+    "checkoutRunId": null,
+    "dueAt": null,
+    "remindAt": null,
+    "remindedAt": null,
+    "completedAt": "<at>",
+    "sortOrder": -1,
+    "repeat": null,
+    "repeatNextId": null,
+    "source": "user",
+    "sourceRef": null,
+    "createdAt": "<at>",
+    "updatedAt": "<at>",
+    "important": false,
+    "myDayOn": null,
+    "linkedNotes": [
+     {
+      "id": "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c1",
+      "title": "Plan",
+      "slug": "plan-n",
+      "noteKind": "note",
+      "noteDate": null,
+      "archived": false,
+      "anchor": "abc123"
+     }
+    ]
+   }
+  ],
+  "state": {
+   "body": "# Plan\n- [x] a line ^todo-abc123\n- [ ] other",
+   "status": "done",
+   "pending": null,
+   "validSha": true,
+   "completed": true,
+   "revisions": [
+    {
+     "ws": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+     "body": "# Plan\n- [x] a line ^todo-abc123\n- [ ] other",
+     "tick": true,
+     "origin": "external",
+     "authors": [
+      "22222222-2222-4222-8222-222222222222"
+     ],
+     "validSha": true,
+     "onBehalfOf": null
+    }
+   ]
+  }
+ },
+ "3: done": {
+  "reply": [
+   200,
+   {
+    "id": "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a1",
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "workspaceId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "title": "a line",
+    "notes": null,
+    "status": "done",
+    "priority": 0,
+    "category": null,
+    "parentId": null,
+    "blockedBy": [],
+    "estimate": null,
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "checkedOutBy": null,
+    "checkedOutAt": null,
+    "checkoutRunId": null,
+    "dueAt": null,
+    "remindAt": null,
+    "remindedAt": null,
+    "completedAt": "<at>",
+    "sortOrder": -1,
+    "repeat": null,
+    "repeatNextId": null,
+    "source": "user",
+    "sourceRef": null,
+    "createdAt": "<at>",
+    "updatedAt": "<at>",
+    "important": false,
+    "myDayOn": null,
+    "linkedNotes": [
+     {
+      "id": "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c1",
+      "title": "Plan",
+      "slug": "plan-n",
+      "noteKind": "note",
+      "noteDate": null,
+      "archived": false,
+      "anchor": "abc123"
+     }
+    ]
+   }
+  ],
+  "state": {
+   "body": "# Plan\n- [x] a line ^todo-abc123\n- [ ] other",
+   "status": "done",
+   "pending": null,
+   "validSha": true,
+   "completed": true,
+   "revisions": [
+    {
+     "ws": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+     "body": "# Plan\n- [x] a line ^todo-abc123\n- [ ] other",
+     "tick": true,
+     "origin": "external",
+     "authors": [
+      "22222222-2222-4222-8222-222222222222"
+     ],
+     "validSha": true,
+     "onBehalfOf": null
+    }
+   ]
+  }
+ },
+ "4: in_progress": {
+  "reply": [
+   200,
+   {
+    "id": "a0a0a0a0-a0a0-4a0a-8a0a-a0a0a0a0a0a1",
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "workspaceId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    "title": "a line",
+    "notes": null,
+    "status": "in_progress",
+    "priority": 0,
+    "category": null,
+    "parentId": null,
+    "blockedBy": [],
+    "estimate": null,
+    "assigneeKind": null,
+    "assigneeRef": null,
+    "checkedOutBy": null,
+    "checkedOutAt": null,
+    "checkoutRunId": null,
+    "dueAt": null,
+    "remindAt": null,
+    "remindedAt": null,
+    "completedAt": null,
+    "sortOrder": -1,
+    "repeat": null,
+    "repeatNextId": null,
+    "source": "user",
+    "sourceRef": null,
+    "createdAt": "<at>",
+    "updatedAt": "<at>",
+    "important": false,
+    "myDayOn": null,
+    "linkedNotes": [
+     {
+      "id": "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c1",
+      "title": "Plan",
+      "slug": "plan-n",
+      "noteKind": "note",
+      "noteDate": null,
+      "archived": false,
+      "anchor": "abc123"
+     }
+    ]
+   }
+  ],
+  "state": {
+   "body": "# Plan\n- [ ] a line ^todo-abc123\n- [ ] other",
+   "status": "in_progress",
+   "pending": null,
+   "validSha": true,
+   "completed": false,
+   "revisions": [
+    {
+     "ws": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+     "body": "# Plan\n- [ ] a line ^todo-abc123\n- [ ] other",
+     "tick": true,
+     "origin": "external",
+     "authors": [
+      "22222222-2222-4222-8222-222222222222"
+     ],
+     "validSha": true,
+     "onBehalfOf": null
+    }
+   ]
+  }
+ },
+ "[]": [
+  422,
+  {
+   "error": "Invalid request data"
+  }
+ ],
+ "null": [
+  422,
+  {
+   "error": "Invalid request data"
+  }
+ ],
+ "{\"status\":\"\"}": [
+  400,
+  {
+   "error": "Invalid status \"\""
+  }
+ ],
+ "{\"status\":\"DONE\"}": [
+  400,
+  {
+   "error": "Invalid status \"DONE\""
+  }
+ ],
+ "{\"status\":\"done \"}": [
+  400,
+  {
+   "error": "Invalid status \"done \""
+  }
+ ],
+ "{\"status\":\"unknown\",\"title\":\"must not be saved\"}": [
+  400,
+  {
+   "error": "Invalid status \"unknown\""
+  }
+ ],
+ "{\"status\":1}": [
+  422,
+  {
+   "error": "Invalid request data"
+  }
+ ],
+ "{\"status\":null}": [
+  422,
+  {
+   "error": "Invalid request data"
+  }
+ ]
+}

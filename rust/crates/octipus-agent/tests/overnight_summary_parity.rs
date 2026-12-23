@@ -1,56 +1,16 @@
-//! Differential boundary checks for the delivered overnight summary, without
-//! starting a backend or a database. Full walker coverage remains in `pipeline_lanes`.
+//! Boundary checks for the delivered overnight summary against Node's saved
+//! answers, without a backend or a database. Full walker coverage remains in `pipeline_lanes`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
-use std::io::Write;
-use std::process::{Command, Stdio};
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 use std::time::Instant;
 
 use octipus_agent::pipeline_walk::new_denial_summary;
 use serde_json::{Value, json};
 
-fn node_summaries(cases: &Value) -> Value {
-    let root = node_reference();
-    let mut child = Command::new(root.join("node_modules/.bin/tsx"))
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .args([
-            "--eval",
-            r"
-            import { readFileSync } from 'node:fs';
-            import { pipelineNewDenialSummary } from './src/core/agent/pipeline-status.ts';
-            const cases = JSON.parse(readFileSync(0, 'utf8'));
-            console.log(JSON.stringify(cases.map(c => pipelineNewDenialSummary(
-              {metadata: c.metadata, status: c.status}, c.previous) ?? null)));
-        ",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(cases.to_string().as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
 #[test]
-fn overnight_summary_boundaries_match_live_node() {
+fn overnight_summary_boundaries_match_node() {
     let rows: Vec<Value> = (0..53).map(|i| json!({
         "toolId": "shell", "action": "execute", "at": format!("t{i}"), "command": format!("deploy {i}")
     })).collect();
@@ -71,7 +31,7 @@ fn overnight_summary_boundaries_match_live_node() {
             {}
         ]}, "status": "cancelled", "previous": 0}
     ]);
-    let node = node_summaries(&cases);
+    let node = saved::saved("overnight-summary", "boundaries");
     for (case, expected) in cases
         .as_array()
         .unwrap()

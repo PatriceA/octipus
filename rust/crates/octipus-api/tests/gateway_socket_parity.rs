@@ -3,13 +3,12 @@
 //! per-user budgets, an account change while signing in, rate limits with the
 //! `chat.send` echo, pattern and resource subscriptions, the
 //! `permission.pending` snapshot with held events, `voice.speak` delivery,
-//! streamed-text coalescing, user closes, client closes) runs through Node's
-//! `GatewayHub` + `ConnectionManager` (`tests/gateway_socket_peer.ts`) and
-//! through `octipus_api::gateway::Gateway` over `octipus_agent::hub::Hub`.
+//! streamed-text coalescing, user closes, client closes) runs through
+//! `octipus_api::gateway::Gateway` over `octipus_agent::hub::Hub`.
 //! Every connection's frames, closes, the `audit` events and the connection
-//! counts must be equal after normalizing ids and times.
-//! `gateway_socket_fixture.json` is Node's answer, recorded from the pinned
-//! reference.
+//! counts must equal the ones saved from Node's `GatewayHub` +
+//! `ConnectionManager` after normalizing ids and times
+//! (`gateway_socket_fixture.json`, `fixtures/node-answers/gateway-socket.json`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,19 +16,16 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
 mod gateway_common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use common::{node_command, repo_root};
 use gateway_common::Stub;
 use octipus_agent::hub::{Hub, NewEvent};
 use octipus_api::gateway::{Gateway, GatewayConfig, Outbound, UserChanges};
@@ -419,33 +415,6 @@ async fn run_rust(ops: &[Value]) -> Value {
     json!({ "results": results, "ids": ids })
 }
 
-fn node(ops: &[Value]) -> Value {
-    let mut child = node_command(
-        "postgres://unused@127.0.0.1:1/unused",
-        &repo_root().join("rust/crates/octipus-api/tests/gateway_socket_peer.ts"),
-    )
-    .env("GATEWAY_MAX_CONNECTIONS_PER_USER", "2")
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(Value::Array(ops.to_vec()).to_string().as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "gateway socket peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn recorded() -> Vec<Value> {
     let text = std::fs::read_to_string(fixture()).expect("gateway_socket_fixture.json");
     serde_json::from_str(&text).unwrap()
@@ -509,7 +478,14 @@ async fn connection_list_keeps_open_order_like_node() {
             json!(["<conn:x1>", "<conn:x3>", "<conn:x4>", "<conn:x5>"]),
         ]
     );
-    assert_ops_equal(&from_rust, &normalized(&node(&ops)), &ops, "Node");
+    assert_ops_equal(
+        &from_rust,
+        saved::saved("gateway-socket", "open order")
+            .as_array()
+            .unwrap(),
+        &ops,
+        "Node",
+    );
 }
 
 /// Pending and rejected sockets never enter the active list, and closing a
@@ -563,7 +539,14 @@ async fn connection_list_excludes_pending_refused_and_closed_sockets_like_node()
             json!([]),
         ]
     );
-    assert_ops_equal(&from_rust, &normalized(&node(&ops)), &ops, "Node");
+    assert_ops_equal(
+        &from_rust,
+        saved::saved("gateway-socket", "who is listed")
+            .as_array()
+            .unwrap(),
+        &ops,
+        "Node",
+    );
 }
 
 /// The fixture shows the cases it claims to.

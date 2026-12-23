@@ -1,0 +1,1873 @@
+{
+ "conversation pcm, chunks of 2400": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": true
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 0,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 50,
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "binary": 2400,
+   "first": 250
+  },
+  {
+   "type": "audio",
+   "seq": 1,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 50
+  },
+  {
+   "binary": 2400,
+   "first": 250
+  },
+  {
+   "type": "audio",
+   "seq": 2,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 50
+  },
+  {
+   "binary": 2400,
+   "first": 250
+  },
+  {
+   "type": "audio",
+   "seq": 3,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 50
+  },
+  {
+   "binary": 2400,
+   "first": 250
+  },
+  {
+   "type": "audio",
+   "seq": 4,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 50
+  },
+  {
+   "binary": 2400,
+   "first": 250
+  },
+  {
+   "step": "played"
+  },
+  {
+   "type": "speaking",
+   "on": false
+  }
+ ],
+ "conversation pcm, chunks of 9602": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": true
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 0,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 200,
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "binary": 9600,
+   "first": 250
+  },
+  {
+   "type": "audio",
+   "seq": 1,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 0
+  },
+  {
+   "binary": 2,
+   "first": 250
+  },
+  {
+   "type": "audio",
+   "seq": 2,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 50
+  },
+  {
+   "binary": 2398,
+   "first": 250
+  },
+  {
+   "step": "played"
+  },
+  {
+   "type": "speaking",
+   "on": false
+  }
+ ],
+ "conversation wav, chunks of 2400": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": true
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 0,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 250,
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "binary": 12044,
+   "first": 82
+  },
+  {
+   "step": "played"
+  },
+  {
+   "type": "speaking",
+   "on": false
+  }
+ ],
+ "conversation wav, chunks of 9602": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": true
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 0,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 250,
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx."
+  },
+  {
+   "binary": 12044,
+   "first": 82
+  },
+  {
+   "step": "played"
+  },
+  {
+   "type": "speaking",
+   "on": false
+  }
+ ],
+ "conversation, speak false, pcm": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": false
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "expect"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "interrupt"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "say"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "say"
+  },
+  {
+   "step": "played"
+  }
+ ],
+ "conversation, speak true, pcm": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": true
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Let me look."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 0,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Let me look."
+  },
+  {
+   "binary": 576,
+   "first": 12
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Checking the"
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 1,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Checking the"
+  },
+  {
+   "binary": 576,
+   "first": 12
+  },
+  {
+   "speak": "calendar now."
+  },
+  {
+   "type": "audio",
+   "seq": 2,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 13,
+   "text": "calendar now."
+  },
+  {
+   "binary": 624,
+   "first": 13
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "You are free"
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 3,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "You are free"
+  },
+  {
+   "binary": 576,
+   "first": 12
+  },
+  {
+   "speak": "Let me look."
+  },
+  {
+   "speak": "Checking the calendar now."
+  },
+  {
+   "type": "audio",
+   "seq": 4,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Let me look."
+  },
+  {
+   "binary": 576,
+   "first": 12
+  },
+  {
+   "speak": "You are free. Anything else?"
+  },
+  {
+   "type": "audio",
+   "seq": 5,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 26,
+   "text": "Checking the calendar now."
+  },
+  {
+   "binary": 1248,
+   "first": 26
+  },
+  {
+   "type": "audio",
+   "seq": 6,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 28,
+   "text": "You are free. Anything else?"
+  },
+  {
+   "binary": 1344,
+   "first": 28
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "expect"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Answered directly."
+  },
+  {
+   "speak": "Second line."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 7,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 18,
+   "text": "Answered directly."
+  },
+  {
+   "binary": 864,
+   "first": 18
+  },
+  {
+   "type": "audio",
+   "seq": 8,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Second line."
+  },
+  {
+   "binary": 576,
+   "first": 12
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "On it."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 9,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 6,
+   "text": "On it."
+  },
+  {
+   "binary": 288,
+   "first": 6
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "interrupt"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "New call after the interruption."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 10,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 32,
+   "text": "New call after the interruption."
+  },
+  {
+   "binary": 1536,
+   "first": 32
+  },
+  {
+   "speak": "Working on it, more words here."
+  },
+  {
+   "speak": "New call after the interruption."
+  },
+  {
+   "type": "audio",
+   "seq": 11,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 31,
+   "text": "Working on it, more words here."
+  },
+  {
+   "binary": 1488,
+   "first": 31
+  },
+  {
+   "type": "audio",
+   "seq": 12,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 32,
+   "text": "New call after the interruption."
+  },
+  {
+   "binary": 1536,
+   "first": 32
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Now heard."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 13,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 10,
+   "text": "Now heard."
+  },
+  {
+   "binary": 480,
+   "first": 10
+  },
+  {
+   "speak": "Silent planning."
+  },
+  {
+   "speak": "still silent. Now heard."
+  },
+  {
+   "type": "audio",
+   "seq": 14,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 16,
+   "text": "Silent planning."
+  },
+  {
+   "binary": 768,
+   "first": 16
+  },
+  {
+   "type": "audio",
+   "seq": 15,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 24,
+   "text": "still silent. Now heard."
+  },
+  {
+   "binary": 1152,
+   "first": 24
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Half a sen"
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 16,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 10,
+   "text": "Half a sen"
+  },
+  {
+   "binary": 480,
+   "first": 10
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "This will FAIL."
+  },
+  {
+   "speak": "And this is dropped."
+  },
+  {
+   "type": "error",
+   "message": "synthesis refused"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "Back again."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 17,
+   "format": "pcm",
+   "sampleRate": 24000,
+   "ms": 11,
+   "text": "Back again."
+  },
+  {
+   "binary": 528,
+   "first": 11
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  }
+ ],
+ "conversation, speak true, wav": [
+  {
+   "type": "ready",
+   "mode": "conversation",
+   "engine": "fake",
+   "live": false,
+   "speak": true
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Let me look."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 0,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Let me look."
+  },
+  {
+   "binary": 620,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Checking the"
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 1,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Checking the"
+  },
+  {
+   "binary": 620,
+   "first": 82
+  },
+  {
+   "speak": "calendar now."
+  },
+  {
+   "type": "audio",
+   "seq": 2,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 13,
+   "text": "calendar now."
+  },
+  {
+   "binary": 668,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "You are free"
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 3,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "You are free"
+  },
+  {
+   "binary": 620,
+   "first": 82
+  },
+  {
+   "speak": "Let me look."
+  },
+  {
+   "speak": "Checking the calendar now."
+  },
+  {
+   "type": "audio",
+   "seq": 4,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Let me look."
+  },
+  {
+   "binary": 620,
+   "first": 82
+  },
+  {
+   "speak": "You are free. Anything else?"
+  },
+  {
+   "type": "audio",
+   "seq": 5,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 26,
+   "text": "Checking the calendar now."
+  },
+  {
+   "binary": 1292,
+   "first": 82
+  },
+  {
+   "type": "audio",
+   "seq": 6,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 28,
+   "text": "You are free. Anything else?"
+  },
+  {
+   "binary": 1388,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "expect"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Answered directly."
+  },
+  {
+   "speak": "Second line."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 7,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 18,
+   "text": "Answered directly."
+  },
+  {
+   "binary": 908,
+   "first": 82
+  },
+  {
+   "type": "audio",
+   "seq": 8,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 12,
+   "text": "Second line."
+  },
+  {
+   "binary": 620,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "On it."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 9,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 6,
+   "text": "On it."
+  },
+  {
+   "binary": 332,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "interrupt"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "New call after the interruption."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 10,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 32,
+   "text": "New call after the interruption."
+  },
+  {
+   "binary": 1580,
+   "first": 82
+  },
+  {
+   "speak": "Working on it, more words here."
+  },
+  {
+   "speak": "New call after the interruption."
+  },
+  {
+   "type": "audio",
+   "seq": 11,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 31,
+   "text": "Working on it, more words here."
+  },
+  {
+   "binary": 1532,
+   "first": 82
+  },
+  {
+   "type": "audio",
+   "seq": 12,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 32,
+   "text": "New call after the interruption."
+  },
+  {
+   "binary": 1580,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Now heard."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 13,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 10,
+   "text": "Now heard."
+  },
+  {
+   "binary": 524,
+   "first": 82
+  },
+  {
+   "speak": "Silent planning."
+  },
+  {
+   "speak": "still silent. Now heard."
+  },
+  {
+   "type": "audio",
+   "seq": 14,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 16,
+   "text": "Silent planning."
+  },
+  {
+   "binary": 812,
+   "first": 82
+  },
+  {
+   "type": "audio",
+   "seq": 15,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 24,
+   "text": "still silent. Now heard."
+  },
+  {
+   "binary": 1196,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "step": "event"
+  },
+  {
+   "speak": "Half a sen"
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 16,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 10,
+   "text": "Half a sen"
+  },
+  {
+   "binary": 524,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "This will FAIL."
+  },
+  {
+   "speak": "And this is dropped."
+  },
+  {
+   "type": "error",
+   "message": "synthesis refused"
+  },
+  {
+   "step": "played"
+  },
+  {
+   "step": "say"
+  },
+  {
+   "speak": "Back again."
+  },
+  {
+   "type": "speaking",
+   "on": true
+  },
+  {
+   "type": "audio",
+   "seq": 17,
+   "format": "wav",
+   "sampleRate": 24000,
+   "ms": 11,
+   "text": "Back again."
+  },
+  {
+   "binary": 572,
+   "first": 82
+  },
+  {
+   "type": "speaking",
+   "on": false
+  },
+  {
+   "step": "played"
+  }
+ ],
+ "media pieces": {
+  "decoder": [
+   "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"
+  ],
+  "encoder": [
+   {
+    "frames": [
+     "dkJBR0q24cHb1tBf1lhfaEZfQ0ZNtt2/2NPOZNJcZW9IZURIT7Xav9XQzWrPX2x6SWtGSUw85bndzMxyzmR190tzSEtNPd+42srKf8xq/O1M/klNTz3ct9fJyfPLcvDnTvJLTlE+Tj3AyMnlyv7q4FDqTFBVP1A9v8fH38jx491T5E5TWEBTPr7FxtzH6t7aVt9PVltCVj+9xMTZxeTb1g==",
+     "WdtTWl5DWUBDSrfmwt7Z01zYVl1jRVxCRUy238Hb1dBf1VlgaUZfQ0dNtdy/2NLOZdJcZnBIZkVIT7XZvtXPzWvPX218SWxGSkw85LndzMt0zWV39Ut1SEtOPd+42crK/cxr++xN/ElNTz3bt9bIyPHKdO/mTvBLTlI+Tj3AyMnkyfzp31DpTVFVP1A9v8fH38jv4txT405UWEBTPr7FxQ==",
+     "28bp3tlW3lBXW0JWP73DxNjF49vWWdtTWl9DWkBESrflwt7Y0lzYVl1kRV1CRUy238Da1c9g1VlhakdgQ0dNtdy/19LOZtFdZ3JIZ0VISzvpud/NzWzPYG5+Sm1HSkw847ncy8t2zWZ580t3SExOPd642crK+8xs+etN+kpNTz7bt9bIyO/Kdu7lTu9LT1I+Tj2/yMjjyfro31DoTVFWPw==",
+     "UT6/xsfeyO7h3FTiTlRZQFQ+vsXF28bo3dlX3lBXXEJXP73DxNjE4trWWtpUWl9EWkBES7fkwt3Y0l3XV15lRV1CRUy23sDa1c9h1Fpia0dhREdOtdu/19HOZ9FdaHRIaEVJSzvoud/NzW3PYW/+Sm5HSkw84rncy8t4zWd78Ut5SExOPd642MrJ+stt9+pN+EpNUD7at9XIyO7Kd+3kTw==",
+     "7ktPUz9PPb/IyOLJ+OfeUedNUlY/UT6+xsfer9FZHxTgOIye4zUfHU+1upSqQCG2aJqvKKNSH6SynL0zG6sqGrFbojMZED0nwKStLyMjTKq2k6MzGsw6nqKWqW0gFzUqqLWabyAXzDmrm6BWLzC9nqk1nbMysNmXqy4gxzgb5z2d0yYXRh+0zZ9NRo04GhwVsLE2LiMvGymdu+owKRzAmw==",
+     "zssxJh8tnJuzvVIrUpSiq85XK6WRlJ6hGRu0lJGiEg7aq46kERESHqyWpBcfEz2nNjggGxitpazlPiwdLJy1zTYsHbqaw6+uQzMqmZmutv0u/ZKfqMIzD82dj54nCiu5ko+fFA7JqI2WGx8VHahRNiMeFUekPD0jLiEco6PpTi8fL5qvwjwvHymqla6uXjctmJirsNQy05GTmrgLF7+djg==",
+     "nSoLLrORkBgTEhe6npEdIBcepHw8Jh8XVqCnyu8tIx6goM1qNCE1may4plpKKKiTq6vfPTGWlqiyDC7quI6ZtAwYuZyNLhERK62PjS8bGxWwsTYuIhgiotNFKSstG7+cz8wxJiCensLaOiQn85Whq85WK6WSqKfMRzeVlaWcEQ3WrI6kERIZtpmMMxMTFT6oNzcgGxitrTwzJRoln6Syyg==",
+     "NC0duprCvzcpI52du8lHxCz/kp+owvguopClpBcZwV2QkJ8UDsmojaETExqwmKYoJh4VSKU8PSMcGaqqRTkpOx4vmq/CPC8ftJi7uT0sJpuXm6iz0jLVkZ6lNQ3aoJChnS4KL7SRkBgSE9OjjJ8UFBUipvE8Jh8XVqFESCYeG6efpsFZNSE0may7RTUhr5e1s0fIPi+WlqiyDC6wkpujOw==",
+     "Dslnm40tERErrY+PGRQUxaCTLC0jGCKi1EUpIxjyn1FYKR8bJp+ewtw6JDqXqbVSOySslZikqMxHN5WVpa4NM62QmroVEBm2mYwzExMuqpA0GBoSG6+tPTIlGiWfxlQsJRrQnXa9uzMqI52du8lCJ0KWpq963cwsoZGlpRcZu5aToqsOOcKujKITExqwmKgVHRE1p49eMCYcGaqqRTkoGw==",
+     "KJ68fS8oGyKzmbq6PSwmm5u1vk0qTZSXnaQzDdygkKGiGBq1lZGjHBITz6SMnxQUHK2WpRYfEzumrltDJh4bp6dTPysdK5y2zK08NyGvl7W0Ry8pmpqvuE8OLbGSm6M7Dsmej58nCirByI6PGRQUxaCTGx4VHaiVoRgqJRfjn1FWKR8cpKR8Si4eIEOYqLVSOySsla+uVzUsmJSYoq8NMw==",
+     "rZCavAsWwZ2OnioLFS+rjzMYGhO4n5EdHxcepavAWismGtGdd+4sIh6hodSs0UAnQJamr3tDJ6mUrKvyGRm9lpOiqw45qo+YtwsYu5yNtRYdETWnjzoaGxWyszQtIi4aKJ69ei8oG8Sc1c8vJR4snJu1v00qTZSjrNRPKqaSlZ+iGBq2lZGjEg3lrI6XsQwSHq+WpRYfEzuoNDYfGheupg==",
+     "rfo8Kx0rnLfTNCsdvJrHsa8/MSmamq+4aC1ok6Cpxm4tQp2PnycKKruTkKATDs2pjZYbHhUdqZWiGCEUQqU6PCItIBykpHtKLh4um7DGOi4eKKuWr69WNSyZmKyy3DDbkZ6lrgoWwp6OnikLLbWRkBcSERe8n5EdHxcepWY6JR8WT6Gnzm8sIh6hodNdMiAzma29QUlXJaiUrKz2Oy+Xlw==",
+     "qa7KNjywjpm2Cxe7nI0tEREqrpCNLhsbFbKzNC0hGCGj20EoKiwawpzW0C8lH5+fxuU4IziYmqKr21EqppKpqNBDNZWVpp0RDd6tjpexDBm0mowxEhIVPKk1NR8aF66uOjEkGSSgpbTOMiwdvJrHxDUoIp2dvc1DyCtnk6Cpxmsto5GmpRYYxVWRkKATDs2pjaISExqymIusGSEUQ6U6Ow==",
+     "IhwZq6tBNycbHDOcr8c6Lh62mb27OyslnJibqbXaMN2RnqYzDeShkKKdLQoutpGQFxIT26SNnxQUFCGnbjolHxZOokBEJR0aqKhNtk8yIDKZrb1BMyCwl7e1Q8w8LpeXqa7KNsmQnaM5Ds1bm40sEREqrpCPGRQUyaGTKywiFyGj3EEoIRhun0xQKB8bJaCfxug4IziYqrdNOSOtlZmlqQ=="
+    ],
+    "flush": "0UM1lZWmrw0xrpGan6gLGbWbjDASEi2rkDIYGRO6rbhCLyQZJKDKTiskGdieY7+9MSkinZ29zT8mP5ansWXq0CuikaamFhi9l5OjrA43xq+MoxISGrKYjDcUFDGojzgZKxsZq6xBNicbJ56+Zi4nGyG1mby8OyslnJy3wUkpSZWXnqUxDeihkKKj/////////////////////////////w=="
+   },
+   {
+    "frames": [
+     "zqNKW6cnqT45rSCvMS62HbwqKLGjxM+gLqJmT6UnqEA7rCGuMy+1HborKbCjwMyfL6F5VqUop0M9qyKtNTCzHbgsKb8ayrGlNqHnXqQppkc+qiOtNjKxHrYtKr4bxq+kOKDcaqMqpUpBqSOsODOvHrUtK7wbw66jOqDV/qIrpU5EqCSrOjWvH7MuLLocv66iPJ/P6aEspFNIpyWqPDeuHw==",
+     "sS8tuBy+KSe0pcjXoS2jWkumJqk9Oa0grzEutxy8KieypMXQoC6iY0+mJ6g/OqwhrzIvtR26Kyiwo8HMny+hclWlKKdCPKshrjQwsx24LCnAGsuxpTai61ykKaZGPqoirTYxsR63LCq+G8evpDih3majKqZJQKkjrDgzsB61LSu8G8Svozmg13miKqVNQ6gkqzk1rx+zLiy7G8Cuojuf0A==",
+     "7KErpFFHqCWqOzeuH7EvLbkcvikmtKXJ2aEto1lKpyapPTitH7AwLrccvConsqTG0qAuomBOpieoPzqsIK8yLrUduyoosKPCzZ8uoW5TpSioQTyrIa40L7QduSspwRrLsqU2ou5apCinRT6qIq02MbIetywqvxrIsKQ3oeBjoymmSD+pI6w3M7AetS0rvRvEr6M5oNlzoiqlTEOpJKs5NA==",
+     "rx+0Liy7G8Guozuf0u+hK6RPRqglqjs2rh+yLyy5HL4oJrSlytqhLKNXSqcmqT04rR+wMC24HL0pJ7OkxtOhLaJeTaYmqT46rCCvMi62HbsqKLGjw86gLqJqUqUnqEE7qyGuMy+0HbkrKa+iv8qfL6H9WaQop0Q9qyKtNTCyHrcsKr8aybCkN6HjYKMppkg/qiOsNzKxHrYtK70bxa+kOQ==",
+     "oNpuoyqlS0KpJKs5NK8etC4ruxvCrqM6n9P2oiukT0WoJas6Nq4fsi8suhy/KCa1pcvcoiykVUmnJao8N60fsC8tuBy9KSezpMfVoS2jXEymJqk+Oa0grzEuth27Kiixo8TPoC6iZ1ClJ6hAO6whrjMvtB26KymvosDLny+he1ekKKdDPasirTUwsx24LCm/GsqxpTeh5l6kKaZHPqojrA=="
+    ],
+    "flush": "MRuZXeaiKqRNRagkqzo1rh+zLiy6HL8oJrWlzN6iLKRUSKclqjw3/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+   },
+   {
+    "frames": [
+     "K4wNpAAmjQypgSGOC66CHZAJuIQbkgjEhRiVB+KGFpcGTogTmgQ9iRGcAzOKD58CLIsOowEnjQyogSKOC62CHo8KtYMckQm/hRmUB9aGF5YGWYcUmQVAiBKbBDaKD54CLYsOogEojA2ngSOOC6yCH48KsoMckQm8hBqTCM2GF5YGaIcVmAVFiBKbBDiJEJ0DL4sOoAEqjA2lgCWNDKqBIA=="
+    ],
+    "flush": "jguvgx2QCbmEG////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+   },
+   {
+    "frames": [
+     "/UUyL66yw81tSz00P6m2v8t3SzwzLcetw85nRzsyLq+yxs9jSTwzO6q3wc1qSTsyz6m5v9FeRTkxLbKzyNRdRjsyOKu4xNBhRzox3qm6wNVbQzgwLLWzytlYQzkxNay5xtVcRTkwdqq7wthXQTcvtay9xeNTQTgwMq26ydpYQzgvWau8xdxTPzYvuKy+xutPPzczrLC+x+dUQTcvTKu9xw==",
+     "31A/NS68rL/J9U0+NTGtsb/J9E8/Ni5FrL7K504+NC3ArcDKeko9NC+uscLMdU0+NT+ptr7K/E09My3HrcHMbUg7My6vscTOaUo9NDuqt7/McUs8Ms6ouL7PY0c6Mi2yssbRX0c7Mzirt8LOZ0k7Mt2pub/SXkU5MSy0ssjWW0U6MjWsuMXSX0Y6MXequsHVWkM4MLWsvMPeVkI5MTKtuQ==",
+     "yNdbRDkwWaq7w9hWQTcvuKy9xeVRQDcvMK66y9xWQjgvTau8xtxTPzYuvKy+x+xOPzYyrLC/yOxRQDcvRay9yOFPPjUuv6y/yfhMPTUwrrDAyv5OPzY/qbW9yPBOPTQtxq3Ay3dKPDQvr7HDzW5LPTU8qra/y3xMPTMtzq3CzWxIOzIusbHFz2VJPDQ5q7fBzW1KPDLdqbi+z2JGOjEttA==",
+     "scfTXUY7Mzast8TQZEg7MXipub/SXUQ5MCy3ssnYWUQ5MTOtuMfVXUY6MFmqusLVWUI4L7irvMTfVEE4MDCuucnaWEM5ME2ru8TZVkE3L7yrvcbmTz83MqyvvsbnVEE4L0WrvMfdUj82Lr+svsfuTT42MK2vv8nzTz83Lz+svcnkTz41Lsasv8n6Sz00L6+wwct4TT41PKm1vsn2Tj00LQ==",
+     "za3Ay3VJPDMusbDDzmpKPTQ5qrbAzHZMPDPdqLi+zWhIOjIttLDF0WFHOzM2q7bDzmpJPDJ4qbm/z2FGOTEst7HI1VxFOjIzrLfF0mFHOzFaqrrB0l1EOTC4q7vC3FdDOTEwrbjI11tFOTBNqrvD1llCOC+8q7zE4FJANy8ur7nL3FZDOC9Gq7zF2lVANy6/q73G508/NjGtr7/H61JANw==",
+     "Lz+svMjfUj82LsasvsjvTT41L6+vwMr6Tj82PKm0vsjtTz41Ls2sv8r9Szw0LrGvwsxxSz01Oaq1v8r8TT00LdutwcxzSTszLbOwxM9nSTw0Nqu2wc1wSzwzeam4vs5nRzoxLbawxtJeRjszM6y2xM9mSTsyWqm5v89gRjkwLLmwyNZaRDoxMK23x9ReRjoxTaq6wtNcRDgvu6u8w91VQg==",
+     "ODAurrjK2VlEOTBGq7vE11hCNy+/q7zE4VE/NzGtrr7G5lRCOC8/q7zH3FVANi7Gq73G6U4+Ni+vr7/J708/Ny87rL3J4FE/NS7NrL7I8Uw9NS6wr8DLfE0+NjqqtL7J8U4+NS3brL/K/ko8My6zr8PNbEo9NTertcDLe0w9NHqot73MbUk7Mi22r8XPY0g8MzSstsPObEo8M1upuL/OZg==",
+     "RzoxLLmvx9NcRToyMa22xdJhSDsyTqq5wNBfRTkwu6q7wdpYQzkxL663yNdbRjoxRqq6w9VbQzgvv6u8w91UQTgwLq+4y9tWQzkwP6u7xdlYQjcvxau9xeNQPzYwrq6+x+pSQTgvO6y8yN1TQDYuzau+x+pOPjUvsK6/yfdOPzc6qrO+yOpQPzUu26y+yfJMPTQus6/BzHRMPTU3qrS/yg==",
+     "904+NC38rL/Lf0o8My22r8POaEk8NDSstcHNcks9NFupt77MbEk7Mi24r8XQX0c7MzGttsTPZ0k8M06puL/OZUc6MSy8r8fUW0Q6MS+utsfUXkc7MkaqucHSXkU5ML+qu8HaV0I4MC6vt8rZWUQ5MT+rusTWW0M4L8WrvMPeU0A3MK6uvcbkVEI4MDusu8faVkE3L82rvcXkTz82L7Cuvg==",
+     "yO5PPzcvOK28yt5SQDYu2qu+x+pNPjUus67Ayv5NPjY3qrO+ye5PPzUu+6y/yfNLPTQuta7CzG5KPTU0q7TAy31NPTRbqLe9y3VKPDItuK/EzmVIPDMxrLXDzmxLPDNOqbi+zWtIOzEsvK/G0V5GOjIvrrXG0WJIOzNGqrnAz2RGOjC/qrrA11pEOTEur7bI1lxGOjE/qrnD015FOTDFqg==",
+     "u8LbVkE4MC2wtsvbVkM5MDurusbXWUM4L82rvMTeUj83L6+uvsfoUkE4Lzisu8jbVUE3L9qrvcbkTz41L7Kuv8nzTj83N6qyvsfoUj82LvqrvsjrTT00LrWuwMt4TD41Nauzv8r2Tj41Ll2sv8r0SzwzLbiuws1qSTw0Mqy0wsx0TD00Tqm3vsxySjsyLbyuxM9jRzszL620xM9nSjwzRw=="
+    ],
+    "flush": "qbi/zmpIOjEsv67G0l5FOjIurrXH015HOzI/qrnB0GFGOTDFqrrA2FlDOTAtsLXK2FlFOjE8/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////w=="
+   }
+  ],
+  "endpointer": [
+   [],
+   [
+    {
+     "type": "speech_start"
+    }
+   ],
+   [],
+   [
+    {
+     "type": "speech_end",
+     "len": 48000,
+     "sum": 4077282
+    }
+   ],
+   [],
+   [
+    {
+     "type": "speech_start"
+    }
+   ],
+   [],
+   [
+    {
+     "type": "barge_in"
+    },
+    {
+     "type": "speech_start"
+    }
+   ],
+   [
+    {
+     "type": "speech_end",
+     "len": 40320,
+     "sum": 3825862
+    }
+   ]
+  ],
+  "chunker": [
+   [
+    "Hello there.",
+    "This is the second sentence, e.g. this one."
+   ],
+   [
+    "Ok. Number 3. item and Dr. Who are here!",
+    "Done?"
+   ],
+   [
+    "Intro line.",
+    "After code, prose goes on."
+   ],
+   [
+    "Short. Another short one.",
+    "Then a much longer sentence follows here; it goes on and on, with clauses, and more words – until it ends.",
+    "New para with a link and code."
+   ],
+   [
+    "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+    "word word word word word word word word word word word word word word word word word word word word word word word word word word"
+   ],
+   [
+    "Grüße aus München — schön, dass Sie anrufen.",
+    "Ich höre zu… Was kann ich tun?",
+    "Sagen Sie es mir."
+   ]
+  ],
+  "endcall": [
+   {
+    "parts": [
+     "Bye! ",
+     "",
+     ""
+    ],
+    "endCall": true
+   },
+   {
+    "parts": [
+     "a ",
+     "[E"
+    ],
+    "endCall": false
+   },
+   {
+    "parts": [
+     "x  y ",
+     ""
+    ],
+    "endCall": true
+   },
+   {
+    "parts": [
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     "",
+     " tail",
+     ""
+    ],
+    "endCall": true
+   }
+  ],
+  "wire": {
+   "twilio": {
+    "read": [
+     {
+      "type": "start",
+      "callId": "CA1",
+      "streamId": "MZ1"
+     },
+     {
+      "type": "start",
+      "callId": "CA1",
+      "streamId": "MZ2"
+     },
+     {
+      "type": "media",
+      "payload": "AAA"
+     },
+     {
+      "type": "other"
+     },
+     {
+      "type": "other"
+     },
+     {
+      "type": "mark",
+      "name": "reply-1"
+     },
+     {
+      "type": "stop"
+     },
+     {
+      "type": "other"
+     },
+     {
+      "type": "other"
+     }
+    ],
+    "audio": {
+     "event": "media",
+     "streamSid": "S1",
+     "media": {
+      "payload": "QUJD"
+     }
+    },
+    "clear": {
+     "event": "clear",
+     "streamSid": "S1"
+    },
+    "mark": {
+     "event": "mark",
+     "streamSid": "S1",
+     "mark": {
+      "name": "reply-1"
+     }
+    }
+   },
+   "telnyx": {
+    "read": [
+     {
+      "type": "start",
+      "callId": "v3:1",
+      "streamId": "s1"
+     },
+     {
+      "type": "media",
+      "payload": "AAA"
+     },
+     {
+      "type": "mark",
+      "name": "m"
+     },
+     {
+      "type": "error",
+      "detail": "Bad frame"
+     },
+     {
+      "type": "error",
+      "detail": "error"
+     },
+     {
+      "type": "other"
+     },
+     {
+      "type": "stop"
+     }
+    ],
+    "audio": {
+     "event": "media",
+     "media": {
+      "payload": "QUJD"
+     }
+    },
+    "clear": {
+     "event": "clear"
+    },
+    "mark": {
+     "event": "mark",
+     "mark": {
+      "name": "reply-1"
+     }
+    }
+   },
+   "plivo": {
+    "read": [
+     {
+      "type": "start",
+      "callId": "u1",
+      "streamId": "p1"
+     },
+     {
+      "type": "media",
+      "payload": "AAA"
+     },
+     {
+      "type": "mark",
+      "name": "reply-2"
+     },
+     {
+      "type": "other"
+     },
+     {
+      "type": "stop"
+     }
+    ],
+    "audio": {
+     "event": "playAudio",
+     "media": {
+      "contentType": "audio/x-mulaw",
+      "sampleRate": 8000,
+      "payload": "QUJD"
+     }
+    },
+    "clear": {
+     "event": "clearAudio",
+     "streamId": "S1"
+    },
+    "mark": {
+     "event": "checkpoint",
+     "streamId": "S1",
+     "name": "reply-1"
+    }
+   }
+  },
+  "wav": [
+   {
+    "rate": 24000,
+    "pcm": "XuUd/twWHPHaCRrk2fyYFdjvlgjW4pX7VBSU7lIHkuFR+hATUO0OBs0eDfnMEQzsygSJHcn3iBDI6oYDRRyF9kQPhOlCAgEbQfUADkDo/gC9Gf3zvAz85rv/eRi58ngLuOV3/jUXdfE0CnTkM/3xFTHw8Agw4+/7rRTt7qwH7OGr+mkTqe1oBicfZ/klEmXsJAXjHSP44RAh6+ADnxzf9p0P3emcAlsbm/VZDpnoWAEXGlf0FQ1V5xQA0xgT89ELEebQ/o8Xz/E="
+   },
+   {
+    "rate": 22050,
+    "pcm": "8QEr0ZUVz+Q5KXP4rccXDFHbux/17i++mQLT0T0Wd+XhKRv5hT2/DPnbYyCd7wc0QQN70uUWH+aJKsP5/chnDaHcCyFF8H+/6QMj040Xx+YxK2v61T4PDkndsyHt8Fc1kQTL0w=="
+   },
+   {
+    "rate": 16000,
+    "pcm": "AEABgAAg/38A8AAA"
+   },
+   {
+    "error": "Unsupported WAV encoding (format 1, 8-bit); expected 16-bit PCM or 32-bit float."
+   },
+   {
+    "error": "WAV file has no audio data."
+   },
+   {
+    "error": "Not a WAV file (no RIFF/WAVE header)."
+   }
+  ],
+  "unspoken": [
+   [
+    "Also windy."
+   ],
+   [
+    "It is sunny."
+   ],
+   [],
+   [
+    "First. Second.",
+    "Third."
+   ]
+  ],
+  "spoken": [
+   "yes",
+   "yes",
+   "no",
+   "no",
+   null,
+   "yes",
+   null,
+   "yes"
+  ]
+ },
+ "phone assistant": {
+  "replies": [
+   "It is sunny.\n\nAnything else?\n\nAnything else? Also windy today.",
+   "Let me check.\n\nI need your permission to use delete old files. Say yes to allow it, or no.",
+   "Deleted them.\n\nLet me check. Deleted them.",
+   "Book for two at eight? Say yes or no.",
+   "It is noon.",
+   "It is the eleventh.",
+   "I need your permission to use deploy. Say yes to allow it, or no."
+  ],
+  "log": [
+   [
+    "send",
+    "What's the weather?"
+   ],
+   [
+    "send",
+    "Delete the old files"
+   ],
+   [
+    "permission",
+    "p1",
+    true
+   ],
+   [
+    "send",
+    "Book a table"
+   ],
+   [
+    "approval",
+    "a1",
+    false,
+    "maybe later, first tell me the time"
+   ],
+   [
+    "send",
+    "maybe later, first tell me the time"
+   ],
+   [
+    "send",
+    "And the date?"
+   ],
+   [
+    "send",
+    "Ship it"
+   ],
+   [
+    "permission",
+    "p2",
+    false
+   ]
+  ]
+ },
+ "phone assistant lifecycle": {
+  "cases": [
+   {
+    "log": [
+     [
+      "permission",
+      "p1",
+      true
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "permission",
+      "p1",
+      false
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "permission",
+      "p1",
+      false
+     ],
+     [
+      "send",
+      "yes but check first"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "permission",
+      "p1",
+      false
+     ]
+    ],
+    "replies": []
+   },
+   {
+    "log": [
+     [
+      "send",
+      "yes"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "approval",
+      "a1",
+      true,
+      "YES, please!"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "approval",
+      "a1",
+      false,
+      "Nein danke."
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "approval",
+      "a1",
+      false,
+      "yes but check first"
+     ],
+     [
+      "send",
+      "yes but check first"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "approval",
+      "a1",
+      false,
+      ""
+     ]
+    ],
+    "replies": []
+   },
+   {
+    "log": [
+     [
+      "send",
+      "yes"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "send",
+      "yes"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "send",
+      "yes"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "send",
+      "yes"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "permission",
+      "p1",
+      true
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "permission",
+      "p1",
+      false
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [
+     [
+      "send",
+      "Hello world"
+     ]
+    ],
+    "replies": [
+     ""
+    ]
+   },
+   {
+    "log": [],
+    "replies": [
+     ""
+    ]
+   }
+  ]
+ }
+}

@@ -5,7 +5,7 @@
 //! in step): the frames Node sent for a refused and a foreign `chat.steer`
 //! and for a `chat.interject`, and the rows of the baseline's turn.
 //! `node_turns()` is `tests/agent_service_node_turns.json`, recorded from Node
-//! by `tests/agent-service-record-peer.ts` with the socket kept open past
+//! with the socket kept open past
 //! `chat.response`: the baseline's `chat.send` turn with its `session.stats`
 //! (`node_turns_fixture` checks it against the baseline), and a `chat.steer`
 //! that reaches the running root. The Rust service runs the same frames
@@ -19,9 +19,6 @@
     clippy::large_futures
 )]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
 #[path = "../../octipus-models/tests/common/fake_provider.rs"]
 mod fake_provider;
 use fake_provider::FakeProvider;
@@ -58,9 +55,7 @@ fn fixture() -> Value {
     .unwrap()
 }
 
-/// `tests/agent_service_node_turns.json`, recorded from Node by
-/// `tests/agent-service-record-peer.ts` (re-record with
-/// `RECORD_AGENT_SERVICE_NODE_FIXTURE=1`, see `node_turns_fixture`).
+/// `tests/agent_service_node_turns.json`, recorded from Node.
 ///
 /// Differs from Node on purpose: `run_skill_script` refuses JavaScript (D14),
 /// so its description is shorter and every context count is
@@ -716,28 +711,8 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
     }
 }
 
-/// Re-records `tests/agent_service_node_turns.json` from Node when
-/// `RECORD_AGENT_SERVICE_NODE_FIXTURE=1` (boots Node with a throwaway
-/// Postgres container through the conformance harness and removes both).
 #[test]
 fn node_turns_fixture() {
-    if std::env::var_os("RECORD_AGENT_SERVICE_NODE_FIXTURE").is_some() {
-        let root = node_reference();
-        let status = std::process::Command::new(root.join("node_modules/.bin/tsx"))
-            .args([
-                "--tsconfig",
-                "tsconfig.json",
-                "--import",
-                "./scripts/md-loader.mjs",
-            ])
-            .arg(in_node_reference(
-                &manifest().join("tests/agent-service-record-peer.ts"),
-            ))
-            .current_dir(&root)
-            .status()
-            .expect("the repository's node_modules (tsx) is required");
-        assert!(status.success());
-    }
     let fx = node_turns();
     assert_eq!(fx["unmatched"], json!(0));
     // Node's turn is the conformance baseline's: the same frames but
@@ -1179,24 +1154,8 @@ async fn a_cleared_conversation_and_a_stopped_queue_answer_like_node() {
 
 #[test]
 fn the_classifier_matches_node_on_a_corpus() {
-    // Node's answers (src/core/agent/classifier.ts), recorded with
-    // `RECORD_CLASSIFIER_FIXTURE=1` through tests/agent_service_classifier_peer.ts.
+    // Node's saved answers (src/core/agent/classifier.ts).
     let path = manifest().join("tests/agent_service_classifier.json");
-    if std::env::var_os("RECORD_CLASSIFIER_FIXTURE").is_some() {
-        let out = std::process::Command::new(node_reference().join("node_modules/.bin/tsx"))
-            .arg(in_node_reference(
-                &manifest().join("tests/agent_service_classifier_peer.ts"),
-            ))
-            .env("TSX_TSCONFIG_PATH", node_reference().join("tsconfig.json"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        std::fs::write(&path, out.stdout).unwrap();
-    }
     let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(cases.len() > 50);
     for case in cases {

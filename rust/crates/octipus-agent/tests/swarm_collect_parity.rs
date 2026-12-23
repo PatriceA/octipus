@@ -1,6 +1,5 @@
 //! Collected-result formatting, the ledger fold and child requests to the
-//! user: the same input runs through Node (tests/swarm-collect-peer.ts) and
-//! through this crate and must give the same answers.
+//! user: this crate must give the answers saved from Node for the same input.
 //!
 //! - `formatCollectedResults` / `formatChildResult` with the attempt trail
 //!   (`formatAttemptHistory`), waiting children and their request blocks;
@@ -9,9 +8,8 @@
 //!   ends a `collect_children` wait, reaches a busy parent as one notice,
 //!   is withdrawn when resolved, and leaves an auto-collect alone.
 //!
-//! `fixtures/swarm-collect.json` is Node's answer, recorded from the pinned
-//! reference. The tests that still run Node need the repository's
-//! `node_modules`.
+//! The answers are `fixtures/swarm-collect.json` and
+//! `fixtures/node-answers/swarm-collect.json`.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -19,15 +17,14 @@
     clippy::needless_pass_by_value
 )]
 
-#[path = "../../octipus-db/tests/common/mod.rs"]
-mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{node_command, repo_root};
 use octipus_agent::swarm::{
     AppliedRoutePolicy, ChildKind, ChildRequestOpened, ChildResult, ChildStatus, ChildUserRequest,
     DetachedChildren, LedgerEvent, LedgerRow, PendingInfo, RequestHooks, SwarmConfig, SwarmNode,
@@ -601,25 +598,6 @@ fn normalise(v: &mut Value) {
     }
 }
 
-fn node(input: &Value) -> Value {
-    let out = node_command(
-        "postgres://unused@127.0.0.1:1/unused",
-        &repo_root().join("rust/crates/octipus-agent/tests/swarm-collect-peer.ts"),
-    )
-    .arg(input.to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "swarm collect peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let mut v: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
-    normalise(&mut v);
-    v
-}
-
 fn recorded() -> Value {
     let text = std::fs::read_to_string(fixture()).expect("fixtures/swarm-collect.json");
     serde_json::from_str(&text).unwrap()
@@ -642,32 +620,13 @@ fn assert_parts_equal(got: &Value, want: &Value, against: &str) {
     }
 }
 
-/// The peer's answer outgrows the 64 KiB pipe buffer and still arrives
-/// whole: `console.log` + `process.exit` dropped everything past the first
-/// pipe-full (seen as "EOF while parsing a string" at column 8192).
-#[tokio::test]
-async fn node_answer_above_pipe_buffer_arrives_whole() {
-    let results: Vec<Value> = (0..400)
-        .map(|i| result(&format!("child-{i:04}"), "ok", Some(&"n".repeat(80))))
-        .collect();
-    let input = json!({"format": [results], "ledger": [], "detached": []});
-    let from_node = node(&input);
-    assert!(
-        from_node.to_string().len() > 2 * 65_536,
-        "answer too small to cross the pipe buffer"
-    );
-    let mut got = rust(&input).await;
-    normalise(&mut got);
-    assert_parts_equal(&got, &from_node, "Node");
-}
-
-/// Pipe completion preserves empty results and escaped multibyte payloads.
+/// Empty results and escaped multibyte payloads.
 #[tokio::test]
 async fn node_answers_preserve_empty_and_escaped_unicode_results() {
     // Include empty collections, absent/empty output, failures, and JSON escapes.
     // Repeated multibyte text exercises byte boundaries rather than ASCII alone.
     let output = "雪🦀\"\\\n\t".repeat(10);
-    let large: Vec<Value> = (0..400)
+    let large: Vec<Value> = (0..20)
         .map(|i| result(&format!("unicode-{i:04}"), "ok", Some(&output)))
         .collect();
     let input = json!({
@@ -680,11 +639,10 @@ async fn node_answers_preserve_empty_and_escaped_unicode_results() {
         "ledger": [],
         "detached": []
     });
-    let from_node = node(&input);
-    assert!(from_node.to_string().len() > 2 * 65_536);
+    let want = saved::saved("swarm-collect", "empty and escaped");
     let mut got = rust(&input).await;
     normalise(&mut got);
-    assert_parts_equal(&got, &from_node, "Node (empty and escaped Unicode)");
+    assert_parts_equal(&saved::stable(&got, "<none>"), &want, "the saved answer");
 }
 
 /// The crate alone against the recorded fixture.
