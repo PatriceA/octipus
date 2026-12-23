@@ -58,7 +58,7 @@ Order:
      and provider terms" docs page with a risk-by-use table. A login that
      several people use gets a clear warning; nothing is blocked.
    - The My models form says what each CLI accepts.
-   - A second login of one provider as a backup gets a warning too. Octipus
+   - Topics says when a backup runs on the same login as the primary. Octipus
      builds no account switcher.
 2. **Quick wins.**
    - Wait for a usage-limit reset, then resume.

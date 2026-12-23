@@ -16,7 +16,7 @@ Decided 2026-12-23, after re-reading the providers' terms:
 - A Claude login that several people use gets the same clear warning as any
   other vendor's. The block planned on 2026-11-25 is dropped (F5).
 - Octipus gives honest warnings and does not police its users. That also covers
-  pasted Claude tokens (F5) and a second login as a backup (F8).
+  pasted Claude tokens (F5) and backup models (F8).
 
 Companion plan: [steering-v2-2026-11.md](steering-v2-2026-11.md).
 
@@ -602,7 +602,9 @@ or household, so there is no exception to point to:
 explains nothing. A second person cannot add a second ChatGPT or Google
 subscription at all.
 - Say per CLI what goes in the field: Claude takes a token from
-  `claude setup-token` or an API key; Codex, Gemini and Vibe take an API key.
+  `claude setup-token` or an API key; Codex takes an API key. No other CLI is
+  accepted as a personal model (`check_model_id` in `routes/models_me.rs`
+  refuses Antigravity and Vibe).
 - Test the Claude token path with a second account. It is unverified.
 
 **Pasted Claude tokens stay** (decided 2026-12-23). Anthropic says developers
@@ -718,7 +720,7 @@ How the others handle it (checked 2026-11-28 in their repositories):
 
 We take OpenBot's honesty and structure. We avoid t3code's guarantee, which Octipus cannot give.
 
-### F8. A second login as backup: warn, don't refuse
+### F8. Backup on the same login: say so, don't refuse
 
 Changed 2026-12-23: the refusal planned on 2026-11-28 is dropped.
 
@@ -729,16 +731,18 @@ on 2026-12-23 do not name rotation in so many words; Google's names "pooling".
 
 1. **Octipus builds no account switcher:** nothing that collects several logins
    of one vendor and moves between them at a limit.
-2. **A backup the user sets themselves works as configured,** also when it is
-   another subscription login of the same vendor. Saving it shows: "Both models
-   run on a subscription login of {provider}. Using a second login to get past
-   a usage limit can get the accounts closed. Another provider or an API key
-   avoids this."
-3. **At run time** fallback follows the configured backup, without a second
-   warning. Waiting for the reset (A1) stays available.
+2. **A backup the user sets works as configured.** Topics bind install models
+   only, and a machine holds one login per CLI. Two models of one CLI therefore
+   share a login, and a second login cannot be set there. The Topics page says
+   so: "Primary and backup both run on this machine's {CLI} login, so a usage
+   limit can stop both."
+3. **The risk of a second login** (accounts can be closed) is described in the
+   documentation.
+4. **At run time** fallback follows the configured backup. Waiting for the
+   reset (A1) stays available.
 
-Tests: the warning appears for two logins of one vendor and not for an API key
-or another vendor; the binding is saved either way.
+Tests: the note appears for two models on one login and not for an API key or
+another vendor; the binding is saved either way.
 
 Effort: low.
 
@@ -928,8 +932,8 @@ extensions they need are in their own plan:
 ## Order
 
 1. **Provider terms:** F7 with F5 (information bubble, shared-login warning,
-   documentation, clearer My models form) and F8 (warning for a second login
-   as backup).
+   documentation, clearer My models form) and F8 (note for a backup on the
+   same login).
 2. **Quick wins:** A1, A3, E4, C6, G4 (the decision table), then A2 once
    measured.
 3. **Adoption:** G2 (first real task), G3 (import), G1 (consent cards), G4
