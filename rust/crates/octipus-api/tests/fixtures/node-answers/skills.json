@@ -1,0 +1,199 @@
+{
+ "mounted folders": [
+  {
+   "id": "external:octipus-project:proj",
+   "name": "Project",
+   "category": "general",
+   "description": "About Project",
+   "content": "# Project\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:octipus-project:proj",
+     "location": "octipus-project",
+     "path": "<root>/project/.octipus/skills/proj.md"
+    }
+   ]
+  },
+  {
+   "id": "external:agents-user:1:2:3:4:5:6:7:8:ok:SKILL",
+   "name": "Deep enough",
+   "category": "general",
+   "description": "About Deep enough",
+   "content": "# Deep enough\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:agents-user:1:2:3:4:5:6:7:8:ok:SKILL",
+     "location": "agents-user",
+     "path": "<root>/home/.agents/skills/1/2/3/4/5/6/7/8/ok/SKILL.md"
+    }
+   ]
+  },
+  {
+   "id": "external:agents-user:group:nested:Skill",
+   "name": "Nested",
+   "category": "general",
+   "description": "Structured",
+   "content": "",
+   "principles": [
+    "one"
+   ],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [
+    "a",
+    "b"
+   ],
+   "sources": [
+    {
+     "id": "external:agents-user:group:nested:Skill",
+     "location": "agents-user",
+     "path": "<root>/home/.agents/skills/group/nested/Skill.md"
+    }
+   ]
+  },
+  {
+   "id": "external:agents-user:scripted:SKILL",
+   "name": "Shared",
+   "category": "general",
+   "description": "About Shared",
+   "content": "# Shared\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:agents-user:scripted:SKILL",
+     "location": "agents-user",
+     "path": "<root>/home/.agents/skills/scripted/SKILL.md"
+    }
+   ]
+  },
+  {
+   "id": "external:agents-user:shared:SKILL",
+   "name": "Shared",
+   "category": "general",
+   "description": "About Shared",
+   "content": "# Shared\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:agents-user:shared:SKILL",
+     "location": "agents-user",
+     "path": "<root>/home/.agents/skills/shared/SKILL.md"
+    },
+    {
+     "id": "external:pi-user:linked:SKILL",
+     "location": "pi-user",
+     "path": "<root>/home/.pi/agent/skills/linked/SKILL.md"
+    },
+    {
+     "id": "external:codex-user:.system:shared:SKILL",
+     "location": "codex-user",
+     "path": "<root>/home/.codex/skills/.system/shared/SKILL.md"
+    }
+   ]
+  },
+  {
+   "id": "external:agents-user:tag-core:SKILL",
+   "name": "Tagged",
+   "category": "1",
+   "description": "About Tagged",
+   "content": "# Tagged\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:agents-user:tag-core:SKILL",
+     "location": "agents-user",
+     "path": "<root>/home/.agents/skills/tag-core/SKILL.md"
+    }
+   ]
+  },
+  {
+   "id": "external:agents-project:a:SKILL",
+   "name": "Project agents",
+   "category": "general",
+   "description": "About Project agents",
+   "content": "# Project agents\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:agents-project:a:SKILL",
+     "location": "agents-project",
+     "path": "<root>/project/.agents/skills/a/SKILL.md"
+    }
+   ]
+  },
+  {
+   "id": "external:claude-user:flat",
+   "name": "Flat",
+   "category": "ops",
+   "description": "About Flat",
+   "content": "# Flat\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:claude-user:flat",
+     "location": "claude-user",
+     "path": "<root>/home/.claude/skills/flat.md"
+    }
+   ]
+  },
+  {
+   "id": "external:claude-user:upper",
+   "name": "Upper",
+   "category": "general",
+   "description": "About Upper",
+   "content": "# Upper\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:claude-user:upper",
+     "location": "claude-user",
+     "path": "<root>/home/.claude/skills/upper.MD"
+    }
+   ]
+  },
+  {
+   "id": "external:cfg-0:c:SKILL",
+   "name": "Configured",
+   "category": "general",
+   "description": "About Configured",
+   "content": "# Configured\n\nBody.",
+   "principles": [],
+   "bestPractices": [],
+   "antiPatterns": [],
+   "frameworks": [],
+   "sources": [
+    {
+     "id": "external:cfg-0:c:SKILL",
+     "location": "cfg-0",
+     "path": "<root>/home/cfg/c/SKILL.md"
+    }
+   ]
+  }
+ ]
+}

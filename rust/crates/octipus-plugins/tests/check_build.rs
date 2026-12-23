@@ -36,6 +36,63 @@ fn a_rebuild_matches_the_shipped_entry_and_catches_a_tampered_one() {
     assert_ne!(check.shipped, check.built);
 }
 
+/// The SDK with its workspace manifest, copied to `root/rust`: an Octipus
+/// checkout elsewhere.
+fn sdk_checkout(root: &Path) -> std::path::PathBuf {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for item in std::fs::read_dir(from).unwrap() {
+            let item = item.unwrap();
+            let dst = to.join(item.file_name());
+            if item.file_type().unwrap().is_dir() {
+                copy(&item.path(), &dst);
+            } else {
+                std::fs::copy(item.path(), dst).unwrap();
+            }
+        }
+    }
+    let sdk = root.join("rust/crates/octipus-plugin-sdk");
+    copy(&sdk_dir(), &sdk);
+    let mut workspace: toml::Table = std::fs::read_to_string(sdk_dir().join("../../Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    workspace["workspace"]["members"] = vec!["crates/octipus-plugin-sdk"].into();
+    std::fs::write(root.join("rust/Cargo.toml"), workspace.to_string()).unwrap();
+    sdk
+}
+
+#[test]
+fn a_rebuild_does_not_depend_on_where_the_sdk_is() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = authored(root.path());
+    let checks: Vec<_> = std::thread::scope(|s| {
+        let runs: Vec<_> = ["a", "ci/work/store", "home/someone/octipus"]
+            .map(|place| {
+                let (dir, at) = (&dir, root.path().join(place));
+                s.spawn(move || {
+                    let sdk = sdk_checkout(&at);
+                    check_build(dir, &at.join("target"), Some(&sdk)).unwrap()
+                })
+            })
+            .into_iter()
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    for check in &checks {
+        assert!(check.identical(), "{checks:?}");
+    }
+}
+
+#[test]
+fn a_package_cannot_bring_its_own_sdk() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = authored(root.path());
+    std::fs::create_dir(dir.join(".octipus-plugin-sdk")).unwrap();
+    let err = check_build(&dir, &root.path().join("store-target"), None).unwrap_err();
+    assert!(err.to_string().contains("is reserved"), "{err}");
+}
+
 #[test]
 fn a_build_script_cannot_reach_the_network_or_host_files() {
     let root = tempfile::tempdir().unwrap();

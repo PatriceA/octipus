@@ -46,6 +46,7 @@ mod tests {
             output_mode: "inline",
             output_forced: false,
             spoken: false,
+            closing: None,
             lite: false,
             local: true,
             model: "m",

@@ -260,6 +260,7 @@ async fn chat_turn(
                 channel: body.channel.clone(),
                 forced_output_mode: body.output_mode,
                 spoken: body.spoken,
+                closing: None,
                 reservation: None,
                 attached_files: body.file_refs.clone(),
                 group_context: None,

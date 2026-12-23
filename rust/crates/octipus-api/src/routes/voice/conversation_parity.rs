@@ -1,8 +1,7 @@
-//! Differential test of the conversation socket's reply side: the same chat
-//! events and client controls through Node's `VoiceSession`
-//! (src/voice/session.ts, run with the repo's `tsx`) and through
-//! [`Conversation`], compared frame for frame along with what each asked to
-//! be spoken.
+//! The conversation socket's reply side: chat events and client controls
+//! through [`Conversation`], compared frame for frame, along with what it
+//! asked to be spoken, with the answers saved from Node's `VoiceSession`
+//! (`tests/fixtures/node-answers/voice.json`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 use std::sync::{Arc, Mutex};
@@ -14,57 +13,8 @@ use serde_json::{Value, json};
 use super::assistant::TurnEvent;
 use super::conversation::{Conversation, ConversationDeps, Ears, Options};
 use super::engines::SpeechStream;
-use super::media_parity::node;
 
-const SESSION: &str = r"
-const root = process.argv[2];
-const { VoiceSession } = await import(`${root}/src/voice/session.ts`);
-let raw = '';
-for await (const c of process.stdin) raw += c;
-const input = JSON.parse(raw);
-const out = [];
-let handler = null;
-const tick = () => new Promise((r) => setTimeout(r, input.tickMs));
-const deps = {
-  resolveStt: async () => ({ name: 'fake', engine: { dispose: async () => {} } }),
-  transcribe: async () => 'unused',
-  speak: async (text) => {
-    out.push({ speak: text });
-    if (text.includes('FAIL')) throw new Error('synthesis refused');
-    return {
-      model: 'fake tts',
-      sampleRate: 24000,
-      chunks: (async function* () {
-        const pcm = Buffer.alloc(text.length * 48, text.length % 251);
-        const size = input.chunkSize ?? Math.max(1, pcm.length);
-        for (let at = 0; at < pcm.length; at += size) yield pcm.subarray(at, at + size);
-      })(),
-    };
-  },
-  subscribe: (h) => { handler = h; return () => { handler = null; }; },
-};
-const s = new VoiceSession(
-  { userId: 'u1', sessionId: 's1', speak: input.speak, audio: input.audio, partials: false },
-  deps,
-  (msg, bin) => { out.push(msg); if (bin) out.push({ binary: bin.length, first: bin[0] ?? null }); },
-);
-await s.start();
-for (const step of input.steps) {
-  out.push({ step: step.do });
-  switch (step.do) {
-    case 'event': handler?.(step.event); break;
-    case 'say': s.say(step.text); break;
-    case 'expect': s.expectReply(); break;
-    case 'interrupt': s.interrupt(); break;
-    case 'played': s.playbackEnded(); break;
-  }
-  await tick();
-}
-await s.close();
-console.log(JSON.stringify({ out }));
-";
-
-/// Pause after each step, on both sides. A reply's playback (at most ~80 ms of
+/// Pause after each step. A reply's playback (at most ~80 ms of
 /// fake audio between two steps) must have gone quiet before the next step,
 /// with room for a loaded machine: at 40 ms the margin was 15 ms and the full
 /// workspace run raced it.
@@ -264,7 +214,10 @@ async fn conversation_provider_chunking_records_frame_parity_gap() {
                     {"do": "played"},
                 ],
             });
-            let n = node(SESSION, &input)["out"].clone();
+            let n = crate::saved::saved(
+                "voice",
+                &format!("conversation {audio}, chunks of {chunk_size}"),
+            );
             let r = rust_session(&input).await;
             if audio == "wav" {
                 assert_eq!(r, n, "WAV must remain identical for chunk {chunk_size}");
@@ -306,7 +259,7 @@ async fn conversation_provider_chunking_records_frame_parity_gap() {
 async fn conversation_replies_match_node() {
     for (speak, audio) in [(true, "pcm"), (true, "wav"), (false, "pcm")] {
         let input = json!({ "speak": speak, "audio": audio, "tickMs": TICK_MS, "steps": steps() });
-        let n = node(SESSION, &input)["out"].clone();
+        let n = crate::saved::saved("voice", &format!("conversation, speak {speak}, {audio}"));
         let r = rust_session(&input).await;
         // The client's frames in order, and the synthesis requests in order;
         // when a prefetch starts relative to a frame is scheduling.

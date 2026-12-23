@@ -1,26 +1,21 @@
-//! Tasks tool parity: the same calls run through Node's handlers
-//! (tests/tasks-peer.ts, src/tools/tasks/index.ts) and through
-//! [`octipus_api::Tasks`], each against its own copy of one migrated and
-//! seeded database. Answers and the resulting `tasks`, `task_user_state`,
+//! Tasks tool parity: calls run through [`octipus_api::Tasks`] against a
+//! migrated and seeded database. Answers and the resulting `tasks`, `task_user_state`,
 //! `task_comments`, `task_note_links`, `task_mutated` audit and
-//! `notifications` rows (the wakeups' §2.1 obligations) must be equal, with
+//! `notifications` rows (the wakeups' §2.1 obligations) must equal the ones
+//! saved from Node's handlers (src/tools/tasks/index.ts) for the same seed, with
 //! write stamps (`<now>`), today's date and new ids masked (new ids numbered
 //! by first appearance across answers and rows together, so a row pointing at
 //! the wrong new id differs). Other fresh times keep their time of day and
 //! their day relative to today, so scheduling differences still show. Seeded
-//! times (2020, 2030, 2099) are kept. `fixtures/tasks.json` is Node's result,
-//! recorded from the pinned reference.
+//! times (2020, 2030, 2099) are kept. The answers are in `fixtures/tasks.json`
+//! and `fixtures/node-answers/tasks.json`.
 //!
 //! Deliberate differences are checked by Rust-only tests below: a database
 //! error answers `Task query failed.` (known issue #10), `dueToday` ends in
 //! the user's zone, and the unported paths (`todos_from_note` in a space or
 //! with an embedding model, a space turn without the front's state) say so.
-//! Space turns run against Node below (`space_turns_match_node`). `todos_from_note` runs against Node
-//! below, note body and links included. Personal note-line ticks also run against
-//! Node below, including Markdown boundaries and unchanged lines.
 //!
-//! Needs Docker (label `octipus-rust-test=1`, removed on drop); the tests that
-//! still run Node also need the repository's `node_modules`.
+//! Needs Docker (label `octipus-rust-test=1`, removed on drop).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -30,9 +25,10 @@
 )]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use octipus_api::pipeline::Native;
@@ -480,51 +476,6 @@ fn snapshot(answers: Vec<Value>, rows: Value) -> Value {
     mask(&json!({ "answers": answers, "rows": rows }))
 }
 
-fn node(url: &str, ops: &[Value]) -> Vec<Value> {
-    node_with(url, ops, &[])
-}
-
-/// `node` with extra `--import` preloads, run before the peer.
-fn node_with(url: &str, ops: &[Value], preloads: &[&Path]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-    for preload in preloads {
-        cmd.arg("--import").arg(preload);
-    }
-    let out = cmd
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-api/tests/tasks-peer.ts"))
-        .arg(Value::Array(ops.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "tasks peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 fn context(ctx: &Value) -> ToolContext {
     let s = |k: &str| ctx.get(k).and_then(Value::as_str).map(str::to_owned);
     ToolContext {
@@ -591,32 +542,24 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-async fn databases(url: &str, pool: PgPool) -> (String, String) {
+async fn database(url: &str, pool: PgPool) -> String {
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-        let db = PgPool::connect(&url.replace("/octipus", &format!("/{name}")))
-            .await
-            .unwrap();
-        sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
-            .execute(&db)
-            .await
-            .unwrap();
-        db.close().await;
-    }
     admin.close().await;
-    (
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    let url = url.replace("/octipus", "/rust_side");
+    let db = PgPool::connect(&url).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
+    url
 }
 
 fn recorded() -> Value {
@@ -636,42 +579,11 @@ fn rust_schemas() -> Value {
     )
 }
 
-/// The peer's answer outgrows the 64 KiB pipe buffer and still arrives whole
-/// and parseable before it exits. A preload defers every stdout write by one
-/// event-loop turn, so a peer that exits right after `console.log` loses its
-/// output every time, not only under load (C2 run 20261211T190053Z: "EOF
-/// while parsing a string" at column 8192).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn node_answer_above_pipe_buffer_arrives_whole() {
-    let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, _) = databases(&url, pool).await;
-    let dir = tempfile::tempdir().unwrap();
-    let defer = dir.path().join("defer-stdout.mjs");
-    std::fs::write(
-        &defer,
-        "const write = process.stdout.write.bind(process.stdout);\n\
-         process.stdout.write = (...args) => { setImmediate(() => write(...args)); return false; };\n",
-    )
-    .unwrap();
-    let ops = vec![json!({ "tool": "__schemas", "args": {}, "ctx": {} }); 64];
-    let answers = node_with(&node_url, &ops, &[&defer]);
-    let bytes = Value::Array(answers.clone()).to_string().len();
-    assert!(
-        bytes > 2 * 65_536,
-        "answer too small to cross the pipe buffer: {bytes}"
-    );
-    assert_eq!(answers.len(), ops.len());
-    let schemas = rust_schemas();
-    for (i, answer) in answers.iter().enumerate() {
-        assert_eq!(answer["result"], schemas, "answer {i} differs");
-    }
-}
-
 /// The recorded Node result, replayed against Rust alone (no Node needed).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_fixture() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (_, rust_url) = databases(&url, pool).await;
+    let rust_url = database(&url, pool).await;
     let db = PgPool::connect(&rust_url).await.unwrap();
     let got = snapshot(rust(&db, &ops()).await, rows(&db).await);
     let want = recorded();
@@ -1103,12 +1015,11 @@ async fn a_completed_line_todo_ticks_its_line() {
 
 /// Compare persisted note bodies as well as tool replies. A response-only
 /// comparison would miss a dropped tick, a changed fenced example or a
-/// pending tick that was never cleared. Both sides use isolated databases.
+/// pending tick that was never cleared.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn note_line_close_and_reopen_match_node_at_markdown_boundaries() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
     let state_sql = "SELECT jsonb_build_object(
         'body', body, 'sha', body_sha256, 'tags', tags,
@@ -1131,48 +1042,40 @@ async fn note_line_close_and_reopen_match_node_at_markdown_boundaries() {
             "- [ ] CRLF ^todo-abc123\r\nplain",
         ),
     ] {
-        for db in [&node_db, &rust_db] {
-            sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex'), tags = '{keep}' WHERE id = $2::uuid")
-                .bind(body).bind(N1).execute(db).await.unwrap();
-            sqlx::query(
-                "UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = $1::uuid",
-            )
+        sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex'), tags = '{keep}' WHERE id = $2::uuid")
+                .bind(body).bind(N1).execute(&rust_db).await.unwrap();
+        sqlx::query("UPDATE tasks SET status = 'open', completed_at = NULL WHERE id = $1::uuid")
             .bind(t(2))
-            .execute(db)
+            .execute(&rust_db)
             .await
             .unwrap();
-            sqlx::query("UPDATE task_note_links SET pending_checked = false WHERE task_id = $1::uuid AND note_id = $2::uuid")
-                .bind(t(2)).bind(N1).execute(db).await.unwrap();
-        }
+        sqlx::query("UPDATE task_note_links SET pending_checked = false WHERE task_id = $1::uuid AND note_id = $2::uuid")
+                .bind(t(2)).bind(N1).execute(&rust_db).await.unwrap();
         for (status, expected) in [("done", closed), ("open", body), ("in_progress", body)] {
             let call = op("update_task", json!({ "id": t(2), "status": status }));
-            let want = node(&node_url, std::slice::from_ref(&call));
+            let want = saved::saved("tasks", &format!("{status}: {body}"));
             let got = rust(&rust_db, std::slice::from_ref(&call)).await;
-            assert_eq!(mask(&json!(got)), mask(&json!(want)), "{status}: {body}");
-            let mut states = Vec::new();
-            for db in [&node_db, &rust_db] {
-                let raw = sqlx::query_scalar::<_, String>(state_sql)
-                    .bind(t(2))
-                    .bind(N1)
-                    .fetch_one(db)
-                    .await
-                    .unwrap();
-                states.push(serde_json::from_str::<Value>(&raw).unwrap());
-            }
-            assert_eq!(states[1], states[0], "{status}: {body}");
+            assert_eq!(mask(&json!(got)), want["answer"], "{status}: {body}");
+            let raw = sqlx::query_scalar::<_, String>(state_sql)
+                .bind(t(2))
+                .bind(N1)
+                .fetch_one(&rust_db)
+                .await
+                .unwrap();
+            let state = serde_json::from_str::<Value>(&raw).unwrap();
+            assert_eq!(state, want["state"], "{status}: {body}");
             // After a real save duplicate and stray markers stay removed.
             let expected = if status == "done" || body == closed {
                 expected.to_owned()
             } else {
                 closed.replacen("[x]", "[ ]", 1)
             };
-            assert_eq!(states[1]["body"], expected, "{status}: {body}");
-            assert_eq!(states[1]["validSha"], true);
-            assert_eq!(states[1]["tags"], json!(["keep"]));
-            assert_eq!(states[1]["pending"], Value::Null);
+            assert_eq!(state["body"], expected, "{status}: {body}");
+            assert_eq!(state["validSha"], true);
+            assert_eq!(state["tags"], json!(["keep"]));
+            assert_eq!(state["pending"], Value::Null);
         }
     }
-    node_db.close().await;
     rust_db.close().await;
 }
 
@@ -1487,17 +1390,14 @@ async fn note_state(db: &PgPool) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn todos_from_note_matches_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    let node_db = PgPool::connect(&node_url).await.unwrap();
+    let rust_url = database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
-    for db in [&node_db, &rust_db] {
-        sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex'), tags = '{keep}' WHERE id = $2::uuid")
+    sqlx::query("UPDATE notes SET body = $1, body_sha256 = encode(sha256($1::bytea), 'hex'), tags = '{keep}' WHERE id = $2::uuid")
             .bind(FROM_NOTE_BODY)
             .bind(N1)
-            .execute(db)
+            .execute(&rust_db)
             .await
             .unwrap();
-    }
     let session = json!({ "userId": U1, "sessionId": S1 });
     let ops = vec![
         op_as(session, "todos_from_note", json!({ "noteId": N1 })),
@@ -1514,8 +1414,7 @@ async fn todos_from_note_matches_node() {
         op("todos_from_note", json!({})),
         op("list_tasks", json!({ "status": "all" })),
     ];
-    let node_answers = node(&node_url, &ops);
-    let want = snapshot(node_answers, note_state(&node_db).await);
+    let want = saved::saved("tasks", "todos from note");
     let rust_answers = rust(&rust_db, &ops).await;
     let got = snapshot(rust_answers, note_state(&rust_db).await);
     for (i, op) in ops.iter().enumerate() {
@@ -1534,7 +1433,6 @@ async fn todos_from_note_matches_node() {
     assert!(body.contains("- [ ] eggs ^todo-<anchor 1>"), "{body}");
     assert!(body.ends_with("- [ ] eggs ^todo-<anchor 5>"), "{body}");
     assert!(body.contains("- [x] bread ^todo-<anchor"), "{body}");
-    node_db.close().await;
     rust_db.close().await;
 }
 
@@ -1823,18 +1721,12 @@ fn space_context(ctx: &Value) -> ToolContext {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn space_turns_match_node() {
     let (_pg, url, pool) = common::start_pg().await;
-    let (node_url, rust_url) = databases(&url, pool).await;
-    for side in [&node_url, &rust_url] {
-        let db = PgPool::connect(side).await.unwrap();
-        sqlx::raw_sql(SPACE_SEED).execute(&db).await.unwrap();
-        db.close().await;
-    }
-    let ops = space_ops();
-    let node_answers = node(&node_url, &ops);
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let got = snapshot(node_answers, rows(&node_db).await);
-
+    let rust_url = database(&url, pool).await;
     let rust_db = PgPool::connect(&rust_url).await.unwrap();
+    sqlx::raw_sql(SPACE_SEED).execute(&rust_db).await.unwrap();
+    let ops = space_ops();
+    let got = saved::saved("tasks", "space turns");
+
     let state = AppState::new(None, None)
         .unwrap()
         .with_native(Native::new(rust_db.clone(), Env::default()));

@@ -331,8 +331,7 @@ fn sha256_file(path: &Path) -> Result<String, PluginError> {
 }
 
 /// Point the `octipus-plugin-sdk` dependency of the manifest text at `sdk`.
-/// The SDK's path never reaches the component (it is remapped, and the
-/// lockfile does not record path dependencies' locations), so a store can
+/// The lockfile does not record path dependencies' locations, so a store can
 /// build a submission against the SDK pinned with its CLI.
 fn with_sdk(cargo_toml: &str, sdk: &Path) -> Result<String, PluginError> {
     let mut doc: toml::Table = cargo_toml
@@ -354,19 +353,114 @@ fn with_sdk(cargo_toml: &str, sdk: &Path) -> Result<String, PluginError> {
     Ok(doc.to_string())
 }
 
-/// A copy of the crate in `dir` (without `target/`) whose
-/// `octipus-plugin-sdk` dependency is `sdk`: the scratch directory and the copy.
-fn stage_with_sdk(dir: &Path, sdk: &Path) -> Result<(tempfile::TempDir, PathBuf), PluginError> {
+/// Where [`stage_with_sdk`] puts the SDK, relative to the staged crate.
+const STAGED_SDK: &str = ".octipus-plugin-sdk";
+
+/// `inherited` with the keys `own` sets next to `workspace = true`.
+fn inherit(own: &toml::Table, inherited: &toml::Value) -> toml::Value {
+    let mut table = match inherited {
+        toml::Value::Table(t) => t.clone(),
+        version => toml::Table::from_iter([("version".to_owned(), version.clone())]),
+    };
+    for (k, v) in own.iter().filter(|(k, _)| *k != "workspace") {
+        table.insert(k.clone(), v.clone());
+    }
+    toml::Value::Table(table)
+}
+
+/// The SDK's manifest `sdk` without its workspace: the keys it inherits
+/// from `root` written out; lints and dev-dependencies (not part of a
+/// plugin's build) left out.
+fn standalone_manifest(sdk: &str, root: &str) -> Result<String, PluginError> {
+    let parse = |text: &str| {
+        text.parse::<toml::Table>()
+            .map_err(|e| PluginError::Load(format!("the plugin SDK's Cargo.toml: {e}")))
+    };
+    let (mut doc, root) = (parse(sdk)?, parse(root)?);
+    let inherits =
+        |v: &toml::Value| v.get("workspace").and_then(toml::Value::as_bool) == Some(true);
+    let shared = |table: &str, key: &str| {
+        root.get("workspace")
+            .and_then(|w| w.get(table))
+            .and_then(|t| t.get(key))
+            .ok_or_else(|| {
+                PluginError::Load(format!(
+                    "the plugin SDK inherits {key}, which its workspace does not set"
+                ))
+            })
+    };
+    doc.remove("lints");
+    doc.remove("dev-dependencies");
+    if let Some(package) = doc.get_mut("package").and_then(toml::Value::as_table_mut) {
+        for (key, value) in package.iter_mut().filter(|(_, v)| inherits(v)) {
+            *value = shared("package", key)?.clone();
+        }
+    }
+    let (mut top, mut targets) = (Vec::new(), Vec::new());
+    for (key, value) in &mut doc {
+        match key.as_str() {
+            "dependencies" => top.extend(value.as_table_mut()),
+            "target" => targets.extend(value.as_table_mut()),
+            _ => {}
+        }
+    }
+    let per_target = targets
+        .into_iter()
+        .flat_map(|t| t.iter_mut())
+        .filter_map(|(_, t)| t.get_mut("dependencies")?.as_table_mut());
+    for deps in top.into_iter().chain(per_target) {
+        for (key, value) in deps.iter_mut().filter(|(_, v)| inherits(v)) {
+            let own = value.as_table().cloned().unwrap_or_default();
+            *value = inherit(&own, shared("dependencies", key)?);
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// A copy of the crate in `dir` (without `target/`) that depends on a copy
+/// of `sdk` inside it: the scratch directory, the crate and its SDK.
+///
+/// Inside, because cargo derives a path dependency's crate id from its path:
+/// relative within the workspace, absolute outside. With the SDK outside,
+/// the ids, and with them the order of the code in the component, differed
+/// between machines; `--remap-path-prefix` does not reach them.
+fn stage_with_sdk(
+    dir: &Path,
+    sdk: &Path,
+) -> Result<(tempfile::TempDir, PathBuf, PathBuf), PluginError> {
+    let io = |p: &Path, e: std::io::Error| PluginError::Load(format!("{}: {e}", p.display()));
     let scratch = tempfile::tempdir().map_err(|e| PluginError::Load(e.to_string()))?;
-    let staged = scratch.path().join("plugin");
-    std::fs::create_dir_all(&staged).map_err(|e| PluginError::Load(e.to_string()))?;
+    // Canonical: rustc gets this path, and must see it start with the remapped prefix.
+    let root = scratch
+        .path()
+        .canonicalize()
+        .map_err(|e| io(scratch.path(), e))?;
+    let staged = root.join("plugin");
+    std::fs::create_dir_all(&staged).map_err(|e| io(&staged, e))?;
     copy_tree(dir, &staged)?;
+
+    let staged_sdk = staged.join(STAGED_SDK);
+    if staged_sdk.exists() {
+        return Err(PluginError::Manifest(format!(
+            "{STAGED_SDK} is reserved for the build: remove it from the package"
+        )));
+    }
+    let src = staged_sdk.join("src");
+    std::fs::create_dir_all(&src).map_err(|e| io(&src, e))?;
+    copy_tree(&sdk.join("src"), &src)?;
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| io(p, e));
+    let manifest = standalone_manifest(
+        &read(&sdk.join("Cargo.toml"))?,
+        &read(&crate::build::workspace_manifest(&cargo, sdk)?)?,
+    )?;
+    let sdk_toml = staged_sdk.join("Cargo.toml");
+    std::fs::write(&sdk_toml, manifest).map_err(|e| io(&sdk_toml, e))?;
+
     let cargo_toml = staged.join("Cargo.toml");
-    let text = std::fs::read_to_string(&cargo_toml)
-        .map_err(|e| PluginError::Load(format!("Cargo.toml: {e}")))?;
-    std::fs::write(&cargo_toml, with_sdk(&text, sdk)?)
-        .map_err(|e| PluginError::Load(format!("Cargo.toml: {e}")))?;
-    Ok((scratch, staged))
+    let text = with_sdk(&read(&cargo_toml)?, Path::new(STAGED_SDK))?;
+    std::fs::write(&cargo_toml, text).map_err(|e| io(&cargo_toml, e))?;
+    Ok((scratch, staged, staged_sdk))
 }
 
 /// Rebuild the `wasm` entry of the package source in `dir` the way a store
@@ -406,7 +500,7 @@ pub fn check_build(
     }
     let shipped = sha256_file(&dir.join(entry))?;
     let sdk = sdk.map_or_else(crate::build::sdk_dir, Path::to_path_buf);
-    let (scratch, staged) = stage_with_sdk(dir, &sdk)?;
+    let (scratch, staged, sdk) = stage_with_sdk(dir, &sdk)?;
     let cargo_home = scratch.path().join("cargo");
     std::fs::create_dir_all(&cargo_home).map_err(|e| PluginError::Load(e.to_string()))?;
     crate::build::fetch(&staged, &cargo_home)?;
@@ -454,8 +548,7 @@ pub fn write_entry(dir: &Path, target_dir: &Path) -> Result<PathBuf, PluginError
             "no Cargo.toml: nothing to build the entry from".into(),
         ));
     }
-    let sdk = crate::build::sdk_dir();
-    let (_scratch, staged) = stage_with_sdk(dir, &sdk)?;
+    let (_scratch, staged, sdk) = stage_with_sdk(dir, &crate::build::sdk_dir())?;
     let bin = Path::new(&entry)
         .file_stem()
         .and_then(|s| s.to_str())

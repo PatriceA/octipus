@@ -1,0 +1,29 @@
+{
+ "boundaries": [
+  null,
+  null,
+  null,
+  {
+   "newCount": 53,
+   "totalCount": 53,
+   "body": "This execution recorded 53 new denied requests. Pipeline status: failed. Historical total: 53.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n- t3 — shell.execute: deploy 3\n- t4 — shell.execute: deploy 4\n- t5 — shell.execute: deploy 5\n- t6 — shell.execute: deploy 6\n- t7 — shell.execute: deploy 7\n- t8 — shell.execute: deploy 8\n- t9 — shell.execute: deploy 9\n- t10 — shell.execute: deploy 10\n- t11 — shell.execute: deploy 11\n- t12 — shell.execute: deploy 12\n- t13 — shell.execute: deploy 13\n- t14 — shell.execute: deploy 14\n- t15 — shell.execute: deploy 15\n- t16 — shell.execute: deploy 16\n- t17 — shell.execute: deploy 17\n- t18 — shell.execute: deploy 18\n- t19 — shell.execute: deploy 19\n- t20 — shell.execute: deploy 20\n- t21 — shell.execute: deploy 21\n- t22 — shell.execute: deploy 22\n- t23 — shell.execute: deploy 23\n- t24 — shell.execute: deploy 24\n- t25 — shell.execute: deploy 25\n- t26 — shell.execute: deploy 26\n- t27 — shell.execute: deploy 27\n- t28 — shell.execute: deploy 28\n- t29 — shell.execute: deploy 29\n- t30 — shell.execute: deploy 30\n- t31 — shell.execute: deploy 31\n- t32 — shell.execute: deploy 32\n- t33 — shell.execute: deploy 33\n- t34 — shell.execute: deploy 34\n- t35 — shell.execute: deploy 35\n- t36 — shell.execute: deploy 36\n- t37 — shell.execute: deploy 37\n- t38 — shell.execute: deploy 38\n- t39 — shell.execute: deploy 39\n- t40 — shell.execute: deploy 40\n- t41 — shell.execute: deploy 41\n- t42 — shell.execute: deploy 42\n- t43 — shell.execute: deploy 43\n- t44 — shell.execute: deploy 44\n- t45 — shell.execute: deploy 45\n- t46 — shell.execute: deploy 46\n- t47 — shell.execute: deploy 47\n- t48 — shell.execute: deploy 48\n- t49 — shell.execute: deploy 49\n- t50 — shell.execute: deploy 50\n- t51 — shell.execute: deploy 51\n- t52 — shell.execute: deploy 52"
+  },
+  {
+   "newCount": 50,
+   "totalCount": 53,
+   "body": "This execution recorded 50 new denied requests. Pipeline status: completed. Historical total: 53.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n- t3 — shell.execute: deploy 3\n- t4 — shell.execute: deploy 4\n- t5 — shell.execute: deploy 5\n- t6 — shell.execute: deploy 6\n- t7 — shell.execute: deploy 7\n- t8 — shell.execute: deploy 8\n- t9 — shell.execute: deploy 9\n- t10 — shell.execute: deploy 10\n- t11 — shell.execute: deploy 11\n- t12 — shell.execute: deploy 12\n- t13 — shell.execute: deploy 13\n- t14 — shell.execute: deploy 14\n- t15 — shell.execute: deploy 15\n- t16 — shell.execute: deploy 16\n- t17 — shell.execute: deploy 17\n- t18 — shell.execute: deploy 18\n- t19 — shell.execute: deploy 19\n- t20 — shell.execute: deploy 20\n- t21 — shell.execute: deploy 21\n- t22 — shell.execute: deploy 22\n- t23 — shell.execute: deploy 23\n- t24 — shell.execute: deploy 24\n- t25 — shell.execute: deploy 25\n- t26 — shell.execute: deploy 26\n- t27 — shell.execute: deploy 27\n- t28 — shell.execute: deploy 28\n- t29 — shell.execute: deploy 29\n- t30 — shell.execute: deploy 30\n- t31 — shell.execute: deploy 31\n- t32 — shell.execute: deploy 32\n- t33 — shell.execute: deploy 33\n- t34 — shell.execute: deploy 34\n- t35 — shell.execute: deploy 35\n- t36 — shell.execute: deploy 36\n- t37 — shell.execute: deploy 37\n- t38 — shell.execute: deploy 38\n- t39 — shell.execute: deploy 39\n- t40 — shell.execute: deploy 40\n- t41 — shell.execute: deploy 41\n- t42 — shell.execute: deploy 42\n- t43 — shell.execute: deploy 43\n- t44 — shell.execute: deploy 44\n- t45 — shell.execute: deploy 45\n- t46 — shell.execute: deploy 46\n- t47 — shell.execute: deploy 47\n- t48 — shell.execute: deploy 48\n- t49 — shell.execute: deploy 49\n- t50 — shell.execute: deploy 50\n- t51 — shell.execute: deploy 51\n- t52 — shell.execute: deploy 52"
+  },
+  {
+   "newCount": 1,
+   "totalCount": 53,
+   "body": "This execution recorded 1 new denied requests. Pipeline status: completed. Historical total: 53.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n- t52 — shell.execute: deploy 52"
+  },
+  null,
+  null,
+  {
+   "newCount": 5,
+   "totalCount": 5,
+   "body": "This execution recorded 5 new denied requests. Pipeline status: cancelled. Historical total: 5.\nThese are past outcomes, not a fresh permission check; later repairs may have changed authorization.\n- time not recorded — shell.execute: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n- time not recorded — shell.execute: 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\n- time not recorded — git.push: \n- time not recorded — git.push: blocked\n- time not recorded — undefined.undefined: undefined"
+  }
+ ]
+}

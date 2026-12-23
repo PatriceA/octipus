@@ -1,20 +1,20 @@
-//! OAuth token lookup parity (plan item 3g-2c): the same `getValidToken`
-//! calls through Node's `OAuthManager` (tests/oauth-peer.ts) and through
-//! [`octipus_api::oauth::OAuthManager`], each on its own copy of one seeded
-//! database and against a fake token endpoint. Answers, the requests the
+//! OAuth token lookup parity (plan item 3g-2c): `getValidToken` calls through
+//! [`octipus_api::oauth::OAuthManager`] on a seeded database and against a
+//! fake token endpoint. Answers, the requests the
 //! endpoint saw (path, Content-Type, form body) and the resulting vault and
 //! audit rows (values decrypted, refreshed expiries relative to the run) must
-//! be equal — except for the one recorded deviation: Node deletes an entry
+//! equal the ones saved from Node's `OAuthManager` — except for the one recorded deviation: Node deletes an entry
 //! whose refresh is refused, Rust keeps it (consistency audit §2.2, until
 //! the calendar group 4f-2 is native). [`deviation`] applies exactly that
 //! to Node's side, after checking Node really did it.
 //!
-//! `fixtures/oauth.json` is Node's side, recorded from the pinned reference.
-//! Needs Docker; the tests that still run Node also need the repository's
-//! `node_modules`.
+//! Node's side is in `fixtures/oauth.json` and
+//! `fixtures/node-answers/oauth.json`. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -447,44 +447,6 @@ fn cases() -> Vec<Value> {
 
 // ── sides ────────────────────────────────────────────────────────────────
 
-async fn node(url: &str, fake_root: &str, cases: &[Value]) -> Vec<Value> {
-    let root = common::node_reference();
-    let home = tempfile::tempdir().unwrap();
-    let out = tokio::process::Command::new(root.join("node_modules/.bin/tsx"))
-        .arg("--import")
-        .arg(root.join("scripts/md-loader.mjs"))
-        .arg(root.join("rust/crates/octipus-api/tests/oauth-peer.ts"))
-        .arg(Value::Array(cases.to_vec()).to_string())
-        .current_dir(&root)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home.path())
-        .env("TMPDIR", "/tmp")
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .env("MASTER_KEY", MASTER)
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("TZ", "UTC")
-        .env("LOG_LEVEL", "fatal")
-        .env("STORAGE_MODE", "external")
-        .env("DATABASE_URL", url)
-        .env("FAKE_TOKEN_ROOT", fake_root)
-        .output()
-        .await
-        .expect("the repository's node_modules (tsx) is required");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "OAuth peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn rust(db: &PgPool, keys: Arc<VaultKeys>, fake_root: &str, cases: &[Value]) -> Vec<Value> {
     let m = OAuthManager::with_endpoints(
         db.clone(),
@@ -607,27 +569,19 @@ fn deviation(mut side: Value) -> Value {
     side
 }
 
-/// One seeded database per side, copied from the migrated one.
-async fn databases(url: &str, pool: PgPool, keys: &VaultKeys) -> (String, String, String) {
+/// A seeded database, copied from the migrated one, and its near expiry.
+async fn database(url: &str, pool: PgPool, keys: &VaultKeys) -> (String, String) {
     let near = seed(&pool, keys).await;
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
         .unwrap();
-    for name in ["node_side", "rust_side"] {
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "CREATE DATABASE {name} TEMPLATE octipus"
-        )))
+    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
         .execute(&admin)
         .await
         .unwrap();
-    }
     admin.close().await;
-    (
-        near,
-        url.replace("/octipus", "/node_side"),
-        url.replace("/octipus", "/rust_side"),
-    )
+    (near, url.replace("/octipus", "/rust_side"))
 }
 
 async fn rust_side(url: &str, keys: &Arc<VaultKeys>, near: &str, cases: &[Value]) -> Value {
@@ -664,7 +618,7 @@ fn assert_side(cases: &[Value], expected: &Value, actual: &Value, what: &str) {
 async fn rust_matches_the_recorded_fixture() {
     let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
     let (_pg, url, pool) = common::start_pg().await;
-    let (near, _, rust_url) = databases(&url, pool, &keys).await;
+    let (near, rust_url) = database(&url, pool, &keys).await;
     let cases = cases();
     let recorded: Value =
         serde_json::from_str(&std::fs::read_to_string(fixture()).expect("fixtures/oauth.json"))
@@ -695,7 +649,7 @@ async fn rust_matches_the_recorded_fixture() {
 async fn refresh_edge_cases_match_node() {
     let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
     let (_pg, url, pool) = common::start_pg().await;
-    let (near, node_url, rust_url) = databases(&url, pool, &keys).await;
+    let (near, rust_url) = database(&url, pool, &keys).await;
     let grants = [
         "qa-invalid-expiry",
         "qa-zero",
@@ -708,50 +662,44 @@ async fn refresh_edge_cases_match_node() {
     let mut cases = Vec::new();
     for (i, grant) in grants.iter().enumerate() {
         let n = 30 + u8::try_from(i).unwrap();
-        for db_url in [&node_url, &rust_url] {
-            let db = PgPool::connect(db_url).await.unwrap();
-            oauth(
-                &db,
-                &keys,
-                n,
-                0,
-                "original",
-                json!({ "provider": "google",
-                "expiresAt": PAST, "refreshToken": grant, "scopes": ["keep.scope"] }),
-            )
-            .await;
-            db.close().await;
-        }
+        let db = PgPool::connect(&rust_url).await.unwrap();
+        oauth(
+            &db,
+            &keys,
+            n,
+            0,
+            "original",
+            json!({ "provider": "google",
+            "expiresAt": PAST, "refreshToken": grant, "scopes": ["keep.scope"] }),
+        )
+        .await;
+        db.close().await;
         let c = json!({ "user": user(n), "provider": "google" });
         cases.extend([c.clone(), c]);
     }
     // Same account belongs to user 8, never to this user.
     cases.push(json!({ "user": user(99), "provider": "google", "account": "B@x.org" }));
-    let (root, seen) = fake().await;
-    let answers = node(&node_url, &root, &cases).await;
+    let mut expected = saved::saved("oauth", "refresh edge cases");
     assert_eq!(
-        answers,
-        vec![
-            json!({"token": null}),
-            json!({"token": null}),
-            json!({"token": "zero-new"}),
-            json!({"token": "zero-new"}),
-            json!({"token": "negative-new"}),
-            json!({"token": "negative-new"}),
-            json!({"token": false}),
-            json!({"token": "original"}),
-            json!({"token": 0}),
-            json!({"token": "original"}),
-            json!({"token": null}),
-            json!({"token": null}),
-            json!({"token": "bom-new"}),
-            json!({"token": "bom-new"}),
-            json!({"token": null}),
-        ]
+        expected["answers"],
+        json!([
+            {"token": null},
+            {"token": null},
+            {"token": "zero-new"},
+            {"token": "zero-new"},
+            {"token": "negative-new"},
+            {"token": "negative-new"},
+            {"token": false},
+            {"token": "original"},
+            {"token": 0},
+            {"token": "original"},
+            {"token": null},
+            {"token": null},
+            {"token": "bom-new"},
+            {"token": "bom-new"},
+            {"token": null},
+        ])
     );
-    let db = PgPool::connect(&node_url).await.unwrap();
-    let mut expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
-        "rows": rows(&db, &keys, &near).await });
     assert_eq!(expected["requests"].as_array().unwrap().len(), 10);
     // Accepted malformed-grant deviation (user decision, item 2727575d): Node
     // leaks a falsy non-string access_token (`false`, `0`) through its declared
@@ -774,55 +722,49 @@ async fn refresh_edge_cases_match_node() {
 async fn missing_provider_credentials_and_tenant_match_node() {
     let keys = Arc::new(VaultKeys::new(MASTER).unwrap());
     let (_pg, url, pool) = common::start_pg().await;
-    let (near, node_url, rust_url) = databases(&url, pool, &keys).await;
-    for db_url in [&node_url, &rust_url] {
-        let db = PgPool::connect(db_url).await.unwrap();
-        sqlx::query(
-            "UPDATE vault SET is_active = false WHERE user_id = 'system'
+    let (near, rust_url) = database(&url, pool, &keys).await;
+    let db = PgPool::connect(&rust_url).await.unwrap();
+    sqlx::query(
+        "UPDATE vault SET is_active = false WHERE user_id = 'system'
             AND name IN ('google_oauth_client_secret', 'microsoft_oauth_tenant_id')",
-        )
-        .execute(&db)
-        .await
-        .unwrap();
-        // A user's identically named credential cannot replace the system secret.
-        put(
-            &db,
-            &keys,
-            "00000000-0000-4000-a000-000000006499",
-            Row {
-                user: &user(3),
-                name: "google_oauth_client_secret",
-                kind: "api_key",
-                value: "user-only",
-                metadata: json!({}),
-                active: true,
-                expires_at: None,
-                created: PAST,
-            },
-        )
-        .await;
-        db.close().await;
-    }
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    // A user's identically named credential cannot replace the system secret.
+    put(
+        &db,
+        &keys,
+        "00000000-0000-4000-a000-000000006499",
+        Row {
+            user: &user(3),
+            name: "google_oauth_client_secret",
+            kind: "api_key",
+            value: "user-only",
+            metadata: json!({}),
+            active: true,
+            expires_at: None,
+            created: PAST,
+        },
+    )
+    .await;
+    db.close().await;
     let cases = vec![
         json!({ "user": user(1), "provider": "google" }),
         json!({ "user": user(3), "provider": "google" }),
         json!({ "user": user(3), "provider": "google" }),
         json!({ "user": user(7), "provider": "microsoft" }),
     ];
-    let (root, seen) = fake().await;
-    let answers = node(&node_url, &root, &cases).await;
+    let expected = saved::saved("oauth", "missing credentials");
     assert_eq!(
-        answers,
-        vec![
-            json!({"token": "tok-01"}),
-            json!({"token": null}),
-            json!({"token": null}),
-            json!({"token": "rt-ms-new"})
-        ]
+        expected["answers"],
+        json!([
+            {"token": "tok-01"},
+            {"token": null},
+            {"token": null},
+            {"token": "rt-ms-new"}
+        ])
     );
-    let db = PgPool::connect(&node_url).await.unwrap();
-    let expected = json!({ "answers": answers, "requests": seen.lock().unwrap().clone(),
-        "rows": rows(&db, &keys, &near).await });
     assert_eq!(expected["requests"].as_array().unwrap().len(), 1);
     assert_eq!(
         expected["requests"][0]["path"],
