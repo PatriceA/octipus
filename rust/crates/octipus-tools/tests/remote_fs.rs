@@ -584,20 +584,18 @@ fn listings(host: &Host) {
 fn info(host: &Host, kind: &str) {
     let meta = host.root.join("a.txt").metadata().unwrap();
     let got = host.ok("file_info", json!({ "path": "a.txt" }));
-    let time = chrono::DateTime::from_timestamp(
-        meta.mtime(),
-        // `BusyBox`'s `stat` has whole seconds only.
-        if kind == "busybox" {
-            0
-        } else {
-            u32::try_from(meta.mtime_nsec()).unwrap()
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        got["modified"],
-        json!(time.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-    );
+    let modified = chrono::DateTime::parse_from_rfc3339(got["modified"].as_str().unwrap())
+        .unwrap()
+        .timestamp_millis();
+    let wanted = meta.mtime() * 1000 + meta.mtime_nsec() / 1_000_000;
+    // `BusyBox`'s `stat` has whole seconds only; a rounded time may be in the
+    // next millisecond.
+    let off = if kind == "busybox" {
+        wanted - meta.mtime() * 1000
+    } else {
+        1
+    };
+    assert!((modified - wanted).abs() <= off, "{got}: {wanted}");
     assert!(got["created"].as_str().unwrap().starts_with("20"), "{got}");
     assert_eq!((&got["name"], &got["size"]), (&json!("a.txt"), &json!(0)));
     let dir = host.ok("file_info", json!({ "path": "." }));
@@ -628,17 +626,37 @@ fn snapshots(host: &Host, kind: &str) {
     let local = snapshot_workspace(&at, 20_000).unwrap();
     let remote = remote_snapshot(&at, 20_000, &host.ctx).unwrap();
     assert!(local.files.len() > 1200 && !local.truncated);
-    if kind == "busybox" {
-        let paths = |s: &octipus_tools::workspace_snapshot::WorkspaceSnapshot| {
-            s.files
-                .keys()
-                .cloned()
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        assert_eq!((paths(&remote), remote.truncated), (paths(&local), false));
+    assert!(!remote.truncated);
+    assert_eq!(remote.files.len(), local.files.len());
+    // How exact a time is depends on the remote `stat`: `BusyBox` has whole
+    // seconds, Ubuntu 26.04's rounds to some 100 ns. Snapshots are only ever
+    // compared with others of the same host.
+    let exact = if kind == "busybox" {
+        1_000_000_000
     } else {
-        assert_eq!(remote, local);
+        1000
+    };
+    let parts = |stamp: &str| -> (i128, u64) {
+        let (time, size) = stamp.split_once(':').unwrap();
+        (time.parse().unwrap(), size.parse().unwrap())
+    };
+    for (path, stamp) in &local.files {
+        let (time, size) = parts(stamp);
+        let (remote_time, remote_size) = parts(&remote.files[path]);
+        assert_eq!(remote_size, size, "{path}");
+        assert!((remote_time - time).abs() < exact, "{path}: {stamp}");
     }
+    // The same files measure the same, a changed one does not.
+    assert_eq!(remote_snapshot(&at, 20_000, &host.ctx).unwrap(), remote);
+    std::fs::write(root.join("a.txt"), "changed").unwrap();
+    let after = remote_snapshot(&at, 20_000, &host.ctx).unwrap();
+    let changed: Vec<_> = after
+        .files
+        .iter()
+        .filter(|(path, stamp)| remote.files.get(*path) != Some(*stamp))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(changed, ["a.txt"]);
     assert!(remote_snapshot(&at, 1000, &host.ctx).unwrap().truncated);
     std::fs::write(root.join("line\nbreak"), "").unwrap();
     assert!(remote_snapshot(&at, 20_000, &host.ctx).unwrap().truncated);
