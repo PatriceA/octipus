@@ -692,7 +692,35 @@ async fn serve_one(broker: &Broker<'_>, stream: tokio::net::TcpStream) {
 
 #[cfg(test)]
 mod op_tests {
-    use super::Op;
+    use super::{Git, Op, run};
+
+    /// A transfer reads no repository that takes objects from elsewhere, and
+    /// says so before it connects.
+    #[tokio::test]
+    async fn a_repository_that_reaches_outside_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (mine, other) = (base.join("mine"), base.join("other"));
+        for repo in [&mine, &other] {
+            let init = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(repo)
+                .status();
+            assert!(init.unwrap().success());
+        }
+        let objects = format!("{}\n", other.join(".git/objects").display());
+        std::fs::write(mine.join(".git/objects/info/alternates"), objects).unwrap();
+        let git = Git {
+            path: std::env::var("PATH").unwrap(),
+        };
+        let refspecs = ["+refs/heads/*:refs/remotes/audit/*".to_owned()];
+        let nowhere = "http://127.0.0.1:1/x.git";
+        let roots = [mine.clone()];
+        let why = run(&git, &mine, &roots, nowhere, &refspecs, Op::Fetch)
+            .await
+            .unwrap_err();
+        assert!(why.contains("outside the folders"), "{why}");
+    }
 
     #[test]
     fn each_operation_serves_its_own_git_service() {
