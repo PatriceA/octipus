@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use octipus_models::js;
+use octipus_tools::WorkspaceFs;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -44,7 +45,7 @@ pub(crate) async fn resolve(
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     allowed.extend(real);
-    let folder = octipus_tools::WorkspaceFs::with_root(&root, &allowed)
+    let folder = WorkspaceFs::with_root(&root, &allowed)
         .resolve(path)
         .map_err(|_| {
             Error::Refused(format!(
@@ -138,6 +139,27 @@ pub(crate) async fn of_session(
 ///
 /// # Errors
 /// As [`of_session`].
+pub(crate) async fn turn_files(
+    state: &AppState,
+    db: &PgPool,
+    root: &str,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<WorkspaceFs, String> {
+    Ok(match of_session(state, user, ws, session).await? {
+        Some(folder) => WorkspaceFs::at(&folder, &[]),
+        None => {
+            let files = crate::agent_host::workspace_root(db, root, user, ws).await;
+            WorkspaceFs::with_root(&files.to_string_lossy(), &[])
+        }
+    })
+}
+
+/// The folder of [`turn_files`].
+///
+/// # Errors
+/// As [`of_session`].
 pub(crate) async fn turn_root(
     state: &AppState,
     db: &PgPool,
@@ -146,10 +168,8 @@ pub(crate) async fn turn_root(
     ws: Option<&str>,
     session: &str,
 ) -> Result<PathBuf, String> {
-    Ok(match of_session(state, user, ws, session).await? {
-        Some(folder) => folder.into(),
-        None => crate::agent_host::workspace_root(db, root, user, ws).await,
-    })
+    let files = turn_files(state, db, root, user, ws, session).await?;
+    Ok(files.root.into())
 }
 
 /// Make `path` the project of `session`, for a schedule that names one. A

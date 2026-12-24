@@ -53,6 +53,9 @@ fn tmpdir() -> String {
 pub struct WorkspaceFs {
     /// Absolute path of this workspace's files directory (lexical).
     pub root: String,
+    /// The root was judged as its canonical path ([`Self::at`]) and stays
+    /// that: a link put in its place later leads out of it.
+    fixed: bool,
     /// Where a relative path starts instead of `root`: the run's project
     /// folder or worktree, which is also an extra prefix.
     project: Option<String>,
@@ -192,6 +195,7 @@ impl WorkspaceFs {
         };
         Ok(Self {
             root: resolve(&[data_root, "spaces", workspace_id, "files"]),
+            fixed: false,
             project: None,
             extra_allowed: Vec::new(),
             files: Vec::new(),
@@ -205,11 +209,38 @@ impl WorkspaceFs {
     pub fn with_root(root: &str, extra_allowed: &[String]) -> Self {
         Self {
             root: resolve(&[root]),
+            fixed: false,
             project: None,
             extra_allowed: extra_allowed.iter().map(|p| resolve(&[p])).collect(),
             files: Vec::new(),
             is_space: false,
             guest_folders: None,
+        }
+    }
+
+    /// [`Self::with_root`] at a canonical path that was checked before: when
+    /// a link takes its place, everything in it is refused.
+    #[must_use]
+    pub fn at(canonical: &str, extra_allowed: &[String]) -> Self {
+        Self {
+            fixed: true,
+            ..Self::with_root(canonical, extra_allowed)
+        }
+    }
+
+    /// Whether something else took the place of a root that was checked
+    /// ([`Self::at`]).
+    #[must_use]
+    pub fn moved(&self) -> bool {
+        self.fixed && real_path_best_effort(&self.root) != self.root
+    }
+
+    /// Where the root leads.
+    fn real_root(&self) -> String {
+        if self.fixed {
+            self.root.clone()
+        } else {
+            real_path_best_effort(&self.root)
         }
     }
 
@@ -282,7 +313,7 @@ impl WorkspaceFs {
         {
             return Ok(lexical);
         }
-        let real_root = real_path_best_effort(&self.root);
+        let real_root = self.real_root();
         if !is_inside(&self.root, &lexical)
             && !is_inside(&real_root, &lexical)
             && !self.in_extra_allowed(&lexical)
@@ -323,7 +354,7 @@ impl WorkspaceFs {
         if !self.is_space {
             return None;
         }
-        [self.root.clone(), real_path_best_effort(&self.root)]
+        [self.root.clone(), self.real_root()]
             .into_iter()
             .find(|root| is_inside(root, absolute))
             .map(|root| crate::paths::relative(&root, absolute))
@@ -347,7 +378,7 @@ impl WorkspaceFs {
             return "path contains a null byte".into();
         }
         let lexical = resolve(&[self.base(), user_path]);
-        let real_root = real_path_best_effort(&self.root);
+        let real_root = self.real_root();
         if !is_inside(&self.root, &lexical)
             && !is_inside(&real_root, &lexical)
             && !self.in_extra_allowed(&lexical)
@@ -519,6 +550,28 @@ mod tests {
         assert!(fs.resolve("/tmp/assistant-123/x").is_ok());
         assert!(is_real_user_id("11111111-1111-4111-8111-111111111111"));
         assert!(!is_real_user_id("system"));
+    }
+
+    #[test]
+    fn a_checked_root_does_not_follow_a_link_put_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        for name in ["repo", "other"] {
+            std::fs::create_dir(base.join(name)).unwrap();
+            std::fs::write(base.join(name).join("a.txt"), name).unwrap();
+        }
+        let root = base.join("repo").to_string_lossy().into_owned();
+        let fs = WorkspaceFs::at(&root, &[]);
+        assert_eq!(fs.resolve("a.txt").unwrap(), format!("{root}/a.txt"));
+        assert!(!fs.moved());
+        std::fs::rename(base.join("repo"), base.join("away")).unwrap();
+        std::os::unix::fs::symlink(base.join("other"), base.join("repo")).unwrap();
+        for path in ["a.txt", ".", "new.txt"] {
+            assert!(fs.resolve(path).is_err(), "{path}");
+        }
+        assert!(fs.moved());
+        // A root that was not judged follows its link, as before.
+        assert!(WorkspaceFs::with_root(&root, &[]).resolve("a.txt").is_ok());
     }
 
     #[test]

@@ -213,7 +213,7 @@ pub(crate) async fn session_fs(
                 ),
                 ProjectError::Failed(why) => Refusal::Fail(Failure::internal(why)),
             })?;
-        return Ok(WorkspaceFs::with_root(&folder, &extras).with_files(attachments));
+        return Ok(WorkspaceFs::at(&folder, &extras).with_files(attachments));
     }
     // `forPrincipal(agentPrincipal(session))`: the owner's workspace.
     let segment = match s.workspace_id() {

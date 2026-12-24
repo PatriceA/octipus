@@ -719,7 +719,7 @@ async fn keep_files(ctx: &Ctx<'_>, files: &[(String, &[u8])]) -> Option<Vec<Stri
     .ok()?;
     let ws = ws?;
     let settings = crate::agent_host::AgentSettings::read(ctx.state).await;
-    let root = crate::project_folder::turn_root(
+    let root = crate::project_folder::turn_files(
         ctx.state,
         db,
         &settings.root,
@@ -737,7 +737,15 @@ async fn keep_files(ctx: &Ctx<'_>, files: &[(String, &[u8])]) -> Option<Vec<Stri
             uuid::Uuid::new_v4(),
             safe_name(name)
         );
-        let target = root.join(&path);
+        // A link in the folder can lead a write out of it.
+        let Ok(target) = root.resolve(&path).map(std::path::PathBuf::from) else {
+            tracing::warn!(
+                channel = ctx.channel.kind(),
+                "Could not keep a channel file: {}",
+                root.refusal_message(&path)
+            );
+            return None;
+        };
         let write = async {
             if let Some(dir) = target.parent() {
                 tokio::fs::create_dir_all(dir).await?;
