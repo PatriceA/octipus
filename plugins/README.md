@@ -11,9 +11,9 @@ that serves MCP over WASI stdio under Wasmtime:
 - [`rust/plugins/research`](../rust/plugins/research)
 
 This folder holds the Node.js versions of the same two plugins
-(`server.mjs` and a `ui/` page). They are the reference the Rust tests compare
-the WASM plugins against (`rust/crates/octipus-plugins/tests/registry.rs`).
-Octipus does not ship or run them.
+(`server.mjs` and a `ui/` page). Octipus does not ship or run them, and no test
+runs them either. `rust/crates/octipus-plugins/tests/service_parity.rs` still
+installs the Reader from here to compare the database rows.
 
 ## Reader: a call that does its work at once
 
@@ -46,8 +46,8 @@ cited report to the user's documents:
 
 The Rust tests are in `rust/crates/octipus-plugins/tests/`:
 - `reader.rs` and `research.rs` cover each plugin;
-- `registry.rs` installs and starts the Reader through the plugin service,
-  next to the Node reference.
+- `registry.rs` installs and starts the Reader through the plugin service and
+  compares its answers with the ones saved from the Node version.
 
 ## Installing them
 
@@ -78,4 +78,4 @@ Keep its source in a directory of yours, not here:
 
 See [Where plugins live](../docs/PLUGIN-PACKAGES.md#where-plugins-live).
 
-**Last updated 2026-12-23.** Checked against the Rust source and tests. The plugins were not built or run.
+**Last updated 2026-12-24.** Checked against the Rust source; the Reader was built and run by the tests.
