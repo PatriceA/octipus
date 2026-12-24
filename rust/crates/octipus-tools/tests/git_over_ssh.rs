@@ -261,7 +261,7 @@ fn sources(t: &World) {
         &["config", "--unset", "remote.origin.partialCloneFilter"],
     );
     let said = t.run(&Git::new(), "pull", &pull);
-    assert!(!matches!(&said, Err(ToolError::NotExecuted(_))), "{said:?}");
+    assert!(said.is_ok(), "{said:?}");
     git(&part, &["config", "remote.origin.promisor", "true"]);
     git(&part, &["config", "extensions.partialClone", "origin"]);
     std::fs::write(&other, config).unwrap();
