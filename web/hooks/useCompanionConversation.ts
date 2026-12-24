@@ -45,6 +45,8 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
     ),
     enabled: active && !!sessionId,
     refetchInterval: active ? 15000 : false,
+    // Another page may have sent something, such as a suggestion on Today.
+    refetchOnMount: 'always',
     retry: false,
   });
   const messages = conversation.data?.messages ?? [];

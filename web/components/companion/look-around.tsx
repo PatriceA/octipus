@@ -64,9 +64,10 @@ export function TodaySuggestions({ workspaceId }: { workspaceId: string }) {
       if (action === 'dismiss') return;
       setSent(before => [...before, { title: card.title, ask: answer.ask }]);
       // The turn can take minutes and runs on if the page is left: not awaited.
-      void api.post('/chat', { sessionId: session, message: answer.ask, outputMode: 'inline' }).catch(reason => {
-        setSent(before => before.map(entry => (entry.title === card.title ? { ...entry, failed: message(reason) } : entry)));
-      });
+      const failed = (reason: string) => setSent(before => before.map(entry => (entry.title === card.title ? { ...entry, failed: reason } : entry)));
+      void api.post<{ response: string; outcome?: string }>('/chat', { sessionId: session, message: answer.ask, outputMode: 'inline' })
+        // A refused or failed turn is answered too.
+        .then(turn => { if (turn.outcome) failed(turn.response); }, reason => failed(message(reason)));
     },
     onMutate: () => setError(null),
     onError: reason => setError(message(reason)),
@@ -84,7 +85,7 @@ export function TodaySuggestions({ workspaceId }: { workspaceId: string }) {
       <ul className="space-y-2">
         {sent.map(entry => (
           <li key={entry.title} className="rounded-lg border border-outline-variant p-3 text-sm" role="status">
-            {entry.failed ? <span className="text-error">“{entry.ask}” was not sent: {entry.failed}</span>
+            {entry.failed ? <span className="text-error">“{entry.ask}” was not done: {entry.failed}</span>
               : <>Asked: “{entry.ask}” {session && <Link className="underline" href={`/chat?session=${session}`}>Open chat</Link>}</>}
           </li>
         ))}
