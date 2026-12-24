@@ -8,7 +8,9 @@
 use std::sync::Arc;
 
 mod accounts;
-pub(crate) use accounts::{account_role, normalize_account, other_accounts};
+pub(crate) use accounts::{
+    account_role, deactivate, normalize_account, other_accounts, same_browser,
+};
 
 use axum::Extension;
 use axum::body::Bytes;
@@ -22,6 +24,7 @@ use serde_json::{Value, json};
 
 use super::notes::utf16_len;
 use crate::AppState;
+use crate::mcp_oauth;
 use crate::oauth::OAuthManager;
 use crate::pipeline::{Failure, Native, Principal, Reply};
 
@@ -66,7 +69,7 @@ fn browser_nonce(headers: &HeaderMap) -> Option<String> {
 }
 
 /// `bindBrowser`: `(binding, Set-Cookie)`.
-fn bind_browser(headers: &HeaderMap) -> Result<(String, String), Failure> {
+pub(crate) fn bind_browser(headers: &HeaderMap) -> Result<(String, String), Failure> {
     let nonce = match browser_nonce(headers) {
         Some(n) => n,
         None => base64url(&random_bytes::<32>().map_err(|e| Failure::internal(e.to_string()))?),
@@ -87,7 +90,15 @@ fn bind_browser(headers: &HeaderMap) -> Result<(String, String), Failure> {
 
 /// `config.oauth.publicUrl || http://localhost:<api.port>`.
 async fn public_url(native: &Native) -> Result<String, Failure> {
-    let configured = native
+    if let Some(url) = configured_url(native).await {
+        return Ok(url);
+    }
+    Ok(format!("http://localhost:{}", api_port(native)?))
+}
+
+/// `oauth.publicUrl`, when it is set.
+async fn configured_url(native: &Native) -> Option<String> {
+    native
         .settings()
         .current()
         .await
@@ -97,14 +108,121 @@ async fn public_url(native: &Native) -> Result<String, Failure> {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         })
-        .filter(|u| !u.is_empty());
-    if let Some(url) = configured {
-        return Ok(url);
-    }
-    let api = Config::from_env_requiring(native.settings().env(), &[])
+        .filter(|u| !u.is_empty())
+}
+
+fn api_port(native: &Native) -> Result<u16, Failure> {
+    Ok(Config::from_env_requiring(native.settings().env(), &[])
         .map_err(|e| Failure::internal(e.to_string()))?
-        .api;
-    Ok(format!("http://localhost:{}", api.port))
+        .api
+        .port)
+}
+
+/// Where the sign-in service of an MCP server sends the person back, and
+/// whether that address is a configured public one. Services accept only https
+/// and the person's own machine, so without `oauth.publicUrl` the address of
+/// the page decides.
+pub(crate) async fn return_address(
+    native: &Native,
+    headers: &HeaderMap,
+) -> Result<Result<(String, bool), String>, Failure> {
+    if let Some(url) = configured_url(native).await {
+        let public = url.starts_with("https://");
+        return Ok(Ok((url.trim_end_matches('/').to_owned(), public)));
+    }
+    let port = api_port(native)?;
+    let local = |host: &str| format!("http://{host}:{port}");
+    let page = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|o| url::Url::parse(o).ok())
+        .filter(|o| matches!(o.scheme(), "http" | "https"));
+    let Some(page) = page else {
+        return Ok(Ok((local("localhost"), false)));
+    };
+    let loopback = match page.host() {
+        Some(url::Host::Ipv4(ip)) if ip.is_loopback() => page.host_str(),
+        Some(url::Host::Ipv6(ip)) if ip.is_loopback() => page.host_str(),
+        // `tauri.localhost` is the desktop app on Windows.
+        Some(url::Host::Domain(name)) if name == "localhost" || name.ends_with(".localhost") => {
+            Some("localhost")
+        }
+        _ => None,
+    };
+    Ok(if let Some(host) = loopback {
+        Ok((local(host), false))
+    } else if page.scheme() == "https" {
+        Ok((page.origin().ascii_serialization(), false))
+    } else {
+        Err(format!(
+            "Sign-in services send people back only to an https address or to their own machine, not to {}. Open Octipus at {} on the machine it runs on, or put it behind https and set its public address (oauth.publicUrl).",
+            page.origin().ascii_serialization(),
+            local("localhost")
+        ))
+    })
+}
+
+/// `GET /api/auth/oauth/mcp_<service>/client.json` (public): Octipus as an OAuth client,
+/// for services that take the address of this document as the client id.
+pub(crate) async fn client_document(
+    State(state): State<Arc<AppState>>,
+    Path(segment): Path<String>,
+) -> Result<Reply, Failure> {
+    let url = configured_url(native(&state)?).await;
+    let known = |u: &String| u.starts_with("https://") && segment.starts_with(mcp_oauth::SEGMENT);
+    let Some(base) = url.filter(known) else {
+        return Ok(error(StatusCode::NOT_FOUND, "No public address is set"));
+    };
+    let base = base.trim_end_matches('/');
+    let redirect = mcp_oauth::callback(base, &segment);
+    let mut body = mcp_oauth::client_description(&redirect, "none");
+    body["client_id"] = mcp_oauth::client_document(base, &segment).into();
+    Ok(Reply::ok(body))
+}
+
+/// The callback of an MCP server's sign-in.
+async fn mcp_callback(
+    state: Arc<AppState>,
+    segment: String,
+    query: &str,
+    headers: &HeaderMap,
+) -> Result<Response, Failure> {
+    let mut returned = mcp_oauth::Returned::default();
+    for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+        let slot = match &*k {
+            "code" => &mut returned.code,
+            "state" => &mut returned.state,
+            "error" => &mut returned.error,
+            "error_description" => &mut returned.description,
+            "iss" => &mut returned.issuer,
+            _ => continue,
+        };
+        if slot.replace(v.into_owned()).is_some() {
+            return Err(Failure::Validation("query".into()));
+        }
+    }
+    let browser = browser_nonce(headers).map(|n| sha256_hex(n.as_bytes()));
+    match mcp_oauth::finish(state, segment, returned, browser).await {
+        Ok(done) => popup_page(
+            StatusCode::OK,
+            true,
+            &format!("Signed in to {}", done.name),
+            &done.problem.as_ref().map_or_else(
+                || "You can close this window.".to_owned(),
+                |why| format!("But the server does not connect: {why}"),
+            ),
+            &json!({ "type": "oauth_callback", "provider": "mcp", "success": true }),
+            done.problem.is_none().then_some(2000),
+        ),
+        Err(message) => popup_page(
+            StatusCode::BAD_REQUEST,
+            false,
+            "Sign-in failed",
+            &message,
+            &json!({ "type": "oauth_callback", "success": false, "error": message }),
+            None,
+        ),
+    }
 }
 
 /// `GET /api/auth/oauth/{provider}/authorize[?addAccount]`.
@@ -192,6 +310,9 @@ pub(crate) async fn callback(
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
+    if provider.starts_with(mcp_oauth::SEGMENT) {
+        return mcp_callback(state, provider, &raw.unwrap_or_default(), &headers).await;
+    }
     // `t.Object({ code?, state?, error?, error_description? })`: a repeated key is an array.
     let mut q: [Option<String>; 4] = Default::default();
     for (k, v) in url::form_urlencoded::parse(raw.unwrap_or_default().as_bytes()) {

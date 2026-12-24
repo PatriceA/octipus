@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::future::BoxFuture;
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{
+    ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, WWW_AUTHENTICATE,
+};
+use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
@@ -65,6 +68,16 @@ pub trait BoundSession: Send + Sync {
     fn close(&self, grace: Duration) -> BoxFuture<'_, ()>;
 }
 
+/// The access token of a remote server that Octipus signed in to with OAuth.
+pub trait Bearer: Send + Sync {
+    /// The token for the next request. `rejected` is the one the server just
+    /// refused, so another one is needed.
+    fn token<'a>(&'a self, rejected: Option<&'a str>) -> BoxFuture<'a, Result<String, String>>;
+    /// The server wants more permissions than the token has. `challenge` is its
+    /// `WWW-Authenticate` header; the answer is what to tell the user.
+    fn insufficient<'a>(&'a self, challenge: &'a str) -> BoxFuture<'a, Option<String>>;
+}
+
 /// Opens a session using operator bindings or a verified package manifest.
 /// The bridge passes configuration and receives an opaque session only.
 pub trait TrustedConnector: Send + Sync {
@@ -76,6 +89,11 @@ pub trait TrustedConnector: Send + Sync {
         events: Events,
         cancellation: CancellationToken,
     ) -> BoxFuture<'a, Result<Arc<dyn BoundSession>, String>>;
+
+    /// The OAuth sign-in of a remote server, if it has one.
+    fn bearer<'a>(&'a self, _server: &'a Server) -> BoxFuture<'a, Option<Arc<dyn Bearer>>> {
+        Box::pin(async { None })
+    }
 }
 
 pub enum Transport {
@@ -127,6 +145,51 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Send what `request` builds with the configured headers. A server with an
+/// OAuth sign-in gets its token instead of a configured `Authorization`; a
+/// refused token is renewed once. The server ran nothing it answered 401 to,
+/// so sending the message again does not repeat an action.
+async fn send_with(
+    bearer: Option<&Arc<dyn Bearer>>,
+    extra: &[(String, String)],
+    base: &[(HeaderName, &'static str)],
+    request: impl Fn() -> RequestBuilder,
+) -> Result<Response, String> {
+    let mut map = header_map(extra, base)?;
+    let Some(bearer) = bearer else {
+        let sent = request().headers(map).send().await;
+        return sent.map_err(|_| FETCH_FAILED.to_owned());
+    };
+    let mut rejected: Option<String> = None;
+    loop {
+        let token = bearer.token(rejected.as_deref()).await?;
+        let mut value = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| "The access token of this server is not usable.".to_owned())?;
+        value.set_sensitive(true);
+        map.insert(AUTHORIZATION, value);
+        let response = request()
+            .headers(map.clone())
+            .send()
+            .await
+            .map_err(|_| FETCH_FAILED.to_owned())?;
+        match response.status() {
+            StatusCode::UNAUTHORIZED if rejected.is_none() => rejected = Some(token),
+            StatusCode::FORBIDDEN => {
+                let challenge = response
+                    .headers()
+                    .get(WWW_AUTHENTICATE)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or_default();
+                return match bearer.insufficient(challenge).await {
+                    Some(message) => Err(message),
+                    None => Ok(response),
+                };
+            }
+            _ => return Ok(response),
+        }
+    }
+}
+
 /// Calls `line` for every `\n`-terminated line of a streamed body.
 async fn lines(
     mut response: reqwest::Response,
@@ -149,7 +212,11 @@ impl Transport {
     ///
     /// # Errors
     /// A child that cannot start or a config this port refuses.
-    pub fn start(server: &Server, events: Events) -> Result<Self, String> {
+    pub fn start(
+        server: &Server,
+        events: Events,
+        bearer: Option<Arc<dyn Bearer>>,
+    ) -> Result<Self, String> {
         if server.contains_key("credentialConnection")
             || server.get("plugin").is_some_and(octipus_models::js::truthy)
             || server.get("sandbox").is_some_and(|s| !s.is_null())
@@ -163,11 +230,12 @@ impl Transport {
             str_of(server, "postUrl"),
         ) {
             (Some("sse"), Some(sse), Some(post)) if !sse.is_empty() && !post.is_empty() => {
-                Ok(Self::Sse(Sse::start(sse, post, headers, events)?))
+                Ok(Self::Sse(Sse::start(sse, post, headers, bearer, events)?))
             }
             (Some("streamable-http"), Some(url), _) if !url.is_empty() => Ok(Self::Http(Http {
                 url: url.to_owned(),
                 headers,
+                bearer,
                 client: client()?,
                 cancel: CancellationToken::new(),
                 events,
@@ -430,6 +498,7 @@ pub fn initializes_session(message: &str) -> bool {
 pub struct Http {
     url: String,
     headers: Vec<(String, String)>,
+    bearer: Option<Arc<dyn Bearer>>,
     client: reqwest::Client,
     cancel: CancellationToken,
     events: Events,
@@ -450,8 +519,17 @@ impl Http {
         let mut extra = self.headers.clone();
         self.session.headers(&mut extra);
         let session = Arc::clone(&self.session);
+        let bearer = self.bearer.clone();
         tokio::spawn(async move {
-            let post = Self::post(&url, &client, &extra, message, &events, &session);
+            let post = Self::post(
+                &url,
+                &client,
+                &extra,
+                bearer.as_ref(),
+                message,
+                &events,
+                &session,
+            );
             tokio::select! {
                 () = cancel.cancelled() => {}
                 outcome = post => if let Err(e) = outcome { let _ = events.send(Event::Error(e)); },
@@ -463,27 +541,21 @@ impl Http {
         url: &str,
         client: &reqwest::Client,
         extra: &[(String, String)],
+        bearer: Option<&Arc<dyn Bearer>>,
         message: String,
         events: &Events,
         session: &StreamableSession,
     ) -> Result<(), String> {
         let failed = |m: &str| format!("MCP POST to {url} failed: {m}");
-        let map = header_map(
-            extra,
-            &[
-                (CONTENT_TYPE, "application/json"),
-                (ACCEPT, "application/json, text/event-stream"),
-            ],
-        )
-        .map_err(|e| failed(&e))?;
+        let base = [
+            (CONTENT_TYPE, "application/json"),
+            (ACCEPT, "application/json, text/event-stream"),
+        ];
         let initializes = initializes_session(&message);
-        let response = client
-            .post(url)
-            .headers(map)
-            .body(message)
-            .send()
+        let request = || client.post(url).body(message.clone());
+        let response = send_with(bearer, extra, &base, request)
             .await
-            .map_err(|_| failed(FETCH_FAILED))?;
+            .map_err(|e| failed(&e))?;
         session.initialize(initializes, &response);
         deliver_post(url, response, events).await
     }
@@ -553,6 +625,7 @@ pub async fn deliver_post(
 pub struct Sse {
     post_url: String,
     headers: Vec<(String, String)>,
+    bearer: Option<Arc<dyn Bearer>>,
     client: reqwest::Client,
     cancel: CancellationToken,
     events: Events,
@@ -563,31 +636,28 @@ impl Sse {
         sse_url: &str,
         post_url: &str,
         headers: Vec<(String, String)>,
+        bearer: Option<Arc<dyn Bearer>>,
         events: Events,
     ) -> Result<Self, String> {
         let t = Self {
             post_url: post_url.to_owned(),
             headers,
+            bearer,
             client: client()?,
             cancel: CancellationToken::new(),
             events,
         };
-        let (url, client, cancel, events, extra) = (
+        let (url, client, cancel, events, extra, bearer) = (
             sse_url.to_owned(),
             t.client.clone(),
             t.cancel.clone(),
             t.events.clone(),
             t.headers.clone(),
+            t.bearer.clone(),
         );
         tokio::spawn(async move {
             let listen = async {
-                let map = header_map(&extra, &[])?;
-                let response = client
-                    .get(&url)
-                    .headers(map)
-                    .send()
-                    .await
-                    .map_err(|_| FETCH_FAILED.to_owned())?;
+                let response = send_with(bearer.as_ref(), &extra, &[], || client.get(&url)).await?;
                 deliver_sse(response, &events).await
             };
             tokio::select! {
@@ -602,24 +672,21 @@ impl Sse {
         if self.cancel.is_cancelled() {
             return;
         }
-        let (url, client, cancel, events, extra) = (
+        let (url, client, cancel, events, extra, bearer) = (
             self.post_url.clone(),
             self.client.clone(),
             self.cancel.clone(),
             self.events.clone(),
             self.headers.clone(),
+            self.bearer.clone(),
         );
         tokio::spawn(async move {
             let post = async {
-                let map = header_map(&extra, &[(CONTENT_TYPE, "application/json")])?;
-                client
-                    .post(&url)
-                    .headers(map)
-                    .body(message)
-                    .send()
+                let base = [(CONTENT_TYPE, "application/json")];
+                let request = || client.post(&url).body(message.clone());
+                send_with(bearer.as_ref(), &extra, &base, request)
                     .await
                     .map(drop)
-                    .map_err(|_| FETCH_FAILED.to_owned())
             };
             tokio::select! {
                 () = cancel.cancelled() => {}

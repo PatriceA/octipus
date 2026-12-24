@@ -909,6 +909,8 @@ below manage external MCP connections.
 | PUT | `/api/mcp/servers/:id/exposure` | Set `exposure` and/or the whole `toolExposure` map ([Tool exposure](MCP-INTEGRATION.md#tool-exposure)). |
 | PUT | `/api/mcp/servers/:id/description` | Set the one-line description agents see in the `MCP SERVERS` prompt section; `""` clears it. |
 | PUT | `/api/mcp/servers/:id/tools/:tool/exposure` | Set one tool's exposure override; `{ "exposure": null }` removes it. |
+| POST | `/api/mcp/servers/:id/oauth` | Start the sign-in of a remote server: `{ clientId?, clientSecret?, scope? }` → `{ url }`, or 400 with `needsClient` and `redirectUri` (admin). |
+| DELETE | `/api/mcp/servers/:id/oauth` | Disconnect and forget the sign-in (admin). |
 | POST | `/api/mcp/servers/:id/connect` | Connect manually. |
 | POST | `/api/mcp/servers/:id/disconnect` | Disconnect. |
 | DELETE | `/api/mcp/servers/:id` | Remove. |
@@ -1032,6 +1034,7 @@ required by their routes; choose from `api:chat`, `api:read`, `api:write` and `a
 | GET | `/api/auth/oauth/:provider/status` | Get provider connection status |
 | GET | `/api/auth/oauth/:provider/authorize` | Initiate OAuth flow |
 | GET | `/api/auth/oauth/:provider/callback` | OAuth callback |
+| GET | `/api/auth/oauth/mcp_:service/client.json` | Octipus as an OAuth client, for the sign-in services of MCP servers (public) |
 | POST | `/api/auth/oauth/:provider/disconnect` | Disconnect OAuth provider; optional `{ account }` disconnects that account only |
 | GET | `/api/auth/oauth/:provider/authorize?addAccount=true` | Connect a further account of the provider |
 | GET | `/api/auth/oauth/:provider/accounts` | The caller's connected accounts of the provider, default first |
