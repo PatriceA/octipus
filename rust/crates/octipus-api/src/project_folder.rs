@@ -161,21 +161,27 @@ pub(crate) async fn placed(
     ws: Option<&str>,
     session: &str,
 ) -> Result<Option<(String, WorkspaceFs)>, String> {
-    let db = state.db().map_err(|e| e.to_string())?;
-    let context = context_of(db, session).await?;
+    Ok(placement(state, user, ws, session).await?)
+}
+
+async fn placement(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<(String, WorkspaceFs)>, Error> {
+    let failed = |e: crate::pipeline::Failure| Error::Failed(e.to_string());
+    let db = state.db().map_err(failed)?;
+    let context = context_of(db, session).await.map_err(Error::Failed)?;
     let in_environment_of = named_in_environment(&context);
     if in_environment_of.is_none() && named(&context).is_none()
-        || is_shared_workspace(db, ws)
-            .await
-            .map_err(|e| e.to_string())?
+        || is_shared_workspace(db, ws).await.map_err(failed)?
     {
         return Ok(None);
     }
     // One reading of the session decides both the environment and the folder.
-    let all = configured_environments(state)
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(env) = environment_for(&all, user, ws, &context)? {
+    let all = configured_environments(state).await.map_err(failed)?;
+    if let Some(env) = environment_for(&all, user, ws, &context).map_err(Error::Refused)? {
         return Ok(match in_environment_of {
             Some(path) if env["backend"] != "ssh" => {
                 let files = in_environment(env, Some(path))?;
@@ -189,6 +195,30 @@ pub(crate) async fn placed(
     };
     let files = allowed(state, user, ws).await?;
     Ok(Some((within(&files, path)?, files)))
+}
+
+/// The checkout `session`'s turns work in: the git checkout around its
+/// project folder, as far as its owner's folders reach, else the folder.
+///
+/// # Errors
+/// As [`placed`].
+pub(crate) async fn checkout(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<String>, Error> {
+    let placed = Box::pin(placement(state, user, ws, session)).await?;
+    Ok(placed.map(|(folder, files)| enclosing(&folder, &files)))
+}
+
+fn enclosing(folder: &str, files: &WorkspaceFs) -> String {
+    std::path::Path::new(folder)
+        .ancestors()
+        .map(|at| at.to_string_lossy())
+        .take_while(|at| at != "/" && files.resolve(at).is_ok())
+        .find(|at| std::path::Path::new(&**at).join(".git").exists())
+        .map_or_else(|| folder.to_owned(), std::borrow::Cow::into_owned)
 }
 
 /// The folder of [`placed`].
@@ -499,4 +529,28 @@ pub(crate) async fn of_pipeline(
     run_repository(state, &user, ws.as_deref(), &session, &path, purpose)
         .await
         .map(Some)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_checkout_is_the_enclosing_one_inside_the_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        for made in [".git", "mine/repo/.git", "mine/repo/src/deep", "mine/loose"] {
+            std::fs::create_dir_all(root.join(made)).unwrap();
+        }
+        let at = |p: &str| root.join(p).to_string_lossy().into_owned();
+        let files = WorkspaceFs::with_root(&at("mine"), &[]);
+        for (folder, wanted) in [
+            ("mine/repo/src/deep", "mine/repo"),
+            ("mine/repo", "mine/repo"),
+            // The one around the folders is not theirs.
+            ("mine/loose", "mine/loose"),
+        ] {
+            assert_eq!(enclosing(&at(folder), &files), at(wanted));
+        }
+    }
 }

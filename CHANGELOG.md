@@ -78,6 +78,11 @@ labels reflect blast radius, not contract guarantees.
   with the reason; set another repository or add its folder. Update installs with
   several users.
 
+- A project folder reserves a checkout for supervised work only when the owner of
+  the chat may use that folder and the chat uses it (`devMode`). Supervised work in
+  another folder fails with the reason instead of waiting, and the folders of other
+  chats no longer hold it up. Update installs with several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host

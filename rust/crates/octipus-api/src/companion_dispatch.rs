@@ -308,11 +308,7 @@ async fn admission_wait(
         return Ok(waiting);
     }
     let host = crate::companion_supervisor::maintenance::Host::read(state).await;
-    Ok(
-        crate::companion_supervisor::maintenance::reserve(tx, host.as_ref(), id)
-            .await?
-            .map(str::to_owned),
-    )
+    crate::companion_supervisor::maintenance::reserve(state, tx, host.as_ref(), id).await
 }
 
 /// `run`: re-authorize, carry the goal's protection into the session, run

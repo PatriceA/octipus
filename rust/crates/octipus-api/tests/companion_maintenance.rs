@@ -306,7 +306,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
         write!(
             seed,
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context) VALUES
-               ('{s}', '{ALICE}', '{WS}', 'webchat', 'p{i}', 'chat', 'Project', '{{\"projectPath\": \"{p}\"}}');
+               ('{s}', '{ALICE}', '{WS}', 'webchat', 'p{i}', 'chat', 'Project', '{{\"devMode\": true, \"projectPath\": \"{p}\"}}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
                acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', {pri});
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');
@@ -316,6 +316,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
         .unwrap();
     }
     sql(&pool, &seed).await;
+    allow(&pool, &base).await;
     let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
         pool.clone(),
         HashMap::from([(
@@ -378,6 +379,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_ne!(status(1).await.0, "queued");
     // A project path that cannot be resolved fails its action; it does not wait forever.
+    let gone = base.join("gone").display().to_string();
     let (g, s) = (
         "77777777-7777-4777-8777-777777777774",
         "cccccccc-0000-4000-8000-000000000004",
@@ -386,7 +388,7 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
         &pool,
         &format!(
             "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context) VALUES
-               ('{s}', '{ALICE}', '{WS}', 'webchat', 'p4', 'chat', 'Project', '{{\"projectPath\": \"/nonexistent/gone\"}}');
+               ('{s}', '{ALICE}', '{WS}', 'webchat', 'p4', 'chat', 'Project', '{{\"devMode\": true, \"projectPath\": \"{gone}\"}}');
              INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
                acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', 1);
              INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');
@@ -402,7 +404,108 @@ async fn dispatch_claims_a_checkout_until_it_is_released() {
             .await
             .unwrap();
     assert_eq!(failed, "failed");
-    assert!(why.unwrap().contains("cannot be resolved"));
+    assert!(why.unwrap().contains("does not exist"));
+    pool.close().await;
+    drop(pg);
+}
+
+/// `workspace.additionalPaths`: one folder.
+async fn allow(pool: &PgPool, folder: &std::path::Path) {
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.additionalPaths', $1, 'json', 'workspace')")
+        .bind(json!([folder]).to_string())
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// What a user writes in the context of a session claims nothing outside the
+/// folders of that user: it stops nobody else's work, and its own action
+/// fails in the same way whether the path is there or not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_path_outside_the_owners_folders_claims_nothing() {
+    const BOB: &str = "22222222-2222-4222-8222-222222222222";
+    const WS_B: &str = "aaaaaaaa-0000-4000-8000-0000000000bb";
+    let (pg, _url, pool) = common::start_pg().await;
+    let base = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(base.path()).unwrap();
+    std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+    allow(&pool, &base).await;
+    let secret = tempfile::tempdir().unwrap();
+    let mut seed = format!(
+        "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false);
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind) VALUES
+           ('{WS}', '{ALICE}', 'default', 'Default', 'default', true, 'personal'),
+           ('{WS_B}', '{BOB}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision, options)
+           VALUES ('{ALICE}', '{WS}', true, 'coordinate', 1, '{{\"maxConcurrent\": 10}}'),
+                  ('{BOB}', '{WS_B}', true, 'coordinate', 1, '{{\"maxConcurrent\": 10}}');"
+    );
+    let there = secret.path().display().to_string();
+    let missing = secret.path().join("missing").display().to_string();
+    let repo = base.join("repo").display().to_string();
+    // Bob's first session is at work; the others and Alice's are queued.
+    for (n, (user, ws, path)) in [
+        (BOB, WS_B, "/"),
+        (BOB, WS_B, there.as_str()),
+        (BOB, WS_B, missing.as_str()),
+        (ALICE, WS, repo.as_str()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        use std::fmt::Write as _;
+        let (g, s) = (
+            format!("77777777-7777-4777-8777-77777777777{n}"),
+            format!("cccccccc-0000-4000-8000-00000000000{n}"),
+        );
+        write!(
+            seed,
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context) VALUES
+               ('{s}', '{user}', '{ws}', 'webchat', 'p{n}', 'chat', 'Project', '{{\"devMode\": true, \"projectPath\": \"{path}\"}}');
+             INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
+               acceptance_criteria, state, priority) VALUES ('{g}', '{user}', '{ws}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', 1);
+             INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');"
+        )
+        .unwrap();
+        if n == 0 {
+            write!(
+                seed,
+                "INSERT INTO agents (id, session_id, user_id, status) VALUES ('w0', '{s}', '{user}', 'running');"
+            )
+        } else {
+            write!(
+                seed,
+                "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message) VALUES ('{g}', gen_random_uuid(), '{s}', {BOTH});"
+            )
+        }
+        .unwrap();
+    }
+    sql(&pool, &seed).await;
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        pool.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    let done: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT status, result FROM companion_actions ORDER BY session_id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let said = |n: usize, path: &str| {
+        let (status, result) = &done[n];
+        assert_eq!(status, "failed", "{done:?}");
+        result.clone().unwrap().replace(path, "PATH")
+    };
+    assert_eq!(said(0, &there), said(1, &missing));
+    assert_ne!(done[2].0, "queued", "{done:?}");
+    let claims: Vec<String> = sqlx::query_scalar("SELECT resource FROM companion_claims")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(claims, [format!("checkout:{repo}")]);
     pool.close().await;
     drop(pg);
 }
