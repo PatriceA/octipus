@@ -12,8 +12,9 @@ labels reflect blast radius, not contract guarantees.
 - A chat's stored context no longer decides which files its file view reaches.
   The attachments of a Companion goal come from the goal itself, for the session
   that goal created and those files only. Stored CLI conversation ids that read
-  as command options are ignored, and a child's worktree is only made of a
-  project inside its execution environment. Update installs with several users.
+  as command options, or hold anything but letters, digits, `-` and `_`, are
+  ignored, and a child's worktree is only made of a project inside its execution
+  environment. Update installs with several users.
 
 - The server no longer starts programs that a repository names in its own git
   configuration. The Changes and diff views, `/diff`, child worktrees, pipeline
@@ -54,6 +55,8 @@ labels reflect blast radius, not contract guarantees.
   resumed hold another project folder, the run does not start and does not count
   against its cooldown or max executions. Before, a paused, stopped or failed
   pipeline could lose its folder.
+
+- The file view of a project chat shows the media the app made for it.
 
 - **A chat works in its project folder without an execution environment.** File
   tools, shell commands, vendor CLIs and the folder listing in the prompt start

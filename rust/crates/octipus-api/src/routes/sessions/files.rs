@@ -227,9 +227,30 @@ pub(crate) async fn session_fs(
     Ok(WorkspaceFs::with_root(&root, extra).with_files(attachments))
 }
 
+/// The folder of the media the app made for the owner of a session that works
+/// in a project: it stays in the workspace files, so the project's own files
+/// do not reach it. For reading only; `None` when there is none, or when a
+/// link leads elsewhere.
+async fn made_media(state: &AppState, s: &Session) -> Result<Option<String>, Failure> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))?;
+    let paths = crate::routes::workspace::config_paths(native).await?;
+    let root =
+        crate::repo_graph::personal_files_root(&native.db, &paths, s.user_id(), s.workspace_id())
+            .await?;
+    let Ok(root) = std::fs::canonicalize(&root) else {
+        return Ok(None);
+    };
+    let media = root.join(".octipus/media");
+    Ok(std::fs::canonicalize(&media)
+        .is_ok_and(|real| real == media)
+        .then(|| media.to_string_lossy().into_owned()))
+}
+
 /// The attachments of the Companion goal that created this session, from the
-/// owner's goal itself: a session's context can be edited by its user. Each
-/// was checked when the goal was created.
+/// owner's goal itself: a session's context can be edited by its user.
 async fn goal_attachments(db: &sqlx::PgPool, s: &Session) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT f->>'path' FROM companion_session_links l
@@ -435,18 +456,7 @@ pub(crate) async fn read_file(
                 json!({ "error": "Missing required query param: path" }),
             ));
         };
-        if is_ssh(session_environment(&state, &p, &s).await?.as_ref()) {
-            return Err(remote_unported());
-        }
-        let extra: Vec<String> = super::setting(&state, "workspace.additionalPaths")
-            .await
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|p| resolve(&[p]))
-            .collect();
-        let fs = session_fs(&state, &p, &s, &extra).await?;
+        let fs = products::file_access(&state, &p, &s).await?;
         match read_session_file(&fs, path)? {
             Ok(body) => Ok(with_etag(body)),
             Err(e) => Err(e.refusal(true)),

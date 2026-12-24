@@ -10,8 +10,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
-    MAX_DIFF, Out, Session, git, is_ssh, not_found, porcelain_status, remote_unported, repo_root,
-    session_environment, session_fs,
+    MAX_DIFF, Out, Session, git, is_shared_workspace, is_ssh, made_media, not_found,
+    porcelain_status, remote_unported, repo_root, session_environment, session_fs,
 };
 use crate::AppState;
 use crate::pipeline::{Failure, Principal};
@@ -30,16 +30,15 @@ struct Item {
     evidence_id: String,
 }
 
+/// What the file view may read of a session; writes go through
+/// [`session_fs`] alone.
 pub(super) async fn file_access(
     state: &AppState,
     principal: &Principal,
     session: &Session,
 ) -> Out<WorkspaceFs> {
-    if is_ssh(
-        session_environment(state, principal, session)
-            .await?
-            .as_ref(),
-    ) {
+    let environment = session_environment(state, principal, session).await?;
+    if is_ssh(environment.as_ref()) {
         return Err(remote_unported());
     }
     let extra: Vec<String> = super::super::setting(state, "workspace.additionalPaths")
@@ -50,7 +49,18 @@ pub(super) async fn file_access(
         .filter_map(Value::as_str)
         .map(|path| resolve(&[path]))
         .collect();
-    session_fs(state, principal, session, &extra).await
+    let fs = session_fs(state, principal, session, &extra).await?;
+    // Only a personal session without an environment has its files apart
+    // from its project.
+    let apart = environment.is_none()
+        && crate::project_folder::named(&session.context()).is_some()
+        && !is_shared_workspace(state.db()?, session.workspace_id()).await?;
+    let media = if apart {
+        made_media(state, session).await?
+    } else {
+        None
+    };
+    Ok(fs.with_extra(media.as_slice()))
 }
 
 async fn evidence(

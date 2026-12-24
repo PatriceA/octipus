@@ -218,13 +218,11 @@ pub(crate) async fn turn_files(
     ws: Option<&str>,
     session: &str,
 ) -> Result<WorkspaceFs, String> {
-    Ok(match of_session(state, user, ws, session).await? {
-        Some(folder) => WorkspaceFs::at(&folder, &[]),
-        None => {
-            let files = crate::agent_host::workspace_root(db, root, user, ws).await;
-            WorkspaceFs::with_root(&files.to_string_lossy(), &[])
-        }
-    })
+    if let Some(folder) = of_session(state, user, ws, session).await? {
+        return Ok(WorkspaceFs::at(&folder, &[]));
+    }
+    let files = crate::agent_host::workspace_root(db, root, user, ws).await;
+    Ok(WorkspaceFs::with_root(&files.to_string_lossy(), &[]))
 }
 
 /// The folder of [`turn_files`].

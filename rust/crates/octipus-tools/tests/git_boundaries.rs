@@ -346,6 +346,17 @@ fn real_git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
+/// A commit `message` in the repository at `dir`, made when missing.
+fn commit(dir: &Path, message: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    if !dir.join(".git").exists() {
+        real_git(dir, &["init", "-q", "-b", "main"]);
+    }
+    std::fs::write(dir.join("a.txt"), message).unwrap();
+    real_git(dir, &["add", "-A"]);
+    real_git(dir, &["commit", "-qm", message]);
+}
+
 /// One user's workspace beside a folder they may not use, with real git.
 struct Bounds {
     _dir: tempfile::TempDir,
@@ -377,24 +388,13 @@ impl Bounds {
             group: Git::new().in_workspace(config),
             ctx,
         };
-        out.commit(&out.base.join("outside/repo"), "private");
+        commit(&out.base.join("outside/repo"), "private");
         real_git(
             &out.base,
             &["clone", "-q", "--bare", "outside/repo", "outside/repo.git"],
         );
         std::fs::create_dir_all(&out.files).unwrap();
         out
-    }
-
-    /// A commit `message` in the repository at `dir`, made when missing.
-    fn commit(&self, dir: &Path, message: &str) {
-        std::fs::create_dir_all(dir).unwrap();
-        if !dir.join(".git").exists() {
-            real_git(dir, &["init", "-q", "-b", "main"]);
-        }
-        std::fs::write(dir.join("a.txt"), message).unwrap();
-        real_git(dir, &["add", "-A"]);
-        real_git(dir, &["commit", "-qm", message]);
     }
 
     fn outside(&self, name: &str) -> String {
@@ -417,7 +417,7 @@ impl Bounds {
 #[test]
 fn a_clone_reads_only_the_repository_that_was_checked() {
     let t = Bounds::new();
-    t.commit(&t.files.join("mine"), "mine");
+    commit(&t.files.join("mine"), "mine");
     // Each into a folder of its own, which stays absent.
     let tried = std::cell::Cell::new(0);
     let refused = |url: String| {
@@ -455,7 +455,7 @@ fn a_clone_reads_only_the_repository_that_was_checked() {
 
     // Ordinary clones: a path, a file URL with an escape and a depth, a bare
     // repository by its short name, and a bundle.
-    t.commit(&t.files.join("mine"), "again");
+    commit(&t.files.join("mine"), "again");
     real_git(&t.files, &["clone", "-q", "--bare", "mine", "bare.git"]);
     real_git(
         &t.files.join("mine"),
@@ -489,7 +489,7 @@ fn a_run_stays_in_a_repository_inside_the_folders() {
     let outside = t.outside("repo");
     let make = |name: &str| {
         let dir = t.files.join(name);
-        t.commit(&dir, "mine");
+        commit(&dir, "mine");
         dir
     };
     std::fs::create_dir(t.files.join("pointer")).unwrap();
@@ -522,7 +522,7 @@ fn a_run_stays_in_a_repository_inside_the_folders() {
     std::fs::write(record.join("HEAD"), "ref: refs/heads/main\n").unwrap();
     // A submodule whose directory is another repository.
     let host = make("host");
-    t.commit(&t.files.join("part"), "part");
+    commit(&t.files.join("part"), "part");
     real_git(&host, &["submodule", "--quiet", "add", "../part", "sub"]);
     real_git(&host, &["commit", "-qm", "sub"]);
     std::fs::write(host.join("sub/.git"), format!("gitdir: {outside}/.git\n")).unwrap();
@@ -543,7 +543,7 @@ fn a_run_stays_in_a_repository_inside_the_folders() {
     }
     // A repository above the workspace is not the workspace's.
     std::fs::create_dir(t.files.join("plain")).unwrap();
-    t.commit(&t.base, "above");
+    commit(&t.base, "above");
     t.refused("log", &json!({"path": "plain"}));
     assert_eq!(
         real_git(Path::new(&outside), &["status", "--porcelain"]),
@@ -593,7 +593,7 @@ fn a_pull_and_a_push_reach_only_local_repositories_inside_the_folders() {
     let outside = t.outside("repo.git");
     real_git(&t.files, &["init", "-q", "--bare", "-b", "main", "hub.git"]);
     let work = t.files.join("work");
-    t.commit(&work, "one");
+    commit(&work, "one");
     for (key, value) in [("user.name", "t"), ("user.email", "t@example.com")] {
         real_git(&work, &["config", key, value]);
     }
@@ -662,7 +662,7 @@ fn a_pull_and_a_push_reach_only_local_repositories_inside_the_folders() {
     t.run("push", &push).unwrap();
     t.run("clone", &json!({"url": "./hub.git", "path": "second"}))
         .unwrap();
-    t.commit(&t.files.join("second"), "two");
+    commit(&t.files.join("second"), "two");
     t.run("push", &json!({"path": "second"})).unwrap();
     t.run("pull", &json!({"path": "work", "branch": "main"}))
         .unwrap();
@@ -675,7 +675,7 @@ fn a_receiver_found_by_its_short_name_runs_none_of_its_programs() {
     let (work, hub) = (t.files.join("work"), t.files.join("hub.git"));
     std::fs::create_dir(&work).unwrap();
     std::fs::write(work.join(".gitattributes"), "*.txt filter=own\n").unwrap();
-    t.commit(&work, "one");
+    commit(&work, "one");
     real_git(&t.files, &["clone", "-q", "work", "hub.git"]);
     let ran = t.base.join("ran");
     let program = format!("touch '{}'; cat", ran.display());
@@ -685,7 +685,7 @@ fn a_receiver_found_by_its_short_name_runs_none_of_its_programs() {
     );
     real_git(&hub, &["config", "filter.own.smudge", &program]);
     real_git(&hub, &["config", "filter.own.clean", &program]);
-    t.commit(&work, "two");
+    commit(&work, "two");
     t.run(
         "push",
         &json!({"path": "work", "remote": "../hub", "branch": "main"}),

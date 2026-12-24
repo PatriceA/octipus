@@ -776,6 +776,53 @@ async fn a_childs_worktree_is_made_of_a_repository_in_the_allowed_folders() {
     drop(pg);
 }
 
+/// Media the app made in a project chat stays in the workspace files: the
+/// file view shows it, but does not change it or show what lies beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_project_chat_shows_the_media_kept_in_the_workspace_files() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let media = f.files().join(".octipus/media");
+    std::fs::create_dir_all(media.join("generated")).unwrap();
+    let (made, beside) = (media.join("generated/a.txt"), f.files().join("beside.txt"));
+    std::fs::write(&made, "made").unwrap();
+    std::fs::write(&beside, "beside").unwrap();
+    select(&pool, CHAT, &f.repo()).await;
+    let read = async |file: &Path| {
+        let uri = format!("/api/sessions/{CHAT}/files?path={}", file.display());
+        request(&app, "GET", &uri, Value::Null).await
+    };
+    let (status, body) = read(&made).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["content"], "made");
+    assert_ne!(read(&beside).await.0, StatusCode::OK);
+    let (status, body) = request(
+        &app,
+        "PUT",
+        &format!("/api/sessions/{CHAT}/files"),
+        json!({"path": made, "content": "changed"}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert_eq!(std::fs::read_to_string(&made).unwrap(), "made");
+
+    // A link in its place shows nothing.
+    std::fs::rename(&media, f.files().join("moved")).unwrap();
+    std::fs::write(f.outside.path().join("secret.txt"), "s").unwrap();
+    std::os::unix::fs::symlink(f.outside.path(), &media).unwrap();
+    let (status, body) = read(&media.join("secret.txt")).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// The file view reaches a Companion goal's attachments in the session the
 /// goal created, and in no other: a session's own context grants nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
