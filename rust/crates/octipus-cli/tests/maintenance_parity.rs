@@ -1,40 +1,37 @@
-//! Differential tests of the maintenance subcommands against the Node
-//! scripts they replace, each on a throwaway Postgres migrated with the
-//! repository's migrations: the seeded database is copied (`CREATE
-//! DATABASE … TEMPLATE`), Node runs on the copy, Rust on the original, and
-//! the results are compared.
+//! The maintenance subcommands on a throwaway Postgres migrated with the
+//! repository's migrations, against the saved results of the Node scripts
+//! they replace on the same rows.
 //!
 //! - `rotate-vault-keys` then `rotate-master-key`: per row key version and
-//!   plaintext equal after each step; after the master-key rotation every
-//!   row decrypts the same under the new key in Node (`vault-peer.ts`) and
-//!   Rust, on both databases.
-//! - `backfill-topic-roles` and `check-embedding-drift`: printed report,
-//!   exit code and resulting rows.
+//!   plaintext after each step. The rows Node itself encrypted are saved too
+//!   and still open, so a database it left stays readable.
+//! - `backfill-topic-roles` and `check-embedding-drift`: printed report and
+//!   resulting rows.
 //! - `backup` (Rust alone): the manifest has the shape the old backend wrote
 //!   (`fixtures/backup-manifest.json`), so its backups stay readable; a
 //!   tampered archive fails the check, and a restore loads the vault and the
 //!   files back.
 //!
-//! Needs Docker, `pg_dump`/`pg_restore`, `tar` and the repository's
-//! `node_modules`.
+//! Needs Docker, `pg_dump`/`pg_restore` and `tar`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::process::Output;
 
 use octipus_cli::backup;
 use octipus_cli::vault_rotation::{self, RotateArgs};
 use octipus_security::crypto::{Key, encrypt};
 use octipus_security::vault::{VaultCiphertext, VaultKeyRow, VaultKeys};
+use serde_json::json;
 use sqlx::PgPool;
 
 const OLD: &str = "old-master-key-0123456789abcdef-old";
 const NEW: &str = "new-master-key-0123456789abcdef-new";
-/// The key `common::node_command` gives Node.
 const TEST_KEY: &str = "test-only-master-key-0123456789abcdef";
 
 async fn start() -> (common::Pg, PgPool) {
@@ -46,48 +43,6 @@ async fn start() -> (common::Pg, PgPool) {
     octipus_db::migrate(&mut conn, &migrations).await.unwrap();
     drop(conn);
     (pg, pool)
-}
-
-/// Copy the (idle) database `octipus` to `name`; returns the copy's URL.
-async fn copy_db(pg: &common::Pg, pool: PgPool, name: &str) -> (PgPool, String) {
-    pool.close().await;
-    common::docker(&[
-        "exec",
-        &pg.name,
-        "psql",
-        "-U",
-        "postgres",
-        "-c",
-        &format!("CREATE DATABASE {name} TEMPLATE {}", common::DB),
-    ]);
-    let url = pg
-        .url
-        .replace(&format!("/{}", common::DB), &format!("/{name}"));
-    (PgPool::connect(&pg.url).await.unwrap(), url)
-}
-
-fn node(url: &str, script: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
-    let mut cmd = common::node_command(url, script);
-    cmd.args(args).current_dir(common::repo_root());
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let out = cmd.output().unwrap();
-    eprintln!(
-        "node {}: {}\n{}",
-        script.display(),
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
-    );
-    out
-}
-
-fn script(name: &str) -> std::path::PathBuf {
-    common::repo_root().join("scripts").join(name)
-}
-
-fn stdout(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
 /// Key-version-1 ciphertext (PBKDF2 key of the master key).
@@ -129,17 +84,21 @@ async fn insert_vault(
     .unwrap();
 }
 
-/// `id → (key_version, plaintext under master)` with Rust's `decryptRow`.
-async fn state(url: &str, master: &str) -> BTreeMap<String, (i32, Option<String>)> {
-    let db = PgPool::connect(url).await.unwrap();
-    let keys = VaultKeys::new(master).unwrap();
-    let rows: Vec<(String, String, String, i32, String, String, String)> = sqlx::query_as(
-        "SELECT id::text, user_id, scope::text, key_version, encrypted_value, encryption_iv, encryption_auth_tag FROM vault",
+/// A vault row: id, user, scope, key version, value, IV, tag.
+type Row = (String, String, String, i32, String, String, String);
+
+async fn vault_rows(db: &PgPool) -> Vec<Row> {
+    sqlx::query_as(
+        "SELECT id::text, user_id, scope::text, key_version, encrypted_value, encryption_iv, encryption_auth_tag FROM vault ORDER BY id",
     )
-    .fetch_all(&db)
+    .fetch_all(db)
     .await
-    .unwrap();
-    db.close().await;
+    .unwrap()
+}
+
+/// `id → (key_version, plaintext under master)` with Rust's `decryptRow`.
+fn opened(rows: Vec<Row>, master: &str) -> BTreeMap<String, (i32, Option<String>)> {
+    let keys = VaultKeys::new(master).unwrap();
     rows.into_iter()
         .map(|(id, user, scope, kv, v, iv, tag)| {
             let row = VaultKeyRow {
@@ -159,16 +118,15 @@ async fn state(url: &str, master: &str) -> BTreeMap<String, (i32, Option<String>
         .collect()
 }
 
-/// Node's `decryptRow` over every row of `url` under `master`.
-fn node_state(url: &str, master: &str) -> BTreeMap<String, Option<String>> {
-    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vault-peer.ts");
-    let out = node(url, &peer, &[("MASTER_KEY", master)], &[]);
-    assert!(out.status.success());
-    serde_json::from_str(stdout(&out).lines().last().unwrap()).unwrap()
+async fn state(url: &str, master: &str) -> BTreeMap<String, (i32, Option<String>)> {
+    let db = PgPool::connect(url).await.unwrap();
+    let rows = vault_rows(&db).await;
+    db.close().await;
+    opened(rows, master)
 }
 
 #[tokio::test]
-async fn key_rotation_matches_node_and_both_decrypt() {
+async fn key_rotation_matches_node_and_opens_what_node_encrypted() {
     let (pg, db) = start().await;
     let old = VaultKeys::new(OLD).unwrap();
     let new = VaultKeys::new(NEW).unwrap();
@@ -226,7 +184,6 @@ async fn key_rotation_matches_node_and_both_decrypt() {
         true,
     )
     .await;
-    let (db, node_url) = copy_db(&pg, db, "node_copy").await;
     let args = RotateArgs {
         dry_run: false,
         batch: 2,
@@ -238,15 +195,11 @@ async fn key_rotation_matches_node_and_both_decrypt() {
         .await
         .unwrap();
     assert_eq!((counts.rotated, counts.failed), (1, 0));
-    let out = node(
-        &node_url,
-        &script("rotate-vault-keys.ts"),
-        &[("MASTER_KEY", OLD)],
-        &["--batch=2"],
-    );
-    assert_eq!(out.status.code(), Some(0));
     let rust_a = state(&pg.url, OLD).await;
-    assert_eq!(rust_a, state(&node_url, OLD).await);
+    assert_eq!(
+        json!(rust_a),
+        saved::saved("maintenance", "after rotate-vault-keys")
+    );
     assert_eq!(rust_a[ids[2]], (2, Some("gamma".into())));
 
     // Dry run writes nothing.
@@ -269,15 +222,11 @@ async fn key_rotation_matches_node_and_both_decrypt() {
         .await
         .unwrap();
     assert_eq!((counts.rotated, counts.skipped, counts.failed), (3, 1, 1));
-    let out = node(
-        &node_url,
-        &script("rotate-master-key.ts"),
-        &[("OLD_MASTER_KEY", OLD), ("NEW_MASTER_KEY", NEW)],
-        &["--batch=2"],
-    );
-    assert_eq!(out.status.code(), Some(0));
     let rust_b = state(&pg.url, NEW).await;
-    assert_eq!(rust_b, state(&node_url, NEW).await);
+    assert_eq!(
+        json!(rust_b),
+        saved::saved("maintenance", "after rotate-master-key")
+    );
     let expected: BTreeMap<String, Option<String>> = [
         (ids[0], Some("alpha")),
         (ids[1], Some("beta")),
@@ -294,9 +243,9 @@ async fn key_rotation_matches_node_and_both_decrypt() {
         .map(|(k, v)| (k.clone(), v.1.clone()))
         .collect();
     assert_eq!(rust_plain, expected);
-    // Node reads what Rust rotated, and what it rotated itself, the same.
-    assert_eq!(node_state(&pg.url, NEW), expected);
-    assert_eq!(node_state(&node_url, NEW), expected);
+    // The rows as Node encrypted them open the same.
+    let node_rows: Vec<Row> = serde_json::from_value(saved::saved("vault-rows", "rows")).unwrap();
+    assert_eq!(opened(node_rows, NEW), rust_b);
 
     // A rerun (resume after an interrupted run) rewrites nothing: rows
     // already under the new key are skipped, the undecryptable row stays
@@ -321,29 +270,6 @@ async fn key_rotation_matches_node_and_both_decrypt() {
         "rerun must preserve every stored vault field"
     );
 
-    let node_db = PgPool::connect(&node_url).await.unwrap();
-    let node_before: String = sqlx::query_scalar(snapshot_sql)
-        .fetch_one(&node_db)
-        .await
-        .unwrap();
-    let out = node(
-        &node_url,
-        &script("rotate-master-key.ts"),
-        &[("OLD_MASTER_KEY", OLD), ("NEW_MASTER_KEY", NEW)],
-        &["--batch=2"],
-    );
-    assert_eq!(out.status.code(), Some(0));
-    let node_after: String = sqlx::query_scalar(snapshot_sql)
-        .fetch_one(&node_db)
-        .await
-        .unwrap();
-    assert_eq!(
-        node_after, node_before,
-        "Node rerun must preserve vault rows"
-    );
-    assert_eq!(node_state(&node_url, NEW), expected);
-    node_db.close().await;
-
     // Identical keys are refused, as Node.
     let same: HashMap<String, String> = [
         ("OLD_MASTER_KEY".to_owned(), NEW.to_owned()),
@@ -354,19 +280,12 @@ async fn key_rotation_matches_node_and_both_decrypt() {
         .await
         .unwrap_err();
     assert!(err.to_string().contains("identical"));
-    let out = node(
-        &node_url,
-        &script("rotate-master-key.ts"),
-        &[("OLD_MASTER_KEY", NEW), ("NEW_MASTER_KEY", NEW)],
-        &[],
-    );
-    assert_eq!(out.status.code(), Some(1));
     db.close().await;
 }
 
 #[tokio::test]
 async fn topic_roles_and_drift_match_node() {
-    let (pg, db) = start().await;
+    let (_pg, db) = start().await;
     for (name, prio, topics, roles) in [
         ("m1", 5, "{chat,coding}", "{}"),
         ("m2", 5, "{chat}", r#"{"chat":"primary"}"#),
@@ -401,40 +320,34 @@ async fn topic_roles_and_drift_match_node() {
         .await
         .unwrap();
     }
-    let (db, node_url) = copy_db(&pg, db, "node_copy").await;
-
     let rust = octipus_cli::embeddings::backfill_topic_roles(&db)
         .await
         .unwrap();
-    let out = node(&node_url, &script("backfill-topic-roles.ts"), &[], &[]);
-    assert_eq!(out.status.code(), Some(0));
     let report = |s: &str| -> String {
         s.lines()
             .filter(|l| l.starts_with("  ") || l.starts_with("Backfill") || l.is_empty())
             .collect::<Vec<_>>()
             .join("\n")
     };
-    assert_eq!(report(&rust), report(&stdout(&out)));
     assert!(rust.contains("3 updated, 1 unchanged"), "{rust}");
-    let roles = |url: String| async move {
-        let p = PgPool::connect(&url).await.unwrap();
-        let r: Vec<(String, String)> =
-            sqlx::query_as("SELECT name, topic_roles::text FROM model_config ORDER BY name")
-                .fetch_all(&p)
-                .await
-                .unwrap();
-        p.close().await;
-        r
-    };
-    assert_eq!(roles(pg.url.clone()).await, roles(node_url.clone()).await);
+    let roles: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, topic_roles::text FROM model_config ORDER BY name")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        json!({ "report": report(&rust), "roles": roles }),
+        saved::saved("maintenance", "backfill-topic-roles")
+    );
 
     let (report_rs, drifted) = octipus_cli::embeddings::check_embedding_drift(&db)
         .await
         .unwrap();
-    let out = node(&node_url, &script("check-embedding-drift.ts"), &[], &[]);
-    assert_eq!(out.status.code(), Some(i32::from(drifted)));
     assert!(drifted);
-    assert_eq!(report_rs, stdout(&out));
+    assert_eq!(
+        json!({ "code": i32::from(drifted), "stdout": report_rs }),
+        saved::saved("maintenance", "check-embedding-drift")
+    );
     db.close().await;
 }
 
