@@ -200,19 +200,36 @@ pub fn build_summarization_prompt(
 /// by size, and the model-ready copy is at most 2048 px.
 const IMAGE_TOKENS: usize = 1500;
 
-/// How many of the newest messages with images are sent with their pixels
+/// What one page of a PDF costs a request, roughly: Claude bills its text and
+/// a picture of it, Gemini less.
+pub const PDF_PAGE_TOKENS: usize = 2500;
+
+/// What `media` costs a request that sends it.
+fn media_tokens(media: &[octipus_models::Media]) -> usize {
+    media
+        .iter()
+        .map(|m| match m.pages {
+            Some(pages) => {
+                usize::try_from(pages).unwrap_or(usize::MAX / PDF_PAGE_TOKENS) * PDF_PAGE_TOKENS
+            }
+            None => IMAGE_TOKENS,
+        })
+        .sum()
+}
+
+/// How many of the newest messages with images or files are sent with them
 /// (`media.replayRecentImages`'s default); an older one is a line of text.
 pub const REPLAY_RECENT_IMAGES: usize = 3;
 
-/// Node's `calculateTotalTokens`: the text, and the images a request replays.
+/// Node's `calculateTotalTokens`: the text, and the images and files a request replays.
 #[must_use]
 pub fn calculate_total_tokens<'a>(messages: impl IntoIterator<Item = &'a Message>) -> usize {
-    let mut images = Vec::new();
+    let mut files = Vec::new();
     let text: usize = messages
         .into_iter()
         .inspect(|m| {
             if !m.media.is_empty() {
-                images.push(m.media.len());
+                files.push(media_tokens(&m.media));
             }
         })
         .map(|m| {
@@ -224,8 +241,8 @@ pub fn calculate_total_tokens<'a>(messages: impl IntoIterator<Item = &'a Message
             estimate_tokens(&m.content) + calls
         })
         .sum();
-    let shown: usize = images.iter().rev().take(REPLAY_RECENT_IMAGES).sum();
-    text + shown * IMAGE_TOKENS
+    let shown: usize = files.iter().rev().take(REPLAY_RECENT_IMAGES).sum();
+    text + shown
 }
 
 /// The summary's output budget: a fifth of what it replaces, within bounds.
@@ -849,6 +866,7 @@ mod tests {
         for m in &mut images {
             m.media.push(octipus_models::Media {
                 kind: octipus_models::MediaKind::Image,
+                pages: None,
                 mime_type: "image/png".into(),
                 path: Some("a.png".into()),
                 data: None,

@@ -227,6 +227,94 @@ pub(crate) fn body(req: &Request, _stream: bool) -> Obj {
     b
 }
 
+/// [`body`] for the `gemini` provider, whose history and settings are those of
+/// its compatible endpoint: used while a request carries a PDF.
+pub(crate) fn document_body(req: &Request) -> Obj {
+    let mut req = req.clone();
+    for m in &mut req.messages {
+        if let Some(raw) = &m.provider_raw
+            && !raw.get("content").is_some_and(|c| c["parts"].is_array())
+        {
+            m.provider_raw = compat_turn(m, raw);
+        }
+    }
+    let extra = std::mem::take(&mut req.extra_body);
+    let mut b = body(&req, false);
+    if let Some(cached) = extra
+        .get("extra_body")
+        .and_then(|e| e["google"].get("cached_content"))
+    {
+        b.insert("cachedContent".into(), cached.clone());
+    }
+    if let Some(effort) = extra.get("reasoning_effort").and_then(Value::as_str) {
+        let config = b.entry("generationConfig").or_insert_with(|| json!({}));
+        config["thinkingConfig"] = effort_config(&req.model, effort);
+    }
+    // Thought signatures belong on the part, beside the call.
+    for part in b["contents"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["parts"].as_array_mut())
+        .flatten()
+    {
+        let signature = part
+            .get_mut("functionCall")
+            .and_then(Value::as_object_mut)
+            .and_then(|call| call.shift_remove("thoughtSignature"));
+        if let Some(signature) = signature {
+            part["thoughtSignature"] = signature;
+        }
+    }
+    b
+}
+
+/// The compatible endpoint's `reasoning_effort` as the native setting it maps to.
+fn effort_config(model: &str, effort: &str) -> Value {
+    if model.to_lowercase().contains("2.5") {
+        let budget = match effort {
+            "none" => 0,
+            "minimal" | "low" => 1024,
+            "medium" => 8192,
+            _ => 24576,
+        };
+        json!({ "thinkingBudget": budget })
+    } else {
+        let level = if effort == "none" { "minimal" } else { effort };
+        json!({ "thinkingLevel": level })
+    }
+}
+
+/// The native form of a tool-call turn the compatible endpoint answered, with
+/// its thought signatures: Gemini 3 refuses a call without them.
+fn compat_turn(m: &Message, raw: &Obj) -> Option<Obj> {
+    if m.tool_calls.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if !js::trim(&m.content).is_empty() {
+        parts.push(json!({ "text": m.content }));
+    }
+    for (i, c) in m.tool_calls.iter().enumerate() {
+        let mut part = json!({ "functionCall": { "name": c.name, "args": c.arguments } });
+        let signature = raw.get("tool_calls").and_then(|calls| {
+            [
+                &calls[i]["thought_signature"],
+                &calls[i]["extra_content"]["google"]["thought_signature"],
+            ]
+            .into_iter()
+            .find(|s| js::truthy(s))
+        });
+        if let Some(signature) = signature {
+            part["thoughtSignature"] = signature.clone();
+        }
+        parts.push(part);
+    }
+    let mut out = Obj::new();
+    out.insert("content".into(), json!({ "role": "model", "parts": parts }));
+    Some(out)
+}
+
 /// `mapFinishReason`.
 fn finish_reason(reason: Option<&str>) -> String {
     match reason {

@@ -73,6 +73,7 @@ fn message(m: &Value) -> Message {
         .into_iter()
         .flatten()
         .map(|x| Media {
+            pages: None,
             kind: if x["kind"] == "audio" {
                 MediaKind::Audio
             } else {

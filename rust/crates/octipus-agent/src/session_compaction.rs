@@ -360,28 +360,35 @@ fn to_context_message(row: &HistoryRow) -> Message {
         Message::assistant(content, Vec::new())
     } else {
         let mut message = Message::user(content);
-        message.media = stored_images(row.metadata.get("attachments"));
+        message.media = stored_media(row.metadata.get("attachments"));
         message
     }
 }
 
-/// The images the person attached to a stored message
-/// (`metadata.attachments`), as references: the request reads the files.
-pub(crate) fn stored_images(attachments: Option<&Value>) -> Vec<Media> {
+/// The files a stored message showed the model itself (`metadata.attachments`):
+/// its images, and the PDFs and recordings marked `shown`. As references: the
+/// request reads the files.
+pub(crate) fn stored_media(attachments: Option<&Value>) -> Vec<Media> {
     attachments
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter(|a| a["type"] == "image" && a["source"] == "user")
-        .filter_map(image_reference)
+        .filter(|a| a["source"] == "user")
+        .filter_map(|a| match a["type"].as_str()? {
+            "image" => reference(a, MediaKind::Image),
+            "audio" if a["shown"] == true => reference(a, MediaKind::Audio),
+            "file" if a["shown"] == true => reference(a, MediaKind::Document),
+            _ => None,
+        })
         .collect()
 }
 
-/// `{ path, mimeType }` as an image without its bytes.
-fn image_reference(v: &Value) -> Option<Media> {
+/// `{ path, mimeType, pages }` as media without its bytes.
+fn reference(v: &Value, kind: MediaKind) -> Option<Media> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
     Some(Media {
-        kind: MediaKind::Image,
+        kind,
+        pages: v["pages"].as_u64().and_then(|n| u32::try_from(n).ok()),
         mime_type: text("mimeType")?,
         path: Some(text("path")?),
         data: None,
@@ -406,8 +413,19 @@ fn context_json(row: &HistoryRow) -> Value {
 pub(crate) fn refer_to_media(message: &mut Value, media: &[Media]) {
     let files: Vec<Value> = media
         .iter()
-        .filter(|m| m.kind == MediaKind::Image && m.path.is_some())
-        .map(|m| json!({ "kind": "image", "path": m.path, "mimeType": m.mime_type }))
+        .filter(|m| m.path.is_some())
+        .map(|m| {
+            let kind = match m.kind {
+                MediaKind::Image => "image",
+                MediaKind::Audio => "audio",
+                MediaKind::Document => "document",
+            };
+            let mut file = json!({ "kind": kind, "path": m.path, "mimeType": m.mime_type });
+            if let Some(pages) = m.pages {
+                file["pages"] = pages.into();
+            }
+            file
+        })
         .collect();
     if !files.is_empty() {
         message["media"] = files.into();
@@ -471,8 +489,12 @@ pub fn native_message(v: &Value) -> Message {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter(|r| r["kind"] == "image")
-            .filter_map(image_reference)
+            .filter_map(|r| match r["kind"].as_str()? {
+                "image" => reference(r, MediaKind::Image),
+                "audio" => reference(r, MediaKind::Audio),
+                "document" => reference(r, MediaKind::Document),
+                _ => None,
+            })
             .collect();
     }
     m

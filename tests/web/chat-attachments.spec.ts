@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { attachmentOf, attachmentsText, fileSize, shownText, userMessageView } from '../../web/lib/user-attachments';
+import { attachmentOf, attachmentsText, fileSize, shownText, userMessageView } from '../../src/shared/user-attachments';
 import { json, selectChatSession } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
@@ -150,4 +150,47 @@ test('files the server would refuse are left out with the reason', async ({ auth
   await picker.setInputFiles(Array.from({ length: 10 }, (_, i) => ({ name: `n${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from('x') })));
   await expect(page.getByText('Not attached: A message takes at most 10 files.')).toBeVisible();
   await expect(page.getByRole('button', { name: /^Remove (fine|n\d)/ })).toHaveCount(10);
+});
+
+const PROTECTION = { localModel: 'qwen-local', localModels: ['qwen-local'], preferred: null, externalConfidential: false, missing: null };
+
+async function protection(page: Page, on: boolean, status: object): Promise<void> {
+  await page.route('**/api/modules', route => json(route, 200, { modules: [], enabled: on ? ['protection'] : [], capabilities: [], protection: status }));
+}
+
+const attachNotes = (page: Page) => page.locator('input[type=file]').first().setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') });
+
+test('with protection off, files are sent without asking for a sensitivity', async ({ authenticatedPage: page }) => {
+  await protection(page, false, PROTECTION);
+  const { gateway, input } = await openChat(page);
+  await page.route('**/api/sessions/sess-1/attachments', route => json(route, 200, { uploaded: [{ path: `${FOLDER}/notes.txt`, name: 'notes.txt', size: 2 }] }));
+  await attachNotes(page);
+  await input.fill('Read it');
+  await expect(page.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
+  await expect(page.getByLabel('Attachment sensitivity')).toHaveCount(0);
+  await input.press('Enter');
+  await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send')?.fileRefs).toEqual([{ path: `${FOLDER}/notes.txt` }]);
+});
+
+test('the sensitivity says which model reads the files', async ({ authenticatedPage: page }) => {
+  await protection(page, true, { ...PROTECTION, externalConfidential: true });
+  await openChat(page);
+  await attachNotes(page);
+  const picker = page.getByLabel('Attachment sensitivity');
+  await picker.selectOption('3');
+  await expect(page.getByText(/qwen-local first replaces names/)).toBeVisible();
+  await picker.selectOption('4');
+  await expect(page.getByText(/^qwen-local answers instead of an external model/)).toBeVisible();
+});
+
+test('without a local model, confidential levels cannot be picked and the reason is there', async ({ authenticatedPage: page }) => {
+  await protection(page, true, { ...PROTECTION, localModel: null, localModels: [], missing: 'Protection needs a local model, and no local model is set up.' });
+  await openChat(page);
+  await attachNotes(page);
+  const picker = page.getByLabel('Attachment sensitivity');
+  await expect(picker.locator('option[value="2"]')).toBeEnabled();
+  await expect(picker.locator('option[value="3"]')).toBeDisabled();
+  await expect(picker.locator('option[value="4"]')).toBeDisabled();
+  await expect(page.getByText(/no local model is set up/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Models' })).toHaveAttribute('href', '/models');
 });

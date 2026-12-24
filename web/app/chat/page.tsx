@@ -35,7 +35,7 @@ import { SessionTools, type SessionTool } from '@/components/chat/session-tools'
 import { useChatWindowHeader, useChatWindowVisible } from '@/components/desktop/chat-window-header';
 import { PaneControl } from '@/components/desktop/pane-control';
 import { randomId } from '@/lib/random-id';
-import { attachmentOf, attachmentsText, type UserAttachment, userMessageView } from '@/lib/user-attachments';
+import { attachmentOf, attachmentsText, type UserAttachment, userMessageView } from '../../../src/shared/user-attachments';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
 import MonitorPanel from '@/components/chat/monitor-panel';

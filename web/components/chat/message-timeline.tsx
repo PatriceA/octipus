@@ -31,7 +31,7 @@ import { Markdown } from '@/components/ui/markdown-renderer';
 import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@/lib/spend-budgets';
 import { initials } from '@/lib/rooms';
 import type { TurnMedia } from '@/lib/turn-media';
-import { shownText, type UserAttachment } from '@/lib/user-attachments';
+import { shownText, type UserAttachment } from '../../../src/shared/user-attachments';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------

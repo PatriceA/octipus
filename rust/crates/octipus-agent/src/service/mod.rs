@@ -1468,8 +1468,8 @@ impl<F: RootAgentFactory> AgentService<F> {
             // summary plus rows), then this turn.
             let mut messages = loaded.messages;
             let mut asked = json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id});
-            let images = crate::session_compaction::stored_images(Some(&json!(built.attachments)));
-            crate::session_compaction::refer_to_media(&mut asked, &images);
+            let shown = crate::session_compaction::stored_media(Some(&json!(built.attachments)));
+            crate::session_compaction::refer_to_media(&mut asked, &shown);
             messages.push(asked);
             let now = at(chrono::Utc::now());
             messages.extend(ran.transcript.iter().map(|m| {

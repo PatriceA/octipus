@@ -27,6 +27,18 @@ import { wheelDirection } from '../terminal-actions';
 import { renderThinking, renderToolGroup, type ThinkingItem, type ToolGroupItem, toolGroupText } from './tool-group';
 import { finishRows, linkPlain } from '../links';
 import { renderImageItem, type ImageItem } from './image-item';
+import { fileSize } from '../../shared/user-attachments';
+
+/** A file the message was sent with: drawn once `image` is there, one line naming it until then. */
+export interface MessageAttachment {
+  kind: 'image' | 'audio' | 'file';
+  path: string;
+  filename: string;
+  size?: number;
+  image?: ImageItem;
+  /** Why an image is not drawn. */
+  problem?: string;
+}
 
 export interface ChatMessage {
   kind?: 'message';
@@ -35,6 +47,7 @@ export interface ChatMessage {
   timestamp: Date;
   markdown?: boolean;
   tone?: 'error' | 'notice';
+  attachments?: MessageAttachment[];
 }
 /** A dim line that belongs to no one: what the transcript itself has to say (dropped history, more above). */
 export interface TranscriptNotice { kind: 'notice'; text: string }
@@ -98,6 +111,10 @@ export function codeBlocks(markdown: string): string[] {
 }
 
 const isMessage = (item: TranscriptItem): item is ChatMessage => item.kind === undefined || item.kind === 'message';
+
+/** A message as text (`/copy`, `/export`): what was said, and the files sent with it. */
+const withFiles = (content: string, files: readonly MessageAttachment[] | undefined): string =>
+  files?.length ? [content, ...files.map(file => `[${file.kind}: ${file.filename}]`)].filter(Boolean).join('\n') : content;
 
 export class MessagesPane implements Component {
   private history: TranscriptItem[] = [];
@@ -362,7 +379,7 @@ export class MessagesPane implements Component {
    */
   entries(): Array<{ role: Role; content: string; timestamp: Date }> {
     const all = this.history.flatMap(item => {
-      if (isMessage(item)) return [{ role: item.role, content: this.raw.get(item) ?? item.content, timestamp: item.timestamp }];
+      if (isMessage(item)) return [{ role: item.role, content: withFiles(this.raw.get(item) ?? item.content, item.attachments), timestamp: item.timestamp }];
       if (item.kind === 'tools' && item.calls.length) return [{ role: 'system' as const, content: toolGroupText(item), timestamp: new Date(item.calls[0]?.startedAt ?? Date.now()) }];
       if (item.kind === 'thinking') return [{ role: 'system' as const, content: `Thinking:\n${item.text}`, timestamp: new Date() }];
       if (item.kind === 'image') return [{ role: 'system' as const, content: `[image: ${item.name}]`, timestamp: new Date() }];
@@ -479,10 +496,16 @@ export class MessagesPane implements Component {
       const markdown = item.role === 'assistant' && this.options.markdown !== false && item.markdown !== false;
       const body = markdown
         ? finishRows(this.markdownFor(item.content, live).render(inner))
-        : wrapTextWithAnsi(linkPlain((error ? 'Error · ' : '') + item.content), inner);
+        : item.content || !item.attachments?.length ? wrapTextWithAnsi(linkPlain((error ? 'Error · ' : '') + item.content), inner) : [];
       for (const line of body) {
         const rail = item.role === 'user' ? chalk.hex(p.accent)('│ ') : item.role === 'system' ? chalk.hex(colour)(error ? '! ' : '· ') : '  ';
         lines.push(rail + (item.role === 'system' ? chalk.hex(colour)(line) : item.role === 'user' ? chalk.hex(p.fg)(line) : line));
+      }
+      for (const file of item.attachments ?? []) {
+        if (file.image) { lines.push(...renderImageItem(file.image, width)); continue; }
+        const size = file.size === undefined ? '' : ` · ${fileSize(file.size)}`;
+        const label = displayLine(`[${file.kind}] ${file.filename}${size}${file.problem ? ` · no preview: ${file.problem}` : ''}`);
+        lines.push(chalk.hex(p.accent)('│ ') + chalk.hex(p.dim)(truncateToWidth(label, inner)));
       }
     }
     this.messageCache.set(item, { width, lines });

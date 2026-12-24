@@ -44,7 +44,6 @@ pub mod tool_events;
 pub mod trajectories;
 pub mod work_plan;
 
-pub use compaction::REPLAY_RECENT_IMAGES;
 pub use compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CONTEXT_OVERFLOW_TRUNCATED_MARKER, CheckpointOptions,
     CheckpointSummary, CompactionOptions, DEFAULT_TOOL_OUTPUT_SOFT_CAP, FileOperations,
@@ -55,6 +54,7 @@ pub use compaction::{
     should_compact_tool_outputs, strip_signed_reasoning, summary_budget_tokens,
     summary_length_guidance, truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
+pub use compaction::{PDF_PAGE_TOKENS, REPLAY_RECENT_IMAGES};
 pub use envelope::{
     close_open_envelope, neutralize_delimiters, sanitize_source, splice_notice,
     truncate_keeping_envelope, wrap_untrusted,

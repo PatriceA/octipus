@@ -199,7 +199,7 @@ test('partial text from a failed turn is dropped, not promoted into history by t
 });
 
 
-test('clipboard image is acknowledged with a placeholder, uploaded, and the turn names the stored file', async () => {
+test('clipboard image is acknowledged with a placeholder, uploaded, and the turn refers to the stored file', async () => {
   image.read.mockResolvedValue({ name: 'clipboard.png', mimeType: 'image/png', data: 'aW1hZ2U=' });
   // The TUI's session did not exist yet: the upload created one, and the TUI continues in it.
   gateway.uploadAttachments.mockResolvedValue({ sessionId: 'created-session', uploaded: [{ path: '.octipus/attachments/a/clipboard.png', name: 'clipboard.png' }] });
@@ -209,7 +209,7 @@ test('clipboard image is acknowledged with a placeholder, uploaded, and the turn
   t.submit('What is in [image1]?');
   expect(gateway.uploadAttachments).toHaveBeenCalledWith(expect.any(String), [{ name: 'clipboard.png', mimeType: 'image/png', data: 'aW1hZ2U=' }], 'What is in [image1]?');
   await vi.waitFor(() => expect(gateway.sendChat).toHaveBeenCalledWith('created-session',
-    'What is in [image1]?\n\nAttached file: .octipus/attachments/a/clipboard.png', undefined, [{ path: '.octipus/attachments/a/clipboard.png' }], undefined, expect.any(String)));
+    'What is in [image1]?', undefined, [{ path: '.octipus/attachments/a/clipboard.png' }], undefined, expect.any(String)));
   // The reply ends the turn; a message typed before it would wait in the queue.
   gateway.listener({ kind: 'message', role: 'assistant', content: 'A cat.', turnId: gateway.sendChat.mock.calls.at(-1)?.[5] as string });
   t.submit('Next message');

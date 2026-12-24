@@ -72,6 +72,7 @@ mod tests {
     fn image(path: &str) -> Media {
         Media {
             kind: octipus_models::MediaKind::Image,
+            pages: None,
             mime_type: "image/png".into(),
             path: Some(path.into()),
             data: Some("AA==".into()),

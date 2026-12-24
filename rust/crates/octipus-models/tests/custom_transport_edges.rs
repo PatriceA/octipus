@@ -363,3 +363,29 @@ async fn structured_stream_usage_rejection_retries_without_stream_options() {
     assert!(bodies[0].get("stream_options").is_some());
     assert!(bodies[1].get("stream_options").is_none());
 }
+
+/// A PDF for the `gemini` provider goes to the native endpoint beside the
+/// compatible one its row names, with Google's key header.
+#[tokio::test]
+async fn gemini_sends_a_pdf_to_its_native_endpoint() {
+    use octipus_models::{GEMINI_COMPAT_PATH, Media, MediaKind};
+    let mut server = Server::start(Dialect::Gemini, false).await;
+    let base = format!("{}{GEMINI_COMPAT_PATH}", server.url);
+    let provider = Provider::new("gemini", Dialect::OpenAi, base, Some("k".into())).unwrap();
+    let mut req = request();
+    req.messages[0].media.push(Media {
+        kind: MediaKind::Document,
+        mime_type: "application/pdf".into(),
+        path: None,
+        data: Some("JVBERg==".into()),
+        pages: Some(1),
+    });
+    let answer = provider.complete(&req).await.unwrap();
+    assert_eq!(answer.content, "ok");
+    let (path, headers, body) = (&mut server.request).await.unwrap();
+    assert_eq!(path, "/v1beta/models/m:generateContent");
+    assert_eq!(headers["x-goog-api-key"], "k");
+    assert!(!headers.contains_key("authorization"));
+    assert!(body.to_string().contains("inline_data"));
+    (&mut server.task).await.unwrap();
+}

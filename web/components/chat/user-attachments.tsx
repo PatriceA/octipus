@@ -2,7 +2,7 @@
 
 import { FileSpreadsheet, FileText, FileType, Image as ImageIcon, Presentation } from 'lucide-react';
 import { useSessionMediaUrl } from '@/components/chat/turn-media';
-import { fileSize, type UserAttachment } from '@/lib/user-attachments';
+import { fileSize, type UserAttachment } from '../../../src/shared/user-attachments';
 import { cn } from '@/lib/utils';
 
 const TILE = 'overflow-hidden rounded-xl border border-outline-variant/40 bg-surface-container text-on-surface shadow-xs hover:border-primary/60 focus-visible:outline-2 focus-visible:outline-primary disabled:hover:border-outline-variant/40';

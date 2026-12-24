@@ -1,12 +1,13 @@
 /**
- * The files a person attached to a message, as the chat shows them with it.
+ * The files a person attached to a message, as the web chat and the
+ * terminal app show them with it.
  *
  * They come from the message row's `metadata.attachments` (entries whose
  * `source` is `user`), or, for a message just sent, from the upload. Messages
- * stored before attachments were (and the terminal app's) name them in the
+ * stored before attachments were (and older terminal apps') name them in the
  * text instead, as `Attached file: <path>` lines.
  *
- * No `@/` imports: the web specs import this file directly.
+ * No `@/` imports: the web app and its specs import this file directly.
  */
 
 export interface UserAttachment {
