@@ -21,6 +21,7 @@
 //! CIDRs, roles, DNS) is the caller's [`EgressJudge`].
 
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -972,15 +973,17 @@ impl ToolGroup for Git {
                 Some(open_guard(fs, dir, changes).map_err(not_executed)?)
             }
         };
-        if let (Some(fs), Some(guard)) = (&files, &guard) {
-            contain_promisors(fs, guard)?;
-        }
+        let lazy = match (&files, &guard) {
+            (Some(fs), Some(guard)) => promisors(fs, guard)?,
+            _ => Vec::new(),
+        };
         let call = Call {
             args,
             ctx,
             clones: name == "clone",
             files,
             guard,
+            lazy,
             data_root: self.workspace.as_ref().map(|w| w.root_path.clone()),
             egress: self.egress.as_deref(),
             cwd: cwd.as_deref(),
@@ -1011,6 +1014,9 @@ struct Call<'a> {
     /// The repository git found from `cwd`, checked against `files`; `None`
     /// behind an execution environment's own boundary.
     guard: Option<Guard>,
+    /// What a partial clone on this machine is completed from
+    /// ([`promisors`]).
+    lazy: Vec<Service>,
     /// The call is a clone.
     clones: bool,
     /// The folder that holds the workspaces.
@@ -1279,14 +1285,29 @@ fn told(guard: &Guard, at: usize, dir: &str, args: &[&str]) -> Result<String, To
 }
 
 /// Every git run in a judged repository: it takes only the listed settings
-/// of the repository.
-fn guarded(guard: &Guard, cwd: &str, args: &[&str], reach: Reach) -> Result<String, ToolError> {
+/// of the repository. `lazy`: git's options for a run that may fetch what a
+/// partial clone misses ([`promisors`]).
+fn guarded(
+    guard: &Guard,
+    cwd: &str,
+    args: &[&str],
+    reach: Reach,
+    lazy: &[Service],
+) -> Result<String, ToolError> {
     let network = match reach {
         Reach::Nowhere => false,
         Reach::Promisor => guard.entries().any(|e| promisor(e).is_some()),
         Reach::Remote => true,
     };
-    let (full, vars) = judged(guard, 0, args, network)?;
+    let (mut full, vars) = judged(guard, 0, args, network)?;
+    if network {
+        // Before the command, after the options every run gets.
+        let command = full.len() - args.len();
+        let options = lazy
+            .iter()
+            .flat_map(|s| ["-c".to_owned(), s.option.clone()]);
+        full.splice(command..command, options);
+    }
     let out = run_git(&full, Some(cwd), &vars, network, false);
     guard.settle().map_err(ToolError::Failed)?;
     match out {
@@ -1304,7 +1325,7 @@ impl Call<'_> {
     /// A git run in the call's directory.
     fn run(&self, args: &[&str], reach: Reach) -> Result<String, ToolError> {
         if let Some(guard) = &self.guard {
-            return guarded(guard, self.place(), args, reach);
+            return guarded(guard, self.place(), args, reach, &self.lazy);
         }
         self.run_behind_boundary(args, reach, false)
     }
@@ -1665,7 +1686,7 @@ impl Call<'_> {
             ToolError::Failed(m) => ToolError::Failed(staged.shown(&m)),
             ToolError::NotExecuted(m) => ToolError::NotExecuted(m),
         })?;
-        finish_clone(fs, staged)
+        finish_clone(self.ctx, fs, staged, self.egress)
     }
 
     /// `judgeRemote`: under a policy, the URLs git will contact, as git
@@ -1730,16 +1751,37 @@ fn local_sources(
 }
 
 /// In a partial clone any command may fetch from the remote that promised
-/// the missing objects, a submodule's from its own.
-fn contain_promisors(fs: &WorkspaceFs, guard: &Guard) -> Result<(), ToolError> {
+/// the missing objects, a submodule's from its own. For each on this machine,
+/// the git option (`key=value`) with which that runs the checked [`Service`].
+fn promisors(fs: &WorkspaceFs, guard: &Guard) -> Result<Vec<Service>, ToolError> {
+    // The options count in submodules too, so one name stands for all.
+    let mut named: BTreeMap<&str, Vec<(String, Source)>> = BTreeMap::new();
     for (at, (repo, entries)) in guard.repositories().enumerate() {
         let dir = repo.top.as_ref().unwrap_or(&repo.git_dir);
-        for remote in entries.iter().filter_map(promisor) {
+        for remote in entries.iter().filter_map(promisor).collect::<BTreeSet<_>>() {
             let urls = told(guard, at, dir, &["ls-remote", "--get-url", "--", remote])?;
-            local_sources(fs, dir, lines(&urls), false)?;
+            let found = local_sources(fs, dir, lines(&urls), false)?;
+            named.entry(remote).or_default().extend(found);
         }
     }
-    Ok(())
+    let mut out = Vec::new();
+    for (remote, sources) in named {
+        let Some(service) = Service::new("upload-pack", sources)? else {
+            continue;
+        };
+        // `-c` ends the key at the first of these.
+        if remote.contains('=') {
+            return Err(not_executed(format!(
+                "The remote {remote} of a partial clone has a name with \"=\" in it"
+            )));
+        }
+        let command = service.option.trim_start_matches("--upload-pack=");
+        out.push(Service {
+            option: format!("remote.{remote}.uploadpack={command}"),
+            ..service
+        });
+    }
+    Ok(out)
 }
 
 /// `localReceivePack`: for a run that reaches repositories on this machine,
@@ -1857,19 +1899,60 @@ pub(crate) fn place_clone(
     ctx: &ToolContext,
     fs: &WorkspaceFs,
     staged: staged::Staged,
+    egress: Option<&dyn EgressJudge>,
 ) -> Result<(), ToolError> {
     let _caller = CallerScope::enter(ctx);
-    finish_clone(fs, staged)
+    finish_clone(ctx, fs, staged, egress)
 }
 
-/// Puts a finished clone in its folder and writes its files there.
-fn finish_clone(fs: &WorkspaceFs, staged: staged::Staged) -> Result<(), ToolError> {
+/// Puts a finished clone in its folder and writes its files there, as `git
+/// clone` does at its end. That may connect once more, for the operator's
+/// filter (Git LFS) or for what a partial clone left out, so the remotes are
+/// checked as the repository has them now.
+fn finish_clone(
+    ctx: &ToolContext,
+    fs: &WorkspaceFs,
+    staged: staged::Staged,
+    egress: Option<&dyn EgressJudge>,
+) -> Result<(), ToolError> {
     let target = staged.settle(fs).map_err(ToolError::Failed)?;
-    let allowed = |repo: &repository::Repository| repository::allowed(fs, repo);
-    staged::check_out(&target, &allowed, &ask, &|guard, args| {
-        guarded(guard, &target, args, Reach::Remote).map_err(|e| e.message().to_owned())
-    })
-    .map_err(ToolError::Failed)
+    let unfinished = |e: ToolError| {
+        ToolError::Failed(format!(
+            "The clone succeeded, but its files could not be written: {}",
+            e.message()
+        ))
+    };
+    let guard = open_guard(fs, &target, true).map_err(ToolError::Failed)?;
+    let head = ["rev-parse", "--verify", "-q", "HEAD"];
+    match told(&guard, 0, &target, &head) {
+        Ok(_) => {}
+        // A repository without commits has no files.
+        Err(e) if e.message().is_empty() => return Ok(()),
+        Err(e) => return Err(unfinished(e)),
+    }
+    let remotes: BTreeMap<&str, &str> = guard
+        .repositories()
+        .flat_map(|(_, entries)| entries)
+        .filter(|e| e.in_repository())
+        .filter_map(|e| {
+            let name = e.key.strip_prefix("remote.")?.strip_suffix(".url")?;
+            Some((name, e.value.as_str()))
+        })
+        .collect();
+    for (remote, url) in remotes {
+        // The operator may keep a copy elsewhere (`insteadOf`).
+        local_sources(fs, &target, vec![url.to_owned()], false).map_err(unfinished)?;
+        if let Some(judge) = egress {
+            let ask = ["ls-remote", "--get-url", "--", remote];
+            let urls = told(&guard, 0, &target, &ask)?;
+            enforce_git_remotes(judge, ctx, ID, &lines(&urls)).map_err(unfinished)?;
+        }
+    }
+    let lazy = promisors(fs, &guard).map_err(unfinished)?;
+    let files = ["read-tree", "-m", "-u", "HEAD"];
+    guarded(&guard, &target, &files, Reach::Remote, &lazy)
+        .map(drop)
+        .map_err(unfinished)
 }
 
 fn refs(args: &[String]) -> Vec<&str> {
@@ -1939,6 +2022,29 @@ pub fn parse_status(output: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run in an environment cuts long output, which is no answer.
+    #[test]
+    fn an_answer_that_would_be_cut_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().to_str().unwrap();
+        let file = dir.path().join("config");
+        let long = "d".repeat(MAX_OUTPUT_SIZE);
+        std::fs::write(file, format!("[a]\n\tb = {long}\n")).unwrap();
+        let environment = ExecutionEnvironment {
+            backend: Backend::Host,
+            host_identity: true,
+            roots: vec![at.to_owned()],
+            ..ExecutionEnvironment::default()
+        };
+        let ctx = ToolContext::default();
+        let run = |whole: bool| {
+            let args = ["config", "--file", "config", "--list"].map(String::from);
+            run_git_in_environment(&ctx, &environment, &args, Some(at), &[], whole)
+        };
+        assert_eq!(run(false).unwrap().len(), MAX_OUTPUT_SIZE);
+        assert!(matches!(run(true), Err(ToolError::NotExecuted(m)) if m.contains("too long")));
+    }
 
     #[test]
     fn newline_in_a_repo_value_cannot_forge_operator_config() {

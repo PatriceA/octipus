@@ -1539,7 +1539,7 @@ impl Call<'_> {
                         ToolError::NotExecuted(m) => not_executed(m),
                     })?;
                     let out = staged.shown(&out);
-                    place_clone(self.ctx, &fs, staged)?;
+                    place_clone(self.ctx, &fs, staged, self.egress)?;
                     return Ok(json!({ "output": out }));
                 }
                 let mut a = vec!["repo".into(), "clone".into(), repo];

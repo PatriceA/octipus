@@ -1126,3 +1126,27 @@ fn a_push_updates_no_work_tree_that_was_not_checked() {
     assert_eq!(std::fs::read_to_string(near.join("a.txt")).unwrap(), "two");
     push("../hub.git", "main").unwrap();
 }
+
+/// What a partial clone left out comes from its source on this machine, with
+/// the settings of the source that were judged.
+#[test]
+fn a_partial_clone_is_completed_from_a_checked_source() {
+    let t = Bounds::new();
+    let source = t.files.join("source");
+    commit(&source, "one");
+    commit(&source, "two");
+    real_git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", source.display());
+    for (path, url) in [("copy", url), ("short", "../source".to_owned())] {
+        let from = format!("file://{}", source.display());
+        real_git(
+            &t.files,
+            &["clone", "-q", "--filter=blob:none", &from, path],
+        );
+        let copy = t.files.join(path);
+        real_git(&copy, &["remote", "set-url", "origin", &url]);
+        t.run("checkout", &json!({"path": path, "target": "HEAD~1"}))
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one");
+    }
+}

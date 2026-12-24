@@ -5,8 +5,10 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use octipus_tools::environment::{Backend, ExecutionEnvironment};
+use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
 use octipus_tools::{Github, ToolContext, ToolError, ToolGroup, WorkspaceConfig, WorkspaceFs};
 use serde_json::{Value, json};
 
@@ -14,11 +16,19 @@ const BASE: &str = "OCTIPUS_GITHUB_CLONE_BASE";
 
 /// `gh repo clone <repo> [<dir>] [-- <flags>]`, as gh reads it.
 const GH: &str = r#"#!/bin/sh
-[ "$1 $2" = "repo clone" ] || exit 64
+case "$1 $2" in
+  "repo clone") ;;
+  "repo view") echo '{"url": "https://github.com/o/r", "sshUrl": ""}'; exit ;;
+  "config get") echo https; exit ;;
+  *) exit 64 ;;
+esac
 name=${3##*/}; shift 3
 if [ $# -gt 0 ] && [ "$1" != "--" ]; then dir=$1; shift; else dir=$name; fi
 [ $# -gt 0 ] && shift
-exec git clone "$@" "$SOURCE" "$dir"
+git clone "$@" "$SOURCE" "$dir" || exit
+host=github.com
+[ "$name" = moved ] && host=moved.example
+git -C "$dir" remote set-url origin "https://$host/o/$name.git"
 "#;
 
 /// `gh` is found by the environment of the process, so the test starts itself
@@ -67,6 +77,18 @@ fn refused(said: &Result<Value, ToolError>) -> bool {
     matches!(said, Err(ToolError::NotExecuted(m)) if m.contains("outside"))
 }
 
+/// Refuses `moved.example`.
+struct NotMoved;
+
+impl EgressJudge for NotMoved {
+    fn refuses(&self, _ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
+        (target.host == "moved.example").then(|| Denial {
+            host: target.host.clone(),
+            rule: "test".into(),
+        })
+    }
+}
+
 #[test]
 #[ignore = "started by a_clone_goes_only_to_the_folders_of_the_chat"]
 fn in_a_server() {
@@ -83,7 +105,7 @@ fn in_a_server() {
         ..ToolContext::default()
     };
     let files = PathBuf::from(WorkspaceFs::for_agent(&config, &ctx).unwrap().root);
-    let group = Github::new().in_workspace(config);
+    let group = Github::new().in_workspace(config.clone());
     let run =
         |args: Value, ctx: &ToolContext| group.run("repo_clone", args.as_object().unwrap(), ctx);
     let there = |at: &Path| std::fs::read_to_string(at.join("a.txt")).is_ok_and(|t| t == "a");
@@ -104,6 +126,21 @@ fn in_a_server() {
         let said = run(json!({"repo": "o/named", "path": path}), &ctx);
         assert!(refused(&said), "{path}: {said:?}");
     }
+
+    // Before the files are written git may connect once more, to the remote
+    // the repository has by then.
+    let judged = Github::with_egress(Arc::new(NotMoved)).in_workspace(config);
+    let clone = |repo: &str| {
+        let args = json!({"repo": repo, "path": repo.replace('/', "-")});
+        judged.run("repo_clone", args.as_object().unwrap(), &ctx)
+    };
+    clone("o/named").unwrap();
+    assert!(there(&files.join("o-named")));
+    let said = clone("o/moved");
+    assert!(
+        matches!(&said, Err(ToolError::Failed(m)) if m.contains("moved.example")),
+        "{said:?}"
+    );
 
     // A host environment has its own folders.
     let own = base.join("own");

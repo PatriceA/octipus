@@ -10,8 +10,8 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use octipus_agent::repo_git::guard::{Allowed, Ask, Held, open_dir, sweep};
-use octipus_agent::repo_git::{Guard, child_env};
+use octipus_agent::repo_git::child_env;
+use octipus_agent::repo_git::guard::{Held, open_dir, sweep};
 
 use crate::workspace_fs::WorkspaceFs;
 
@@ -163,30 +163,6 @@ impl Staged {
             },
         )
     }
-}
-
-/// Runs git in the repository it is given.
-type Run<'a> = &'a dyn Fn(&Guard, &[&str]) -> Result<String, String>;
-
-/// Fills the work tree of the repository moved to `target`, as `git clone`
-/// does at its end; `run` runs git in the `Guard` it is given.
-///
-/// # Errors
-/// The files cannot be written.
-pub(crate) fn check_out(
-    target: &str,
-    allowed: Allowed<'_>,
-    ask: Ask<'_>,
-    run: Run<'_>,
-) -> Result<(), String> {
-    let guard = Guard::open(target, true, allowed, ask)?;
-    // A repository without commits has no files.
-    if run(&guard, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
-        return Ok(());
-    }
-    run(&guard, &["read-tree", "-m", "-u", "HEAD"])
-        .map(drop)
-        .map_err(|e| format!("The clone succeeded, but its files could not be written: {e}"))
 }
 
 #[cfg(test)]
