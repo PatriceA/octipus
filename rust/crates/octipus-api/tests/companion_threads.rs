@@ -356,6 +356,43 @@ async fn every_group_and_the_first_match_wins() {
     )
     .await;
     want.push((17, "idle"));
+    // The owner stopped the delegated run; its action is stored as failed.
+    // The action's row is written after the run ended, so its time is later.
+    let delegated = async |n: u32, status: &str| {
+        linked(&pool, n, "active").await;
+        action(&pool, n, "failed", "x", 3).await;
+        exec(
+            &pool,
+            &format!(
+                "UPDATE companion_actions SET created_at = '2026-01-02T00:30:00Z' WHERE goal_id = '{}'",
+                id(n)
+            ),
+        )
+        .await;
+        run(&pool, n, status, 1).await;
+    };
+    delegated(18, "stopped").await;
+    want.push((18, "paused"));
+    delegated(19, "failed").await;
+    want.push((19, "needs_you"));
+    // The stopped run is older than the action, which failed without a run.
+    linked(&pool, 20, "active").await;
+    run(&pool, 20, "stopped", 1).await;
+    action(&pool, 20, "failed", "x", 3).await;
+    want.push((20, "needs_you"));
+    // Its session is paused; a run that failed there still needs the owner.
+    for (n, last, group) in [(21, "completed", "paused"), (22, "failed", "needs_you")] {
+        delegated(n, last).await;
+        exec(
+            &pool,
+            &format!(
+                "UPDATE sessions SET status = 'paused' WHERE id = '{}'",
+                id(n)
+            ),
+        )
+        .await;
+        want.push((n, group));
+    }
 
     // ── chats without a goal ──
     for (n, session, last, group) in [
@@ -484,10 +521,14 @@ async fn a_reviewed_goal_waits_for_the_next_finished_run() {
         let (status, body) = mark(who, workspace, seen.clone()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     }
-    assert_eq!(
-        mark("alice", PROJECT, json!("soon")).await.0,
-        StatusCode::UNPROCESSABLE_ENTITY
-    );
+    // The database has no year 0, also not one that UTC makes of year 1.
+    for bad in ["soon", "0000-01-01T00:00:00Z", "0001-01-01T00:00:00+01:00"] {
+        assert_eq!(
+            mark("alice", PROJECT, json!(bad)).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}"
+        );
+    }
     assert_eq!(group(&threads(&app, PROJECT).await, 1), "review");
 
     // A run that ended after the page was read is not reviewed with it.
@@ -505,6 +546,88 @@ async fn a_reviewed_goal_waits_for_the_next_finished_run() {
     assert_eq!(body["reviewedAt"], "2026-01-02T03:30:00.000Z");
     run(&pool, 1, "completed", 5).await;
     assert_eq!(group(&threads(&app, PROJECT).await, 1), "review");
+
+    // The goal's own answers are as they were: the mark is the list's.
+    let goals = "/api/companion/goals";
+    let (status, listed) = send(&app, "GET", goals, "alice", PROJECT, None).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let one = format!("{goals}/{}", id(1));
+    let (status, detail) = send(&app, "GET", &one, "alice", PROJECT, None).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let change = Some(json!({ "expectedRevision": listed["goals"][0]["revision"], "priority": 2 }));
+    let (status, changed) = send(&app, "PATCH", &one, "alice", PROJECT, change).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    for answer in [&listed, &detail, &changed] {
+        let text = answer.to_string();
+        assert!(
+            text.contains("acceptanceCriteria") && !text.contains("reviewedAt"),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn goals_that_need_attention_come_before_idle_ones() {
+    let (_pg, pool, app) = setup().await;
+    // Old goals, each with something to see to.
+    linked(&pool, 1, "active").await;
+    run(&pool, 1, "failed", 1).await;
+    linked(&pool, 2, "active").await;
+    pipeline(&pool, 2, 2, "awaiting_approval", 1).await;
+    linked(&pool, 3, "active").await;
+    action(&pool, 3, "failed", "x", 1).await;
+    linked(&pool, 4, "active").await;
+    plan(&pool, 4, None, &[step("blocked", "Needs a login")]).await;
+    linked(&pool, 5, "active").await;
+    run(&pool, 5, "completed", 1).await;
+    linked(&pool, 6, "active").await;
+    run(&pool, 6, "running", 1).await;
+    linked(&pool, 7, "active").await;
+    action(&pool, 7, "queued", "", 1).await;
+    goal(&pool, 8, ALICE, PROJECT, "active").await;
+    chat(&pool, 8, ALICE, PROJECT, "active").await;
+    pipeline(&pool, 8, 8, "running", 1).await;
+    link(&pool, 8, 8, &id(8)).await;
+    // Idle goals changed later; one of them was reviewed, to the millisecond.
+    for n in 11..=14 {
+        linked(&pool, n, "active").await;
+    }
+    run(&pool, 14, "completed", 1).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE companion_goals SET updated_at = '2026-02-01' WHERE title IN ('Goal 11', 'Goal 12', 'Goal 13', 'Goal 14');
+             UPDATE agents SET completed_at = '2026-01-02T01:30:00.000900Z' WHERE id = 'run-14-1';
+             UPDATE companion_goals SET reviewed_at = '2026-01-02T01:30:00Z' WHERE id = '{}';
+             -- Its goal row is the oldest, its session the latest.
+             UPDATE companion_goals SET updated_at = '2025-01-01' WHERE id = '{}';
+             UPDATE sessions SET updated_at = '2026-03-01' WHERE id = '{}'",
+            id(14),
+            id(13),
+            id(13)
+        ),
+    )
+    .await;
+    let shown = async |limit: usize| {
+        let uri = format!("{THREADS}?limit={limit}");
+        let (status, body) = send(&app, "GET", &uri, "alice", PROJECT, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["total"], 12);
+        let mut shown: Vec<String> = body["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["title"].as_str().unwrap()[5..].to_owned())
+            .collect();
+        shown.sort_by_key(|n| n.parse::<u32>().unwrap());
+        shown.join(" ")
+    };
+    // First what needs the owner, then results to review, then work.
+    assert_eq!(shown(4).await, "1 2 3 4");
+    assert_eq!(shown(5).await, "1 2 3 4 5");
+    assert_eq!(shown(8).await, "1 2 3 4 5 6 7 8");
+    // Then the latest activity, wherever it was.
+    assert_eq!(shown(9).await, "1 2 3 4 5 6 7 8 13");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -584,12 +707,11 @@ async fn threads_stay_with_their_user_and_workspace() {
     let (_, bobs) = send(&app, "GET", THREADS, "bob", BOBS, None).await;
     assert_eq!(ids(&bobs), [id(5), id(6)]);
 
-    // Bob names Alice's workspace; Alice asks in a shared space.
+    // Bob names Alice's workspace and gets his own default one. Alice asks in
+    // a shared space.
     let (status, body) = send(&app, "GET", THREADS, "bob", PROJECT, None).await;
-    assert!(
-        status.is_client_error() || !body.to_string().contains(&id(1)),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body), [id(5), id(6)], "{body}");
     // A space has no Companion: such a request means the default workspace.
     assert_eq!(ids(&threads(&app, SPACE).await), [id(3), id(4), id(8)]);
     let (status, _) = send(&app, "GET", THREADS, "nobody", PROJECT, None).await;
@@ -614,6 +736,31 @@ async fn threads_stay_with_their_user_and_workspace() {
     assert!(thread(&threads(&app, PROJECT).await, 21).is_none());
     run(&pool, 21, "running", 3).await;
     assert_eq!(group(&threads(&app, PROJECT).await, 21), "working");
+
+    // Work that began in the goal and ended after it, badly: a run, and a
+    // pipeline.
+    for n in [22, 23, 24] {
+        chat(&pool, n, ALICE, PROJECT, "active").await;
+        link(&pool, 20, n, "").await;
+    }
+    run(&pool, 22, "failed", 1).await;
+    pipeline(&pool, 23, 23, "failed", 1).await;
+    run(&pool, 24, "failed", 1).await;
+    exec(
+        &pool,
+        &format!(
+            "UPDATE companion_session_links SET active = false, released_at = '2026-01-02T01:10:00Z';
+             UPDATE companion_session_links SET released_at = '2026-01-02T02:00:00Z' WHERE session_id = '{}'",
+            id(24)
+        ),
+    )
+    .await;
+    let body = threads(&app, PROJECT).await;
+    assert_eq!(
+        (group(&body, 22), group(&body, 23)),
+        ("needs_you", "needs_you")
+    );
+    assert!(thread(&body, 24).is_none(), "ended before the release");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

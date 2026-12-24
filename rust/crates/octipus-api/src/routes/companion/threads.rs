@@ -11,6 +11,7 @@ use super::{
     object_body, scope, st,
 };
 use axum::extract::RawQuery;
+use chrono::Datelike;
 use octipus_agent::work_plan::{StepStatus, WorkPlanState};
 use serde::Deserialize;
 
@@ -27,6 +28,17 @@ const OWN_CHAT: &str = "s.user_id = $1::uuid AND s.kind = 'chat' AND s.group_cha
     AND coalesce(s.context->'companionSupervisor', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
     AND s.channel_id NOT LIKE 'companion-controller:%'
     AND NOT EXISTS (SELECT 1 FROM companion_settings c WHERE c.supervisor_session_id = s.id)";
+
+/// A root run `a` of the user `$1`, as the session's own turns find it; a
+/// briefing is private.
+const ROOT_RUN: &str = "a.user_id = $1 AND a.parent_agent_id IS NULL
+    AND coalesce(a.metadata->>'companionBriefing', 'false') <> 'true'
+    AND (a.metadata->>'root' = 'true'
+      OR (NOT (coalesce(a.metadata, '{}'::jsonb) ? 'root') AND a.role IN ('general', 'orchestrator')))";
+
+/// The pipeline that speaks for its session: an open one, else the newest.
+const PIPELINE_FIRST: &str = "CASE p.status WHEN 'awaiting_approval' THEN 0 WHEN 'running' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END,
+    p.created_at DESC, p.id";
 
 /// Whole milliseconds, as the API's timestamps are.
 fn ms(column: &str) -> String {
@@ -98,7 +110,20 @@ struct Action {
     session_id: String,
     status: String,
     result: Option<String>,
+    created: i64,
     updated: i64,
+}
+
+impl Action {
+    /// The owner held its work, so it did not fail: the session is paused, or
+    /// its last run is the action's own and was stopped. Every turn without
+    /// an answer is stored as failed.
+    fn held(&self, w: &Work) -> bool {
+        w.session == "paused"
+            || w.run.as_ref().is_some_and(|r| {
+                r.status == "stopped" && (self.created..=self.updated).contains(&r.started)
+            })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -235,13 +260,15 @@ fn place(goal: Option<&GoalFacts>, work: &[Work]) -> Placed {
     }
     let actions = goal.map_or(&[][..], |g| g.actions);
     for action in actions {
+        let mut own = work.iter().filter(|w| w.session_id == action.session_id);
         // A run that started after the action ended has replaced it.
-        let replaced = work.iter().any(|w| {
-            w.session_id == action.session_id
-                && (w.live || w.run.as_ref().is_some_and(|r| r.started > action.updated))
-        });
+        let replaced = own
+            .clone()
+            .any(|w| w.live || w.run.as_ref().is_some_and(|r| r.started > action.updated));
         let text = match action.status.as_str() {
-            "failed" if !replaced => "The last instruction from Companion failed.",
+            "failed" if !replaced && !own.any(|w| action.held(w)) => {
+                "The last instruction from Companion failed."
+            }
             "unknown" if !replaced => {
                 "The last instruction from Companion was interrupted. Check its session."
             }
@@ -317,7 +344,10 @@ fn parse<T: serde::de::DeserializeOwned>(text: &str) -> R<T> {
     serde_json::from_str(text).map_err(|e| internal(&e.to_string()))
 }
 
-/// The goals first in line, and how many there are.
+/// The goals first in line, and how many there are. In line: what needs the
+/// owner, results to review, work, the rest, and ended goals last; within
+/// each the latest activity first. This only picks the goals to read:
+/// [`place`] decides the group.
 async fn read_goals(
     tx: &mut super::Tx<'_>,
     s: &super::Scope,
@@ -325,7 +355,57 @@ async fn read_goals(
     limit: i64,
 ) -> R<(Vec<GoalRow>, i64)> {
     let sql = format!(
-        "SELECT json_build_object('id', g.id, 'title', g.title, 'state', g.state,
+        "WITH goal AS MATERIALIZED (
+           SELECT * FROM companion_goals WHERE user_id = $1::uuid AND workspace_id = $2::uuid
+         ), link AS MATERIALIZED (
+           SELECT l.* FROM companion_session_links l JOIN goal g ON g.id = l.goal_id
+         ), run AS (
+           SELECT DISTINCT ON (a.session_id) a.session_id, a.status::text, a.created_at, a.completed_at
+           FROM agents a JOIN sessions s ON s.id = a.session_id AND a.workspace_id IS NOT DISTINCT FROM s.workspace_id
+           WHERE a.session_id IN (SELECT session_id FROM link WHERE active AND pipeline_id IS NULL) AND {ROOT_RUN}
+           ORDER BY a.session_id, a.created_at DESC, a.id DESC
+         ), pipe AS (
+           SELECT p.id, p.session_id, p.status::text, p.updated_at, coalesce(p.completed_at, p.updated_at) AS ended_at,
+             row_number() OVER (PARTITION BY p.session_id ORDER BY {PIPELINE_FIRST}) AS place
+           FROM pipelines p WHERE p.user_id = $1::uuid AND p.session_id IN (SELECT session_id FROM link WHERE active)
+         ), act AS (
+           SELECT DISTINCT ON (a.goal_id, a.session_id, a.status IN ('queued', 'running'))
+             a.goal_id, a.session_id, a.status, a.updated_at
+           FROM companion_actions a JOIN goal g ON g.id = a.goal_id
+           WHERE a.status <> 'cancelled' AND a.kind <> 'request_briefing'
+           ORDER BY a.goal_id, a.session_id, a.status IN ('queued', 'running'), a.created_at DESC, a.id
+         ), work AS (
+           SELECT l.goal_id, greatest(s.updated_at, r.created_at, r.completed_at, p.updated_at) AS at,
+             l.active AND (s.id::text = ANY($3) OR s.status = 'failed' OR r.status = 'failed'
+               OR p.status IN ('awaiting_approval', 'failed')
+               OR (l.pipeline_id IS NULL AND s.metadata #> '{{workPlan,current,steps}}' @> '[{{\"status\":\"blocked\"}}]')) AS needs,
+             r.status = 'running' OR p.status IN ('planning', 'running', 'paused') AS works,
+             greatest(CASE r.status WHEN 'completed' THEN r.completed_at END,
+               CASE p.status WHEN 'completed' THEN p.ended_at END) AS finished
+           FROM link l JOIN sessions s ON s.id = l.session_id AND s.user_id = $1::uuid
+           LEFT JOIN run r ON l.active AND l.pipeline_id IS NULL AND r.session_id = l.session_id
+           LEFT JOIN pipe p ON l.active AND p.session_id = l.session_id
+             AND CASE WHEN l.pipeline_id IS NULL THEN p.place = 1 ELSE p.id = l.pipeline_id END
+           UNION ALL
+           SELECT a.goal_id, a.updated_at,
+             a.status IN ('failed', 'unknown') AND NOT coalesce(r.created_at > a.updated_at, false),
+             a.status IN ('queued', 'running'), NULL
+           FROM act a LEFT JOIN run r ON r.session_id = a.session_id
+         ), sums AS (
+           SELECT goal_id, max(at) AS at, bool_or(needs) AS needs, bool_or(works) AS works, max(finished) AS finished
+           FROM work GROUP BY goal_id
+         ), first AS (
+           SELECT g.id, count(*) OVER () AS total, row_number() OVER (ORDER BY CASE
+               WHEN g.state IN ('completed', 'cancelled') THEN 4
+               WHEN g.state = 'needs_decision' OR w.needs THEN 0
+               WHEN w.works THEN 2
+               -- As exact as the mark, which is in milliseconds.
+               WHEN date_trunc('milliseconds', w.finished) > date_trunc('milliseconds', coalesce(g.reviewed_at, g.created_at)) THEN 1
+               ELSE 3 END, greatest(g.updated_at, w.at) DESC, g.id) AS place
+           FROM goal g LEFT JOIN sums w ON w.goal_id = g.id
+           ORDER BY place LIMIT $4
+         )
+         SELECT json_build_object('id', g.id, 'title', g.title, 'state', g.state,
              'created', {created}, 'updated', {updated}, 'reviewed', {reviewed},
              'links', coalesce((
                SELECT json_agg(json_build_object('sessionId', l.session_id, 'pipelineId', l.pipeline_id, 'active', l.active,
@@ -336,23 +416,19 @@ async fn read_goals(
                WHERE l.goal_id = g.id), '[]'),
              'actions', coalesce((
                SELECT json_agg(json_build_object('sessionId', a.session_id, 'status', a.status, 'result', a.result,
-                 'updated', {action_at}) ORDER BY a.created_at DESC, a.id)
+                 'created', {action_from}, 'updated', {action_at}) ORDER BY a.created_at DESC, a.id)
                FROM (SELECT DISTINCT ON (session_id, status IN ('queued', 'running')) * FROM companion_actions
                  WHERE goal_id = g.id AND status <> 'cancelled' AND kind <> 'request_briefing'
                  ORDER BY session_id, status IN ('queued', 'running'), (status = 'running') DESC, created_at DESC, id) a), '[]'))::text,
-           count(*) OVER ()
-         FROM companion_goals g
-         WHERE g.user_id = $1::uuid AND g.workspace_id = $2::uuid
-         ORDER BY (g.state NOT IN ('completed', 'cancelled')) DESC,
-           (g.state = 'needs_decision' OR EXISTS (SELECT 1 FROM companion_session_links u
-              WHERE u.goal_id = g.id AND u.active AND u.session_id::text = ANY($3))) DESC,
-           g.updated_at DESC, g.id
-         LIMIT $4",
+           f.total
+         FROM first f JOIN goal g ON g.id = f.id
+         ORDER BY f.place",
         created = ms("g.created_at"),
         updated = ms("g.updated_at"),
         reviewed = ms("g.reviewed_at"),
         pipe_start = ms("p.created_at"),
         pipe_end = ms("coalesce(p.completed_at, p.updated_at)"),
+        action_from = ms("a.created_at"),
         action_at = ms("a.updated_at"),
     );
     let found: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -379,24 +455,23 @@ async fn read_sessions(
     urgent: &[String],
     limit: i64,
 ) -> R<(Vec<SessionRow>, i64)> {
-    // A root run, as the session's own turns find it; a briefing is private.
-    const ROOT_RUN: &str = "a.user_id = $1 AND a.parent_agent_id IS NULL
-        AND coalesce(a.metadata->>'companionBriefing', 'false') <> 'true'
-        AND (a.metadata->>'root' = 'true'
-          OR (NOT (coalesce(a.metadata, '{}'::jsonb) ? 'root') AND a.role IN ('general', 'orchestrator')))";
     let sql = format!(
-        "WITH held AS (
-           SELECT session_id FROM pipelines WHERE user_id = $1::uuid AND status IN ('running', 'awaiting_approval', 'paused')
+        "WITH piped AS (
+           SELECT session_id, max(updated_at) AS at, bool_or(status IN ('running', 'awaiting_approval', 'paused')) AS held
+           FROM pipelines WHERE user_id = $1::uuid GROUP BY session_id
          ), plain AS (
-           SELECT s.id, count(*) OVER () AS total FROM sessions s
+           SELECT s.id, count(*) OVER () AS total
+           FROM sessions s LEFT JOIN piped ON piped.session_id = s.id
            WHERE {OWN_CHAT}
              AND coalesce(s.context->'companionMaintenance', 'false'::jsonb) IN ('false'::jsonb, 'null'::jsonb)
              AND NOT EXISTS (SELECT 1 FROM companion_session_links l JOIN companion_goals g ON g.id = l.goal_id
                WHERE l.session_id = s.id AND g.user_id = $1::uuid AND g.workspace_id = $2::uuid
-                 -- A chat its goal let go is its own thread again once it is used.
-                 AND (l.active OR (s.id::text <> ALL($4) AND NOT EXISTS (SELECT 1 FROM agents a
-                   WHERE a.session_id = s.id AND {ROOT_RUN} AND a.created_at > l.released_at))))
-           ORDER BY (s.id::text = ANY($4) OR s.id IN (SELECT session_id FROM held)) DESC, s.updated_at DESC, s.id
+                 -- A chat its goal let go is its own thread again once it is
+                 -- used, or work from before that ends.
+                 AND (l.active OR (s.id::text <> ALL($4) AND NOT coalesce(piped.at > l.released_at, false)
+                   AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND {ROOT_RUN}
+                     AND greatest(a.created_at, a.completed_at) > l.released_at))))
+           ORDER BY (s.id::text = ANY($4) OR coalesce(piped.held, false)) DESC, s.updated_at DESC, s.id
            LIMIT $5
          ), chosen AS (
            SELECT id, true AS plain, total FROM plain
@@ -406,8 +481,7 @@ async fn read_sessions(
              coalesce(p.completed_at, p.updated_at) AS ended_at
            FROM pipelines p JOIN sessions s ON s.id = p.session_id AND p.workspace_id IS NOT DISTINCT FROM s.workspace_id
            WHERE p.user_id = $1::uuid AND p.session_id IN (SELECT id FROM chosen)
-           ORDER BY p.session_id, CASE p.status WHEN 'awaiting_approval' THEN 0 WHEN 'running' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END,
-             p.created_at DESC, p.id
+           ORDER BY p.session_id, {PIPELINE_FIRST}
          )
          SELECT json_build_object('id', s.id, 'title', s.title, 'status', s.status, 'updated', {updated}, 'plain', c.plain,
              'plan', s.metadata->'workPlan',
@@ -645,6 +719,9 @@ pub(crate) async fn reviewed(
     let through = member(&b, "through")?
         .as_str()
         .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.to_utc())
+        // The database has no year 0.
+        .filter(|t| t.year() > 0)
         .ok_or_else(super::invalid)?;
     done(
         async {

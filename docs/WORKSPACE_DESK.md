@@ -44,7 +44,7 @@ Companion off. The first rule that matches decides the group:
 | Done | The goal is completed or cancelled, or the chat is completed |
 | Needs you | A request or question waits, the last run failed, a plan step is blocked, or Companion needs a decision |
 | Working | An agent or pipeline runs, or an instruction waits for its turn (shown as **Queued**, with the reason) |
-| Paused | You paused it, or its last run was stopped |
+| Paused | You paused it, or its last run was stopped, also when Companion had started that run |
 | Ready for review | A goal's last run finished after you last reviewed it |
 | Idle | Everything else |
 
@@ -60,7 +60,8 @@ saving fails, the text stays. With Companion off, choose a model and
 
 The list refreshes every 30 seconds and when work changes. If a refresh fails,
 the last list stays with its time and a **Retry**. It first shows up to 50 goals
-and 50 chats, with the ones that need you or run now in front. **Show more
+and 50 chats. Goals that need you come first, then results to review, work under
+way and the latest activity. **Show more
 threads**, **View all sessions** and **All goals** lead to the rest. Technical
 details are in the [API reference](API.md#companion-threads).
 
