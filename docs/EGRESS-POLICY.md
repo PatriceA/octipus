@@ -257,7 +257,9 @@ the proxy, so a policy is applied before git starts:
     you need in the operator's global configuration.
   - **A push to, or a pull or clone from, a repository on this machine**
     starts git there with the same switch-offs and with that repository's
-    settings judged in the same way.
+    settings judged in the same way. Where that repository updates its files on
+    a push (`receive.denyCurrentBranch`), only the work tree the remote names is
+    updated; a branch that another of its work trees has checked out is refused.
   - git reads a submodule's settings while it works on the repository around
     it, so they count in the same way. So do those of any other repository
     in the work tree when an action can change the index, such as a checkout.

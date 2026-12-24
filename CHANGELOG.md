@@ -42,7 +42,9 @@ labels reflect blast radius, not contract guarantees.
   clone source and for every remote on this machine that a pull or push reaches.
   A worktree that its main repository lists keeps working when that repository
   is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
-  push no longer enter submodules. Update installs with several users.
+  push no longer enter submodules. A push to a repository on this machine that
+  updates its checked-out files does so only in the work tree the remote names.
+  Update installs with several users.
 
 - A project folder is now compared with an execution environment's folders after
   links are followed, for the tools and the chat's file view. A link inside an

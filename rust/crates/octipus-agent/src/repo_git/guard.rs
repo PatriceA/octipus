@@ -359,6 +359,23 @@ fn launcher(private: &Path) -> Result<String, String> {
         r#"#!/bin/sh
 PATH={exec}:$PATH
 export PATH
+case "${{GIT_DIR-}}" in
+  {common}/worktrees/*)
+    # git updates the files of the work tree that has a pushed branch checked
+    # out, at the path recorded for it: only of the one that was checked.
+    linked=
+    [ ! -f {private}/linked/git_dir ] || IFS= read -r linked <{private}/linked/git_dir
+    if [ "$GIT_DIR" != "$linked" ]; then
+      echo "fatal: the work tree ${{GIT_DIR##*/}} was not checked for this run" >&2
+      exit 128
+    fi
+    if [ -z "${{GIT_WORK_TREE-}}" ]; then
+      IFS= read -r GIT_WORK_TREE <{private}/linked/top
+      export GIT_WORK_TREE
+      cd "$GIT_WORK_TREE" || exit 128
+    fi
+    ;;
+esac
 if [ "${{GIT_DIR-}}" = {common} ]; then
   # git takes the private directory for the main work tree, as when it
   # updates the files of a branch that was pushed.
@@ -587,6 +604,10 @@ impl Guard {
         let first = Checked::new(repo, dir, root.join("common"), &root, ask)?;
         if first.repo.git_dir == first.repo.common_dir {
             first.name(&root)?;
+        } else if first.repo.worktree_name().is_some() {
+            let linked = root.join("linked");
+            std::fs::create_dir(&linked).map_err(private_failed)?;
+            first.name(&linked)?;
         }
         out.checked.push(first);
         out.nested(&root, untracked, allowed, ask)?;

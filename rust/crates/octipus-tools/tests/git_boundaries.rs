@@ -992,3 +992,44 @@ fn a_host_environment_checks_what_git_works_with() {
     real_git(&repo, &["status"]);
     assert!(marker.exists(), "git itself runs it");
 }
+
+/// A receiver may update the files of the branch that is pushed, but only in
+/// the work tree that was checked.
+#[test]
+fn a_push_updates_no_work_tree_that_was_not_checked() {
+    let t = Bounds::new();
+    let (work, hub) = (t.files.join("work"), t.files.join("hub.git"));
+    commit(&work, "one");
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    real_git(
+        &hub,
+        &["config", "receive.denyCurrentBranch", "updateInstead"],
+    );
+    let (away, near) = (t.base.join("outside/tree"), t.files.join("near"));
+    for (tree, branch) in [(&away, "away"), (&near, "near")] {
+        let tree = tree.to_str().unwrap();
+        real_git(&hub, &["worktree", "add", "-q", "-b", branch, tree]);
+        real_git(&work, &["branch", branch]);
+    }
+    std::fs::write(work.join("a.txt"), "two").unwrap();
+    real_git(&work, &["commit", "-qam", "two"]);
+    for branch in ["away", "near"] {
+        real_git(&work, &["branch", "-f", branch, "main"]);
+    }
+    let push = |remote: &str, branch: &str| {
+        t.run(
+            "push",
+            &json!({"path": "work", "remote": remote, "branch": branch}),
+        )
+    };
+    let said = push("../hub.git", "away");
+    assert_eq!(std::fs::read_to_string(away.join("a.txt")).unwrap(), "one");
+    assert!(
+        matches!(&said, Err(ToolError::Failed(m)) if m.contains("was not checked")),
+        "{said:?}"
+    );
+    // The one the remote names, and a branch no work tree has.
+    push("../near", "near").unwrap();
+    assert_eq!(std::fs::read_to_string(near.join("a.txt")).unwrap(), "two");
+    push("../hub.git", "main").unwrap();
+}
