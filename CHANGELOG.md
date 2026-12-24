@@ -394,6 +394,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A message to Companion is no longer lost or done twice.** When a turn was
+  refused or failed, the box was emptied and nothing was said. Now the text comes
+  back with the reason, and sending it again after a lost connection does not run it
+  twice. `POST /api/chat` tells a turn that did not succeed with `outcome` and
+  `notStarted`, and a turn goes on when its client is gone.
+- **A private Companion briefing no longer shows its session as working.**
+
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
 
 - **Results of subagents are no longer lost when an agent answers too early.** An

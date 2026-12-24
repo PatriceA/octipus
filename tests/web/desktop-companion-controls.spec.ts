@@ -74,4 +74,29 @@ test.describe('desktop companion controls', () => {
     await expect(dialog.getByRole('region', { name: 'Sessions needing attention' })).toHaveCount(0);
     expect(desks).toHaveLength(0);
   });
+
+  test('a refused message in the companion comes back with its reason', async ({ authenticatedPage: page }) => {
+    await page.route('**/api/companion/settings', route => json(route, 200, { enabled: true, modelName: 'supervisor', supervisorSessionId: 'session-supervisor' }));
+    await page.route('**/api/sessions/session-supervisor/messages?*', route => json(route, 200, { messages: [] }));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let key: string | undefined;
+    await page.route('**/api/chat', async route => {
+      key = route.request().headers()['idempotency-key'];
+      await gate;
+      return json(route, 200, { response: 'This session used up its token budget.', outcome: 'failed' });
+    });
+    await page.goto('/settings?tab=appearance');
+    await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Octipus companion' });
+    const text = dialog.getByRole('textbox', { name: 'Message Companion' });
+    await text.fill('Prepare the invoice');
+    await dialog.getByRole('button', { name: 'Send to Companion' }).click();
+    await expect(text).toHaveValue('');
+    await expect(dialog.getByRole('log')).toContainText('Prepare the invoice');
+    release();
+    await expect(dialog.getByRole('alert')).toHaveText('This session used up its token budget.');
+    await expect(text).toHaveValue('Prepare the invoice');
+    expect(key).toBeTruthy();
+  });
 });

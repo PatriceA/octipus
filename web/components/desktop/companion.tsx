@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { WorkspaceRun } from '../../../src/shared/workspace-desk';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
-import { useCompanionConversation } from '@/hooks/useCompanionConversation';
+import { STILL_RUNNING, useCompanionConversation } from '@/hooks/useCompanionConversation';
 import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
@@ -47,8 +47,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     queryKey: ['workspace-live-work', workspaceId],
     enabled: false,
   });
-  const { conversation, text, setText, sending, error, send } = useCompanionConversation({ workspaceId, sessionId: id, active: open, limit: 12 });
-  const busy = sending !== null;
+  const { conversation, messages, text, setText, sending: busy, unsent, stillRunning, error, send } = useCompanionConversation({ workspaceId, sessionId: id, active: open, limit: 12 });
 
   const sessions = updates ? snapshot.data?.sessions ?? [] : [];
   const blockers = sessions.filter(session => session.needsInput);
@@ -126,10 +125,12 @@ function Companion({ workspaceId }: { workspaceId: string }) {
           {working.length} {working.length === 1 ? 'session' : 'sessions'} working
         </Link>}
         {id && <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
-          {conversation.data?.messages?.length ? <div className="max-h-40 space-y-2 overflow-auto text-sm" role="log" aria-label="Recent companion messages">
-            {conversation.data.messages.map(message => <p key={message.id} className="whitespace-pre-wrap break-words rounded-lg bg-surface-container-low p-2">
+          {messages.length || unsent !== null ? <div className="max-h-40 space-y-2 overflow-auto text-sm" role="log" aria-label="Recent companion messages">
+            {messages.map(message => <p key={message.id} className="whitespace-pre-wrap break-words rounded-lg bg-surface-container-low p-2">
               <strong className="mr-2">{message.role === 'user' ? 'You' : 'Companion'}</strong>{message.content}
             </p>)}
+            {unsent !== null && <p className="whitespace-pre-wrap break-words rounded-lg bg-surface-container-low p-2"><strong className="mr-2">You</strong>{unsent}</p>}
+            {stillRunning && <p className="text-on-surface-variant">{STILL_RUNNING}</p>}
           </div> : null}
           {conversation.isError && <p role="status" className="text-xs">Conversation could not refresh.</p>}
           <label className="block text-sm">Message Companion
