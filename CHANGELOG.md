@@ -153,25 +153,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
-- **Attachments show in the chat.** Images you attach appear as thumbnails,
-  recordings with a player and other files as cards, no longer as paths in the
-  message. Each opens in the chat's file view, which now also shows PDFs and
-  downloads any file up to 10 MB. You can paste any kind of file, and the
-  composer says which files it cannot take. Older messages show their files the
-  same way.
-
-- **The chat's model sees attached images itself.** If it reads images, it gets
-  the pictures with your message and in the next turns
-  (`media.replayRecentImages`), and what `view_image` and browser screenshots
-  show. Before, every model was told that it cannot see and had to ask the Vision
-  lane. Claude Code, Codex and Muse Code get the original file. Models that do
-  not read images keep the Vision lane, and confidential images are never sent to
-  a remote model. Images cost input tokens; `media.imageInput = describe` goes
-  back to descriptions. See [Images and audio](docs/MEDIA.md).
-
-- **Attached documents and recordings arrive as text.** The model gets the text
-  of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
-  your message. Before, it was told that the file is binary.
+- **The companion moves with what it is doing.** It hops when work is done,
+  shakes when something was interrupted, tilts when it needs you and bobs while
+  it works. It leans toward the pointer in the appearance preview and the setup
+  guide, and studio characters blink now and then while idle. An avatar that is
+  off screen holds still, as do all of them in a hidden tab or with reduced
+  motion.
 
 - **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
   vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
@@ -314,15 +301,27 @@ labels reflect blast radius, not contract guarantees.
   Unset or any other value keeps the current behaviour. This lets a second
   process (the Rust port) own channel delivery without both sending.
 
+- **Attachments show in the chat.** Images you attach appear as thumbnails,
+  recordings with a player and other files as cards, no longer as paths in the
+  message. Each opens in the chat's file view, which now also shows PDFs and
+  downloads any file up to 10 MB. You can paste any kind of file, and the
+  composer says which files it cannot take. Older messages show their files the
+  same way.
+
+- **The chat's model sees attached images itself.** If it reads images, it gets
+  the pictures with your message and in the next turns
+  (`media.replayRecentImages`), and what `view_image` and browser screenshots
+  show. Before, every model was told that it cannot see and had to ask the Vision
+  lane. Claude Code, Codex and Muse Code get the original file. Models that do
+  not read images keep the Vision lane, and confidential images are never sent to
+  a remote model. Images cost input tokens; `media.imageInput = describe` goes
+  back to descriptions. See [Images and audio](docs/MEDIA.md).
+
+- **Attached documents and recordings arrive as text.** The model gets the text
+  of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
+  your message. Before, it was told that the file is binary.
+
 ### Fixed
-
-- A chat with an execution environment and no project finds the files you attach.
-  They were saved in the environment's folder and looked for in the workspace.
-
-- A failed upload no longer loses your message and its files.
-
-- The Docker image can read the text of PDFs: it now has `pdftotext`. An install
-  without it says so, instead of calling every PDF a scan.
 
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
 
@@ -458,6 +457,14 @@ labels reflect blast radius, not contract guarantees.
   containers should label them `octipus.lane=$OCTIPUS_LANE_ID` when the
   variable is set; test containers started with the `run_test_container` tool
   are labelled automatically.
+
+- A chat with an execution environment and no project finds the files you attach.
+  They were saved in the environment's folder and looked for in the workspace.
+
+- A failed upload no longer loses your message and its files.
+
+- The Docker image can read the text of PDFs: it now has `pdftotext`. An install
+  without it says so, instead of calling every PDF a scan.
 
 ### Rust port
 

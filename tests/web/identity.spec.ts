@@ -27,7 +27,7 @@ test('natural portrait uses the saved look and activity respects reduced motion'
   expect(await preview.evaluate(el => (el as HTMLImageElement).decode().then(() => true))).toBe(true);
   await page.getByRole('button', { name: 'Working', exact: true }).click();
   await expect(preview).toHaveAttribute('data-state', 'working');
-  expect(await preview.evaluate(el => getComputedStyle(el).animationName)).toBe('companion-attention');
+  expect(await preview.evaluate(el => getComputedStyle(el).animationName)).toBe('companion-bob');
   await page.getByRole('button', { name: 'Pause preview motion' }).click();
   expect(await preview.evaluate(el => getComputedStyle(el).animationName)).toBe('none');
   await page.getByRole('button', { name: 'Resume preview motion' }).click();
