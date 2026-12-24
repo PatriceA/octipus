@@ -3631,6 +3631,11 @@
       "group": "chat"
     },
     {
+      "method": "POST",
+      "path": "/api/chat/approvals/{id}/secret",
+      "group": "chat"
+    },
+    {
       "method": "GET",
       "path": "/api/swarm/nodes",
       "group": "swarm"

@@ -97,6 +97,9 @@ labels reflect blast radius, not contract guarantees.
   Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
   agent and checks existing Windows bridges in WSL2. Docker users can share
   a socket through an optional Compose overlay.
+  For local launches, startup can also switch from an empty systemd agent or
+  Herdr relay to a desktop agent with identities. Empty-agent warnings include
+  the selected socket path.
 
 - Chat now shows when monitors are waiting to wake the session, when the
   next check is due and when a wake-up is queued. Click the indicator to
@@ -127,6 +130,11 @@ labels reflect blast radius, not contract guarantees.
 **Rust cutover entry updated 2026-12-21.** Checked the merged source and installer scripts.
 
 ### Added
+
+- **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
+  vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
+  what each vendor asks for. See
+  [Hosted servers](docs/MCP-INTEGRATION.md#hosted-servers).
 
 - **Sign in to remote MCP servers.** Hosted MCP servers that use OAuth now get a
   **Sign in** button on the MCP page. Octipus finds the sign-in service,
@@ -167,6 +175,10 @@ labels reflect blast radius, not contract guarantees.
   yourself. Octipus sends nothing. See
   [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
 
+- **An agent can ask for a key.** `request_secret` shows a card in the web app:
+  you enter the key, it goes straight into your vault, and the agent only learns
+  that it is there. The card can also allow the API the key is for. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
 - **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
   the Pipelines and Goals pages and in
   [Which way to get work done](docs/WAYS-TO-WORK.md).
@@ -261,6 +273,8 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- Web and desktop chat show monitor wake-ups as a single expandable line.
 
 - **A message no longer waits for a long command or for subagents.** Claude Code
   (2.1.286 or later) now reads your message within a few seconds, also during a

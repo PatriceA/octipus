@@ -36,6 +36,29 @@ step above. The API setup screen stores only connection settings alongside the
 credential metadata. It does not read the token or reset its access restrictions.
 Removing an API connection leaves the secret in the vault.
 
+### An agent asks for a key
+
+An agent that lacks a key can ask for it with `request_secret`. The web app then
+shows a card with the entry's name and the reason. What you enter goes into your
+vault with a request of its own: it is not part of the chat, the agent's
+context, the notification or the audit log. The agent only learns that the entry
+is there.
+
+The request can name the API that the key is for. The card shows its address and
+the allowed methods, and you choose:
+
+- **Save and allow this API** also stores the connection, as in the steps above
+  and with the same checks. The key is sent to the address on the card, so read
+  it: an agent can be misled by what it has read.
+- **Only save** stores the key without a connection.
+- **Decline** tells the agent that you said no.
+
+The value can only be entered in the web app. Chat channels and the terminal app
+say that an agent waits for a secret; in a channel you can answer **no**. Never
+send a key in a chat. Entries that exist are not asked for again, except when the
+agent says that the service refused the value; the new one then replaces it. A
+request ends after an hour. Agents of an unattended monitor cannot ask.
+
 ### Self-signed or expired HTTPS certificates
 
 Normal certificate verification is the default. For a device such as OPNsense,

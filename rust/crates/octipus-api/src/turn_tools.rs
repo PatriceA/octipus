@@ -1327,7 +1327,7 @@ pub(crate) async fn executor_with_mode(
             return None;
         }
         let route = |name: &str| {
-            if name == "request_user_approval"
+            if matches!(name, "request_user_approval" | crate::secret_requests::TOOL)
                 || META_TOOLS.contains(&name)
                 || name.starts_with("mcp__")
             {
@@ -1630,6 +1630,15 @@ pub(crate) async fn monitor_value(
     runtime.call_raw(Some(group), name, args, true).await
 }
 
+/// Cancelled when the agent is stopped.
+fn agent_cancel(state: &Arc<AppState>, agent: &str) -> tokio_util::sync::CancellationToken {
+    crate::agent_host::live_manager(state)
+        .and_then(|manager| manager.get(agent))
+        .map_or_else(tokio_util::sync::CancellationToken::new, |agent| {
+            agent.cancelled()
+        })
+}
+
 fn monitor_read(
     group: &dyn ToolGroup,
     name: &str,
@@ -1907,6 +1916,17 @@ impl Tools {
         }))
     }
 
+    async fn ask_secret(
+        &self,
+        agent_id: &str,
+        args: &Map<String, Value>,
+    ) -> Result<String, String> {
+        let state = self.state.upgrade().ok_or("server is shutting down")?;
+        let who = [&*self.turn.user_id, &*self.turn.session_id, agent_id];
+        let cancel = agent_cancel(&state, agent_id);
+        crate::secret_requests::request(&state, who, args, cancel).await
+    }
+
     async fn ask_user_approval(
         &self,
         agent_id: &str,
@@ -1935,11 +1955,7 @@ impl Tools {
                     .collect::<Result<Vec<_>, _>>()
             })
             .transpose()?;
-        let cancel = crate::agent_host::live_manager(&state)
-            .and_then(|manager| manager.get(agent_id))
-            .map_or_else(tokio_util::sync::CancellationToken::new, |agent| {
-                agent.cancelled()
-            });
+        let cancel = agent_cancel(&state, agent_id);
         let request = crate::approvals::Ask {
             user: &self.turn.user_id,
             session: &self.turn.session_id,
@@ -1963,7 +1979,8 @@ impl Tools {
         name: &str,
         args: Value,
     ) -> Result<String, String> {
-        if name == "request_user_approval" {
+        let secret = name == crate::secret_requests::TOOL;
+        if secret || name == "request_user_approval" {
             if self.turn.trigger == "monitor" {
                 return Err(
                     "This monitor is unattended. Report what still needs the user's approval."
@@ -1971,6 +1988,9 @@ impl Tools {
                 );
             }
             let args = args.as_object().cloned().unwrap_or_default();
+            if secret {
+                return self.ask_secret(&self.agent_id(), &args).await;
+            }
             return self.ask_user_approval(&self.agent_id(), &args).await;
         }
         let out = self.call_raw(group, name, args, false).await;

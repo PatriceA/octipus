@@ -778,8 +778,19 @@ export interface PendingPermission {
 }
 
 /** An open root-agent approval, as `agent.approval_required` carries it. */
+/** What an approval of kind `secret` asks for. The value never travels here: see `POST /api/chat/approvals/{id}/secret`. */
+export interface SecretRequest {
+  name: string;
+  reason: string;
+  /** The vault has an entry of this name; its value is replaced. */
+  replaces: boolean;
+  /** The API that the agent wants to call with it (validated by the server). */
+  connection: { id: string; origin: string; pathPrefix: string; methods: string[] } | null;
+}
+
 export interface PendingApproval {
-  kind?: 'gate' | 'question';
+  kind?: 'gate' | 'question' | 'secret';
+  secret?: SecretRequest;
   requestId: string;
   sessionId: string;
   summary: string;

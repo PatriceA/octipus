@@ -702,29 +702,6 @@ pub(crate) fn piper_voices() -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn worker_scripts_are_nodes() {
-        // Node's copies, in the frozen reference (conformance/scripts/node-reference.sh).
-        let src = std::env::var_os("OCTIPUS_NODE_REFERENCE")
-            .map_or_else(
-                || {
-                    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../conformance/node-reference")
-                },
-                PathBuf::from,
-            )
-            .join("src/voice");
-        for (file, ours) in [
-            ("faster_whisper_worker.py", FASTER_WHISPER_WORKER),
-            ("kokoro_tts_worker.py", KOKORO_WORKER),
-        ] {
-            // Until Node's tree is deleted (Phase 6), the copies must not drift.
-            if let Ok(theirs) = std::fs::read_to_string(src.join(file)) {
-                assert_eq!(theirs, ours, "{file} drifted from src/voice");
-            }
-        }
-    }
-
     /// A request whose caller is dropped mid-exchange (barge-in aborting a
     /// prefetched Kokoro synthesis) still consumes its own reply line.
     #[tokio::test]

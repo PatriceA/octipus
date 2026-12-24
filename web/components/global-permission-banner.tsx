@@ -2,6 +2,7 @@
 
 import { CLI_QUESTION_TOOL } from '../../src/shared/cli-questions';
 import { CliQuestionForm } from './cli-question-form';
+import { SecretRequestForm } from './secret-request-form';
 
 import { CheckCircle, ChevronDown, ChevronUp, Clock, ListChecks, Shield, Square, XCircle } from 'lucide-react';
 import { useState } from 'react';
@@ -269,6 +270,11 @@ function ApprovalBanner({
   onDeny: () => void;
 }) {
   const [response, setResponse] = useState('');
+  if (approval.secret) return (
+    <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container shadow-lg">
+      <SecretRequestForm requestId={approval.requestId} secret={approval.secret} onDeny={onDeny} />
+    </div>
+  );
   const freeQuestion = approval.kind === 'question' && !approval.options?.length;
   return (
     <div className="mx-4 mb-4 rounded-xs border border-warning/40 bg-surface-container glow-warn overflow-hidden font-mono">

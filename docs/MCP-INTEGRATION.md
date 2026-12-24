@@ -213,6 +213,24 @@ not the internal behavior or isolation of an external MCP server.
 Go to **Settings → MCP** to add, enable/disable, connect, and disconnect MCP servers.
 Expand a connected server to set its exposure, and the exposure of each tool.
 
+### Hosted servers
+
+**Browse** on the MCP servers page lists servers that vendors run themselves,
+such as Notion, Linear, Sentry or GitHub. **Add** adds one; then choose
+**Sign in** on its card. Each entry names what the vendor asks for, for example
+a client ID that you create there, and links its documentation. Agents send
+their requests to the vendor, under the vendor's terms. A connected server from
+the list shows example questions when you expand it.
+
+The list is [`src/shared/mcp-catalog.json`](../src/shared/mcp-catalog.json). It
+comes from the vendors' public documentation and ships with Octipus. A weekly
+job (`.github/workflows/mcp-catalog.yml`) asks every server for its public
+sign-in metadata with the code that also signs in, and registers nothing.
+
+To add an entry, use the address in the vendor's own documentation. `signIn` is
+`oauth`, `client` (needs an own client ID), `token` (a fixed token), `optional`
+or `none`.
+
 ### Sign in to a remote server
 
 Many hosted MCP servers have no token to copy; you sign in to them in the

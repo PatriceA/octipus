@@ -80,6 +80,13 @@ fn telephony(name: &str) -> bool {
     TELEPHONY_SECRET_NAMES.contains(&name)
 }
 
+/// The entry `name` has a new value: what holds the old one starts again.
+pub(crate) fn changed(state: &Arc<AppState>, name: &str) {
+    if telephony(name) {
+        voice::reset_telephony(Arc::clone(state));
+    }
+}
+
 // ── helpers ──────────────────────────────────────────────────────────────
 
 /// `(user id, admin)`, or the route's own 401.
@@ -170,7 +177,7 @@ fn one_row(text: String) -> Result<Value, Failure> {
 }
 
 /// A reference that cannot be read is not saved.
-fn bad_reference(why: &str) -> Reply {
+pub(crate) fn bad_reference(why: &str) -> Reply {
     Reply::status(
         StatusCode::BAD_REQUEST,
         json!({ "error": format!("This reference could not be read. {why}") }),

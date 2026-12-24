@@ -1,28 +1,30 @@
-//! Toolbox parity: the same ops over two identically seeded databases, one
-//! run by Node's src/core/artifacts (tests/toolbox-peer.ts), one by this
-//! crate's [`octipus_artifacts::toolbox`] and [`octipus_artifacts::pipeline`].
+//! Toolbox parity: ops over a seeded database, run by this crate's
+//! [`octipus_artifacts::toolbox`] and [`octipus_artifacts::pipeline`], must
+//! give the saved answers of Node's src/core/artifacts.
 //! Covered: every transform, widget and exporter (edge inputs included),
 //! collector dispatch up to the network (registry, parameters, SSRF guard),
 //! the data bus with failing transforms, widget rendering into a template
 //! and the default layout, the embed body and stylesheet, and export runs.
-//! `fixtures/toolbox.json` is Node's answer, recorded with
-//! `RECORD_TOOLBOX_FIXTURE=1`; it keeps the check alive once src/ is gone.
+//! The answers are in `fixtures/toolbox.json` and `fixtures/node-answers/`.
 //!
 //! The bundler's bytes differ from esbuild's by decision (item 5d1366fd):
-//! [`bundles_behave_like_esbuild`] runs both bundles of each source in a
-//! Node `vm` and compares what they did instead.
+//! [`bundles_behave_like_esbuild`] runs each bundle in `QuickJS` and compares
+//! what it did with what esbuild's bundle did in Node.
 //! Known deviation (not seeded): `art_transform_diff` with `omitUnchanged`
 //! keeps an `unchanged: undefined` property in Node, which only a `json_tree`
 //! widget of the whole result shows; here the key is absent.
-//! Needs Docker and, for the live comparisons, the repository's `node_modules`.
+//! Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_artifacts::pipeline::{ExportRun, build_data_bus, render_embed, run_export};
 use octipus_artifacts::toolbox::collectors::{Collected, dispatch};
 use octipus_artifacts::toolbox::{Params, run_export as export_tool, run_transform, run_widget};
@@ -517,23 +519,6 @@ fn normalise(v: &Value) -> Value {
     }
 }
 
-fn node(pg: &Pg, ops: &[Value]) -> Value {
-    let out = node_command(
-        &pg.url,
-        &repo_root().join("rust/crates/octipus-artifacts/tests/toolbox-peer.ts"),
-    )
-    .arg(Value::Array(ops.to_vec()).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "toolbox peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn rust_answer(ops: &[Value]) -> Value {
     let (_pg, db) = seeded().await;
     let mut out = vec![];
@@ -544,8 +529,7 @@ async fn rust_answer(ops: &[Value]) -> Value {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/toolbox.json (record with RECORD_TOOLBOX_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/toolbox.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -588,30 +572,7 @@ fn assert_same(got: &Value, want: &Value, ops: &[Value], what: &str) {
     );
 }
 
-/// Node and Rust on twin databases give the same answers; Node's answer is
-/// still the recorded fixture.
-#[tokio::test]
-async fn rust_toolbox_like_node() {
-    let ops = ops();
-    let from_node = {
-        let (pg, _db) = seeded().await;
-        normalise(&node(&pg, &ops))
-    };
-    let got = rust_answer(&ops).await;
-    if std::env::var_os("RECORD_TOOLBOX_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_same(&got, &from_node, &ops, "Node");
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node's answer moved away from the recorded fixture"
-    );
-}
-
-/// Rust alone against the recorded Node answer (survives the removal of src/).
+/// Rust gives Node's recorded answers.
 #[tokio::test]
 async fn rust_toolbox_like_the_recorded_fixture() {
     let ops = ops();
@@ -623,8 +584,33 @@ async fn rust_toolbox_like_the_recorded_fixture() {
     );
 }
 
+/// What a bundle leaves behind in a small DOM-less global: run in `QuickJS`,
+/// with no access to the machine, 64 MB and ten seconds.
+fn effects(code: &str) -> Value {
+    let rt = rquickjs::Runtime::new().unwrap();
+    rt.set_memory_limit(64 * 1024 * 1024);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
+    let ctx = rquickjs::Context::full(&rt).unwrap();
+    ctx.with(|ctx| {
+        let run = || -> rquickjs::Result<String> {
+            ctx.eval::<(), _>(
+                "var window = globalThis; var document = { title: '' }; var out = [];",
+            )?;
+            let mut sloppy = rquickjs::context::EvalOptions::default();
+            sloppy.strict = false;
+            ctx.eval_with_options::<(), _>(code, sloppy)?;
+            ctx.eval("JSON.stringify({ title: document.title, out, x: globalThis.x ?? null })")
+        };
+        match run() {
+            Ok(text) => serde_json::from_str(&text).unwrap(),
+            Err(_) => json!({ "threw": format!("{:?}", ctx.catch()) }),
+        }
+    })
+}
+
 /// The same scripts, bundled by esbuild and by [`octipus_artifacts::bundler`],
-/// do the same when run (Node's `vm`, a document-less global).
+/// do the same when run.
 #[tokio::test]
 async fn bundles_behave_like_esbuild() {
     let sources = [
@@ -662,22 +648,16 @@ async fn bundles_behave_like_esbuild() {
         // UTF-8 before edited spans and trailing comments must not shift/suppress the closer.
         "export const label = '雪🦀'; class C { [String(this)]() { return label } } out.push(new C().undefined()); // 終",
     ];
-    let cases: Vec<Value> = sources
-        .iter()
-        .map(|s| json!({ "source": s, "rust": octipus_artifacts::bundler::build(s).unwrap() }))
-        .collect();
-    let (pg, _db) = seeded().await;
-    let out = node(&pg, &[json!({ "fn": "bundles", "cases": cases })]);
-    for (i, r) in out["out"][0].as_array().unwrap().iter().enumerate() {
+    let saved = saved::saved("toolbox", "bundles");
+    let want = saved.as_array().unwrap();
+    assert_eq!(want.len(), sources.len());
+    for (source, want) in sources.iter().zip(want) {
+        assert_eq!(want["source"], *source);
+        let bundle = octipus_artifacts::bundler::build(source).unwrap();
         assert_eq!(
-            r["rust"], r["node"],
-            "source {i} ({}) behaves differently",
-            sources[i]
-        );
-        assert!(
-            r["node"].get("threw").is_none(),
-            "source {i} threw in Node: {}",
-            r["node"]
+            effects(&bundle),
+            want["effects"],
+            "{source} behaves differently"
         );
     }
 }
@@ -743,12 +723,6 @@ async fn registry_and_validator_like_node() {
         json!({ "sources": [null] }),
         json!({ "sources": [{ "name": "a", "toolId": "art_collect_rss", "params": { "url": "u" } }], "transforms": [null] }),
     ];
-    let op = json!({
-        "fn": "registry",
-        "searches": searches,
-        "ids": ids,
-        "specs": specs,
-    });
     let rust = json!({
         "list": list(),
         "search": searches.iter().map(|(q, k)| search(q, *k)).collect::<Vec<_>>(),
@@ -758,9 +732,7 @@ async fn registry_and_validator_like_node() {
             .map(|s| validate_pipeline(s).unwrap_or_else(|e| json!({ "error": e })))
             .collect::<Vec<_>>(),
     });
-    let (pg, _db) = seeded().await;
-    let node = node(&pg, &[op]);
-    let node = &node["out"][0];
+    let node = saved::saved("toolbox", "registry");
     for key in ["list", "search", "describe", "validate"] {
         let (r, n) = (rust[key].as_array().unwrap(), node[key].as_array().unwrap());
         assert_eq!(r.len(), n.len(), "{key}");

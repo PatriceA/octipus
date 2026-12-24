@@ -1,4 +1,4 @@
-//! Additional QA cases reuse isolated databases and the live Node oracle.
+//! Additional QA cases on isolated databases, some against Node's saved answers.
 use super::*;
 use octipus_artifacts::repository::{
     CREDENTIAL_REFUSAL, NewVersion, create_share_link, create_version, get_by_id, get_share_link,
@@ -43,7 +43,7 @@ fn bundle_copy_handles_absent_source_and_unwritable_layout() {
 }
 
 #[tokio::test]
-async fn live_node_matches_extra_render_csp_and_slug_boundaries() {
+async fn extra_render_csp_and_slug_boundaries_match_node() {
     let data = json!({"rows": [], "nil": null, "obj": {"zero": 0}, "value": "{{data.obj.zero}}"});
     let mut ops = Vec::new();
     for template in [
@@ -108,11 +108,15 @@ async fn live_node_matches_extra_render_csp_and_slug_boundaries() {
     ] {
         ops.push(json!({"fn": "suggest", "ws": W1, "slug": slug, "public": false}));
     }
-    let from_node = {
-        let (pg, _db, bundles) = seeded().await;
-        normalise(&node(&pg, bundles.path(), &ops))
-    };
-    assert_same(&rust_answer(&ops).await, &from_node, "live Node edge cases");
+    let from_node = json!({
+        "out": saved::saved("artifacts-edges", "out"),
+        "state": saved::saved("artifacts-edges", "state"),
+    });
+    assert_same(
+        &rust_answer(&ops).await,
+        &from_node,
+        "Node's saved edge cases",
+    );
 }
 
 #[tokio::test]
@@ -198,23 +202,12 @@ fn clock_ms() -> i64 {
     .unwrap()
 }
 
-#[tokio::test]
-async fn documented_prototype_lookup_deviation_is_explicit() {
+#[test]
+fn documented_prototype_lookup_deviation_is_explicit() {
     let template = "{{data.x.constructor}}|{{data.__proto__}}";
     let data = json!({"x": {}});
-    let ops = [json!({"fn": "render", "template": template, "data": data})];
-    let from_node = {
-        let (pg, _db, bundles) = seeded().await;
-        node(&pg, bundles.path(), &ops)
-    };
-    let expected_node = format!(
-        "{}|{}",
-        escape_template_value(Some(&json!("function Object() { [native code] }"))).unwrap(),
-        escape_template_value(Some(&json!("[object Object]"))).unwrap()
-    );
-    assert_eq!(from_node["out"][0], expected_node);
-    // Recorded deviation: Rust resolves JSON own properties only. This test
-    // documents the difference; it does not count it as parity.
+    // Recorded deviation: Rust resolves JSON own properties only. Node also
+    // printed inherited ones ("function Object() { [native code] }").
     assert_eq!(render_template(template, &data, None).unwrap(), "|");
     assert_eq!(
         render_template(

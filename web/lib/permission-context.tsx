@@ -84,7 +84,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
         .map((r) => ({ requestId: r.requestId, sessionId: r.sessionId, skillId: r.toolId, action: r.action || r.toolName, args: r.args })));
       setApprovals(message.approvals
         .filter((a) => !resolved.current.has(a.requestId))
-        .map((a) => ({ requestId: a.requestId, sessionId: a.sessionId, summary: a.summary, question: a.question, options: a.options, kind: a.kind })));
+        .map((a) => ({ requestId: a.requestId, sessionId: a.sessionId, summary: a.summary, question: a.question, options: a.options, kind: a.kind, secret: a.secret })));
       return;
     }
     if (message.type === 'error') {
@@ -116,7 +116,8 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
         const approval: ApprovalRequest = {
           requestId,
           sessionId: event.sessionId ?? (typeof payload.sessionId === 'string' ? payload.sessionId : undefined),
-          kind: payload.kind === 'question' ? 'question' : 'gate',
+          kind: payload.kind === 'question' || payload.kind === 'secret' ? payload.kind : 'gate',
+          secret: payload.kind === 'secret' ? payload.secret as ApprovalRequest['secret'] : undefined,
           summary: String(payload.summary ?? ''),
           question: String(payload.question ?? ''),
           options: Array.isArray(payload.options) ? payload.options.map(String) : undefined,

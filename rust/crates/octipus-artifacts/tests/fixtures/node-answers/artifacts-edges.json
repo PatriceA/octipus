@@ -1,0 +1,195 @@
+{
+  "out": [
+    "end",
+    "end",
+    "end",
+    "0||",
+    "<a href=&#123;&#123;data.obj.zero&#125;&#125;>x</a>",
+    "",
+    "",
+    {
+      "source": "",
+      "template": "",
+      "warnings": []
+    },
+    "<p>safe</p>",
+    {
+      "source": "x()",
+      "template": "<p>safe</p>",
+      "warnings": []
+    },
+    "",
+    {
+      "source": "",
+      "template": "<script type='application/json'>{\"x\":1}</script>",
+      "warnings": [
+        "A script block of type application/json was dropped — only JavaScript is supported, and feeding a non-JS block to the bundler would break every other script on the page. Put the data in the markup or in a data source instead."
+      ]
+    },
+    "<button/>Go</button>",
+    {
+      "source": "function __octiBind(id, ev, fn) {\n  var els = document.querySelectorAll('[data-octi-h=\"' + id + '\"]');\n  for (var i = 0; i < els.length; i++) els[i].addEventListener(ev, fn);\n}\n__octiBind(\"h0\", \"CLICK\", function (event) {\nreturn false\n});",
+      "template": "<button data-octi-h=\"h0\">Go</button>",
+      "warnings": []
+    },
+    "",
+    {
+      "source": "",
+      "template": "<script src='https://invalid.test/x'></script>",
+      "warnings": [
+        "A `<script src=\"…\">` was dropped — an artifact may only run its own inline JS (no third-party scripts). Inline the code instead."
+      ]
+    },
+    "<ſcript>x</ſcript><p onKeydown='x()'>safe</p>",
+    {
+      "source": "",
+      "template": "<ſcript>x</ſcript><p onKeydown='x()'>safe</p>",
+      "warnings": []
+    },
+    [
+      "",
+      ""
+    ],
+    [
+      ",,,true",
+      ",,,true"
+    ],
+    [
+      " 　",
+      "&#8233;&#12288;"
+    ],
+    [
+      "0",
+      "0"
+    ],
+    [
+      "1e-7",
+      "1e-7"
+    ],
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    {
+      "csp": "default-src 'none'; connect-src 'none'; script-src 'self' 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "header": "default-src 'none'; connect-src 'none'; script-src 'self' 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    },
+    {
+      "csp": "default-src 'none'; connect-src 'none'; script-src 'self' 'sha256-//////////////////////////////////////////8='; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+      "header": "default-src 'none'; connect-src 'none'; script-src 'self' 'sha256-//////////////////////////////////////////8='; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox allow-scripts"
+    },
+    {
+      "error": "csp: invalid sha256 hex (expect 64 hex chars)"
+    },
+    {
+      "error": "csp: invalid sha256 hex (expect 64 hex chars)"
+    },
+    {
+      "error": "csp: invalid sha256 hex (expect 64 hex chars)"
+    },
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-2",
+    "report-3",
+    "report-3"
+  ],
+  "state": {
+    "artifacts": [
+      {
+        "currentVersionId": "f1000000-0000-4000-8000-000000000001",
+        "deleted": false,
+        "id": "a1000000-0000-4000-8000-000000000001",
+        "slug": "report",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a2000000-0000-4000-8000-000000000002",
+        "slug": "report-2",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a3000000-0000-4000-8000-000000000003",
+        "slug": "report-5",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a4000000-0000-4000-8000-000000000004",
+        "slug": "report-3",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": false,
+        "id": "a5000000-0000-4000-8000-000000000005",
+        "slug": "news",
+        "touched": false
+      },
+      {
+        "currentVersionId": null,
+        "deleted": true,
+        "id": "a6000000-0000-4000-8000-000000000006",
+        "slug": "gone",
+        "touched": false
+      }
+    ],
+    "links": [
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {
+          "rows": [
+            1.0,
+            2.0
+          ]
+        }
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": true,
+        "scopeJson": {}
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "revoked": false,
+        "scopeJson": {}
+      }
+    ],
+    "versions": [
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "first",
+        "createdByUserId": "11111111-1111-4111-8111-111111111111",
+        "css": "b{color:red}",
+        "htmlTemplate": "<button data-octi-h=\"h0\">Go</button>",
+        "id": "f1000000-0000-4000-8000-000000000001",
+        "jsBundleSha256": null,
+        "schemaJson": "{}"
+      },
+      {
+        "artifactId": "a1000000-0000-4000-8000-000000000001",
+        "changeSummary": "refresh",
+        "createdByUserId": null,
+        "css": "",
+        "htmlTemplate": "<p>{{data.x}}</p>",
+        "id": "f2000000-0000-4000-8000-000000000002",
+        "jsBundleSha256": "abababababababababababababababababababababababababababababababab",
+        "schemaJson": "{\"origin\":\"agent-refresh\"}"
+      }
+    ]
+  }
+}
