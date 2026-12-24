@@ -202,6 +202,8 @@ stages run; a model-supplied profile is a proposal, never an authorization.
 `repoPath` names the target repository. `repoPaths` can name additional repositories.
 Each path must be accessible to the session's filesystem scope (including its
 configured additional paths); the profile does not grant new filesystem access.
+The run's repository is checked against the owner's folders when it is set and
+again before each stage and lane.
 Run approval uses the actual absolute execution `cwd` in an approved repository
 or its subdirectories. Octipus shell defaults use its workspace resolver; native
 CLI permissions use the server-observed CLI spawn directory. A profile never

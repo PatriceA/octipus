@@ -111,6 +111,18 @@ async fn seed(pool: &PgPool) {
     session(pool, "bob", BOB).await;
 }
 
+/// `workspace.additionalPaths`.
+async fn allow(pool: &PgPool, paths: &[&Path]) {
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.additionalPaths', $1, 'json', 'workspace')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+    )
+    .bind(json!(paths).to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let ok = Command::new("git")
         .arg("-C")
@@ -138,6 +150,8 @@ async fn max_parallel(pool: &PgPool) -> i32 {
 async fn run_repository_is_set_validated_and_required_for_lanes_issue32() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
+    let dir = tempfile::tempdir().unwrap();
+    allow(&pool, &[dir.path()]).await;
     let app = app(&pool);
     let uri = format!("/api/pipelines/{PAUSED}/settings");
     let before = max_parallel(&pool).await;
@@ -158,7 +172,6 @@ async fn run_repository_is_set_validated_and_required_for_lanes_issue32() {
     );
     assert_eq!(max_parallel(&pool).await, before);
 
-    let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(repo.join("sub")).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -226,6 +239,54 @@ async fn run_repository_is_set_validated_and_required_for_lanes_issue32() {
     assert_eq!(st, StatusCode::CONFLICT);
     let (_, body) = call(&app, "PATCH", &uri, "bob", Some(json!({"repoPath": repo}))).await;
     assert_eq!(body["error"], "Pipeline not found", "{body}");
+}
+
+/// A run's repository lies in its owner's folders, when it is set and when
+/// lanes would use one that is stored.
+#[tokio::test]
+async fn a_run_repository_outside_the_owners_folders_is_refused() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let (inside, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    allow(&pool, &[inside.path()]).await;
+    let app = app(&pool);
+    let uri = format!("/api/pipelines/{PAUSED}/settings");
+    git(outside.path(), &["init", "-q", "-b", "main"]);
+    // Inside by its path, elsewhere by a link or by its git directory.
+    std::os::unix::fs::symlink(outside.path(), inside.path().join("link")).unwrap();
+    let pointer = inside.path().join("pointer");
+    std::fs::create_dir(&pointer).unwrap();
+    let there = format!("gitdir: {}\n", outside.path().join(".git").display());
+    std::fs::write(pointer.join(".git"), there).unwrap();
+    for (bad, why) in [
+        (outside.path().to_path_buf(), "outside the folders"),
+        (outside.path().join("missing"), "outside the folders"),
+        (inside.path().join("link"), "outside the folders"),
+        (pointer, "outside the folders"),
+    ] {
+        let body = json!({"repoPath": bad});
+        let (st, body) = call(&app, "PATCH", &uri, "alice", Some(body)).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body["error"].as_str().unwrap().contains(why), "{body}");
+    }
+
+    sqlx::query("UPDATE pipelines SET metadata = jsonb_build_object('repoPath', $2::text) WHERE id = $1::uuid")
+        .bind(PAUSED)
+        .bind(outside.path().to_str())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let body = json!({"maxParallelItems": 2});
+    let (st, body) = call(&app, "PATCH", &uri, "alice", Some(body)).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("outside the folders"),
+        "{body}"
+    );
+    assert_eq!(max_parallel(&pool).await, 1);
 }
 
 /// #39: the owner's partial close over the settings route rewrites the

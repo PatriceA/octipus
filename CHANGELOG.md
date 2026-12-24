@@ -71,6 +71,13 @@ labels reflect blast radius, not contract guarantees.
   want elsewhere needs that place in `workspace.additionalPaths` or in the
   execution environment. Update installs with several users.
 
+- The `repoPath` of a pipeline must lie in the folders of its owner: the workspace
+  files, `workspace.additionalPaths` and the folders of their own execution
+  environments, or the files of the shared space. It is checked when it is set and
+  again before each stage and lane. A run with a stored path outside them stops
+  with the reason; set another repository or add its folder. Update installs with
+  several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host

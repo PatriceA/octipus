@@ -920,3 +920,74 @@ async fn a_read_only_role_may_change_files_unless_the_stage_is_read_only() {
     pool.close().await;
     drop(pg);
 }
+
+/// The repository stored for a run is checked again when a stage starts: one
+/// outside the owner's folders runs nothing, whoever stored it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stage_works_only_in_a_repository_of_the_owners_folders() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let files = root
+        .path()
+        .join(format!("users/{ALICE}/workspaces/default/files"));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(&pool, "UPDATE pipeline_templates SET steps = jsonb_set(steps, '{0,producesArtifacts}', 'false') WHERE name = 'walk-test'").await;
+    let app = router(state(&pool));
+    let mine = files.join("repo");
+    for (repo, wanted) in [(elsewhere.path(), "refused"), (mine.as_path(), "completed")] {
+        std::fs::create_dir_all(repo).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        exec(
+            &pool,
+            &format!(
+                "CREATE OR REPLACE FUNCTION stored_repo() RETURNS trigger LANGUAGE plpgsql AS $f$
+                   BEGIN NEW.metadata = coalesce(NEW.metadata, '{{}}'::jsonb) || jsonb_build_object('repoPath', '{}'); RETURN NEW; END $f$;
+                 DROP TRIGGER IF EXISTS stored_repo ON pipelines;
+                 CREATE TRIGGER stored_repo BEFORE INSERT ON pipelines FOR EACH ROW EXECUTE FUNCTION stored_repo();",
+                repo.display()
+            ),
+        )
+        .await;
+        let before = fake.chats.lock().unwrap().len();
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/pipelines",
+            Some(json!({"templateName": "walk-test", "description": "Look around"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let id = body["pipelineId"].as_str().unwrap().to_owned();
+        let end = wait_for(&pool, &id, &["completed", "failed", "paused", "stopped"]).await;
+        let asked = fake.chats.lock().unwrap().len() - before;
+        let said: String = sqlx::query_scalar(
+            "SELECT coalesce(p.summary, '') || coalesce(string_agg(n::text, ' '), '')
+               FROM pipelines p LEFT JOIN pipeline_nodes n ON n.pipeline_id = p.id
+              WHERE p.id = $1::uuid GROUP BY p.id",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if wanted == "refused" {
+            assert_ne!(end, "completed");
+            assert_eq!(asked, 0, "{said}");
+            assert!(
+                said.contains("is outside the folders of this session's owner"),
+                "{said}"
+            );
+        } else {
+            assert_eq!(end, "completed", "{said}");
+        }
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

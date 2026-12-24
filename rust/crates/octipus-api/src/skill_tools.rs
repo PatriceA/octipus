@@ -24,15 +24,20 @@ const HEADING: &str = "Available skills (call `get_skill` with the id to load th
 /// The caller as the REST handlers see them: a member of the shared space the
 /// turn runs in (its role), else the personal workspace.
 pub(crate) async fn principal(c: &Caller) -> Principal {
+    member(&c.db, &c.user_id, c.workspace_id.as_deref()).await
+}
+
+/// [`principal`] of the user `id` in the workspace `ws`.
+pub(crate) async fn member(db: &sqlx::PgPool, id: &str, ws: Option<&str>) -> Principal {
     let user = User {
-        id: c.user_id.clone(),
-        username: c.user_id.clone(),
+        id: id.to_owned(),
+        username: id.to_owned(),
         is_admin: false,
         scopes: Vec::new(),
         credential: Credential::ApiToken,
         actor_user_id: None,
     };
-    let Some(ws) = c.workspace_id.clone() else {
+    let Some(ws) = ws.map(str::to_owned) else {
         return Principal {
             user: Some(user),
             workspace: None,
@@ -45,8 +50,8 @@ pub(crate) async fn principal(c: &Caller) -> Principal {
            FROM workspaces w WHERE w.id::text = $1 AND w.kind = 'shared'",
     )
     .bind(&ws)
-    .bind(&c.user_id)
-    .fetch_optional(&c.db)
+    .bind(id)
+    .fetch_optional(db)
     .await
     .unwrap_or(None);
     let workspace = match shared {

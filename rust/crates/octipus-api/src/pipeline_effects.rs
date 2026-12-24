@@ -43,6 +43,7 @@ use sqlx::PgPool;
 
 use crate::AppState;
 use crate::agent_host::{AgentSettings, KeyedProvider, capabilities, is_lite, usable_window};
+use crate::project_folder::Use;
 
 /// `COMMAND_TOOLS`.
 const COMMAND_TOOLS: [&str; 3] = ["shell__run", "shell__run_background", "run_test_container"];
@@ -520,10 +521,11 @@ impl NativeEffects {
         }
         // #32: snapshots and evidence look at the run's repository; without
         // one, at the folder the stage's tools start in.
-        let repo = octipus_agent::pipeline_lanes::run_repository(db, &run.pipeline_id)
-            .await
-            .ok()
-            .flatten();
+        let repo =
+            match crate::project_folder::of_pipeline(&state, &run.pipeline_id, Use::Stage).await {
+                Ok(repo) => repo.map(|r| r.to_string_lossy().into_owned()),
+                Err(why) => return failed(why),
+            };
         let root = match (run.cwd.clone(), repo) {
             (Some(cwd), _) => cwd,
             (None, Some(repo)) => repo,
@@ -1289,30 +1291,18 @@ impl PipelineEffects for NativeEffects {
         pipeline_id: &str,
     ) -> Option<octipus_agent::pipeline_lanes::GitLanes> {
         use octipus_agent::pipeline_lanes as lanes;
-        let repo = match lanes::run_repository(&self.db, pipeline_id).await {
-            Ok(Some(repo)) => repo,
+        match self.repository(pipeline_id, Use::Lanes).await {
+            Ok(Some(repo)) => Some(lanes::lanes_for(repo, &lanes_home(), pipeline_id)),
             Ok(None) => {
                 tracing::warn!(
                     pipeline_id,
                     "{}: none is set; items run one at a time",
                     lanes::NEEDS_REPOSITORY
                 );
-                return None;
-            }
-            Err(err) => {
-                tracing::error!(%err, pipeline_id, "Run repository unreadable; items run one at a time");
-                return None;
-            }
-        };
-        let checked = tokio::task::spawn_blocking(move || lanes::validate_repository(&repo)).await;
-        match checked {
-            Ok(Ok(repo)) => Some(lanes::lanes_for(repo, &lanes_home(), pipeline_id)),
-            Ok(Err(why)) => {
-                tracing::warn!(pipeline_id, "{why}; items run one at a time");
                 None
             }
-            Err(err) => {
-                tracing::error!(%err, pipeline_id, "Repository check failed");
+            Err(why) => {
+                tracing::warn!(pipeline_id, "{why}; items run one at a time");
                 None
             }
         }
@@ -1320,14 +1310,11 @@ impl PipelineEffects for NativeEffects {
 
     /// The run's own repository when no lane worktree is given (#32, #39).
     async fn workspace_head_for(&self, pipeline_id: &str, cwd: Option<&str>) -> Option<String> {
-        let repo = match cwd {
-            Some(cwd) => cwd.to_owned(),
-            None => octipus_agent::pipeline_lanes::run_repository(&self.db, pipeline_id)
-                .await
-                .ok()
-                .flatten()?,
-        };
-        self.workspace_head(Some(&repo)).await
+        if let Some(cwd) = cwd {
+            return self.workspace_head(Some(cwd)).await;
+        }
+        let repo = self.repository(pipeline_id, Use::Stage).await.ok()??;
+        self.workspace_head(Some(&repo.to_string_lossy())).await
     }
 
     /// `workspaceHead` for a lane's worktree; the run's own workspace is not
@@ -1586,16 +1573,24 @@ impl NativeEffects {
         settings.service.get("agent.evidenceHooks").cloned()
     }
 
+    /// The run's own repository, checked against its owner's folders.
+    async fn repository(
+        &self,
+        pipeline_id: &str,
+        purpose: Use,
+    ) -> Result<Option<std::path::PathBuf>, String> {
+        let state = self.state.upgrade().ok_or("The server is stopping")?;
+        crate::project_folder::of_pipeline(&state, pipeline_id, purpose).await
+    }
+
     /// The folder a run's commands run in: its repository (#32), else the
     /// session's project folder, else the owner's workspace.
     ///
     /// # Errors
-    /// The project folder is refused or missing.
+    /// The repository or project folder is refused or missing.
     async fn stage_root(&self, pipeline_id: &str) -> Result<Option<std::path::PathBuf>, String> {
-        if let Ok(Some(repo)) =
-            octipus_agent::pipeline_lanes::run_repository(&self.db, pipeline_id).await
-        {
-            return Ok(Some(repo.into()));
+        if let Some(repo) = self.repository(pipeline_id, Use::Stage).await? {
+            return Ok(Some(repo));
         }
         let Some(state) = self.state.upgrade() else {
             return Ok(None);

@@ -1961,21 +1961,18 @@ async fn set_scope_decision(state: &AppState, p: &Principal, id: &str, d: &Value
 }
 
 /// The run's repository checked for lanes: `Err` names what is missing.
-async fn usable_repository(db: &PgPool, id: &str) -> Out<Result<(), String>> {
-    use octipus_agent::pipeline_lanes as lanes;
-    let Some(repo) = lanes::run_repository(db, id).await? else {
-        return Ok(Err(format!(
+async fn usable_repository(state: &AppState, id: &str) -> Result<(), String> {
+    use crate::project_folder::Use;
+    match crate::project_folder::of_pipeline(state, id, Use::Lanes).await? {
+        Some(_) => Ok(()),
+        None => Err(format!(
             "{}: none is set. Set the run's repoPath, or keep maxParallelItems at 1.",
-            lanes::NEEDS_REPOSITORY
-        )));
-    };
-    let checked = tokio::task::spawn_blocking(move || lanes::validate_repository(&repo))
-        .await
-        .map_err(|e| Failure::internal(e.to_string()))?;
-    Ok(checked.map(drop))
+            octipus_agent::pipeline_lanes::NEEDS_REPOSITORY
+        )),
+    }
 }
 
-/// `repoPath` of `PATCH …/settings` (#32): validated, stored on the run as
+/// `repoPath` of `PATCH …/settings` (#32): in the owner's folders, stored on the run as
 /// `metadata.repoPath`; not while a stage is running.
 async fn set_repository(state: &AppState, p: &Principal, id: &str, repo: &str) -> Out<Reply> {
     let w = who(p)?;
@@ -1989,12 +1986,15 @@ async fn set_repository(state: &AppState, p: &Principal, id: &str, repo: &str) -
             "Pause the pipeline before changing its repository",
         );
     }
-    let owned = repo.to_owned();
-    let checked = tokio::task::spawn_blocking(move || {
-        octipus_agent::pipeline_lanes::validate_repository(&owned)
-    })
-    .await
-    .map_err(|e| Failure::internal(e.to_string()))?;
+    let checked = crate::project_folder::run_repository(
+        state,
+        str_of(&pipeline, "userId"),
+        pipeline["workspaceId"].as_str(),
+        str_of(&pipeline, "sessionId"),
+        repo,
+        crate::project_folder::Use::Lanes,
+    )
+    .await;
     let canonical = match checked {
         Ok(path) => path.to_string_lossy().into_owned(),
         Err(why) => return refused(StatusCode::BAD_REQUEST, why),
@@ -2094,7 +2094,7 @@ pub(crate) async fn settings(
             // #32: lanes need the run's repository; refuse the raise now
             // instead of pausing the run at its next round.
             if max > 1
-                && let Err(why) = usable_repository(db, &id).await?
+                && let Err(why) = usable_repository(&state, &id).await
             {
                 return refused(StatusCode::BAD_REQUEST, why);
             }

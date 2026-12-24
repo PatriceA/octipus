@@ -365,3 +365,138 @@ pub(crate) async fn assign(
     }
     Ok(())
 }
+
+/// Everything `user` may work in on this machine in the personal workspace
+/// `ws`: the workspace files, the additional paths and the folders of the
+/// user's execution environments.
+async fn own_folders(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+) -> Result<Vec<WorkspaceFs>, String> {
+    let mut out = vec![allowed(state, user, ws).await.map_err(String::from)?];
+    let all = configured_environments(state)
+        .await
+        .map_err(|e| e.to_string())?;
+    let mine = all.iter().filter(|e| {
+        e["userId"] == user
+            && (e["workspaceId"].is_null() || e["workspaceId"].as_str() == ws)
+            && e["enabled"] == true
+            && e["backend"] != "ssh"
+    });
+    for env in mine {
+        out.push(in_environment(env, None)?);
+    }
+    Ok(out)
+}
+
+/// The folders the owner of a pipeline in `session` may have a repository
+/// in: those of the session's space, else [`own_folders`].
+async fn run_folders(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Vec<WorkspaceFs>, String> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    if is_shared_workspace(db, ws)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        let member = crate::skill_tools::member(db, user, ws).await;
+        let found = crate::routes::sessions::find_any(db, session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("the pipeline's session is gone")?;
+        return crate::routes::sessions::files::session_fs(state, &member, &found, &[])
+            .await
+            .map(|files| vec![files])
+            .map_err(|_| "its owner has no access to the files of this space".to_owned());
+    }
+    own_folders(state, user, ws).await
+}
+
+/// What a pipeline does in its repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// Stages work in it: a permission profile may name any folder.
+    Stage,
+    /// Lanes add work trees to it: the root of a git work tree.
+    Lanes,
+}
+
+/// `path` as the repository of a pipeline of `user` in `session`, all of it
+/// in the folders of [`run_folders`]. Judged when it is set and again
+/// whenever a run uses it.
+///
+/// # Errors
+/// Why it is refused, naming `path`.
+pub(crate) async fn run_repository(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+    path: &str,
+    purpose: Use,
+) -> Result<PathBuf, String> {
+    use octipus_agent::pipeline_lanes::{NEEDS_REPOSITORY, validate_repository};
+    let named = match purpose {
+        Use::Stage => "The run's repository".to_owned(),
+        Use::Lanes => NEEDS_REPOSITORY.to_owned(),
+    };
+    let folders = Box::pin(run_folders(state, user, ws, session))
+        .await
+        .map_err(|why| format!("{named}: {path} cannot be checked: {why}"))?;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        if purpose == Use::Lanes && !std::path::Path::new(&path).is_absolute() {
+            return validate_repository(&path);
+        }
+        let found = folders
+            .iter()
+            .find_map(|files| Some((files, files.resolve(&path).ok()?)));
+        let Some((files, folder)) = found else {
+            return Err(format!(
+                "{named}: {path} is outside the folders of this session's owner. Set the run's repoPath to a repository inside them, or ask an admin to add its parent to workspace.additionalPaths."
+            ));
+        };
+        let repo = match purpose {
+            Use::Stage => PathBuf::from(existing(&path, folder)?),
+            Use::Lanes => validate_repository(&path)?,
+        };
+        octipus_tools::git::repository::contained(files, &repo.to_string_lossy(), false)
+            .map_err(|why| format!("{named}: {why}"))?;
+        Ok(repo)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The repository stored for the pipeline `id`, checked by
+/// [`run_repository`]; `None` when it has none.
+///
+/// # Errors
+/// As [`run_repository`], or a failed query.
+pub(crate) async fn of_pipeline(
+    state: &AppState,
+    id: &str,
+    purpose: Use,
+) -> Result<Option<PathBuf>, String> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    let Some(path) = octipus_agent::pipeline_lanes::run_repository(db, id)
+        .await
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let (user, ws, session): (String, Option<String>, String) = sqlx::query_as(
+        "SELECT user_id::text, workspace_id::text, session_id::text FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+    .map_err(|e| e.to_string())?;
+    run_repository(state, &user, ws.as_deref(), &session, &path, purpose)
+        .await
+        .map(Some)
+}
