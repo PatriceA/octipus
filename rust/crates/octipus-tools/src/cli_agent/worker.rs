@@ -2076,7 +2076,8 @@ impl CliWorker {
                 return false;
             }
             sh.steering_queue.push(message);
-            sh.max_iterations += 1;
+            // Without a turn limit it already is the largest number.
+            sh.max_iterations = sh.max_iterations.saturating_add(1);
             let delivery = if sh.accepts_live_guidance {
                 "CLI input stream"
             } else {

@@ -247,6 +247,10 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- A message to a running agent no longer ends its work when no turn limit is set
+  (`agent.maxIterations` 0, the default). It turned the missing limit into a limit
+  of zero, so a vendor CLI was stopped with "CLI agent exceeded its turn limit".
+
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.
 
