@@ -24,6 +24,7 @@ fn spec(root: &std::path::Path, script: &str) -> RunSpec {
             cleanup_paths: vec![],
             muse_turn: None,
             codex_app: None,
+            acp: None,
         },
         base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         workspace_cwd: root.into(),

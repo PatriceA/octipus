@@ -997,7 +997,7 @@ struct Shared {
     steering_queue: Vec<Message>,
     live_guidance: Vec<(String, Vec<Message>)>,
     /// The CLI takes messages into the running turn (Codex over its
-    /// app-server): no interrupt, no waiting for a tool boundary.
+    /// app-server, an ACP agent): no interrupt, no waiting for a tool boundary.
     native_steering: bool,
     accepts_live_guidance: bool,
     live_turn_active: bool,
@@ -1114,7 +1114,7 @@ impl Shared {
             io.steer(uuid.clone(), content.join("\n\n"));
             let count = guidance.len();
             self.live_guidance.push((uuid.clone(), guidance));
-            self.emit("thought", json!({ "type": "steering_submitted", "delivery": "Codex turn", "id": uuid, "count": count }));
+            self.emit("thought", json!({ "type": "steering_submitted", "delivery": "running turn", "id": uuid, "count": count }));
             return;
         }
         // ponytail: Node restores the batch when the pipe write fails; here a
@@ -1195,8 +1195,9 @@ struct Invocation {
     setup: Arc<WorkerSetup>,
     tool: &'static CliTool,
     keep_stdin_open: bool,
-    /// Codex over its app-server.
-    codex_app: bool,
+    /// The CLI takes messages while a turn runs (Codex over its app-server,
+    /// an ACP agent).
+    native_steering: bool,
     usage: Usage,
     captured_vendor_id: Option<String>,
     vendor_session_started: bool,
@@ -1526,8 +1527,8 @@ impl RunHooks for Invocation {
         {
             let mut sh = self.lock();
             sh.process_running = true;
-            sh.accepts_live_guidance = self.keep_stdin_open || self.codex_app;
-            sh.native_steering = self.codex_app;
+            sh.accepts_live_guidance = self.keep_stdin_open || self.native_steering;
+            sh.native_steering = self.native_steering;
             sh.live_tools.clear();
             sh.seen_live_tools.clear();
             sh.live_turn_active = true;
@@ -1538,7 +1539,7 @@ impl RunHooks for Invocation {
     }
 
     fn before_parse(&mut self, event: &Value, io: &mut RunIo) -> Before {
-        if self.codex_app && event["type"] == STEER_READ {
+        if self.native_steering && event["type"] == STEER_READ {
             let mut sh = self.lock();
             if let Some(at) = sh
                 .live_guidance
@@ -1547,7 +1548,7 @@ impl RunHooks for Invocation {
             {
                 let (id, guidance) = sh.live_guidance.remove(at);
                 sh.turn.messages.extend(guidance);
-                sh.emit("thought", json!({ "type": "steering_delivered", "delivery": "Codex read the message", "id": id }));
+                sh.emit("thought", json!({ "type": "steering_delivered", "delivery": format!("{} read the message", self.tool.name.trim_end_matches(" CLI")), "id": id }));
             }
             drop(sh);
             self.flush();
@@ -1638,9 +1639,12 @@ impl RunHooks for Invocation {
     }
 
     fn after_parse(&mut self, event: &Value, io: &mut RunIo) {
-        if self.codex_app {
-            let kind = event["type"].as_str();
-            if matches!(kind, Some("turn.completed" | "turn.failed")) {
+        if self.native_steering {
+            let codex = matches!(
+                event["type"].as_str(),
+                Some("turn.completed" | "turn.failed")
+            );
+            if codex || event["event"] == "result" {
                 let mut sh = self.lock();
                 if sh.run_error.is_none() && !sh.steering_queue.is_empty() {
                     sh.submit(io);
@@ -2853,7 +2857,7 @@ impl CliWorker {
             setup: setup.clone(),
             tool,
             keep_stdin_open: built.keep_stdin_open,
-            codex_app: built.codex_app.is_some(),
+            native_steering: built.codex_app.is_some() || built.acp.is_some(),
             usage: Usage::default(),
             captured_vendor_id: None,
             vendor_session_started: false,

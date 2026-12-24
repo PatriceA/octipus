@@ -2,6 +2,8 @@
 //! agent started by Octipus sees only the tools its parent issued, reached
 //! through the loopback capability in `OCTIPUS_AGENT_URL` / `OCTIPUS_AGENT_KEY`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::Url;
@@ -11,8 +13,9 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio_util::task::AbortOnDropHandle;
+use uuid::Uuid;
 
 use crate::auth::env;
 use crate::tools::error;
@@ -41,11 +44,23 @@ fn mark_always_load(listed: &mut Value) {
     }
 }
 
+/// Collects a call that outlasted [`AgentBridge::call_limit`].
+const WAIT_TOOL: &str = "wait_for_tool";
+
+type Running = AbortOnDropHandle<Result<Value, String>>;
+
 #[derive(Clone)]
 pub struct AgentBridge {
     url: Url,
     key: String,
     http: reqwest::Client,
+    /// Some clients cut every tool call off after a fixed time and let nobody
+    /// change it (Antigravity over ACP: 3 minutes). A call that takes longer
+    /// than this is answered with "still running" and goes on; the agent
+    /// collects its result with [`WAIT_TOOL`].
+    call_limit: Option<Duration>,
+    /// Calls answered that way, by the id the agent got.
+    running: Arc<Mutex<HashMap<String, Running>>>,
 }
 
 impl AgentBridge {
@@ -69,7 +84,16 @@ impl AgentBridge {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.to_string())?;
-        Ok(Self { url, key, http })
+        let call_limit = env("OCTIPUS_AGENT_CALL_LIMIT_SECONDS")
+            .and_then(|s| s.parse().ok())
+            .map(Duration::from_secs);
+        Ok(Self {
+            url,
+            key,
+            http,
+            call_limit,
+            running: Arc::default(),
+        })
     }
 
     async fn request(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -95,6 +119,35 @@ impl AgentBridge {
             ));
         }
         Ok(result)
+    }
+}
+
+impl AgentBridge {
+    async fn call(&self, name: &str, arguments: Map<String, Value>) -> Result<Value, String> {
+        let body = json!({ "name": name, "arguments": arguments });
+        let Some(limit) = self.call_limit else {
+            return self.request("/call", Some(body)).await;
+        };
+        let running = || self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let (id, mut call) = if name == WAIT_TOOL {
+            let id = body["arguments"]["call"].as_str().unwrap_or_default();
+            let call = running().remove(id).ok_or_else(|| {
+                format!("No call \"{id}\" is running. Its result was already returned, or the id is wrong.")
+            })?;
+            (id.to_owned(), call)
+        } else {
+            let bridge = self.clone();
+            let call = tokio::spawn(async move { bridge.request("/call", Some(body)).await });
+            (Uuid::new_v4().to_string(), AbortOnDropHandle::new(call))
+        };
+        if let Ok(done) = tokio::time::timeout(limit, &mut call).await {
+            return done.map_err(|e| e.to_string())?;
+        }
+        running().insert(id.clone(), call);
+        let text = format!(
+            "Still running, this is not a result. The call goes on. Call {WAIT_TOOL} with {{\"call\":\"{id}\"}} now, and again while it says so. Do not repeat the original call, and do not finish before you have its result."
+        );
+        Ok(json!({ "content": [{ "type": "text", "text": text }] }))
     }
 }
 
@@ -141,6 +194,15 @@ impl ServerHandler for AgentBridge {
             .request("/tools", None)
             .await
             .map_err(|e| ErrorData::internal_error(e, None))?;
+        if self.call_limit.is_some()
+            && let Some(list) = tools["tools"].as_array_mut()
+        {
+            // First, so that it is always shown in full.
+            list.insert(0, json!({ "name": WAIT_TOOL,
+                "description": "Keep waiting for a tool call that was answered with \"still running\". Returns that call's result, or \"still running\" again.",
+                "inputSchema": { "type": "object", "required": ["call"],
+                    "properties": { "call": { "type": "string", "description": "The id from the \"still running\" answer" } } } }));
+        }
         mark_always_load(&mut tools);
         serde_json::from_value(tools).map_err(|e| ErrorData::internal_error(e.to_string(), None))
     }
@@ -168,12 +230,11 @@ impl ServerHandler for AgentBridge {
                 }
             }))
         });
-        let body =
-            json!({ "name": request.name, "arguments": request.arguments.unwrap_or_default() });
+        let arguments = request.arguments.unwrap_or_default();
         // Pass cancellation through so the backend sees the drop and keeps the
         // result; rmcp does not drop this future on notifications/cancelled.
         let call = tokio::select! {
-            r = self.request("/call", Some(body)) => r,
+            r = self.call(&request.name, arguments) => r,
             () = context.ct.cancelled() => Err("This operation was aborted".to_owned()),
         };
         let result = call

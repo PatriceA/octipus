@@ -49,6 +49,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Messages can reach Antigravity while it works.** Set
+  `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
+  Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
+  Octipus bridges at the cost of extra model requests. See
+  [CLI agents](docs/CLI-AGENTS.md#live-messages-for-antigravity-acp).
+
 - **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
   chat with the text in the message field. Nothing is sent, hidden characters
   are removed, and a note says that the text came from a link. The Skills page
