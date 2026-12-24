@@ -147,10 +147,18 @@ kept note; a later run finds the pair again and adds its `sightings` a second
 time (an overcount; the lists do not repeat, and no text is lost). This
 follows from the order of the writes; no test simulates a crash.
 
+A merge never drops a decision. A line of either note saying something was
+**decided**, **approved** or **rejected** (those English words) that the
+merged text does not contain is added under "Decisions kept word for word:".
+Code does this, not the model. Nothing is cut to make room, so such a note can
+be longer than 4,000 characters.
+
 ### Expired
 
-The daily consolidation archives a lesson note when it is not pinned and the
-later of these is older than `learning.lessonTtlDays` (90 days; 0: never):
+The daily consolidation archives a lesson note when it is not pinned, records
+no decision (its kind is not `decision` and its text has none of the words
+above) and the later of these is older than `learning.lessonTtlDays` (90 days;
+0: never):
 
 - its `updated_at`, which moves on every save (your edit, a review's merge, a
   consolidation merge into it), on pin or unpin, and on archive or revival;

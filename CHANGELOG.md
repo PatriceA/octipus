@@ -389,6 +389,10 @@ labels reflect blast radius, not contract guarantees.
 - **Attached documents and recordings arrive as text.** The model gets the text
   of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
   your message. Before, it was told that the file is binary.
+- **Decisions stay, and closed goals are written down.** Consolidating lesson
+  notes no longer rewrites away or expires a line saying something was
+  decided, approved or rejected. Each completed or cancelled Companion goal
+  adds one line to today's daily note.
 
 ### Fixed
 

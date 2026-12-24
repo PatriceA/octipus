@@ -30,6 +30,7 @@ use crate::AppState;
 use crate::companion_repo::incidents;
 use crate::host_schema::{self as z, Field, Issue, Parsed, S};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
+use crate::routes::notes_write;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -1530,9 +1531,44 @@ pub(crate) async fn update_goal(
             .await?;
         }
         tx.commit().await?;
+        if terminal(&updated) {
+            journal_closed_goal(&state, &s, &updated).await;
+        }
         Ok(updated)
     }
     .await)
+}
+
+/// The closed goal's line in today's daily note, written by code: no model
+/// words it. A goal carrying a protection level or flow label is not named.
+/// A failure is logged; the goal stays closed.
+async fn journal_closed_goal(state: &AppState, s: &Scope, goal: &Value) {
+    let marked = goal["flowLabel"].as_object().is_some_and(|labels| {
+        ["private", "secret", "suspicious"]
+            .iter()
+            .any(|label| labels.contains_key(*label))
+    });
+    let title: String = if marked || int_of(goal, "protectionLevel") > 1 {
+        "(protected goal)".to_owned()
+    } else {
+        let words: Vec<&str> = st(goal, "title").split_whitespace().collect();
+        words.join(" ").chars().take(200).collect()
+    };
+    let line = format!("Companion goal {}: {title}", st(goal, "state"));
+    let Ok(db) = state.db() else { return };
+    let Some(day) = notes_write::normalize_day(None) else {
+        return;
+    };
+    let scope = notes_write::Scope {
+        user: &s.user,
+        ws: Some(&s.ws),
+    };
+    match notes_write::capture_line(db, scope, &day, &line, false).await {
+        Ok(notes_write::Captured::Note(_)) => {}
+        // An archived or refused daily note is the owner's choice.
+        Ok(_) => tracing::debug!("The day's note did not take the goal's journal line"),
+        Err(error) => tracing::warn!(?error, "A closed goal was not written to the daily note"),
+    }
 }
 
 async fn validate_completion(
