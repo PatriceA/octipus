@@ -1117,8 +1117,13 @@ async fn stateful_commands_match_node() {
     .into();
     for frame in steps {
         reset_command_state(&pool).await;
+        // A rejected proposal stays away for 90 days, counted from the call.
+        let until = (chrono::Utc::now() + chrono::Duration::days(90)).format("%Y-%m-%d");
         let actual = command(&mut rust, frame.clone()).await;
-        let want = saved::saved("commands", &frame.to_string());
+        let want = saved::saved("commands", &frame.to_string())
+            .to_string()
+            .replace("{in 90 days}", &until.to_string());
+        let want: Value = serde_json::from_str(&want).unwrap();
         assert_eq!(any_order(actual), want["reply"], "reply to {frame}");
         assert_eq!(
             command_state(&pool).await,
