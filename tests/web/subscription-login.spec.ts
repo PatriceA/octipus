@@ -133,3 +133,41 @@ test('My models says what each CLI takes and accepts a Claude token', async ({ a
   await form.getByRole('button', { name: 'Add model' }).click();
   await expect.poll(() => sent).toMatchObject({ provider: 'cli', modelId: 'cli/claude-code', key: 'sk-ant-oat01-test' });
 });
+
+test('an Antigravity model offers every sign-in, with the information on the Google login', async ({ authenticatedPage: page }) => {
+  const saved: Array<Record<string, unknown>> = [];
+  let model = cli('agy', 'cli/antigravity', { effort: 'low' });
+  await stub(page, [], [ME]);
+  await page.route('**/api/models', (route) => json(route, 200, { models: [model] }));
+  await page.route('**/api/models/agy', (route) => {
+    const { metadata } = route.request().postDataJSON() as { metadata: { cliAgent: Record<string, unknown> } };
+    saved.push(metadata.cliAgent);
+    model = cli('agy', 'cli/antigravity', metadata.cliAgent);
+    return json(route, 200, model);
+  });
+  await page.goto('/models');
+  const choose = async (before: RegExp, next: RegExp) => {
+    await page.getByTitle('Edit model').click();
+    const signIn = page.getByRole('group', { name: 'Sign-in' });
+    await expect(signIn.getByRole('radio')).toHaveCount(3);
+    await expect(signIn.getByRole('radio', { name: before })).toBeChecked();
+    const info = signIn.getByRole('button', { name: 'About the Antigravity login' });
+    await info.click();
+    await expect(signIn.getByText('Google permits running the unmodified Antigravity CLI from other tools.')).toBeVisible();
+    await signIn.getByRole('radio', { name: next }).check();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
+    await expect(signIn).toHaveCount(0);
+  };
+  const onCard = page.getByRole('button', { name: 'About the Antigravity login' });
+  await expect(onCard).toHaveCount(1);
+  await choose(/^Google account/, /^Google Cloud/);
+  await expect(onCard).toHaveCount(0); // no subscription behind it any more
+  await choose(/^Google Cloud/, /^Gemini API key/);
+  await choose(/^Gemini API key/, /^Google account/);
+  await expect(onCard).toHaveCount(1);
+  expect(saved).toEqual([
+    { effort: 'low', inheritApiKeys: false, signIn: 'google-cloud' },
+    { effort: 'low', inheritApiKeys: true },
+    { effort: 'low', inheritApiKeys: false },
+  ]);
+});

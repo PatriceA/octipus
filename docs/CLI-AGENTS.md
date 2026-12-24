@@ -616,10 +616,12 @@ root-only plan editing privileges merely by being CLI agents.
 guidance. Octipus tool responses also include fresh context when its repository is available.
 A failed context refresh does not turn a successful tool operation into an error. The CLI is
 instructed to check before further affected work and before its final answer.
-User steering targets the session's running root. It interrupts a pending
-`collect_children` wait (including automatic collection) without cancelling or
-automatically steering any child. The root decides whether to use `steer_child`
-on one of its own pending children or handle the change after collecting.
+User steering targets the session's running root. It ends a pending
+`collect_children` wait at once, for a root on an API model and for one in a
+vendor CLI, without cancelling or automatically steering any child. The root
+decides whether to use `steer_child` on one of its own pending children or handle
+the change after collecting. `steer_child` reaches a child on a vendor CLI while
+that CLI works, by the same ways as described below for a root.
 
 A child's tool approvals and Claude questions go to the user in the root session,
 as for any agent. Its parent is told too, and so is the parent of a child whose
@@ -637,14 +639,27 @@ woken. No path lets the parent answer the request. A CLI child is told to use `r
 when that tool is in its tool set. Otherwise it is told that approvals reach the
 user automatically, and to state any other decision it needs in its final answer.
 
-Claude-based adapters wake the current turn through the streaming `interrupt`
-control request, then submit guidance as a new user message through stream-json
-stdin. If a tool is running, Octipus waits for its result (all results for a
-parallel batch); an idle model is woken immediately. A pending `collect_children`
-wait returns promptly while its children keep running. Context reads and tool
+A person's message to Claude Code does not wait for a long command. Octipus
+sends it as an urgent message (`priority: "now"`, see the
+[Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript)). If a
+tool is running, Octipus gives it 3 seconds to end by itself. Then Claude Code
+moves its running commands and tool calls to the background, where they continue,
+and reads the message within about a second. Claude reports on that work when it
+ends, and further messages are read while it runs, for up to 10 minutes after the
+last answer. An open permission request is not touched: the message waits for its
+answer. A parent agent's `steer_child` message is an ordinary message. After the
+same 3 seconds Octipus asks Claude Code to move running commands to the
+background; an Octipus tool call finishes first.
+
+This needs Claude Code 2.1.286 or later. For an older version Octipus wakes the
+current turn through the streaming `interrupt` control request, then submits the
+guidance as a new user message. There it waits for the result of a running tool
+(all results for a parallel batch). In both cases an idle model is woken
+immediately, a pending `collect_children` wait returns promptly while its children
+keep running, and context reads and tool
 response attachments do not consume guidance before live delivery. Messages
 queued behind a tool become one user turn; the input stream remains open for
-permission responses until that turn finishes. If a CLI
+permission responses until that turn finishes. If an older CLI
 cannot finish the interrupt within 30 seconds, Octipus submits input through the
 stream and retains the unacknowledged-input fallback.
 `--replay-user-messages` acknowledges receipt; a pipe
@@ -668,7 +683,9 @@ Antigravity can do the same over the
 
 Adapters without live input receive guidance through Octipus tool
 responses or follow-up invocations. A running command is allowed to finish;
-steering does not terminate commands or restart children.
+steering does not terminate commands or restart children. The same holds for
+agents on an API model: apart from a wait for children, a running tool call
+finishes before the model reads the message.
 
 Claude/Codex can make up to two follow-up invocations when guidance or unhandled
 root-plan feedback remains, within the remaining run budget. Each steering
@@ -987,8 +1004,26 @@ execution are not supported.
 The Models page gets its choices from `agy models`, with coalesced cached
 lookups, without a separate Google API model lookup or key. Model availability
 and vendor credits depend on the logged-in account. `--effort` supports `low`,
-`medium`, `high`, `xhigh` and `max`. By default runs use the stored CLI login;
-explicit `inheritApiKeys` selects Gemini API authentication instead.
+`medium`, `high`, `xhigh` and `max`.
+
+#### Antigravity sign-in
+
+**Models → Edit → Sign-in** offers three ways. None is blocked.
+
+| Sign-in | What it uses | Stored on the model |
+|---|---|---|
+| Google account (default) | The login of this machine. Sign in once by running `agy` as the user Octipus runs as. See [Subscription logins and provider terms](#subscription-logins-and-provider-terms) | nothing |
+| Gemini API key | `GEMINI_API_KEY` of the server, else `gemini_api_key` from the Secrets page | `cliAgent.inheritApiKeys: true` |
+| Google Cloud (Gemini Enterprise, formerly Vertex AI) | [Application default credentials](https://antigravity.google/docs/business/authentication) of the server | `cliAgent.signIn: "google-cloud"` |
+
+For Google Cloud, run `gcloud auth application-default login` as the user
+Octipus runs as, or point `GOOGLE_APPLICATION_CREDENTIALS` to a service account
+file. The project is the `quota_project_id` of the credentials, else
+`GOOGLE_CLOUD_PROJECT` of the server, else the service account's own.
+`GOOGLE_CLOUD_LOCATION` is optional (`global`, `us` or `eu`). Without a project
+Octipus refuses the run, because `agy` would use the service for personal
+accounts instead. The `vertex_service_account` secret of the Vertex API provider
+is not used here.
 
 #### Live messages for Antigravity (ACP)
 
