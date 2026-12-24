@@ -248,7 +248,6 @@ async fn a_run_repository_outside_the_owners_folders_is_refused() {
     let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
     let (inside, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    allow(&pool, &[inside.path()]).await;
     let app = app(&pool);
     let uri = format!("/api/pipelines/{PAUSED}/settings");
     git(outside.path(), &["init", "-q", "-b", "main"]);
@@ -258,11 +257,22 @@ async fn a_run_repository_outside_the_owners_folders_is_refused() {
     std::fs::create_dir(&pointer).unwrap();
     let there = format!("gitdir: {}\n", outside.path().join(".git").display());
     std::fs::write(pointer.join(".git"), there).unwrap();
+    let dangling = inside.path().join("dangling");
+    std::fs::create_dir(&dangling).unwrap();
+    let nowhere = format!("gitdir: {}\n", outside.path().join("missing").display());
+    std::fs::write(dangling.join(".git"), nowhere).unwrap();
+    // Allowed itself, in a repository that starts above it.
+    let below = outside.path().join("below");
+    std::fs::create_dir(&below).unwrap();
+    allow(&pool, &[inside.path(), &below]).await;
     for (bad, why) in [
         (outside.path().to_path_buf(), "outside the folders"),
         (outside.path().join("missing"), "outside the folders"),
         (inside.path().join("link"), "outside the folders"),
-        (pointer, "outside the folders"),
+        // As for a folder without a repository.
+        (pointer, "is not a git repository that lies in the folders"),
+        (dangling, "is not a git repository that lies in the folders"),
+        (below, "is not a git repository that lies in the folders"),
     ] {
         let body = json!({"repoPath": bad});
         let (st, body) = call(&app, "PATCH", &uri, "alice", Some(body)).await;

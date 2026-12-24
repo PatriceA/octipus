@@ -78,7 +78,9 @@ labels reflect blast radius, not contract guarantees.
 - The `repoPath` of a pipeline must lie in the folders of its owner: the workspace
   files, `workspace.additionalPaths` and the folders of their own execution
   environments, or the files of the shared space. It is checked when it is set and
-  again before each stage and lane. A run with a stored path outside them stops
+  again before each stage and lane. Stages need only the folder itself to be
+  allowed; parallel plan items and evidence from git need the whole repository in
+  those folders. A run with a stored path outside them stops
   with the reason; set another repository or add its folder. When the check itself
   fails, a run with parallel plan items stops with the reason too. Update installs
   with several users.

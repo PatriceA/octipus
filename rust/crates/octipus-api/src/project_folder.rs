@@ -543,9 +543,10 @@ async fn run_folders(
 /// What a pipeline does in its repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Use {
-    /// Stages work in it: a permission profile may name any folder.
+    /// Stages work in the folder; the git tool checks the repository itself.
     Stage,
-    /// Lanes add work trees to it: the root of a git work tree.
+    /// The server runs git in it: the root of a git work tree, all of which
+    /// lies in the owner's folders.
     Lanes,
 }
 
@@ -576,25 +577,42 @@ pub(crate) async fn run_repository(
         if purpose == Use::Lanes && !std::path::Path::new(&path).is_absolute() {
             return validate_repository(&path).map_err(Error::Refused);
         }
-        let found = folders
+        let found: Vec<(&WorkspaceFs, String)> = folders
             .iter()
-            .find_map(|files| Some((files, files.resolve(&path).ok()?)));
-        let Some((files, folder)) = found else {
+            .filter_map(|files| Some((files, files.resolve(&path).ok()?)))
+            .collect();
+        let Some((_, folder)) = found.first() else {
             return Err(Error::Refused(format!(
                 "{named}: {path} is outside the folders of this session's owner. Set the run's repoPath to a repository inside them, or ask an admin to add its parent to workspace.additionalPaths."
             )));
         };
-        let repo = match purpose {
-            Use::Stage => existing(&path, folder).map(PathBuf::from),
-            Use::Lanes => validate_repository(&path),
-        }
-        .map_err(Error::Refused)?;
-        octipus_tools::git::repository::contained(files, &repo.to_string_lossy(), false)
+        let folder = existing(&path, folder.clone())
             .map_err(|why| Error::Refused(format!("{named}: {why}")))?;
-        Ok(repo)
+        if purpose == Use::Stage {
+            return Ok(folder.into());
+        }
+        // One answer for no repository and for one that reaches outside, so
+        // it does not tell what lies there.
+        if !found.iter().any(|(files, _)| contained(files, &folder)) {
+            return Err(Error::Refused(format!(
+                "{named}: {path} is not a git repository that lies in the folders of this session's owner with all of its parts."
+            )));
+        }
+        validate_repository(&folder).map_err(Error::Refused)
     })
     .await
     .map_err(|e| Error::Failed(e.to_string()))?
+}
+
+/// Whether git finds a repository from `folder`, all of it inside `files`.
+fn contained(files: &WorkspaceFs, folder: &str) -> bool {
+    match octipus_tools::git::repository::contained(files, folder, false) {
+        Ok(found) => found.is_some(),
+        Err(why) => {
+            tracing::info!(folder, "Not a repository the server may use: {why}");
+            false
+        }
+    }
 }
 
 /// The repository stored for the pipeline `id`, checked by
@@ -632,6 +650,31 @@ async fn pipeline_owner(
     .fetch_one(db)
     .await
     .map_err(|e| Error::Failed(e.to_string()))
+}
+
+/// Whether the server may read the repository git finds from `folder`, where
+/// the stages of the pipeline `id` work, for their evidence: all of it lies
+/// in the folders of [`run_folders`], or there is none.
+///
+/// # Errors
+/// Why it is refused, or what failed.
+pub(crate) async fn evidence_from(state: &AppState, id: &str, folder: &str) -> Result<(), Error> {
+    let db = state.db().map_err(|e| Error::Failed(e.to_string()))?;
+    let (user, ws, session) = pipeline_owner(db, id).await?;
+    let folders = Box::pin(run_folders(state, &user, ws.as_deref(), &session)).await?;
+    let folder = folder.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut refused = format!("{folder} is outside the folders of this session's owner");
+        for files in folders.iter().filter(|f| f.resolve(&folder).is_ok()) {
+            match octipus_tools::git::repository::contained(files, &folder, false) {
+                Ok(_) => return Ok(()),
+                Err(why) => refused = why,
+            }
+        }
+        Err(Error::Refused(refused))
+    })
+    .await
+    .map_err(|e| Error::Failed(e.to_string()))?
 }
 
 #[cfg(test)]

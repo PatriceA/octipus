@@ -687,8 +687,30 @@ impl NativeEffects {
         // above. The presets' Testing stage is `qa` and writes tests.
         let watched = spec.read_only || spec.produces_artifacts;
         let before = if watched { snapshot(&root).await } else { None };
+        // The server's own git reads only a repository in the owner's
+        // folders. A lane's work tree is the server's.
+        let by_git = spec.read_only || run.item.is_some() && spec.produces_artifacts;
+        let no_git = if by_git && run.cwd.is_none() {
+            match self.evidence_from(&run.pipeline_id, &root).await {
+                Ok(()) => None,
+                Err(ProjectError::Refused(why)) => {
+                    tracing::warn!(
+                        pipeline_id = run.pipeline_id,
+                        stage = run.name,
+                        "No evidence from git: {why}"
+                    );
+                    Some(why)
+                }
+                Err(ProjectError::Failed(why)) => {
+                    handle.fail(&why);
+                    return failed(why);
+                }
+            }
+        } else {
+            None
+        };
         // #34/#37: a read-only stage is judged by git content, not mtimes.
-        let git_before = if spec.read_only {
+        let git_before = if spec.read_only && no_git.is_none() {
             git_snap(&root).await
         } else {
             None
@@ -808,7 +830,7 @@ impl NativeEffects {
         // Known issue #4: a commit on the branch that names the item (an
         // earlier attempt's, or this one's) is evidence of done work.
         let committed = match (&run.item, spec.produces_artifacts && touched == Some(0)) {
-            (Some((item, _)), true) => {
+            (Some((item, _)), true) if no_git.is_none() => {
                 let (root, item) = (root.clone(), item.clone());
                 tokio::task::spawn_blocking(move || item_commit(&root, &item))
                     .await
@@ -825,8 +847,13 @@ impl NativeEffects {
         {
             return StageResult::ContractFailure {
                 message: format!(
-                    "Stage \"{}\" did not do what it declared: changed 0 files ({} commands; workspace unchanged on disk). Reporting it complete would claim work that did not happen.",
-                    run.name, counters.commands_run
+                    "Stage \"{}\" did not do what it declared: changed 0 files ({} commands; workspace unchanged on disk). Reporting it complete would claim work that did not happen.{}",
+                    run.name,
+                    counters.commands_run,
+                    no_git
+                        .as_ref()
+                        .map(|why| format!(" Commits were not looked at: {why}."))
+                        .unwrap_or_default()
                 ),
                 tokens,
             };
@@ -1321,6 +1348,7 @@ impl PipelineEffects for NativeEffects {
                 return Ok(None);
             };
             let repo = repo.to_string_lossy().into_owned();
+            self.evidence_from(pipeline_id, &repo).await?;
             Ok(Some(repo))
         };
         match found.await {
@@ -1613,6 +1641,13 @@ impl NativeEffects {
         self.state.upgrade().ok_or_else(stopping)
     }
 
+    /// Whether the server may read the repository around `folder`, where a
+    /// run without a lane works ([`crate::project_folder::evidence_from`]).
+    async fn evidence_from(&self, pipeline_id: &str, folder: &str) -> Result<(), ProjectError> {
+        let state = self.server()?;
+        crate::project_folder::evidence_from(&state, pipeline_id, folder).await
+    }
+
     /// The folder a run's commands run in: its repository (#32), else the
     /// session's project folder, else the owner's workspace.
     ///
@@ -1807,6 +1842,89 @@ mod tests {
 
     fn names(t: &[CatalogTool]) -> Vec<&str> {
         t.iter().map(|t| t.name.as_str()).collect()
+    }
+
+    /// What a run has stored is judged again by lanes, evidence hooks and the
+    /// attempt ledger; a failed check stops lanes instead of going serial.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stored_repository_is_judged_where_it_is_used() {
+        const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+        const RUN: &str = "cccccccc-0000-4000-8000-000000000001";
+        let (_pg, db) = crate::routes::plugin_host::tests::start_pg_as("stored-repository").await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let git = |at: &std::path::Path, args: &[&str]| {
+            std::fs::create_dir_all(at).unwrap();
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(at)
+                .status();
+            assert!(done.unwrap().success());
+        };
+        // `mono` starts above the allowed folder `mono/app`.
+        for repo in ["mine", "mono", "outside"] {
+            git(&base.join(repo), &["init", "-q"]);
+            git(
+                &base.join(repo),
+                &["commit", "-q", "--allow-empty", "-m", "one"],
+            );
+        }
+        std::fs::create_dir(base.join("mono/app")).unwrap();
+        let hooks = json!([{"name": "t", "command": "true", "root": "/nonexistent-octipus-root"}]);
+        let allowed = json!([base.join("mine"), base.join("mono/app")]);
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false);
+             INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{RUN}', '{ALICE}', 'api', 'a');
+             INSERT INTO pipelines (id, root_agent_id, session_id, user_id, title, type, status)
+               VALUES ('{RUN}', 'root', '{RUN}', '{ALICE}', 'Run', 'general', 'paused');
+             INSERT INTO settings (key, value, value_type, category) VALUES
+               ('workspace.rootPath', '{}', 'string', 'test'),
+               ('workspace.additionalPaths', '{allowed}', 'json', 'test'),
+               ('agent.evidenceHooks', '{hooks}', 'json', 'test');",
+            base.join("root").display()
+        )))
+        .execute(&db)
+        .await
+        .unwrap();
+        let native = crate::pipeline::Native::new(db.clone(), octipus_core::config::Env::default());
+        let state = Arc::new(AppState::new(None, None).unwrap().with_native(native));
+        let manager = manager(&state, db.clone());
+        let effects = manager.effects();
+        let request = EvidenceRequest {
+            pipeline_id: RUN.into(),
+            node_key: "n1".into(),
+            role: "general".into(),
+            check_scope: "run:final".into(),
+        };
+        for (repo, lanes, hooks_run, head) in [
+            ("outside", false, false, false),
+            ("mono/app", false, true, false),
+            ("mine", true, true, true),
+        ] {
+            sqlx::query("UPDATE pipelines SET metadata = jsonb_build_object('repoPath', $1::text)")
+                .bind(base.join(repo).to_str())
+                .execute(&db)
+                .await
+                .unwrap();
+            assert_eq!(
+                effects.lanes_for(RUN).await.unwrap().is_some(),
+                lanes,
+                "{repo}"
+            );
+            let blocked = effects.evidence(&request).await.blocked;
+            assert_eq!(blocked.is_none(), hooks_run, "{repo}: {blocked:?}");
+            if let Some(why) = blocked {
+                assert!(why.contains("is outside the folders"), "{why}");
+            }
+            let found = effects.workspace_head_for(RUN, None).await;
+            assert_eq!(found.is_some(), head, "{repo}: {found:?}");
+        }
+        sqlx::query("ALTER TABLE pipelines RENAME TO away")
+            .execute(&db)
+            .await
+            .unwrap();
+        assert!(effects.lanes_for(RUN).await.is_err());
     }
 
     #[test]

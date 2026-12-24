@@ -935,12 +935,19 @@ async fn a_stage_works_only_in_a_repository_of_the_owners_folders() {
     seed(&pool, &fake, root.path()).await;
     exec(&pool, "UPDATE pipeline_templates SET steps = jsonb_set(steps, '{0,producesArtifacts}', 'false') WHERE name = 'walk-test'").await;
     let app = router(state(&pool));
-    let mine = files.join("repo");
-    for (repo, wanted) in [(elsewhere.path(), "refused"), (mine.as_path(), "completed")] {
+    let (mine, plain) = (files.join("repo"), files.join("plain"));
+    std::fs::create_dir_all(&plain).unwrap();
+    for (repo, wanted) in [
+        (elsewhere.path(), "refused"),
+        (mine.as_path(), "completed"),
+        // Allowed, though the repository around it starts above.
+        (plain.as_path(), "completed"),
+    ] {
         std::fs::create_dir_all(repo).unwrap();
+        let at = if repo == plain { root.path() } else { repo };
         let init = std::process::Command::new("git")
             .args(["init", "-q"])
-            .current_dir(repo)
+            .current_dir(at)
             .status()
             .unwrap();
         assert!(init.success());
