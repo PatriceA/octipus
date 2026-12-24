@@ -461,6 +461,27 @@ mod tests {
         assert!(marker.exists());
     }
 
+    /// git before 2.31 repeats the option that asks for whole paths.
+    #[test]
+    fn an_answer_of_an_old_git_does_not_mean_no_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        planted(dir.path(), "");
+        let old = |dir: &str, args: &[String], vars: &[(String, String)]| {
+            let format = "--path-format=absolute";
+            let known: Vec<String> = args.iter().filter(|a| *a != format).cloned().collect();
+            let mut said = ask(dir, &known, vars)?;
+            if known.len() < args.len() {
+                said.splice(0..0, format!("{format}\n").into_bytes());
+            }
+            Ok(said)
+        };
+        let opened = Guard::open(dir.path().to_str().unwrap(), false, &|_| Ok(()), &old);
+        assert!(
+            matches!(&opened, Err(why) if why.contains("git 2.31 or newer")),
+            "{opened:?}"
+        );
+    }
+
     /// A run that may connect starts no git for a repository on this machine
     /// that has no guard of its own.
     #[test]

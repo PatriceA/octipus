@@ -190,7 +190,7 @@ off by default until someone chooses and configures an embedding model.
 
 Host and provider requirements:
 
-- The installer still requires Git, curl, and a Rust toolchain.
+- The installer still requires Git (2.31 or newer), curl, and a Rust toolchain.
   Missing prerequisites produce instructions, not automatic installation.
 - API providers require an account, credentials and any required billing.
   Local Ollama models need an Ollama server and the downloaded model.

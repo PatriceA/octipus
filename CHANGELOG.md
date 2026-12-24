@@ -65,7 +65,8 @@ labels reflect blast radius, not contract guarantees.
   and for submodules too. A clone is made in a private folder and
   then moved to its destination. The server needs a temporary folder or a
   `~/.octipus` that is not mounted `noexec`. Private folders that a killed server
-  leaves behind are removed when it starts again. Update installs with several
+  leaves behind are removed when it starts again. The server needs git 2.31 or
+  newer, and says so when it finds an older one. Update installs with several
   users.
 
 - In a host execution environment, the git tool now makes the same checks as

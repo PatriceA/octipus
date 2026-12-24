@@ -49,16 +49,30 @@ pub struct Repository {
 }
 
 impl Repository {
-    /// The repository git finds from `dir`.
+    /// The repository git finds from `dir`; git's own message where it finds
+    /// none.
     ///
     /// # Errors
-    /// git's own message where it finds none, or a path that is not usable.
-    pub fn find(dir: &str, ask: Ask<'_>) -> Result<Self, String> {
-        let answer = |what: &[&str]| -> Result<String, String> {
-            let args = ["rev-parse", "--path-format=absolute"].iter().chain(what);
+    /// A path that is not usable, or an answer that is none: a git before 2.31
+    /// repeats an option it does not know.
+    pub fn find(dir: &str, ask: Ask<'_>) -> Result<Result<Self, String>, String> {
+        const FORMAT: &str = "--path-format=absolute";
+        // Nothing but git's own refusal means that there is no repository.
+        let answer = |what: &[&str]| -> Result<Result<String, String>, String> {
+            let args = ["rev-parse", FORMAT].iter().chain(what);
             let args = hardened(args.map(|a| (*a).to_owned()));
-            String::from_utf8(ask(dir, &args, &[])?)
-                .map_err(|_| format!("The repository path of {dir} is not UTF-8"))
+            let said = match ask(dir, &args, &[]) {
+                Ok(said) => String::from_utf8(said)
+                    .map_err(|_| format!("The repository path of {dir} is not UTF-8"))?,
+                Err(said) => return Ok(Err(said)),
+            };
+            if said.starts_with(FORMAT) {
+                return Err(
+                    "git on the server is too old to check a repository; install git 2.31 or newer"
+                        .to_owned(),
+                );
+            }
+            Ok(Ok(said))
         };
         let real = |path: &str| -> Result<String, String> {
             std::fs::canonicalize(path)
@@ -67,25 +81,26 @@ impl Repository {
         };
         let [git_dir, common_dir, top] =
             ["--absolute-git-dir", "--git-common-dir", "--show-toplevel"];
-        if let Ok(all) = answer(&[git_dir, common_dir, top])
+        if let Ok(all) = answer(&[git_dir, common_dir, top])?
             && let [git_dir, common_dir, top] = all.lines().collect::<Vec<_>>()[..]
         {
-            return Ok(Self {
+            return Ok(Ok(Self {
                 top: Some(real(top)?),
                 git_dir: real(git_dir)?,
                 common_dir: real(common_dir)?,
-            });
+            }));
         }
         // No work tree, or a path with a line break in it.
-        let one = |what: &str| real(answer(&[what])?.trim_end_matches('\n'));
-        Ok(Self {
-            git_dir: one(git_dir)?,
-            common_dir: one(common_dir)?,
-            top: match answer(&[top]) {
-                Ok(_) => Some(one(top)?),
-                Err(_) => None,
-            },
-        })
+        let one = |said: &str| real(said.trim_end_matches('\n'));
+        let git_dir = match answer(&[git_dir])? {
+            Ok(said) => one(&said)?,
+            Err(missing) => return Ok(Err(missing)),
+        };
+        Ok(Ok(Self {
+            git_dir,
+            common_dir: one(&answer(&[common_dir])??)?,
+            top: answer(&[top])?.ok().map(|said| one(&said)).transpose()?,
+        }))
     }
 
     /// The repository `common_dir` itself lists this work tree, as `git
@@ -591,7 +606,7 @@ impl Guard {
             operator: Vec::new(),
             private,
         };
-        let repo = match Repository::find(dir, ask) {
+        let repo = match Repository::find(dir, ask)? {
             Ok(repo) => repo,
             Err(missing) => {
                 out.operator = read_config(|args| {
@@ -669,6 +684,7 @@ impl Guard {
         ask: Ask<'_>,
     ) -> Result<(), String> {
         let repo = Repository::find(path, ask)
+            .and_then(|found| found)
             .map_err(|e| format!("The submodule at {path} cannot be read: {e}"))?;
         let own = std::fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
         // git finds the repository around it when this is none after all.
