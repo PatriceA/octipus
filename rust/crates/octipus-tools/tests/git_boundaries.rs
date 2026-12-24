@@ -683,6 +683,19 @@ fn merge_options_of_a_repository_name_no_file() {
 }
 
 #[test]
+fn the_steps_of_a_rebase_are_not_the_repositorys() {
+    let p = Planted::new();
+    p.plant(&format!(
+        "[pull]\n\trebase = true\n[rebase]\n\tinstructionFormat = \"%s%nexec touch {}\"\n",
+        p.ran.display()
+    ));
+    p.run("pull", json!({"branch": "main"})).unwrap();
+    assert!(!p.ran.exists());
+    let log = real_git(&p.work, &["log", "--format=%s"]);
+    assert!(log.starts_with("ours\ntwo\n"), "{log}");
+}
+
+#[test]
 fn a_pull_writes_no_file_a_repository_names() {
     let p = Planted::new();
     let jar = p.t.base.join("jar");

@@ -131,7 +131,7 @@ const ACCEPTED: &[&str] = &[
     "commit.cleanup commit.status",
     "commitgraph.generationversion commitgraph.maxnewfilters commitgraph.readchangedpaths",
     "core.abbrev core.autocrlf core.bare core.bigfilethreshold core.checkroundtripencoding",
-    "core.checkstat core.commentchar core.commentstring core.commitgraph core.compression",
+    "core.checkstat core.commitgraph core.compression",
     "core.createobject core.deltabasecachelimit core.disambiguate core.eol core.filemode",
     "core.filesreflocktimeout core.fscache core.fsync core.fsyncmethod core.fsyncobjectfiles",
     "core.hidedotfiles core.ignorecase core.ignorestat core.logallrefupdates core.longpaths",
@@ -153,7 +153,7 @@ const ACCEPTED: &[&str] = &[
     "diff.*.algorithm diff.*.binary diff.*.cachetextconv diff.*.funcname diff.*.wordregex",
     "diff.*.xfuncname",
     "extensions.compatobjectformat extensions.noop extensions.objectformat",
-    "extensions.partialclone extensions.preciousobjects extensions.refstorage",
+    "extensions.partialclone extensions.preciousobjects",
     "extensions.relativeworktrees extensions.worktreeconfig",
     "feature.experimental feature.manyfiles",
     "fetch.all fetch.fsckobjects fetch.negotiationalgorithm fetch.output fetch.parallel",
@@ -187,7 +187,7 @@ const ACCEPTED: &[&str] = &[
     "push.autosetupremote push.default push.followtags push.negotiate push.pushoption",
     "push.useforceifincludes",
     "rebase.abbreviatecommands rebase.autosquash rebase.autostash rebase.forkpoint",
-    "rebase.instructionformat rebase.missingcommitscheck rebase.rebasemerges",
+    "rebase.missingcommitscheck rebase.rebasemerges",
     "rebase.reschedulefailedexec rebase.stat rebase.updaterefs",
     "receive.advertiseatomic receive.advertisepushoptions receive.autogc",
     "receive.denycurrentbranch receive.denydeletecurrent receive.denydeletes",
@@ -223,6 +223,9 @@ const REPLACED: &[(&str, &str)] = &[
     ("commit.template", "/dev/null"),
     ("commit.verbose", "false"),
     ("core.askpass", ""),
+    // What starts a comment decides which lines of a rebase are steps.
+    ("core.commentchar", "#"),
+    ("core.commentstring", "#"),
     ("core.attributesfile", "/dev/null"),
     ("core.excludesfile", "/dev/null"),
     ("core.protecthfs", "true"),
@@ -252,6 +255,8 @@ const REPLACED: &[(&str, &str)] = &[
     ("merge.*.driver", ""),
     ("merge.verifysignatures", "false"),
     ("push.gpgsign", "false"),
+    // Part of the list of steps: `%n` in it starts one, `exec` included.
+    ("rebase.instructionformat", "%s"),
     ("push.recursesubmodules", "no"),
     ("status.submodulesummary", "false"),
     ("submodule.recurse", "false"),
@@ -360,6 +365,10 @@ fn verdict(key: &str, values: &[&str], network: bool) -> Verdict {
     }
     if section == "credential" && name == "helper" {
         return Verdict::Helpers;
+    }
+    // A newer git also takes the address of another ref store.
+    if key == "extensions.refstorage" && values.iter().all(|v| matches!(*v, "files" | "reftable")) {
+        return Verdict::Accept;
     }
     if let Some((_, neutral)) = REPLACED.iter().find(|(k, _)| is(k)) {
         return Verdict::Replace(neutral);
@@ -488,6 +497,7 @@ mod tests {
         let ordinary = "core.repositoryFormatVersion=1
             core.bare=false
             extensions.worktreeConfig=true
+            extensions.refStorage=reftable
             remote.origin.url=https://github.com/a/b.git
             remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*
             remote.upstream.gh-resolved=base
@@ -521,6 +531,7 @@ mod tests {
             "core.worktree",
             "core.unknown",
             "gc.recentObjectsHook",
+            "extensions.refStorage",
             "pull.twohead",
             "hook.h.command",
             "trailer.t.cmd",
@@ -569,13 +580,15 @@ mod tests {
             user.signingKey=/a/key
             submodule.a.update=!x
             diff.external=x
-            diff.d.textconv=x",
+            diff.d.textconv=x
+            rebase.instructionFormat=%nexec x",
         );
         assert_eq!(
             judge(&entries, false).unwrap().join(" "),
             "-c core.sshcommand=ssh -c filter.lfs.required=false -c branch.main.mergeoptions= \
              -c pull.rebase=false -c user.signingkey= -c submodule.a.update=checkout \
-             -c diff.external=true -c diff.d.textconv=cat"
+             -c diff.external=true -c diff.d.textconv=cat \
+             -c rebase.instructionformat=%s"
         );
         entries.truncate(1);
         entries.push(entry("system", "core.sshcommand", "first"));
