@@ -964,10 +964,18 @@ impl ToolGroup for Git {
                 Some(open_guard(fs, dir, changes).map_err(not_executed)?)
             }
         };
-        let lazy = match (&files, &guard) {
-            (Some(fs), Some(guard)) => promisors(fs, guard, cwd.as_deref().unwrap_or("."))?,
-            _ => Vec::new(),
-        };
+        let connects = matches!(name, "pull" | "push" | "clone");
+        let (mut lazy, mut unreached) = (Vec::new(), None);
+        if let (Some(fs), Some(guard)) = (&files, &guard)
+            && (connects || self.egress.is_none())
+        {
+            match promisors(fs, guard, cwd.as_deref().unwrap_or(".")) {
+                Ok(found) => lazy = found,
+                Err(e) if connects => return Err(e),
+                // Most of them need nothing from there.
+                Err(e) => unreached = Some(e.message().to_owned()),
+            }
+        }
         let call = Call {
             args,
             ctx,
@@ -975,6 +983,7 @@ impl ToolGroup for Git {
             files,
             guard,
             lazy,
+            unreached,
             data_root: self.workspace.as_ref().map(|w| w.root_path.clone()),
             egress: self.egress.as_deref(),
             cwd: cwd.as_deref(),
@@ -1008,6 +1017,8 @@ struct Call<'a> {
     /// What a partial clone on this machine is completed from
     /// ([`promisors`]).
     lazy: Vec<Service>,
+    /// Why nothing can be fetched for a partial clone.
+    unreached: Option<String>,
     /// The call is a clone.
     clones: bool,
     /// The folder that holds the workspaces.
@@ -1388,9 +1399,29 @@ impl Call<'_> {
             Reach::Remote => true,
         };
         let options = judge(&entries, network).map_err(|keys| not_executed(refusal(&keys)))?;
+        let mut lazy = Vec::new();
+        if network && !self.clones {
+            for remote in promisor_names(&entries) {
+                let urls = lines(&self.told(&["ls-remote", "--get-url", "--", remote])?);
+                match self.environment_service("upload-pack", &urls) {
+                    Ok(None) => {}
+                    Ok(Some(service)) => {
+                        let option = service.for_remote(remote)?.option;
+                        lazy.extend(["-c".to_owned(), option]);
+                    }
+                    Err(e) if reach == Reach::Remote => return Err(e),
+                    // It is said when git needs something from there.
+                    Err(e) => {
+                        let why = format!("echo {} >&2; exit 128 #", shell_quote(e.message()));
+                        lazy.extend(["-c".to_owned(), format!("remote.{remote}.uploadpack={why}")]);
+                    }
+                }
+            }
+        }
         let full = hardened(
             options
                 .into_iter()
+                .chain(lazy)
                 .chain(args.iter().map(|s| (*s).to_owned())),
         );
         run_git(&full, self.cwd, &[], network, false).map(|out| js::trim(&out).to_owned())
@@ -1440,14 +1471,22 @@ impl Call<'_> {
     }
 
     /// A run that is no pull, push or clone. Under a policy it connects
-    /// nowhere: what it would fetch was not judged.
+    /// nowhere: what it would fetch was not judged. Nor does it when the
+    /// source of a partial clone cannot be used.
     fn git(&self, args: &[&str]) -> Result<String, ToolError> {
-        let reach = if self.egress.is_some() {
+        let reach = if self.egress.is_some() || self.unreached.is_some() {
             Reach::Nowhere
         } else {
             Reach::Promisor
         };
         self.run(args, reach)
+            .map_err(|e| match (e, &self.unreached) {
+                (ToolError::Failed(said), Some(why)) => ToolError::Failed(format!(
+                    "{}\nThis is a partial clone, and what it left out cannot be fetched: {why}",
+                    said.trim_end()
+                )),
+                (e, _) => e,
+            })
     }
 
     fn status(&self) -> Result<Value, ToolError> {
@@ -1939,17 +1978,7 @@ fn promisors(fs: &WorkspaceFs, guard: &Guard, place: &str) -> Result<Vec<Service
         let Some(service) = Service::new("upload-pack", sources)? else {
             continue;
         };
-        // `-c` ends the key at the first of these.
-        if remote.contains('=') {
-            return Err(not_executed(format!(
-                "The remote {remote} of a partial clone has a name with \"=\" in it"
-            )));
-        }
-        let command = service.option.trim_start_matches("--upload-pack=");
-        out.push(Service {
-            option: format!("remote.{remote}.uploadpack={command}"),
-            ..service
-        });
+        out.push(service.for_remote(&remote)?);
     }
     Ok(out)
 }
@@ -1964,6 +1993,20 @@ struct Service {
 }
 
 impl Service {
+    /// The option that uses an upload-pack for whatever is fetched from
+    /// `remote`.
+    fn for_remote(mut self, remote: &str) -> Result<Self, ToolError> {
+        // `-c` ends the key at the first of these.
+        if remote.contains('=') {
+            return Err(not_executed(format!(
+                "The remote {remote} of a partial clone has a name with \"=\" in it"
+            )));
+        }
+        let command = self.option.trim_start_matches("--upload-pack=");
+        self.option = format!("remote.{remote}.uploadpack={command}");
+        Ok(self)
+    }
+
     /// `sources`: the repositories, each by the path git gives the service.
     /// Whatever that path leads to by then, the service opens the one that
     /// was judged. `None` off-machine.

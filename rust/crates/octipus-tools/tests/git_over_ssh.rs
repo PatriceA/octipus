@@ -1,7 +1,7 @@
 //! The git tool in an environment with a boundary of its own, where it asks
 //! git over SSH: a fake `ssh` runs the payload on this machine. The test runs
 //! itself again as a child with that `ssh` first on PATH.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -219,7 +219,35 @@ fn sources(t: &World) {
     let said = t.run(&Git::new(), "push", &near);
     assert!(matches!(&said, Err(ToolError::NotExecuted(_))), "{said:?}");
     std::fs::remove_dir_all(t.root.join(".git")).unwrap();
-    std::fs::write(other, plain).unwrap();
+    std::fs::write(&other, plain).unwrap();
+
+    // The source of a partial clone, for any command.
+    git(
+        &t.root.join("other.git"),
+        &["config", "uploadpack.allowFilter", "true"],
+    );
+    let from = format!("file://{}", t.root.join("other.git").display());
+    let clone = [
+        "clone",
+        "-q",
+        "--filter=blob:none",
+        "--no-checkout",
+        &from,
+        "part",
+    ];
+    git(&t.root, &clone);
+    let config = std::fs::read_to_string(&other).unwrap();
+    std::fs::write(&other, format!("{config}{made}")).unwrap();
+    let diff = json!({"path": "part", "staged": true});
+    let said = t.run(&Git::new(), "diff", &diff);
+    assert!(
+        matches!(&said, Err(ToolError::Failed(m)) if m.contains("made.up")),
+        "{said:?}"
+    );
+    t.run(&Git::new(), "status", &json!({"path": "part"}))
+        .unwrap();
+    std::fs::write(&other, config).unwrap();
+    t.run(&Git::new(), "diff", &diff).unwrap();
 
     // Ordinary use.
     git(

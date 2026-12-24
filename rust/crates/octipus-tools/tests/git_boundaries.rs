@@ -557,7 +557,7 @@ fn a_pull_and_a_push_reach_only_local_repositories_inside_the_folders() {
     // A partial clone fetches what it misses during any command.
     let promised = format!("[remote \"r\"]\n\turl = {outside}\n\tpromisor = true\n");
     std::fs::write(work.join(".git/config"), format!("{config}{promised}")).unwrap();
-    t.refused("status", &json!({"path": "work"}));
+    t.refused("pull", &json!({"path": "work", "remote": "../hub.git"}));
     std::fs::write(work.join(".git/config"), &config).unwrap();
     // As a path or URL of the call's own.
     for remote in [
@@ -1111,6 +1111,61 @@ fn a_clone_is_judged_by_the_url_it_connects_to() {
         matches!(&said, Err(ToolError::Failed(m)) if m.contains("denied by the operator's egress policy")),
         "{said:?}"
     );
+}
+
+/// Without its source a partial clone still answers what it can, and says
+/// why it cannot do more. Nothing is fetched from outside the folders.
+#[test]
+fn a_partial_clone_works_without_its_source() {
+    let t = Bounds::new();
+    let source = t.files.join("source");
+    commit(&source, "one");
+    commit(&source, "two");
+    let private = t.outside("repo");
+    real_git(
+        Path::new(&private),
+        &["config", "uploadpack.allowFilter", "true"],
+    );
+    real_git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let from = format!("file://{}", source.display());
+    real_git(
+        &t.files,
+        &["clone", "-q", "--filter=blob:none", &from, "copy"],
+    );
+    let copy = t.files.join("copy");
+    std::fs::rename(&source, t.files.join("moved")).unwrap();
+    let run = |name: &str, args: Value| {
+        let mut args = args;
+        args["path"] = json!("copy");
+        t.run(name, &args)
+    };
+    let works = || {
+        run("status", json!({})).unwrap();
+        run("log", json!({})).unwrap();
+        let said = run("checkout", json!({"target": "HEAD~1"}));
+        assert!(
+            matches!(&said, Err(ToolError::Failed(m)) if m.contains("partial clone")),
+            "{said:?}"
+        );
+    };
+    works();
+    real_git(&copy, &["remote", "set-url", "origin", &private]);
+    works();
+    real_git(&copy, &["remote", "remove", "origin"]);
+    real_git(&copy, &["config", "core.repositoryFormatVersion", "1"]);
+    real_git(&copy, &["config", "extensions.partialClone", "origin"]);
+    run("status", json!({})).unwrap();
+    run("log", json!({})).unwrap();
+    run("checkout", json!({"target": "HEAD~1"})).unwrap_err();
+    // A pull from another repository does not need it.
+    real_git(&copy, &["remote", "add", "new", "../moved"]);
+    real_git(&copy, &["checkout", "-q", "main"]);
+    run("pull", json!({"remote": "new", "branch": "main"})).unwrap();
+    // One that promises nothing any more.
+    real_git(&copy, &["config", "--unset", "extensions.partialClone"]);
+    real_git(&copy, &["config", "remote.old.url", &private]);
+    real_git(&copy, &["config", "remote.old.promisor", "false"]);
+    run("pull", json!({"remote": "new", "branch": "main"})).unwrap();
 }
 
 /// A partial clone also connects to the remote that promised what it misses,
