@@ -722,6 +722,7 @@ fn changes_repository(command: Option<&str>) -> bool {
         Some(
             "cat-file"
                 | "check-ignore"
+                | "cherry"
                 | "config"
                 | "diff"
                 | "for-each-ref"

@@ -749,6 +749,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn comparing_branches_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        planted(&repo, "");
+        std::fs::remove_dir_all(repo.join(".git/logs")).unwrap();
+        let out = command(&repo, &["cherry", "HEAD", "HEAD"])
+            .unwrap()
+            .output();
+        assert!(out.unwrap().status.success());
+        assert!(!repo.join(".git/logs").exists());
+    }
+
     /// Settings a work tree has for itself count like the repository's.
     #[test]
     fn a_work_trees_own_settings_are_judged_too() {
