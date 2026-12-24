@@ -414,9 +414,12 @@ elif [ -z "${{GIT_COMMON_DIR-}}" ]; then
   case "${{1-}} ${{2-}}" in
     --git-dir=*" for-each-ref") exec {git} "$@" ;;
   esac
+  # Git LFS asks where a repository on this machine keeps its files.
+  [ "$*" != "rev-parse --git-dir" ] || exec {git} "$@"
   # git cleared its settings: it enters another repository.
   here=$(pwd -P)
   for repo in {nested}/*/; do
+    [ -f "${{repo}}top" ] || continue
     IFS= read -r top <"${{repo}}top" || continue
     [ "$top" = "$here" ] || continue
     IFS= read -r GIT_DIR <"${{repo}}git_dir"

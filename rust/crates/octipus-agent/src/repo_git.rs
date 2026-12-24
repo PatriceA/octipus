@@ -508,6 +508,37 @@ mod tests {
         }
     }
 
+    /// Git LFS takes a file from a repository on this machine by its folder:
+    /// it clears git's variables and asks where that is. Nothing else runs.
+    #[test]
+    fn a_repository_that_was_not_checked_only_says_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        planted(&one, "");
+        planted(&two, "");
+        let guard = open(&one, false).unwrap();
+        let (_, vars) = guard.run(0, &["status"], false).unwrap();
+        let bin = vars.iter().find(|(name, _)| name == "GIT_EXEC_PATH");
+        let run = |args: &[&str]| {
+            let mut git = Command::new(Path::new(&bin.unwrap().1).join("git"));
+            for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("GIT_")) {
+                git.env_remove(name);
+            }
+            git.args(args).current_dir(&two).output().unwrap()
+        };
+        let said = run(&["rev-parse", "--git-dir"]);
+        assert!(said.status.success(), "{said:?}");
+        assert_eq!(said.stdout, b".git\n");
+        for args in [&["status"][..], &["rev-parse", "--git-dir", "HEAD"]] {
+            let said = run(args);
+            let words = String::from_utf8_lossy(&said.stderr);
+            assert!(
+                words.starts_with("fatal: the repository at") && words.contains("was not checked"),
+                "{args:?}: {said:?}"
+            );
+        }
+    }
+
     /// Changes shown inside a submodule come from a git started in it.
     #[test]
     fn a_submodules_diff_program_does_not_run() {
