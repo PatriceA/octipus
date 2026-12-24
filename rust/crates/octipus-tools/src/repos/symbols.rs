@@ -624,7 +624,7 @@ fn source_candidates(root: &Path) -> Option<Vec<String>> {
         let mut cmd = octipus_agent::repo_git::command(root, args)
             .inspect_err(|why| tracing::warn!(%why, "The repository is not read with git"))
             .ok()?;
-        run(&mut cmd, Duration::from_secs(5), 8 * 1024 * 1024)
+        run(&mut cmd.command, Duration::from_secs(5), 8 * 1024 * 1024)
     };
     let mut scratch = None;
     let mut args: Vec<String> = config.iter().map(|s| (*s).to_owned()).collect();

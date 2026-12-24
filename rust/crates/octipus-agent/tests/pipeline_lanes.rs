@@ -1293,16 +1293,17 @@ impl PipelineEffects for Fx {
 
     /// `meta.runRepository`: bind lanes the production way (#32), from the
     /// run's own `repoPath`, validated; otherwise the fixed test checkout.
-    async fn lanes_for(&self, pipeline_id: &str) -> Option<GitLanes> {
+    async fn lanes_for(&self, pipeline_id: &str) -> Result<Option<GitLanes>, String> {
         if self.meta["runRepository"] != true {
-            return self.lanes();
+            return Ok(self.lanes());
         }
         let repo = pipeline_lanes::run_repository(&self.pool, pipeline_id)
             .await
-            .unwrap()?;
-        let repo = pipeline_lanes::validate_repository(&repo).ok()?;
+            .map_err(|e| e.to_string())?;
         let home = self.git.root.parent().unwrap().join("home");
-        Some(pipeline_lanes::lanes_for(repo, &home, pipeline_id))
+        Ok(repo
+            .and_then(|repo| pipeline_lanes::validate_repository(&repo).ok())
+            .map(|repo| pipeline_lanes::lanes_for(repo, &home, pipeline_id)))
     }
 
     /// `meta.lateLines[stage]`: the lines that stage changes (#50).

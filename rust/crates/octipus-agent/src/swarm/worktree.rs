@@ -33,6 +33,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::{ChildResult, ChildStatus};
+use crate::repo_git::guard::Vars;
 use octipus_core::swarm::SwarmConfig;
 
 pub const WORKTREE_BRANCH_PREFIX: &str = "octipus/";
@@ -71,12 +72,13 @@ enum Mode {
 /// Git runs in its own process group: `worktree add` forks a checkout that
 /// holds the index lock, so a timeout kills the whole group and returns only
 /// once every member holding git's pipes has exited.
-async fn run_git(cwd: &Path, args: &[String], timeout: Duration) -> GitOut {
+async fn run_git(cwd: &Path, args: &[String], vars: &Vars, timeout: Duration) -> GitOut {
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(args)
         .current_dir(cwd)
         .env_clear()
         .envs(crate::repo_git::environment(false))
+        .envs(vars.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,14 +131,11 @@ async fn run_git(cwd: &Path, args: &[String], timeout: Duration) -> GitOut {
 
 async fn git(cwd: &Path, args: &[&str], mode: Mode) -> Result<GitOut, String> {
     let dir = cwd.to_owned();
-    let run: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
-    let mut full = tokio::task::spawn_blocking(move || {
-        let run: Vec<&str> = run.iter().map(String::as_str).collect();
-        crate::repo_git::trusted_args(&dir, &run)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    full.extend(SERVER_GIT_CONFIG.map(str::to_owned));
+    let untracked = crate::repo_git::changes_index(args);
+    let guard = tokio::task::spawn_blocking(move || crate::repo_git::open(&dir, untracked))
+        .await
+        .map_err(|e| e.to_string())??;
+    let mut options = SERVER_GIT_CONFIG.map(str::to_owned).to_vec();
     if mode == Mode::Mutate
         && matches!(args.first(), Some(&("commit" | "merge")))
         && !args.contains(&"--abort")
@@ -146,24 +145,29 @@ async fn git(cwd: &Path, args: &[&str], mode: Mode) -> Result<GitOut, String> {
             ("user.name", "Octipus agent"),
             ("user.email", "octipus-agent@localhost"),
         ] {
-            let mut q = full.clone();
-            q.extend(["config", "--default", "", "--get", key].map(str::to_owned));
-            let id = run_git(cwd, &q, READ_TIMEOUT).await;
-            if !id.ok {
-                return Err(format!("Cannot read Git identity: {}", id.stderr));
-            }
-            if id.stdout.trim().is_empty() {
-                full.extend(["-c".to_owned(), format!("{key}={fallback}")]);
+            if !guard.entries().any(|e| e.key == key && !e.value.is_empty()) {
+                options.extend(["-c".to_owned(), format!("{key}={fallback}")]);
             }
         }
     }
-    full.extend(args.iter().map(|s| (*s).to_owned()));
+    let run: Vec<&str> = options
+        .iter()
+        .map(String::as_str)
+        .chain(args.iter().copied())
+        .collect();
+    let (full, vars) = guard.run(0, &run, false)?;
     let timeout = if mode == Mode::Mutate {
         MUTATE_TIMEOUT
     } else {
         READ_TIMEOUT
     };
-    Ok(run_git(cwd, &full, timeout).await)
+    let mut out = run_git(cwd, &full, &vars, timeout).await;
+    out.stderr = guard.shown(&out.stderr);
+    // The copy git works with lasts as long as the run, also a dropped one's.
+    tokio::task::spawn_blocking(move || guard.settle())
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(out)
 }
 
 /// A read: an identity lookup never happens, so it cannot fail.
@@ -472,7 +476,7 @@ pub async fn create_worktree(
     let owner = OwnerGuard(Some(id.to_owned()));
     fs::write(pid_file(&root, id), std::process::id().to_string())
         .map_err(|e| format!("cannot write owner pid: {e}"))?;
-    // `worktree add` forks `git reset --hard` for the checkout; dropping the
+    // The checkout is a `git reset --hard`; dropping the
     // command would SIGKILL only the parent and orphan that reset mid-write,
     // still holding the new worktree's index lock. So the add runs in its own
     // task that also owns the guard: a cancelled create lets git finish and
@@ -480,6 +484,7 @@ pub async fn create_worktree(
     let args = [
         "worktree".to_owned(),
         "add".to_owned(),
+        "--no-checkout".to_owned(),
         "-b".to_owned(),
         branch.clone(),
         path_str(&path)?.to_owned(),
@@ -489,7 +494,11 @@ pub async fn create_worktree(
     let wt = path_str(&path)?.to_owned();
     let (added, mut owner) = tokio::spawn(async move {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let added = must(&git_top, &args, Mode::Mutate).await;
+        let mut added = must(&git_top, &args, Mode::Mutate).await;
+        if added.is_ok() {
+            // The files, as git does it, by the settings that were judged.
+            added = must(Path::new(&wt), &CHECKOUT_WORKTREE, Mode::Mutate).await;
+        }
         // git rolls back its own failures; a timed-out checkout is killed
         // instead and leaves a half-written tree with a stale index lock.
         // No handle was returned, so no child work can be in it.
@@ -517,6 +526,11 @@ pub async fn create_worktree(
         base_sha,
     })
 }
+
+/// What fills a worktree made with `--no-checkout`, as `git worktree add`
+/// itself does it.
+pub(crate) const CHECKOUT_WORKTREE: [&str; 4] =
+    ["reset", "--hard", "--quiet", "--no-recurse-submodules"];
 
 const SHIM: &str = "node_modules";
 const EXCLUDE_LINE: &str = "/node_modules";
@@ -853,11 +867,9 @@ pub async fn remove_worktree(
         let Ok(p) = path_str(path) else {
             return refuse(kept_ref, format!("path is not UTF-8: {}", path.display()));
         };
-        let mut r = read_mutate(repo_root, &["worktree", "remove", p]).await;
-        // Ignored build output is the usual reason a plain remove refuses.
-        if !r.ok && !has_uncommitted(path).await {
-            r = read_mutate(repo_root, &["worktree", "remove", "--force", p]).await;
-        }
+        // Nothing is uncommitted; a plain remove also refuses build output
+        // that is ignored.
+        let r = read_mutate(repo_root, &["worktree", "remove", "--force", p]).await;
         if !r.ok {
             return refuse(kept_ref, r.stderr.trim().to_owned());
         }

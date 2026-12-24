@@ -794,7 +794,7 @@ impl Ctx<'_> {
         args: &[&str],
         ok: &[i32],
     ) -> Result<(i32, String), Stop> {
-        Ok(run_git_within(&p.dirs, cwd, args, ok, GIT_OP_TIMEOUT).await?)
+        Ok(run_git_within(&p.roots, cwd, args, ok, GIT_OP_TIMEOUT).await?)
     }
 
     async fn commit(

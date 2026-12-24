@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use octipus_models::js;
 use octipus_tools::WorkspaceFs;
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::pool::PoolConnection;
+use sqlx::{PgConnection, Postgres};
 
 use crate::AppState;
 use crate::routes::sessions::{
@@ -17,7 +18,12 @@ use crate::routes::sessions::{
 /// The folders a personal project of `user` in the workspace `ws` may lie in
 /// without an execution environment: the workspace files and the configured
 /// additional paths.
-async fn allowed(state: &AppState, user: &str, ws: Option<&str>) -> Result<WorkspaceFs, Error> {
+async fn allowed(
+    state: &AppState,
+    db: &mut PgConnection,
+    user: &str,
+    ws: Option<&str>,
+) -> Result<WorkspaceFs, Error> {
     let native = state
         .native
         .as_ref()
@@ -25,7 +31,7 @@ async fn allowed(state: &AppState, user: &str, ws: Option<&str>) -> Result<Works
     let paths = crate::routes::workspace::config_paths(native)
         .await
         .map_err(|e| Error::Failed(e.to_string()))?;
-    let root = crate::repo_graph::personal_files_root(&native.db, &paths, user, ws)
+    let root = crate::repo_graph::personal_files_root(db, &paths, user, ws)
         .await
         .map_err(|e| Error::Failed(e.to_string()))?;
     // An additional path may itself be a link: it allows where it leads.
@@ -51,7 +57,13 @@ pub(crate) async fn resolve(
     ws: Option<&str>,
     path: &str,
 ) -> Result<String, Error> {
-    within(&allowed(state, user, ws).await?, path)
+    let mut db = connection(state).await?;
+    within(&allowed(state, &mut db, user, ws).await?, path)
+}
+
+async fn connection(state: &AppState) -> Result<PoolConnection<Postgres>, Error> {
+    let db = state.db().map_err(|e| Error::Failed(e.to_string()))?;
+    db.acquire().await.map_err(|e| Error::Failed(e.to_string()))
 }
 
 fn within(files: &WorkspaceFs, path: &str) -> Result<String, Error> {
@@ -60,7 +72,7 @@ fn within(files: &WorkspaceFs, path: &str) -> Result<String, Error> {
             "Project folder {path} is outside this workspace's files and the additional workspace paths. Choose a folder inside them, or ask an admin to add its parent to workspace.additionalPaths."
         ))
     })?;
-    existing(path, folder).map_err(Error::Refused)
+    existing(path, folder)
 }
 
 /// The files of a chat in the host or sandbox environment `env`, rooted at
@@ -85,7 +97,7 @@ pub(crate) fn in_environment(env: &Value, path: Option<&str>) -> Result<Workspac
             ))
         })?;
     if let Some(path) = path {
-        existing(path, files.root.clone()).map_err(Error::Refused)?;
+        existing(path, files.root.clone())?;
     }
     Ok(files)
 }
@@ -108,6 +120,15 @@ pub(crate) enum Error {
     Failed(String),
 }
 
+impl Error {
+    fn map(self, f: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::Refused(m) => Self::Refused(f(m)),
+            Self::Failed(m) => Self::Failed(f(m)),
+        }
+    }
+}
+
 impl From<Error> for String {
     fn from(e: Error) -> Self {
         match e {
@@ -116,14 +137,28 @@ impl From<Error> for String {
     }
 }
 
-fn existing(path: &str, folder: String) -> Result<String, String> {
+fn existing(path: &str, folder: String) -> Result<String, Error> {
     match std::fs::metadata(&folder) {
         Ok(m) if m.is_dir() => Ok(folder),
-        Ok(_) => Err(format!("Project folder {path} is not a folder.")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+        Ok(_) => Err(Error::Refused(format!(
+            "Project folder {path} is not a folder."
+        ))),
+        Err(e) => Err(unread(path, &e)),
+    }
+}
+
+/// Why the project folder `path` cannot be read. A disk or network folder
+/// that does not answer now is no answer about the folder.
+fn unread(path: &str, e: &std::io::Error) -> Error {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => Error::Refused(format!(
             "Project folder {path} does not exist. It may have been moved, deleted or unmounted."
         )),
-        Err(e) => Err(format!("Project folder {path} cannot be read: {e}")),
+        ErrorKind::PermissionDenied => Error::Refused(format!(
+            "Project folder {path} cannot be opened by the server: {e}"
+        )),
+        _ => Error::Failed(format!("Project folder {path} cannot be read: {e}")),
     }
 }
 
@@ -135,7 +170,7 @@ pub(crate) fn named(context: &Value) -> Option<&str> {
         .filter(|p| !p.is_empty() && context.get("devMode").is_some_and(js::truthy))
 }
 
-async fn context_of(db: &PgPool, session: &str) -> Result<Value, String> {
+async fn context_of(db: impl sqlx::PgExecutor<'_>, session: &str) -> Result<Value, String> {
     let text: Option<Option<String>> =
         sqlx::query_scalar("SELECT context::text FROM sessions WHERE id::text = $1")
             .bind(session)
@@ -161,34 +196,100 @@ pub(crate) async fn placed(
     ws: Option<&str>,
     session: &str,
 ) -> Result<Option<(String, WorkspaceFs)>, String> {
-    let db = state.db().map_err(|e| e.to_string())?;
-    let context = context_of(db, session).await?;
+    let mut db = connection(state).await?;
+    Ok(match placement(state, &mut db, user, ws, session).await? {
+        Placement::Here(folder, files) => Some((folder, files)),
+        Placement::Remote(_) | Placement::None => None,
+    })
+}
+
+/// Where a session's own project lies.
+enum Placement {
+    None,
+    /// On this machine, with every folder the session's turns may use.
+    Here(String, WorkspaceFs),
+    /// On the machine of an SSH environment, as the resource of a claim.
+    Remote(String),
+}
+
+/// `remote:<environment>:<path>`; the id holds no colon then, so it ends at
+/// the first one.
+fn remote_resource(environment: &str, folder: &str) -> String {
+    let id = environment.replace('%', "%25").replace(':', "%3A");
+    format!("remote:{id}:{folder}")
+}
+
+/// Every query goes through `db`, which may be in a transaction.
+async fn placement(
+    state: &AppState,
+    db: &mut PgConnection,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Placement, Error> {
+    let failed = |e: crate::pipeline::Failure| Error::Failed(e.to_string());
+    let context = context_of(&mut *db, session).await.map_err(Error::Failed)?;
     let in_environment_of = named_in_environment(&context);
     if in_environment_of.is_none() && named(&context).is_none()
-        || is_shared_workspace(db, ws)
-            .await
-            .map_err(|e| e.to_string())?
+        || is_shared_workspace(&mut *db, ws).await.map_err(failed)?
     {
-        return Ok(None);
+        return Ok(Placement::None);
     }
     // One reading of the session decides both the environment and the folder.
-    let all = configured_environments(state)
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(env) = environment_for(&all, user, ws, &context)? {
+    let all = configured_environments(state).await.map_err(failed)?;
+    if let Some(env) = environment_for(&all, user, ws, &context).map_err(Error::Refused)? {
         return Ok(match in_environment_of {
-            Some(path) if env["backend"] != "ssh" => {
-                let files = in_environment(env, Some(path))?;
-                Some((files.root.clone(), files))
+            Some(path) if env["backend"] == "ssh" => {
+                let folder = environment_cwd(env, Some(path), env["authority"] == "account")
+                    .map_err(Error::Refused)?;
+                Placement::Remote(remote_resource(
+                    env["id"].as_str().unwrap_or_default(),
+                    &folder,
+                ))
             }
-            _ => None,
+            Some(path) => {
+                let files = in_environment(env, Some(path))?;
+                Placement::Here(files.root.clone(), files)
+            }
+            None => Placement::None,
         });
     }
     let Some(path) = named(&context) else {
-        return Ok(None);
+        return Ok(Placement::None);
     };
-    let files = allowed(state, user, ws).await?;
-    Ok(Some((within(&files, path)?, files)))
+    let files = allowed(state, db, user, ws).await?;
+    Ok(Placement::Here(within(&files, path)?, files))
+}
+
+/// The checkout `session`'s turns work in, as the resource of a claim: on
+/// this machine `checkout:<path>`, the git checkout around its project
+/// folder as far as its owner's folders reach, else the folder; over SSH
+/// `remote:<environment>:<path>`, the folder. Every query goes through `db`,
+/// so a claim can ask inside its transaction.
+///
+/// # Errors
+/// As [`placed`].
+pub(crate) async fn checkout(
+    state: &AppState,
+    db: &mut PgConnection,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<String>, Error> {
+    Ok(match placement(state, db, user, ws, session).await? {
+        Placement::Here(folder, files) => Some(format!("checkout:{}", enclosing(&folder, &files))),
+        Placement::Remote(resource) => Some(resource),
+        Placement::None => None,
+    })
+}
+
+fn enclosing(folder: &str, files: &WorkspaceFs) -> String {
+    std::path::Path::new(folder)
+        .ancestors()
+        .map(|at| at.to_string_lossy())
+        .take_while(|at| at != "/" && files.resolve(at).is_ok())
+        .find(|at| std::path::Path::new(&**at).join(".git").exists())
+        .map_or_else(|| folder.to_owned(), std::borrow::Cow::into_owned)
 }
 
 /// The folder of [`placed`].
@@ -212,7 +313,7 @@ pub(crate) async fn of_session(
 /// As [`of_session`].
 pub(crate) async fn turn_files(
     state: &AppState,
-    db: &PgPool,
+    db: &sqlx::PgPool,
     root: &str,
     user: &str,
     ws: Option<&str>,
@@ -255,7 +356,7 @@ pub(crate) async fn environment_files(
 /// As [`of_session`].
 pub(crate) async fn turn_root(
     state: &AppState,
-    db: &PgPool,
+    db: &sqlx::PgPool,
     root: &str,
     user: &str,
     ws: Option<&str>,
@@ -389,3 +490,230 @@ pub(crate) async fn assign(
     }
     Ok(())
 }
+
+/// Everything `user` may work in on this machine in the personal workspace
+/// `ws`: the workspace files, the additional paths and the folders of the
+/// user's execution environments.
+async fn own_folders(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+) -> Result<Vec<WorkspaceFs>, Error> {
+    let mut db = connection(state).await?;
+    let mut out = vec![allowed(state, &mut db, user, ws).await?];
+    drop(db);
+    let all = configured_environments(state)
+        .await
+        .map_err(|e| Error::Failed(e.to_string()))?;
+    let mine = all.iter().filter(|e| {
+        e["userId"] == user
+            && (e["workspaceId"].is_null() || e["workspaceId"].as_str() == ws)
+            && e["enabled"] == true
+            && e["backend"] != "ssh"
+    });
+    for env in mine {
+        out.push(in_environment(env, None)?);
+    }
+    Ok(out)
+}
+
+/// The files among `files`, canonical when they were stored, that `user` may
+/// still read in the personal workspace `ws`.
+///
+/// # Errors
+/// The folders cannot be read.
+pub(crate) async fn still_allowed(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    files: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if files.is_empty() {
+        return Ok(files);
+    }
+    let folders = own_folders(state, user, ws).await?;
+    let (kept, lost): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| {
+        folders
+            .iter()
+            .any(|f| f.resolve(file).is_ok_and(|real| real == *file))
+    });
+    if !lost.is_empty() {
+        tracing::warn!(
+            user,
+            files = ?lost,
+            "Attachments outside the folders their owner may use now are not available"
+        );
+    }
+    Ok(kept)
+}
+
+/// The folders the owner of a pipeline in `session` may have a repository
+/// in: those of the session's space, else [`own_folders`].
+async fn run_folders(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Vec<WorkspaceFs>, Error> {
+    let failed = |e: &dyn std::fmt::Display| Error::Failed(e.to_string());
+    let db = state.db().map_err(|e| failed(&e))?;
+    if !is_shared_workspace(db, ws).await.map_err(|e| failed(&e))? {
+        return own_folders(state, user, ws).await;
+    }
+    let member = crate::skill_tools::member(db, user, ws)
+        .await
+        .map_err(|e| failed(&e))?;
+    if member.workspace.is_none() {
+        return Err(Error::Refused(
+            "its owner has no access to the files of this space".to_owned(),
+        ));
+    }
+    let found = crate::routes::sessions::find_any(db, session)
+        .await
+        .map_err(|e| failed(&e))?
+        .ok_or_else(|| Error::Refused("the pipeline's session is gone".to_owned()))?;
+    crate::routes::sessions::files::session_fs(state, &member, &found, &[])
+        .await
+        .map(|files| vec![files])
+        .map_err(|why| Error::Failed(why.text()))
+}
+
+/// What a pipeline does in its repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// Stages work in the folder; the git tool checks the repository itself.
+    Stage,
+    /// The server runs git in it: the root of a git work tree, all of which
+    /// lies in the owner's folders.
+    Lanes,
+}
+
+/// `path` as the repository of a pipeline of `user` in `session`, in the
+/// folders of [`run_folders`]. Judged when it is set and again whenever a
+/// run uses it.
+///
+/// # Errors
+/// Why it is refused, naming `path`, or what failed.
+pub(crate) async fn run_repository(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+    path: &str,
+    purpose: Use,
+) -> Result<PathBuf, Error> {
+    use octipus_agent::pipeline_lanes::{NEEDS_REPOSITORY, validate_repository};
+    let named = match purpose {
+        Use::Stage => "The run's repository",
+        Use::Lanes => NEEDS_REPOSITORY,
+    };
+    let folders = Box::pin(run_folders(state, user, ws, session))
+        .await
+        .map_err(|e| e.map(|why| format!("{named}: {path} cannot be checked: {why}")))?;
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        if purpose == Use::Lanes && !std::path::Path::new(&path).is_absolute() {
+            return validate_repository(&path).map_err(Error::Refused);
+        }
+        let found: Vec<(&WorkspaceFs, String)> = folders
+            .iter()
+            .filter_map(|files| Some((files, files.resolve(&path).ok()?)))
+            .collect();
+        let Some((_, folder)) = found.first() else {
+            return Err(Error::Refused(format!(
+                "{named}: {path} is outside the folders of this session's owner. Set the run's repoPath to a repository inside them, or ask an admin to add its parent to workspace.additionalPaths."
+            )));
+        };
+        let folder = existing(&path, folder.clone())
+            .map_err(|e| e.map(|why| format!("{named}: {why}")))?;
+        if purpose == Use::Stage {
+            return Ok(folder.into());
+        }
+        // One answer for no repository and for one that reaches outside, so
+        // it does not tell what lies there.
+        if !found.iter().any(|(files, _)| contained(files, &folder)) {
+            return Err(Error::Refused(format!(
+                "{named}: {path} is not a git repository that lies in the folders of this session's owner with all of its parts."
+            )));
+        }
+        validate_repository(&folder).map_err(Error::Refused)
+    })
+    .await
+    .map_err(|e| Error::Failed(e.to_string()))?
+}
+
+/// Whether git finds a repository from `folder`, all of it inside `files`.
+fn contained(files: &WorkspaceFs, folder: &str) -> bool {
+    match octipus_tools::git::repository::contained(files, folder, false) {
+        Ok(found) => found.is_some(),
+        Err(why) => {
+            tracing::info!(folder, "Not a repository the server may use: {why}");
+            false
+        }
+    }
+}
+
+/// The repository stored for the pipeline `id`, checked by
+/// [`run_repository`]; `None` when it has none.
+///
+/// # Errors
+/// As [`run_repository`], or a failed query.
+pub(crate) async fn of_pipeline(
+    state: &AppState,
+    id: &str,
+    purpose: Use,
+) -> Result<Option<PathBuf>, Error> {
+    let db = state.db().map_err(|e| Error::Failed(e.to_string()))?;
+    let Some(path) = octipus_agent::pipeline_lanes::run_repository(db, id)
+        .await
+        .map_err(|e| Error::Failed(e.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let (user, ws, session) = pipeline_owner(db, id).await?;
+    run_repository(state, &user, ws.as_deref(), &session, &path, purpose)
+        .await
+        .map(Some)
+}
+
+/// The user, workspace and session of the pipeline `id`.
+async fn pipeline_owner(
+    db: &sqlx::PgPool,
+    id: &str,
+) -> Result<(String, Option<String>, String), Error> {
+    sqlx::query_as(
+        "SELECT user_id::text, workspace_id::text, session_id::text FROM pipelines WHERE id = $1::uuid",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
+    .map_err(|e| Error::Failed(e.to_string()))
+}
+
+/// Whether the server may read the repository git finds from `folder`, where
+/// the stages of the pipeline `id` work, for their evidence: all of it lies
+/// in the folders of [`run_folders`], or there is none.
+///
+/// # Errors
+/// Why it is refused, or what failed.
+pub(crate) async fn evidence_from(state: &AppState, id: &str, folder: &str) -> Result<(), Error> {
+    let db = state.db().map_err(|e| Error::Failed(e.to_string()))?;
+    let (user, ws, session) = pipeline_owner(db, id).await?;
+    let folders = Box::pin(run_folders(state, &user, ws.as_deref(), &session)).await?;
+    let folder = folder.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut refused = format!("{folder} is outside the folders of this session's owner");
+        for files in folders.iter().filter(|f| f.resolve(&folder).is_ok()) {
+            match octipus_tools::git::repository::contained(files, &folder, false) {
+                Ok(_) => return Ok(()),
+                Err(why) => refused = why,
+            }
+        }
+        Err(Error::Refused(refused))
+    })
+    .await
+    .map_err(|e| Error::Failed(e.to_string()))?
+}
+
+#[cfg(test)]
+mod tests;

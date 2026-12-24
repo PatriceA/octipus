@@ -934,8 +934,40 @@ async fn only_a_goals_own_session_reaches_its_attachments() {
         assert!(!f.outside.path().join("new.txt").exists());
     }
 
-    // The attachment is that file, not whatever its path leads to later.
+    // What is stored counts only while its owner may use the folder.
     select(&pool, own, &f.repo()).await;
+    let extra = real(f.allowed.path()).join("extra.txt");
+    std::fs::write(&extra, "extra").unwrap();
+    sqlx::query("UPDATE companion_goals SET attachments = $1::jsonb")
+        .bind(json!([{"path": brief}, {"path": secret}, {"path": extra}]).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, body) = read(own, &secret).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    let (status, body) = put(own, &secret, "changed").await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    assert_eq!(read(own, &extra).await.0, StatusCode::OK);
+    setting(
+        &pool,
+        "workspace.additionalPaths",
+        &json!([f.repo()]).to_string(),
+        "json",
+    )
+    .await;
+    // A server that has read the change.
+    let changed = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_native(Native::new(pool.clone(), env())),
+    ));
+    let uri = |file: &Path| format!("/api/sessions/{own}/files?path={}", file.display());
+    let (status, body) = request(&changed, "GET", &uri(&extra), Value::Null).await;
+    assert_ne!(status, StatusCode::OK, "{body}");
+    let (status, body) = request(&changed, "GET", &uri(&brief), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The attachment is that file, not whatever its path leads to later.
     assert_eq!(read(own, &brief).await.0, StatusCode::OK);
     std::fs::remove_file(&brief).unwrap();
     std::os::unix::fs::symlink(&secret, &brief).unwrap();

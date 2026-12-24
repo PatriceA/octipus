@@ -34,6 +34,7 @@ use super::spaces::{Out, Refusal, Sp, done, iso, object};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
+use crate::project_folder::Error as ProjectError;
 
 /// `TOKEN_BUDGET_DEFAULTS.pipeline`.
 const DEFAULT_TOKEN_BUDGET: f64 = 10_000_000.0;
@@ -1015,11 +1016,7 @@ async fn resume_config(db: &PgPool, pipeline: &Value, budget: i64) -> Out<RunCon
 ///
 /// The run is gone or live, its template is gone, or the walk refused.
 pub(crate) async fn resume_stored(state: &AppState, id: &str) -> Result<String, String> {
-    let text = |r: Refusal| match r {
-        Refusal::Space(_, m) => m,
-        Refusal::Reply(_) => "refused".to_owned(),
-        Refusal::Fail(f) => f.to_string(),
-    };
+    let text = Refusal::text;
     let db = db(state).map_err(text)?;
     let row: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "SELECT {} FROM pipelines p WHERE p.id = $1::uuid",
@@ -1960,22 +1957,26 @@ async fn set_scope_decision(state: &AppState, p: &Principal, id: &str, d: &Value
     }
 }
 
-/// The run's repository checked for lanes: `Err` names what is missing.
-async fn usable_repository(db: &PgPool, id: &str) -> Out<Result<(), String>> {
-    use octipus_agent::pipeline_lanes as lanes;
-    let Some(repo) = lanes::run_repository(db, id).await? else {
-        return Ok(Err(format!(
+/// The run's repository checked for lanes: `Refused` names what is missing.
+async fn usable_repository(state: &AppState, id: &str) -> Result<(), ProjectError> {
+    use crate::project_folder::Use;
+    match crate::project_folder::of_pipeline(state, id, Use::Lanes).await? {
+        Some(_) => Ok(()),
+        None => Err(ProjectError::Refused(format!(
             "{}: none is set. Set the run's repoPath, or keep maxParallelItems at 1.",
-            lanes::NEEDS_REPOSITORY
-        )));
-    };
-    let checked = tokio::task::spawn_blocking(move || lanes::validate_repository(&repo))
-        .await
-        .map_err(|e| Failure::internal(e.to_string()))?;
-    Ok(checked.map(drop))
+            octipus_agent::pipeline_lanes::NEEDS_REPOSITORY
+        ))),
+    }
 }
 
-/// `repoPath` of `PATCH …/settings` (#32): validated, stored on the run as
+fn bad_repository(why: ProjectError) -> Out<Reply> {
+    match why {
+        ProjectError::Refused(why) => refused(StatusCode::BAD_REQUEST, why),
+        ProjectError::Failed(why) => Err(Refusal::Fail(Failure::internal(why))),
+    }
+}
+
+/// `repoPath` of `PATCH …/settings` (#32): in the owner's folders, stored on the run as
 /// `metadata.repoPath`; not while a stage is running.
 async fn set_repository(state: &AppState, p: &Principal, id: &str, repo: &str) -> Out<Reply> {
     let w = who(p)?;
@@ -1989,15 +1990,18 @@ async fn set_repository(state: &AppState, p: &Principal, id: &str, repo: &str) -
             "Pause the pipeline before changing its repository",
         );
     }
-    let owned = repo.to_owned();
-    let checked = tokio::task::spawn_blocking(move || {
-        octipus_agent::pipeline_lanes::validate_repository(&owned)
-    })
-    .await
-    .map_err(|e| Failure::internal(e.to_string()))?;
+    let checked = crate::project_folder::run_repository(
+        state,
+        str_of(&pipeline, "userId"),
+        pipeline["workspaceId"].as_str(),
+        str_of(&pipeline, "sessionId"),
+        repo,
+        crate::project_folder::Use::Lanes,
+    )
+    .await;
     let canonical = match checked {
         Ok(path) => path.to_string_lossy().into_owned(),
-        Err(why) => return refused(StatusCode::BAD_REQUEST, why),
+        Err(why) => return bad_repository(why),
     };
     sqlx::query(
         "UPDATE pipelines SET metadata = jsonb_set(coalesce(metadata, '{}'::jsonb), '{repoPath}', to_jsonb($2::text)),
@@ -2094,9 +2098,9 @@ pub(crate) async fn settings(
             // #32: lanes need the run's repository; refuse the raise now
             // instead of pausing the run at its next round.
             if max > 1
-                && let Err(why) = usable_repository(db, &id).await?
+                && let Err(why) = usable_repository(&state, &id).await
             {
-                return refused(StatusCode::BAD_REQUEST, why);
+                return bad_repository(why);
             }
             sqlx::query(
                 "UPDATE pipelines SET max_parallel_items = $2, updated_at = now() WHERE id = $1::uuid",

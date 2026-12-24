@@ -54,7 +54,9 @@ fn list_source(root: &str) -> Result<Vec<u8>, String> {
         "-z",
     ];
     // The checkout's own config is not trusted.
-    let mut child = command(Path::new(root), &args)?
+    let mut run = command(Path::new(root), &args)?;
+    let mut child = run
+        .command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

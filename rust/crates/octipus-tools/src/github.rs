@@ -33,11 +33,14 @@ use crate::environment::{
     Env, HOST_IDENTITY_ENV, Secret, create_space_tool_home, environment_shell_options,
     environment_tool_home, exec_in_environment, os_env, runtime_command, set_all, with_tool_home,
 };
+use crate::git::staged::Staged;
 use crate::git::{
-    EgressJudge, EgressTarget, RemoteTarget, child_env, child_env_keeping, egress_denied,
-    enforce_git_remotes, git_remote_target, js_string,
+    EgressJudge, EgressTarget, RemoteTarget, child_env, child_env_keeping, clone_target,
+    egress_denied, enforce_git_remotes, git_remote_target, js_string, place_clone, run_directory,
+    run_files,
 };
 use crate::permissions::{Level, Permission};
+use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
 
 const ID: &str = "github";
@@ -756,6 +759,7 @@ pub fn summarize_review_threads(response: &Value, include_resolved: bool) -> Vec
 pub struct Github {
     handlers: Vec<Handler>,
     egress: Option<Arc<dyn EgressJudge>>,
+    workspace: Option<WorkspaceConfig>,
 }
 
 impl Default for Github {
@@ -770,6 +774,7 @@ impl Github {
         Self {
             handlers: handlers(),
             egress: None,
+            workspace: None,
         }
     }
 
@@ -779,7 +784,16 @@ impl Github {
         Self {
             handlers: handlers(),
             egress: Some(judge),
+            workspace: None,
         }
+    }
+
+    /// Clones go to the folders of the workspaces that `config` names, as
+    /// those of the git tool do.
+    #[must_use]
+    pub fn in_workspace(mut self, config: WorkspaceConfig) -> Self {
+        self.workspace = Some(config);
+        self
     }
 }
 
@@ -1365,6 +1379,7 @@ impl ToolGroup for Github {
             args,
             ctx,
             egress: self.egress.as_deref(),
+            workspace: self.workspace.as_ref(),
         };
         // Without a string `repo` (repo_list, repo_create, pr_resolve_thread)
         // gh still calls its default host, so that host is judged. Node only
@@ -1381,6 +1396,7 @@ struct Call<'a> {
     args: &'a Map<String, Value>,
     ctx: &'a ToolContext,
     egress: Option<&'a dyn EgressJudge>,
+    workspace: Option<&'a WorkspaceConfig>,
 }
 
 impl Call<'_> {
@@ -1407,6 +1423,27 @@ impl Call<'_> {
 
     fn number(&self, key: &str, what: &str) -> Result<String, ToolError> {
         assert_number(self.args.get(key), what)
+    }
+
+    /// Where a clone of `repo` is made and the folders it may go to, by the
+    /// rules of the git tool; `None` where gh runs behind an execution
+    /// environment's own boundary, or without a workspace.
+    fn clone_place(&self, repo: &str) -> Result<Option<(WorkspaceFs, Staged)>, ToolError> {
+        if self.workspace.is_none() && self.ctx.environment.is_none() {
+            return Ok(None);
+        }
+        let Some(fs) = run_files(self.workspace, self.ctx)? else {
+            return Ok(None);
+        };
+        let cwd = run_directory(self.workspace, None, self.ctx)?;
+        // gh names the folder after the repository.
+        let name = repo.trim_end_matches('/').rsplit(['/', ':']).next();
+        let name = name.map(|n| n.strip_suffix(".git").unwrap_or(n).to_owned());
+        let path = self.opt("path").or(name).unwrap_or_default();
+        let target = clone_target(&fs, cwd.as_deref(), &path)?;
+        let data_root = self.workspace.map(|w| w.root_path.as_str());
+        let staged = Staged::new(&fs, data_root, &target).map_err(failed)?;
+        Ok(Some((fs, staged)))
     }
 
     /// `judgeGhRepoHost`, by name (the judge owns address resolution).
@@ -1486,9 +1523,24 @@ impl Call<'_> {
                 output(a)
             }
             "repo_clone" => {
+                let place = self.clone_place(&repo)?;
                 if let Some(judge) = self.egress {
                     let urls = clone_urls(self.ctx, &repo)?;
                     enforce_git_remotes(judge, self.ctx, ID, &urls)?;
+                }
+                if let Some((fs, staged)) = place {
+                    let made = staged.path();
+                    let run = gh(
+                        self.ctx,
+                        &["repo", "clone", &repo, &made, "--", "--no-checkout", "--quiet"],
+                    );
+                    let out = run.map_err(|e| match e {
+                        ToolError::Failed(m) => failed(staged.shown(&m)),
+                        ToolError::NotExecuted(m) => not_executed(m),
+                    })?;
+                    let out = staged.shown(&out);
+                    place_clone(self.ctx, &fs, staged, self.egress)?;
+                    return Ok(json!({ "output": out }));
                 }
                 let mut a = vec!["repo".into(), "clone".into(), repo];
                 if let Some(p) = self.opt("path") {

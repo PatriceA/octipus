@@ -367,7 +367,7 @@ pub(super) const USER: &str = "7a000000-0000-4000-8000-000000000001";
 pub(super) const WS: &str = "7b000000-0000-4000-8000-000000000001";
 
 /// A throwaway Postgres (label `octipus-rust-test=1`), removed on drop.
-pub(super) struct Pg(String);
+pub(crate) struct Pg(String);
 
 impl Drop for Pg {
     fn drop(&mut self) {
@@ -395,7 +395,7 @@ async fn start_pg() -> (Pg, PgPool) {
 }
 
 /// A throwaway Postgres named after `tag` and this process.
-pub(super) async fn start_pg_as(tag: &str) -> (Pg, PgPool) {
+pub(crate) async fn start_pg_as(tag: &str) -> (Pg, PgPool) {
     let name = format!("octipus-rust-db-test-{tag}-{}", std::process::id());
     let lane = std::env::var("OCTIPUS_LANE_ID").map_or_else(
         |_| "octipus-rust-test=1".to_owned(),

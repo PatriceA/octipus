@@ -1995,7 +1995,8 @@ state, common directory), `log baseline..ref` (SHA, parents, commit time,
 subject, body), `merge-base --is-ancestor`, `rev-list --left-right --count`,
 `diff --name-only` and `git cherry` in both directions (patch equivalence).
 Git runs without hooks, global or system configuration, pager, external diff
-or prompts. A repository with `fetch` is fetched through the existing
+or prompts, and no program that the repository's configuration names is run.
+A repository with `fetch` is fetched through the existing
 connection Git broker (`authenticatedGit`), one ref per fetch, into
 `refs/remotes/octipus-audit/heads/*` and `refs/remotes/octipus-audit/tags/*`
 only; local branches, tags and worktrees are left alone. `http` entries are GET
@@ -2008,7 +2009,7 @@ or at a JSON pointer in an earlier entry's items; keys from incomplete evidence
 make the expansion incomplete.
 
 **Who approves what.** The repository's real path (and its Git common
-directory) must lie inside both the execution environment's own folders and
+directory, objects and links) must lie inside both the execution environment's own folders and
 the package's admin setting `collector_roots`; connections must be listed in
 `collector_connections` and be available to the caller. The admin classifies
 the evidence with `collector_protection_level` (1–4); without it the scope

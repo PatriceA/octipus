@@ -45,9 +45,15 @@ labels reflect blast radius, not contract guarantees.
   a call names: the work tree, the git directory, linked and borrowed object
   stores and submodules must lie in the allowed folders. The same goes for a
   clone source and for every remote on this machine that a pull or push reaches.
+  Every URL of a remote counts, whatever the remote is called. Under an egress
+  policy, so does the remote that a partial clone gets missing objects from. When
+  the source of a partial clone is gone or may not be used, only what needs it
+  fails, with the reason.
   A worktree that its main repository lists keeps working when that repository
   is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
-  push no longer enter submodules. Update installs with several users.
+  push no longer enter submodules. A push to a repository on this machine that
+  updates its checked-out files does so only in the work tree the remote names.
+  Update installs with several users.
 
 - A project folder is now compared with an execution environment's folders after
   links are followed, for the tools and the chat's file view. A link inside an
@@ -56,6 +62,58 @@ labels reflect blast radius, not contract guarantees.
   repository in the allowed folders, and attached files are read from the folder
   that was checked, not from one put in its place. Update installs with several
   users.
+
+- Git commands that may start a program or connect to a remote now work with
+  exactly the repository configuration the server checked. For them, a change to
+  `.git/config` while an action runs counts from the next action, in the git tool,
+  the Changes and diff views, child worktrees, pipeline lanes and stage evidence,
+  and for submodules too. A clone is made in a private folder and
+  then moved to its destination. The server needs a temporary folder or a
+  `~/.octipus` that is not mounted `noexec`. Private folders that a killed server
+  leaves behind are removed when it starts again. The server needs git 2.31 or
+  newer, and says so when it finds an older one. Update installs with several
+  users.
+
+- In a host execution environment, the git tool now makes the same checks as
+  without one, with the folders of that environment: the whole repository,
+  submodules, clone sources and destinations, and remotes on this machine must
+  lie in them. With account authority, every folder stays allowed. In sandbox and
+  SSH environments, the settings of a repository there that a pull or clone reads
+  from are now checked as well, as for a push. Update installs with several users.
+
+- `github repo_clone` follows the rules of the git tool for its destination: a
+  relative path starts in the chat's project or workspace files instead of the
+  server's own directory, and the folder must be an allowed one. A clone that you
+  want elsewhere needs that place in `workspace.additionalPaths` or in the
+  execution environment. Update installs with several users.
+
+- The `repoPath` of a pipeline must lie in the folders of its owner: the workspace
+  files, `workspace.additionalPaths` and the folders of their own execution
+  environments, or the files of the shared space. It is checked when it is set and
+  again before each stage and lane. Stages need only the folder itself to be
+  allowed; parallel plan items and evidence from git need the whole repository in
+  those folders. A run with a stored path outside them stops
+  with the reason; set another repository or add its folder. When the check itself
+  fails, a run with parallel plan items stops with the reason too. Update installs
+  with several users.
+
+- A project folder reserves a checkout for supervised work only when the owner of
+  the chat may use that folder and the chat uses it (`devMode`). Supervised work in
+  another folder fails with the reason instead of waiting, and the folders of other
+  chats no longer hold it up. Chats that work in the same project of an SSH
+  environment take turns as well. Work waits while the settings or
+  the folder cannot be read.
+  Update installs with several users.
+
+- A file attached to a goal is available only while it lies in a folder its owner
+  may use. This is checked again each time, also for goals from earlier versions.
+  Update installs with several users.
+
+- Repository setup for plugins, the evidence collector and Git over credential
+  connections now read a repository with the same checks as the git tool: programs
+  that its configuration names do not run, and the whole repository must lie in the
+  approved folders. They use the server's own `git`, not one from the environment's
+  `pathDirectories`. Update installs with several users.
 
 ### Changed
 

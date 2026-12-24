@@ -715,8 +715,9 @@ async fn build_groups(
     let git = judge(policy, "git", "git", &db)
         .map_or_else(Git::new, Git::with_egress)
         .in_workspace(workspace.clone());
-    let github =
-        judge(policy, "github", "github", &db).map_or_else(Github::new, Github::with_egress);
+    let github = judge(policy, "github", "github", &db)
+        .map_or_else(Github::new, Github::with_egress)
+        .in_workspace(workspace.clone());
     let mut imagegen = ImageGen::new(host.clone(), workspace.clone());
     if let Some(j) = judge(policy, "imagegen", "fetch", &db) {
         imagegen = imagegen.with_egress(j);
@@ -727,11 +728,10 @@ async fn build_groups(
     }
     let browser = browser(&workspace, policy, &host, &db);
     let browser_group = Arc::clone(&browser);
-    let search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
-    let search = match judge(policy, "websearch", "search", &db) {
-        Some(judge) => search.with_egress(judge),
-        None => search,
-    };
+    let mut search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
+    if let Some(judge) = judge(policy, "websearch", "search", &db) {
+        search = search.with_egress(judge);
+    }
     let (knowledge_group, query) =
         knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await;
     let mut groups: Vec<Arc<dyn ToolGroup>> = vec![
