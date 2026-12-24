@@ -128,10 +128,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
-- **An agent can ask for a key.** `request_secret` shows a card in the web app:
-  you enter the key, it goes straight into your vault, and the agent only learns
-  that it is there. The card can also allow the API the key is for. See
-  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
+- **Sign in to remote MCP servers.** Hosted MCP servers that use OAuth now get a
+  **Sign in** button on the MCP page. Octipus finds the sign-in service,
+  registers itself, stores the tokens encrypted and renews them. If a service
+  does not register clients, enter a client ID. See
+  [Sign in to a remote server](docs/MCP-INTEGRATION.md#sign-in-to-a-remote-server).
 
 - **Choose how Antigravity signs in.** Models → Edit offers the Google account, a
   Gemini API key and Google Cloud (Gemini Enterprise, formerly Vertex AI). The API
@@ -162,6 +163,10 @@ labels reflect blast radius, not contract guarantees.
   yourself. Octipus sends nothing. See
   [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
 
+- **An agent can ask for a key.** `request_secret` shows a card in the web app:
+  you enter the key, it goes straight into your vault, and the agent only learns
+  that it is there. The card can also allow the API the key is for. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
 - **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
   the Pipelines and Goals pages and in
   [Which way to get work done](docs/WAYS-TO-WORK.md).

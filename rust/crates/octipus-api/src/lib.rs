@@ -34,6 +34,7 @@ mod install_host;
 pub(crate) mod learning;
 mod limit_wait;
 pub mod listen_tick;
+mod mcp_oauth;
 pub(crate) mod meta_tools;
 mod monitor_delivery;
 mod monitor_events;
@@ -1033,6 +1034,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::oauth_rest::callback),
         ),
         (
+            route("GET", "/api/auth/oauth/{provider}/client.json", auth),
+            get(routes::oauth_rest::client_document),
+        ),
+        (
             route("GET", "/api/auth/oauth/{provider}/accounts", auth),
             get(routes::oauth_rest::accounts_list),
         ),
@@ -1151,6 +1156,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/mcp/servers/{id}/disconnect", Some("mcp")),
             post(routes::mcp::disconnect),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/oauth", Some("mcp")),
+            post(routes::mcp::sign_in),
+        ),
+        (
+            route("DELETE", "/api/mcp/servers/{id}/oauth", Some("mcp")),
+            delete(routes::mcp::sign_out),
         ),
         (
             route("PUT", "/api/mcp/servers/{id}/exposure", Some("mcp")),
