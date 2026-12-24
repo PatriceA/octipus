@@ -5,7 +5,16 @@
 fn main() {
   tauri_build::try_build(
     tauri_build::Attributes::new().app_manifest(
-      tauri_build::AppManifest::new().commands(&["get_backend_url", "set_backend_url", "companion_update", "companion_notify"]),
+      tauri_build::AppManifest::new().commands(&[
+        "get_backend_url",
+        "set_backend_url",
+        "companion_update",
+        "companion_notify",
+        "quick_ask_held",
+        "quick_ask_hide",
+        "quick_ask_focus",
+        "quick_ask_open",
+      ]),
     ),
   )
   .expect("failed to run tauri-build");
