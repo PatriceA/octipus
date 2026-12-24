@@ -119,6 +119,10 @@ works with Companion off.
 moved here from phase 2, because nothing else records a review. Chats have no such
 mark, so a finished chat is Idle.
 
+A goal that needs a decision opens the goal, not a session. `POST /api/chat` tells a
+turn that did not succeed and finishes it without its client, so a message to
+Companion is neither lost nor done twice.
+
 **Done when** each group has an API test, a pending approval moves a thread to
 Needs you, and the browser suite covers desktop, phone and Companion off.
 
