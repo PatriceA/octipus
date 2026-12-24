@@ -919,3 +919,76 @@ fn a_clone_ends_as_git_ends_it() {
         "origin/trunk"
     );
 }
+
+/// A host environment has no boundary of its own: git keeps to its folders
+/// and judges the repositories in them as it does without an environment.
+#[test]
+fn a_host_environment_checks_what_git_works_with() {
+    use octipus_tools::environment::{Backend, ExecutionEnvironment};
+    let t = Bounds::new();
+    let (inside, outside) = (t.base.join("inside"), t.base.join("outside"));
+    let ctx = ToolContext {
+        environment: Some(ExecutionEnvironment {
+            backend: Backend::Host,
+            roots: vec![inside.to_string_lossy().into_owned()],
+            ..ExecutionEnvironment::default()
+        }),
+        ..t.ctx.clone()
+    };
+    let run = |name: &str, args: Value| t.group.run(name, args.as_object().unwrap(), &ctx);
+    commit(&outside, "secret");
+    commit(&inside.join("repo"), "one");
+
+    // Ordinary work, in the environment's folder.
+    let repo = inside.join("repo");
+    real_git(&repo, &["config", "user.name", "t"]);
+    real_git(&repo, &["config", "user.email", "t@example.com"]);
+    std::fs::write(inside.join("repo/b.txt"), "b").unwrap();
+    run("add", json!({"path": "repo", "files": ["b.txt"]})).unwrap();
+    run("commit", json!({"path": "repo", "message": "two"})).unwrap();
+    run("clone", json!({"url": "./repo", "path": "copy"})).unwrap();
+    assert!(inside.join("copy/b.txt").exists());
+    run("pull", json!({"path": "copy"})).unwrap();
+
+    // A repository elsewhere, a source elsewhere, a destination elsewhere.
+    std::fs::create_dir(inside.join("link")).unwrap();
+    let pointer = format!("gitdir: {}\n", outside.join(".git").display());
+    std::fs::write(inside.join("link/.git"), pointer).unwrap();
+    for (name, args) in [
+        ("log", json!({"path": "link"})),
+        ("clone", json!({"url": "../outside", "path": "c1"})),
+        ("clone", json!({"url": "./repo", "path": "../outside/c2"})),
+    ] {
+        let said = run(name, args.clone());
+        assert!(
+            matches!(&said, Err(ToolError::NotExecuted(m)) if m.contains("outside")),
+            "{name} {args}: {said:?}"
+        );
+    }
+    assert!(!outside.join("c2").exists());
+
+    // The settings of a submodule count.
+    let marker = t.base.join("ran");
+    commit(&inside.join("inner"), "inner");
+    real_git(
+        &repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            "../inner",
+            "sub",
+        ],
+    );
+    let sub = repo.join("sub");
+    std::fs::write(sub.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    std::fs::write(sub.join("a.txt"), "other").unwrap();
+    let program = format!("touch '{}'; cat", marker.display());
+    real_git(&sub, &["config", "filter.f.clean", &program]);
+    let said = run("status", json!({"path": "repo"}));
+    assert!(!marker.exists(), "{said:?}");
+    real_git(&repo, &["status"]);
+    assert!(marker.exists(), "git itself runs it");
+}

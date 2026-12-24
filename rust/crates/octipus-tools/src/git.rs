@@ -648,8 +648,8 @@ impl Git {
         self
     }
 
-    /// The folders a run on this machine may use: the workspace's;
-    /// everything without a workspace.
+    /// The folders a run on this machine may use: those of a host
+    /// environment, else the workspace's; everything without a workspace.
     /// `None` where git runs behind an environment's own boundary.
     pub(crate) fn files(&self, ctx: &ToolContext) -> Result<Option<WorkspaceFs>, ToolError> {
         run_files(self.workspace.as_ref(), ctx)
@@ -672,6 +672,15 @@ pub(crate) fn run_files(
     ctx: &ToolContext,
 ) -> Result<Option<WorkspaceFs>, ToolError> {
     match (&ctx.environment, workspace) {
+        (Some(environment), _) if environment.backend == Backend::Host => {
+            WorkspaceFs::for_environment(
+                environment,
+                ctx.project_path.as_deref(),
+                ctx.account_authority,
+            )
+            .map(Some)
+            .map_err(ToolError::Failed)
+        }
         (Some(_), _) => Ok(None),
         (None, Some(config)) => WorkspaceFs::for_agent(config, ctx)
             .map(Some)
@@ -688,6 +697,9 @@ pub(crate) fn run_directory(
 ) -> Result<Option<String>, ToolError> {
     let asked = requested.map(|p| Value::String(p.to_owned()));
     match (&ctx.environment, workspace) {
+        (Some(environment), _) if environment.backend == Backend::Host => {
+            crate::environment::resolve_environment_cwd(asked.as_ref(), ctx)
+        }
         (None, Some(config)) => {
             WorkspaceFs::for_agent(config, ctx)
                 .and_then(|fs| fs.ensure_root().map_err(|e| e.to_string()))

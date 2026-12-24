@@ -59,6 +59,12 @@ labels reflect blast radius, not contract guarantees.
   then moved to its destination. The server needs a temporary folder or a
   `~/.octipus` that is not mounted `noexec`. Update installs with several users.
 
+- In a host execution environment, the git tool now makes the same checks as
+  without one, with the folders of that environment: the whole repository,
+  submodules, clone sources and destinations, and remotes on this machine must
+  lie in them. With account authority, every folder stays allowed. Update installs
+  with several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host

@@ -228,6 +228,9 @@ the proxy, so a policy is applied before git starts:
     push on this machine. What git itself sets, such as a branch's upstream, is
     written back. The private directory lies in the system's temporary folder,
     or in `~/.octipus` when that folder is mounted `noexec`.
+  - **In a host execution environment** the same checks apply, with the folders
+    of that environment. Sandbox and SSH environments run git behind their own
+    boundary.
   - **A clone** is made in a private folder and moved to its destination, then
     its files are checked out.
   - **Accepted**: the settings listed in `repo_git/policy.rs`
