@@ -1,26 +1,29 @@
 //! Indexing parity: the chunkers cut fixture and generated documents where
 //! Node cuts them, and `index_text` (with abstracts), `ancestor_headings`
 //! and `has_readable_rows` leave and read the same rows as Node's
-//! `EmbeddingService` (tests/rag-index-peer.ts). `fixtures/rag-chunks.json`
-//! is Node's chunking of the fixture documents, recorded with
-//! `RECORD_RAG_CHUNKS=1`; it keeps the boundary check alive once src/ is gone.
-//! Needs Docker and, for the live comparison, the repository's `node_modules`.
+//! `EmbeddingService`. `fixtures/rag-chunks.json` and
+//! `fixtures/node-answers/rag-index.json` hold the answers, recorded from the
+//! old Node backend. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
 
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::Stdio;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
-use common::{Pg, node_command, repo_root};
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use common::{Pg, repo_root};
 use octipus_rag::{
     EmbeddingModel, IndexRequest, KnowledgeOwner, KnowledgeScope, ancestor_headings,
     chunk_markdown, chunk_text, generate_abstracts, has_readable_rows, index_text, is_code_file,
     looks_like_markdown,
 };
 use serde_json::{Map, Value, json};
+use sha1::Digest as _;
 use sqlx::{PgPool, Row};
 
 const U1: &str = "11111111-1111-4111-8111-111111111111";
@@ -141,16 +144,7 @@ fn generated() -> Vec<String> {
         .collect()
 }
 
-fn chunk_ops(docs: &[(String, Option<&str>)]) -> Vec<Value> {
-    docs.iter()
-        .map(|(content, path)| match path {
-            Some(p) => json!({ "fn": "chunks", "content": content, "filePath": p }),
-            None => json!({ "fn": "chunks", "content": content }),
-        })
-        .collect()
-}
-
-/// The crate's answer to a `chunks` op, in the peer's shape.
+/// The crate's answer to a `chunks` op, in the saved shape.
 fn rust_chunks(content: &str, path: Option<&str>) -> Value {
     let structural: Vec<Value> = chunk_markdown(content)
         .into_iter()
@@ -167,32 +161,6 @@ fn rust_chunks(content: &str, path: Option<&str>) -> Value {
     })
 }
 
-fn node(pg: &Pg, ops: &[Value]) -> Vec<Value> {
-    let mut child = node_command(
-        &pg.url,
-        &repo_root().join("rust/crates/octipus-rag/tests/rag-index-peer.ts"),
-    )
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(Value::Array(ops.to_vec()).to_string().as_bytes())
-        .unwrap();
-    let out = child.wait_with_output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "rag index peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 async fn migrated() -> (Pg, PgPool) {
     let pg = Pg::start();
     let pool = PgPool::connect(&pg.url).await.unwrap();
@@ -204,50 +172,64 @@ async fn migrated() -> (Pg, PgPool) {
     (pg, pool)
 }
 
-/// The fixture documents chunk the same in Node and the crate, and Node's
-/// answer is still the recorded fixture; the generated ones chunk the same.
-#[tokio::test]
-async fn chunk_boundaries_match_node() {
-    let (pg, _db) = migrated().await;
-    let docs = documents();
-    let from_node = Value::Array(node(&pg, &chunk_ops(&docs)));
-    for (i, (content, path)) in docs.iter().enumerate() {
-        assert_eq!(
-            rust_chunks(content, *path),
-            from_node[i],
-            "document {i} differs from Node"
-        );
-    }
-    if std::env::var_os("RECORD_RAG_CHUNKS").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node's chunking moved away from the fixture"
-    );
+/// `chunks` with one short SHA-1 per chunk, so a difference names its chunk.
+fn digest(chunks: &Value) -> Value {
+    let sha1 = |text: String| -> Value {
+        let hex = sha1::Sha1::digest(text.as_bytes());
+        hex.iter()
+            .take(6)
+            .fold(String::new(), |mut s, b| {
+                let _ = write!(s, "{b:02x}");
+                s
+            })
+            .into()
+    };
+    let structural: Vec<Value> = chunks["structural"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            sha1(
+                json!([
+                    c["content"],
+                    c["headingLevel"],
+                    c["sectionPath"],
+                    c["parentIndex"]
+                ])
+                .to_string(),
+            )
+        })
+        .collect();
+    let flat: Vec<Value> = chunks["flat"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| sha1(c.as_str().unwrap().to_owned()))
+        .collect();
+    json!({ "looksLikeMarkdown": chunks["looksLikeMarkdown"], "structural": structural.into_iter().collect::<Value>(), "flat": flat })
+}
 
-    let generated: Vec<(String, Option<&str>)> =
-        generated().into_iter().map(|d| (d, None)).collect();
-    let from_node = node(&pg, &chunk_ops(&generated));
-    for (i, (content, _)) in generated.iter().enumerate() {
+/// Generated documents are cut where Node cut them.
+#[tokio::test]
+async fn generated_chunk_boundaries_match_node() {
+    let docs = generated();
+    let want = saved::saved("rag-index", "generated documents");
+    assert_eq!(want.as_array().unwrap().len(), docs.len());
+    for (i, content) in docs.iter().enumerate() {
         assert_eq!(
-            rust_chunks(content, None),
-            from_node[i],
-            "generated document {i} differs from Node: {content:?}"
+            digest(&rust_chunks(content, None)),
+            want[i],
+            "generated document {i}: {content:?}"
         );
     }
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/rag-chunks.json (record with RECORD_RAG_CHUNKS=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/rag-chunks.json");
     serde_json::from_str(&text).unwrap()
 }
 
-/// The crate alone against Node's recorded chunking (survives phase 6), and
+/// The crate alone against Node's recorded chunking, and
 /// the fixture still exercises soft splits, tables, fences and astral cuts.
 #[test]
 fn chunk_boundaries_match_the_recorded_fixture() {
@@ -305,7 +287,7 @@ fn embedder(
     }
 }
 
-/// The peer's `background` model (`generate_abstracts` hands it an owned text).
+/// The `background` model of these tests (`generate_abstracts` hands it an owned text).
 #[allow(clippy::needless_pass_by_value)]
 fn summarize(x: String) -> std::future::Ready<Result<String, String>> {
     std::future::ready(Ok(format!("S{}:{x}{x}", x.encode_utf16().count())))
@@ -490,38 +472,19 @@ async fn snapshot(db: &PgPool) -> Value {
     )
 }
 
-/// Node and the crate index the same documents into equal rows (content,
-/// owner, metadata, structure links, versions, vectors, abstracts) and
-/// answer the same; `ancestor_headings` and `has_readable_rows` read Node's
-/// rows the same way.
-#[tokio::test]
-#[allow(clippy::too_many_lines)] // one scenario: Node writes, both read, the crate writes
-async fn index_rows_match_node() {
-    let (pg, db) = migrated().await;
-    seed(&db).await;
-    let ops = index_ops();
-    let from_node = node(&pg, &ops);
-    let node_rows = snapshot(&db).await;
+/// Row ids by where the row is: `<source>#<chunk index>`.
+async fn row_names(db: &PgPool) -> HashMap<String, String> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id::text, source_id || '#' || (metadata->>'chunkIndex') FROM embeddings",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    rows.into_iter().collect()
+}
 
-    // Reads over Node's rows.
-    let deepest: String = sqlx::query_scalar(
-        "SELECT id::text FROM embeddings WHERE source_id = '/docs/guide.md' AND section_path = '{Guide,Usage,Flags}'",
-    )
-    .fetch_one(&db)
-    .await
-    .unwrap();
-    let overflow: String = sqlx::query_scalar(
-        "SELECT id::text FROM embeddings WHERE source_id = '/docs/guide.md' AND heading_level = 0 AND parent_chunk_id IS NOT NULL LIMIT 1",
-    )
-    .fetch_one(&db)
-    .await
-    .unwrap();
-    let flat_id: String = sqlx::query_scalar(
-        "SELECT id::text FROM embeddings WHERE source_id = 'docs/flat.txt' LIMIT 1",
-    )
-    .fetch_one(&db)
-    .await
-    .unwrap();
+/// The reads, over whatever rows `index_ops` left: chunks by their name.
+fn reads() -> Vec<Value> {
     let u1 = json!({ "kind": "personal", "userId": U1, "workspaceId": W_PERSONAL });
     let u1_user = json!({ "kind": "personal", "userId": U1, "workspaceId": null });
     let u2 = json!({ "kind": "personal", "userId": U2, "workspaceId": null });
@@ -529,12 +492,7 @@ async fn index_rows_match_node() {
     let space = json!({ "kind": "space", "workspaceId": W_SPACE });
     let mut reads = Vec::new();
     for knowledge in [&u1, &u2, &install, &space] {
-        for chunk in [
-            &deepest,
-            &overflow,
-            &flat_id,
-            &"99999999-9999-4999-8999-999999999999".to_owned(),
-        ] {
+        for chunk in ["deepest", "overflow", "flat", "missing"] {
             reads.push(json!({ "fn": "ancestors", "knowledge": knowledge, "chunkId": chunk }));
         }
     }
@@ -551,73 +509,90 @@ async fn index_rows_match_node() {
     ] {
         reads.push(json!({ "fn": "hasReadable", "knowledge": knowledge, "purposes": purposes, "excludeProductDocs": exclude }));
     }
-    let node_reads = node(&pg, &reads);
-    for (i, op) in reads.iter().enumerate() {
-        let got = if op["fn"] == "ancestors" {
-            serde_json::to_value(
-                ancestor_headings(
-                    &db,
-                    &scope(&op["knowledge"]),
-                    op["chunkId"].as_str().unwrap(),
-                )
-                .await
-                .unwrap(),
-            )
-            .unwrap()
-        } else {
-            let purposes: Vec<String> = serde_json::from_value(op["purposes"].clone()).unwrap();
-            json!(
-                has_readable_rows(
-                    &db,
-                    &scope(&op["knowledge"]),
-                    &purposes,
-                    op["excludeProductDocs"].as_bool().unwrap()
-                )
-                .await
-                .unwrap()
-            )
-        };
-        assert_eq!(got, node_reads[i], "read {i} differs from Node: {op}");
-    }
-    // Flags skips the body-less Usage up to Guide; the overflow piece sits under Install under Guide.
-    assert_eq!(
-        node_reads[0].as_array().unwrap().len(),
-        1,
-        "{}",
-        node_reads[0]
-    );
-    assert_eq!(
-        node_reads[1].as_array().unwrap().len(),
-        2,
-        "{}",
-        node_reads[1]
-    );
+    reads
+}
 
-    sqlx::query("DELETE FROM embeddings")
-        .execute(&db)
+/// `reads` with each chunk's name replaced by its id in `db`.
+async fn with_chunk_ids(db: &PgPool, mut reads: Vec<Value>) -> Vec<Value> {
+    let mut ids = HashMap::from([("missing", "99999999-9999-4999-8999-999999999999".to_owned())]);
+    for (name, filter) in [
+        (
+            "deepest",
+            "source_id = '/docs/guide.md' AND section_path = '{Guide,Usage,Flags}'",
+        ),
+        (
+            "overflow",
+            "source_id = '/docs/guide.md' AND heading_level = 0 AND parent_chunk_id IS NOT NULL",
+        ),
+        ("flat", "source_id = 'docs/flat.txt'"),
+    ] {
+        let id: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT id::text FROM embeddings WHERE {filter} ORDER BY (metadata->>'chunkIndex')::int LIMIT 1"
+        )))
+        .fetch_one(db)
         .await
         .unwrap();
-    let mut from_rust = Vec::new();
+        ids.insert(name, id);
+    }
+    for op in &mut reads {
+        if let Some(name) = op["chunkId"].as_str() {
+            op["chunkId"] = ids[name].clone().into();
+        }
+    }
+    reads
+}
+
+/// Ancestors' ids by their row's name.
+fn name_rows(mut read: Value, names: &HashMap<String, String>) -> Value {
+    for row in read.as_array_mut().into_iter().flatten() {
+        row["id"] = names[row["id"].as_str().unwrap()].clone().into();
+    }
+    read
+}
+
+/// The crate's answer to a read.
+async fn rust_read(db: &PgPool, op: &Value) -> Value {
+    if op["fn"] == "ancestors" {
+        let chunk = op["chunkId"].as_str().unwrap();
+        return json!(
+            ancestor_headings(db, &scope(&op["knowledge"]), chunk)
+                .await
+                .unwrap()
+        );
+    }
+    let purposes: Vec<String> = serde_json::from_value(op["purposes"].clone()).unwrap();
+    let exclude = op["excludeProductDocs"].as_bool().unwrap();
+    json!(
+        has_readable_rows(db, &scope(&op["knowledge"]), &purposes, exclude)
+            .await
+            .unwrap()
+    )
+}
+
+/// The crate indexes the documents into the rows Node wrote (content, owner,
+/// metadata, structure links, versions, vectors, abstracts) and answers the
+/// same; `ancestor_headings` and `has_readable_rows` read them as Node did.
+#[tokio::test]
+async fn index_rows_match_node() {
+    let (_pg, db) = migrated().await;
+    seed(&db).await;
+    let ops = index_ops();
+    let mut results = Vec::new();
     for op in &ops {
-        from_rust.push(rust_index(&db, op).await);
+        results.push(rust_index(&db, op).await);
     }
     assert_eq!(
-        Value::Array(from_rust),
-        Value::Array(from_node.clone()),
+        Value::Array(results.clone()),
+        saved::saved("rag-index", "results"),
         "index results differ"
     );
-    let rust_rows = snapshot(&db).await;
-    for (i, (r, n)) in rust_rows
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(node_rows.as_array().unwrap())
-        .enumerate()
-    {
+    let got = snapshot(&db).await;
+    let want = saved::saved("rag-index", "rows");
+    let (rows, want_rows) = (got.as_array().unwrap(), want.as_array().unwrap());
+    for (i, (r, n)) in rows.iter().zip(want_rows).enumerate() {
         assert_eq!(r, n, "row {i} differs from Node");
     }
-    assert_eq!(rust_rows, node_rows);
-    let rows = node_rows.as_array().unwrap();
+    assert_eq!(rows.len(), want_rows.len());
     assert!(
         rows.iter()
             .any(|r| r["abstract"].as_str().is_some_and(|a| a.starts_with('S'))),
@@ -634,28 +609,33 @@ async fn index_rows_match_node() {
         "a failed parent leaves its children unlinked"
     );
     assert_eq!(
-        from_node[6]["error"].as_str().unwrap().split('"').nth(1),
+        results[6]["error"].as_str().unwrap().split('"').nth(1),
         Some("src/main.rs")
     );
+
+    let names = row_names(&db).await;
+    let want = saved::saved("rag-index", "reads");
+    let reads = with_chunk_ids(&db, reads()).await;
+    assert_eq!(want.as_array().unwrap().len(), reads.len());
+    for (i, op) in reads.iter().enumerate() {
+        let got = name_rows(rust_read(&db, op).await, &names);
+        assert_eq!(got, want[i], "read {i} differs from Node: {op}");
+    }
+    // Flags skips the body-less Usage up to Guide; the overflow piece sits under Install under Guide.
+    assert_eq!(want[0].as_array().unwrap().len(), 1, "{}", want[0]);
+    assert_eq!(want[1].as_array().unwrap().len(), 2, "{}", want[1]);
 }
 
-/// Flat indexing with a failed first chunk: Node pairs the stored ids with
-/// the first texts (`chunks.slice(0, storedIds.length)`), so chunk 1 gets
+/// Flat indexing with a failed first chunk: Node paired the stored ids with
+/// the first texts (`chunks.slice(0, storedIds.length)`), so chunk 1 got
 /// chunk 0's abstract. The crate pairs each id with its own text (a
-/// recorded deviation); every other column equals Node's.
+/// recorded deviation), so the saved rows leave `abstract` out; every other
+/// column equals Node's.
 #[tokio::test]
 async fn flat_partial_failure_matches_node_except_abstract_pairing() {
-    let (pg, db) = migrated().await;
+    let (_pg, db) = migrated().await;
     seed(&db).await;
     let op = flat_partial_op();
-    let from_node = node(&pg, std::slice::from_ref(&op));
-    let mut node_rows = snapshot(&db).await;
-    sqlx::query("DELETE FROM embeddings")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert_eq!(rust_index(&db, &op).await, from_node[0]);
-    let mut rust_rows = snapshot(&db).await;
     let take_abstracts = |rows: &mut Value| -> Vec<Value> {
         rows.as_array_mut()
             .unwrap()
@@ -663,10 +643,11 @@ async fn flat_partial_failure_matches_node_except_abstract_pairing() {
             .map(|r| r.as_object_mut().unwrap().remove("abstract").unwrap())
             .collect()
     };
-    let node_abstracts = take_abstracts(&mut node_rows);
-    let rust_abstracts = take_abstracts(&mut rust_rows);
-    assert_eq!(rust_rows, node_rows);
-    // The crate: the summary of each chunk's own text. Node: of the previous chunk's.
+    let want = saved::saved("rag-index", "flat partial failure");
+    assert_eq!(rust_index(&db, &op).await, want["result"]);
+    let mut rows = snapshot(&db).await;
+    let abstracts = take_abstracts(&mut rows);
+    assert_eq!(rows, want["rows"]);
     let summary_of = |text: &str| {
         let units: Vec<u16> = format!("S{}:{text}{text}", text.encode_utf16().count())
             .encode_utf16()
@@ -674,15 +655,10 @@ async fn flat_partial_failure_matches_node_except_abstract_pairing() {
             .collect();
         Value::String(String::from_utf16(&units).unwrap())
     };
-    assert!(rust_rows.as_array().unwrap().len() >= 2);
-    for (i, row) in rust_rows.as_array().unwrap().iter().enumerate() {
+    assert!(rows.as_array().unwrap().len() >= 2);
+    for (i, row) in rows.as_array().unwrap().iter().enumerate() {
         let own = row["content"].as_str().unwrap();
-        assert_eq!(rust_abstracts[i], summary_of(own), "row {i}");
-        assert_ne!(
-            node_abstracts[i],
-            summary_of(own),
-            "row {i}: Node pairing changed, revisit the deviation"
-        );
+        assert_eq!(abstracts[i], summary_of(own), "row {i}");
     }
 }
 

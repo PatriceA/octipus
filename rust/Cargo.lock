@@ -3036,10 +3036,13 @@ dependencies = [
 name = "octipus-rag"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "octipus-db",
+ "regex",
  "regress",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "thiserror",

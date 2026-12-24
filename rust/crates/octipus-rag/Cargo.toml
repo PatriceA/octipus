@@ -23,6 +23,9 @@ tracing.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 tokio = { workspace = true, features = ["process"] }
 octipus-db.workspace = true
+chrono.workspace = true
+regex = "1"
+sha1.workspace = true
 
 [lints]
 workspace = true
