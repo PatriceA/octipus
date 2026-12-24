@@ -309,6 +309,31 @@ run that reached its iteration limit, and model calls a tool makes itself
 (vision, embeddings, image generation). `toolErrors` counts calls that failed,
 not answers that report a problem (a missing parameter, a command's exit code).
 
+## Companion threads
+
+The project home's list, for the active personal workspace
+(`X-Octipus-Workspace`). A thread is a Companion goal with its linked sessions,
+or a personal chat that belongs to no goal. Companion's own sessions are never
+listed.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/companion/threads?limit=` | The threads, grouped. `limit` (1 to 200, default 50) counts goals and chats separately |
+| POST | `/api/companion/threads/:id/reviewed` | The owner has seen a goal's results: `{ through }`, the thread's `finishedAt`. Returns `{ id, reviewedAt }`. The mark never moves back. Chats have none: `404` |
+
+`GET` answers `{ observedAt, threads, total, limit, warnings }`. A thread has:
+
+| Field | Meaning |
+|---|---|
+| `id`, `kind`, `title` | The goal's (`goal`) or the session's (`chat`) |
+| `group` | `needs_you`, `review`, `working`, `paused`, `idle` or `done`. The [first rule that matches](WORKSPACE_DESK.md#project-home) decides; threads come sorted in this order, newest first |
+| `queued` | Accepted, but waiting to start. The group is `working` |
+| `activity` | One sentence on why it is in this group |
+| `sessionId`, `sessions` | The session that decided it, and all of them (`{ id, title }`) |
+| `finishedAt`, `updatedAt` | The end of the last finished run, and the last change |
+
+`warnings` name what could not be read, such as pending requests.
+
 ## Documents
 
 | Method | Endpoint | Description |

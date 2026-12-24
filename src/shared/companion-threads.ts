@@ -1,0 +1,40 @@
+import { z } from 'zod';
+
+/** The groups of `GET /api/companion/threads`, in the order they are shown. The server decides. */
+export const THREAD_GROUPS = [
+  { key: 'needs_you', label: 'Needs you' },
+  { key: 'review', label: 'Ready for review' },
+  { key: 'working', label: 'Working' },
+  { key: 'paused', label: 'Paused' },
+  { key: 'idle', label: 'Idle' },
+  { key: 'done', label: 'Done' },
+] as const;
+
+/** `limit` counts goals and chats separately. */
+export const THREADS_LIMIT = { default: 50, max: 200 } as const;
+
+const threadSchema = z.object({
+  id: z.string(),
+  kind: z.enum(['goal', 'chat']),
+  title: z.string(),
+  group: z.enum(['needs_you', 'review', 'working', 'paused', 'idle', 'done']),
+  /** Accepted, waiting to start. */
+  queued: z.boolean(),
+  activity: z.string(),
+  /** The session that decided the group; null for a goal without a session. */
+  sessionId: z.string().nullable(),
+  sessions: z.array(z.object({ id: z.string(), title: z.string() })),
+  /** When the last finished run ended. Send it back to mark a goal reviewed. */
+  finishedAt: z.string().nullable(),
+  updatedAt: z.string(),
+});
+export type CompanionThread = z.infer<typeof threadSchema>;
+
+export const companionThreadsSchema = z.object({
+  observedAt: z.string(),
+  threads: z.array(threadSchema),
+  total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  warnings: z.array(z.string()),
+});
+export type CompanionThreads = z.infer<typeof companionThreadsSchema>;

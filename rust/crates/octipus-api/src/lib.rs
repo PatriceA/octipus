@@ -1348,6 +1348,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             post(routes::workspaces::transfer),
         ),
         (
+            route("GET", "/api/companion/threads", companion),
+            get(routes::companion::threads::list),
+        ),
+        (
+            route("POST", "/api/companion/threads/{id}/reviewed", companion),
+            post(routes::companion::threads::reviewed),
+        ),
+        (
             route("GET", "/api/companion/settings", companion),
             get(routes::companion::get_settings),
         ),

@@ -31,6 +31,8 @@ use crate::companion_repo::incidents;
 use crate::host_schema::{self as z, Field, Issue, Parsed, S};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 
+pub(crate) mod threads;
+
 type Tx<'a> = Transaction<'a, Postgres>;
 
 const GOAL_STATES: [&str; 7] = [
