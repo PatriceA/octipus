@@ -19,6 +19,7 @@ use std::sync::{Arc, PoisonError, RwLock, Weak};
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
+use futures_util::future::BoxFuture;
 use octipus_agent::service::MessageOptions;
 use octipus_core::config::Env;
 use octipus_models::js;
@@ -29,6 +30,7 @@ use sqlx::PgPool;
 
 use crate::AppState;
 use crate::cron::{DueHook, truthy};
+use crate::project_folder::NotAssigned;
 use crate::routes::channels::delivery::{self, EXTERNAL, Reason};
 use crate::routes::channels::registry::{self, Outbound};
 use crate::schedule_fire::{ActionResult, interpolate, js_str};
@@ -704,6 +706,18 @@ fn dropped(hook: &str, session: &str, reason: String) -> ActionResult {
     }
 }
 
+/// Selects the run's project folder at the head of its session's queue.
+type Assign = Arc<dyn Fn() -> BoxFuture<'static, Result<(), NotAssigned>> + Send + Sync>;
+
+/// A run whose folder was not selected: a refused one is a failure of the
+/// schedule, a busy session one that did not start and may run later.
+fn not_assigned(why: &NotAssigned) -> ActionResult {
+    if matches!(why, NotAssigned::Busy(_)) {
+        halt(Halt::NotStarted);
+    }
+    failed(why.message())
+}
+
 /// `executeSpawnAgent` for a schedule (or a manually fired) hook.
 #[allow(clippy::too_many_lines)]
 pub(crate) async fn spawn_agent(
@@ -780,7 +794,7 @@ pub(crate) async fn spawn_agent(
         Some(_) => return failed("projectPath must be an absolute folder path"),
     };
     // Chosen at the head of the session's queue: earlier turns keep theirs.
-    let mut assign: Option<octipus_agent::service::BeforeStart> = None;
+    let mut assign: Option<Assign> = None;
     if let Some(folder) = folder {
         // The first turn creates a fresh session's row; the project needs it now.
         if let Err(e) = create_hook_session(db, &session, &user).await {
@@ -825,15 +839,17 @@ pub(crate) async fn spawn_agent(
     let message = prompt.clone();
 
     if orchestrated {
-        // Why the folder was refused: a failed run, not one to retry.
-        let refused = Arc::new(std::sync::OnceLock::<String>::new());
+        // Why the folder was not selected.
+        let refused = Arc::new(std::sync::OnceLock::<NotAssigned>::new());
         let prepare = assign.map(|assign| -> octipus_agent::service::BeforeStart {
             let refused = Arc::clone(&refused);
             Arc::new(move || {
                 let (run, refused) = (assign(), Arc::clone(&refused));
                 Box::pin(async move {
-                    run.await.inspect_err(|why| {
-                        refused.get_or_init(|| why.clone());
+                    run.await.map_err(|why| {
+                        let message = why.message().to_owned();
+                        refused.get_or_init(|| why);
+                        message
                     })
                 })
             })
@@ -856,7 +872,7 @@ pub(crate) async fn spawn_agent(
             )
             .await;
         if let Some(why) = refused.get() {
-            return failed(why.clone());
+            return not_assigned(why);
         }
         let r = match turn {
             Ok(r) => r,
@@ -927,7 +943,7 @@ pub(crate) async fn spawn_agent(
             return dropped(&hook.id, &session, cancelled.reason);
         }
         if let Err(why) = assign().await {
-            return failed(why);
+            return not_assigned(&why);
         }
         place = Some(reserved);
     }

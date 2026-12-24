@@ -243,6 +243,34 @@ pub(crate) async fn turn_root(
     Ok(files.root.into())
 }
 
+/// Why [`assign`] left the session's folder as it is.
+#[derive(Debug, Clone)]
+pub(crate) enum NotAssigned {
+    /// Work of the session holds its folder; it can be free later.
+    Busy(String),
+    /// The folder is refused, or the check failed.
+    Refused(String),
+}
+
+impl NotAssigned {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Busy(m) | Self::Refused(m) => m,
+        }
+    }
+}
+
+impl From<String> for NotAssigned {
+    fn from(why: String) -> Self {
+        Self::Refused(why)
+    }
+}
+
+/// Whether two spellings lead to the same existing folder.
+fn same_folder(a: &str, b: &str) -> bool {
+    std::fs::canonicalize(a).is_ok_and(|a| std::fs::canonicalize(b).is_ok_and(|b| a == b))
+}
+
 /// Make `path` the project of `session`, for a schedule that names one. A
 /// path an execution environment takes stays inside that environment's
 /// folders; any other goes through [`resolve`].
@@ -253,20 +281,22 @@ pub(crate) async fn turn_root(
 ///
 /// # Errors
 /// The folder or environment is refused, or the session is at work in
-/// another folder.
+/// another folder, which a pipeline that can still be resumed is too.
 pub(crate) async fn assign(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
     session: &str,
     path: &str,
-) -> Result<(), String> {
+) -> Result<(), NotAssigned> {
     let db = state.db().map_err(|e| e.to_string())?;
     if is_shared_workspace(db, ws)
         .await
         .map_err(|e| e.to_string())?
     {
-        return Err("A shared space does not use a personal project folder.".into());
+        return Err("A shared space does not use a personal project folder."
+            .to_owned()
+            .into());
     }
     let context = context_of(db, session).await?;
     let mut wanted = context.clone();
@@ -274,23 +304,34 @@ pub(crate) async fn assign(
     let all = configured_environments(state)
         .await
         .map_err(|e| e.to_string())?;
-    let folder = match environment_for(&all, user, ws, &wanted)? {
+    let environment = environment_for(&all, user, ws, &wanted)?;
+    let folder = match environment {
         Some(env) => {
             let folder = environment_cwd(env, Some(path), env["authority"] == "account")?;
             if env["backend"] != "ssh" {
-                in_environment(env, Some(&folder))?;
+                in_environment(env, Some(&folder)).map_err(String::from)?;
             }
             folder
         }
-        None => resolve(state, user, ws, path).await?,
+        None => resolve(state, user, ws, path).await.map_err(String::from)?,
     };
-    if named(&context) == Some(folder.as_str()) {
+    let ssh = environment.is_some_and(|env| env["backend"] == "ssh");
+    let there = |context: &Value| {
+        let now = if environment.is_some() {
+            named_in_environment(context)
+        } else {
+            named(context)
+        };
+        // A path on another machine has no links to follow here.
+        now.is_some_and(|now| now == folder || !ssh && same_folder(now, &folder))
+    };
+    if there(&context) {
         return Ok(());
     }
     let busy = || {
-        format!(
-            "The session is still working in another folder; project folder {path} was not selected."
-        )
+        NotAssigned::Busy(format!(
+            "The session is still working in another folder, or has a pipeline there that can be resumed; project folder {path} was not selected."
+        ))
     };
     // An agent's row is written shortly after the agent starts.
     if crate::agent_host::live_manager(state).is_some_and(|m| {
@@ -305,8 +346,12 @@ pub(crate) async fn assign(
         "UPDATE sessions SET context = coalesce(context, '{}'::jsonb) || $2::jsonb, updated_at = now()
           WHERE id::text = $1
             AND NOT EXISTS (SELECT 1 FROM agents WHERE session_id::text = $1 AND status = 'running')
-            AND NOT EXISTS (SELECT 1 FROM pipelines WHERE session_id::text = $1
-                             AND status IN ('planning', 'running', 'awaiting_approval'))",
+            AND NOT EXISTS (SELECT 1 FROM pipelines p WHERE session_id::text = $1
+                             AND (status IN ('planning', 'running', 'awaiting_approval', 'paused')
+                                  -- Resumes from its checkpoint, in the session's folder.
+                                  OR (status IN ('stopped', 'failed')
+                                      AND EXISTS (SELECT 1 FROM pipeline_checkpoints c
+                                                   WHERE c.pipeline_id = p.id))))",
     )
     .bind(session)
     .bind(json!({ "devMode": true, "projectPath": folder, "projectName": name }).to_string())
@@ -316,7 +361,7 @@ pub(crate) async fn assign(
     if saved.rows_affected() == 0 {
         // The work found may be another run that chose this same folder.
         let now = context_of(db, session).await?;
-        if named(&now) != Some(folder.as_str()) {
+        if !there(&now) {
             return Err(busy());
         }
     }

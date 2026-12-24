@@ -848,26 +848,92 @@ async fn a_running_pipeline_keeps_the_sessions_folder() {
     .execute(&pool)
     .await
     .unwrap();
+    let resumable = "INSERT INTO pipeline_checkpoints (pipeline_id, node_key, state) SELECT id, 'a', '{}' FROM pipelines";
     for (i, orchestrated) in [true, false].into_iter().enumerate() {
-        for (status, folder, want) in [
-            ("running", &two, "error"),
-            ("awaiting_approval", &two, "error"),
-            ("running", &one, "success"),
+        exec(&pool, "DELETE FROM pipeline_checkpoints").await;
+        for (status, checkpoint, folder, want) in [
+            ("running", false, &two, "error"),
+            ("awaiting_approval", false, &two, "error"),
+            ("paused", false, &two, "error"),
+            // Nothing to resume from: the folder is free.
+            ("failed", false, &two, "success"),
+            ("running", false, &two, "success"),
+            ("stopped", true, &one, "error"),
+            ("failed", true, &one, "error"),
         ] {
+            if checkpoint {
+                exec(&pool, "DELETE FROM pipeline_checkpoints").await;
+                exec(&pool, resumable).await;
+            }
             exec(&pool, &format!("UPDATE pipelines SET status = '{status}'")).await;
-            let name = format!("{status} {want} {i}");
+            let name = format!("{status} {checkpoint} {want} {i}");
             let id = folder_hook(&pool, &session, &name, folder, orchestrated).await;
+            exec(
+                &pool,
+                &format!(
+                    "UPDATE hooks SET max_executions = 1, cooldown_ms = 3600000 WHERE id = '{id}'"
+                ),
+            )
+            .await;
             fire(&pool).await;
             let (got, error, _) = execution(&pool, &id).await;
             assert_eq!(got, want, "{name}: {error:?}");
+            // A run its session was too busy for is not counted.
+            let (runs, last): (i32, bool) = sqlx::query_as(
+                "SELECT execution_count, last_executed_at IS NOT NULL FROM hooks WHERE id = $1::uuid",
+            )
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                (runs, last),
+                (i32::from(want == "success"), want == "success"),
+                "{name}"
+            );
             if want == "error" {
                 assert!(
                     error.is_some_and(|e| e.contains("still working in another folder")),
                     "{name}"
                 );
             }
+            idle(&pool).await;
         }
+        // Back to the first folder for the next round, and a refused folder
+        // is a failed run that counts.
+        exec(&pool, "UPDATE pipelines SET status = 'completed'").await;
+        let id = folder_hook(&pool, &session, &format!("back {i}"), &one, orchestrated).await;
+        fire(&pool).await;
+        assert_eq!(execution(&pool, &id).await.0, "success");
+        idle(&pool).await;
+        let gone = format!("{one}/gone");
+        let id = folder_hook(&pool, &session, &format!("gone {i}"), &gone, orchestrated).await;
+        fire(&pool).await;
+        assert_eq!(execution(&pool, &id).await.0, "error");
+        let runs: i32 = sqlx::query_scalar("SELECT execution_count FROM hooks WHERE id = $1::uuid")
+            .bind(&id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(runs, 1);
     }
+    // Another spelling of the folder the session has is the same folder.
+    let alias = format!(
+        "{}/alias",
+        std::path::Path::new(&one).parent().unwrap().display()
+    );
+    std::os::unix::fs::symlink(&one, &alias).unwrap();
+    sqlx::query("UPDATE sessions SET context = context || jsonb_build_object('projectPath', $2::text) WHERE id = $1::uuid")
+        .bind(&session)
+        .bind(&alias)
+        .execute(&pool)
+        .await
+        .unwrap();
+    exec(&pool, "UPDATE pipelines SET status = 'paused'").await;
+    let id = folder_hook(&pool, &session, "alias", &one, true).await;
+    fire(&pool).await;
+    let (status, error, _) = execution(&pool, &id).await;
+    assert_eq!((status.as_str(), error), ("success", None));
     idle(&pool).await;
     exec(&pool, "UPDATE pipelines SET status = 'completed'").await;
     let id = folder_hook(&pool, &session, "after", &two, true).await;

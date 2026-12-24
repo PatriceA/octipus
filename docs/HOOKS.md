@@ -44,11 +44,16 @@ The run uses the session's execution environment, else the one whose folders
 cover the path, else your default environment. With an environment, its folders
 bound the path, after links are followed. Without one, the path must be inside the workspace files or a configured
 [additional path](MULTI-REPO.md#project-folder-of-a-chat). A refused or missing
-folder fails the run with the reason instead of running in a different project,
-and so does changing the folder while the session's agents or pipeline are still
-working in another one. A run that waits for an earlier turn of the session
-takes its folder when its own turn starts. Leave it empty to retain the session's existing project or use the
+folder fails the run with the reason instead of running in a different project.
+A run that waits for an earlier turn of the session takes its folder when its own
+turn starts. Leave it empty to retain the session's existing project or use the
 environment default.
+
+A run does not start while the session is busy in another folder: with a running
+agent, or with a pipeline that is running, waiting, paused, or stopped or failed
+with a checkpoint to resume from. It is logged with the reason and does not use
+up the cooldown or max executions. A one-time schedule tries again later, a
+recurring one at its next time.
 
 ### Notify Action — Channel Format
 

@@ -50,6 +50,11 @@ labels reflect blast radius, not contract guarantees.
   from the wrong folder. They now use the environment's project. A chat whose
   environment has no project selected still uses the workspace files there.
 
+- A schedule waits for a busy session: when agents or a pipeline that can be
+  resumed hold another project folder, the run does not start and does not count
+  against its cooldown or max executions. Before, a paused, stopped or failed
+  pipeline could lose its folder.
+
 - **A chat works in its project folder without an execution environment.** File
   tools, shell commands, vendor CLIs and the folder listing in the prompt start
   in the project of a personal chat; before, they started in the workspace
