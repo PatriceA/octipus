@@ -523,10 +523,15 @@ impl ChatModel for KeyedProvider {
             )
             .await;
         }
-        let shown =
-            crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
-                .await
-                .map_err(fatal)?;
+        let shown = Box::pin(crate::chat_media::hydrate(
+            &state,
+            &self.row,
+            session,
+            self.media.as_deref(),
+            req,
+        ))
+        .await
+        .map_err(fatal)?;
         let req = shown.as_ref().unwrap_or(req);
         // Row's `metadata.providerSettings` applied last, as `prepare` does.
         let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);

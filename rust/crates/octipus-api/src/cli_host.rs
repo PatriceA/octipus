@@ -531,7 +531,7 @@ async fn agent_run(
         profile.as_ref(),
         sess.as_ref(),
     )?;
-    let (images, unsupplied) = crate::chat_media::cli_images(state, media, req)
+    let (images, unsupplied) = Box::pin(crate::chat_media::cli_images(state, media, req))
         .await
         .map_err(fatal)?;
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);

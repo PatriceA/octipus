@@ -475,13 +475,14 @@ async fn process_doc(
         Strategy::Structured => {
             extract_structured(path, &doc.original_name, &doc.mime_type).await?
         }
-        Strategy::Ocr if doc.mime_type == "application/pdf" => match pdf_text(path).await {
-            Some(text) => text,
-            None => {
+        Strategy::Ocr if doc.mime_type == "application/pdf" => {
+            if let Some(text) = pdf_text(path).await {
+                text
+            } else {
                 let host = InstallHost::load(state).await.map_err(Failed::from)?;
                 scanned_pdf(&host, &gate, path, &doc.user_id).await?
             }
-        },
+        }
         Strategy::Ocr => {
             let host = InstallHost::load(state).await.map_err(Failed::from)?;
             process_image(&host, &gate, path, &doc.user_id).await?
