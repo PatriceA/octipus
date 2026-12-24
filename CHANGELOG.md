@@ -128,6 +128,26 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Attachments show in the chat.** Images you attach appear as thumbnails,
+  recordings with a player and other files as cards, no longer as paths in the
+  message. Each opens in the chat's file view, which now also shows PDFs and
+  downloads any file up to 10 MB. You can paste any kind of file, and the
+  composer says which files it cannot take. Older messages show their files the
+  same way.
+
+- **The chat's model sees attached images itself.** If it reads images, it gets
+  the pictures with your message and in the next turns
+  (`media.replayRecentImages`), and what `view_image` and browser screenshots
+  show. Before, every model was told that it cannot see and had to ask the Vision
+  lane. Claude Code, Codex and Muse Code get the original file. Models that do
+  not read images keep the Vision lane, and confidential images are never sent to
+  a remote model. Images cost input tokens; `media.imageInput = describe` goes
+  back to descriptions. See [Images and audio](docs/MEDIA.md).
+
+- **Attached documents and recordings arrive as text.** The model gets the text
+  of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
+  your message. Before, it was told that the file is binary.
+
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
   Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
@@ -246,6 +266,11 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- A chat with an execution environment and no project finds the files you attach.
+  They were saved in the environment's folder and looked for in the workspace.
+
+- A failed upload no longer loses your message and its files.
 
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.

@@ -58,17 +58,22 @@ On a channel, an image sent alone reaches the agent as an image (with or
 without a caption). It is not filed in the document library unless
 `media.fileChannelImages` is on, or it came with documents.
 
+## A document in the chat
+
+An attached PDF, Word, Excel or PowerPoint file reaches the model as its text,
+at most 64 KB of it; `vision__read_document_text` reads the rest. The turn does
+not wait for OCR: a PDF without a text layer is reported as a scan, and the
+agent reads it with that tool when the question needs it. A file that cannot be
+read is named with the reason. Text files arrive as they are.
+
 ## A recording in the chat
 
 An attached recording (web chat, TUI: MP3, WAV, M4A, OGG/Opus, WebM, FLAC,
 AAC, AMR) is transcribed with the turn by the Transcription lane, within the
 session's protection level; the model gets the transcript and the file's
-path. A recording over 25 MB is left for `audio__transcribe_audio`. With
-`media.audioInput = native`, a model that hears audio (*Hears audio*) also
-gets the recording itself (WAV or MP3, at most 10 MB, sent with its own turn
-only — later turns have the transcript; never confidential content to a
-remote model). Without a transcription
-engine the model is told the recording was not transcribed.
+path. A recording over 25 MB is left for `audio__transcribe_audio`. Without a
+transcription engine the model is told the recording was not transcribed. The
+recording itself is not sent to a model, also not to one that hears audio.
 
 Channel voice notes are transcribed the same way and kept with the
 conversation (`.octipus/attachments/…`), so the agent can transcribe,
@@ -83,8 +88,9 @@ communication, design, coding, review, qa):
   attachment path or an http(s) URL (fetched through the SSRF guard, at most
   25 MB). `region` crops first, in pixels of the original.
   - A model shown images after a tool result gets the pixels ("you can see it
-    now"). Mistral takes images in a user turn but not after a tool result:
-    there, and with `media.imageInput = describe`, the Vision lane looks.
+    now"): they follow the result as a message of their own. Mistral takes images in a
+    user turn but not after a tool result: there, and with
+    `media.imageInput = describe`, the Vision lane looks.
   - A model that cannot see gets the Vision lane's answer to its question,
     marked as another model's output.
   - A CLI agent gets the file.
