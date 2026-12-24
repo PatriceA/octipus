@@ -61,8 +61,8 @@ pub use envelope::{
 };
 pub use guards::{
     FAILURE_STREAK_NUDGE_AT, FAILURE_STREAK_STOP_AT, FailureStreak, GuardAction, InputGuardResult,
-    OutputGuardResult, StreakVerdict, block_response, build_security_reminder, guard_input,
-    guard_output, strip_swarm_scaffolding,
+    OutputGuardResult, StreakVerdict, block_response, build_security_reminder, ensure_child_relay,
+    guard_input, guard_output, strip_swarm_scaffolding,
 };
 pub use model::ChatModel;
 pub use runner::{

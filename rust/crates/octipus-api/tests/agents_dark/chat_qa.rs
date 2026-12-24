@@ -725,6 +725,18 @@ async fn boot_workers_check_and_deliver_session_monitors() {
             .with_native(Native::new(pool.clone(), Env::default())),
     );
     let _router = router(Arc::clone(&state));
+    let hub = state.gateway().unwrap().hub();
+    let (wake_events, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+    let subscription = hub.bus().subscribe(
+        "chat.response",
+        Arc::new(move |event| {
+            if event.event.session_id.as_deref() == Some(CHAT)
+                && event.event.payload["monitorWake"] == true
+            {
+                let _ = wake_events.send(());
+            }
+        }),
+    );
     let tasks = octipus_api::boot_workers::start(&state);
     let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut signalled = false;
@@ -767,6 +779,7 @@ async fn boot_workers_check_and_deliver_session_monitors() {
         task.abort();
         let _ = task.await;
     }
+    hub.bus().unsubscribe(subscription);
     if result.is_err() {
         let rows: Vec<(String, String, Option<String>)> =
             sqlx::query_as("SELECT name, status, last_error FROM monitors ORDER BY name")
@@ -774,6 +787,11 @@ async fn boot_workers_check_and_deliver_session_monitors() {
                 .await
                 .unwrap();
         panic!("session monitor workers did not finish in time: {rows:?}");
+    }
+    for _ in 0..3 {
+        wakes
+            .try_recv()
+            .expect("a completed monitor marks its chat response");
     }
     assert!(
         fake.calls()

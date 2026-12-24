@@ -105,6 +105,21 @@ fn lines(path: &Path) -> Vec<Value> {
 
 /// The turn's compact record: written after its trace, so once it is there
 /// the root's trace is too, or never comes.
+/// Wait until a model request's last message holds `text`.
+async fn until_asked(fake: &Fake, text: &str) {
+    let asked = |c: &Value| {
+        let last = c["messages"].as_array().and_then(|m| m.last());
+        last.is_some_and(|m| m["role"] == "tool" && m.to_string().contains(text))
+    };
+    for _ in 0..600 {
+        if fake.chats.lock().unwrap().iter().any(asked) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("no model request with {text}");
+}
+
 async fn record(root: &Path, n: usize) -> Value {
     let path = root.join(format!(
         "trajectories/{}.jsonl",
@@ -138,7 +153,10 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
             call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": format!("MARK-CHILD {SECRET}"),
                                                "scorers": [{"kind": "non_empty"}]})),
         ]}),
-        json!({"when": SPAWNED, "content": format!("ROOT-DONE {SECRET} bob@example.org")}),
+        json!({"when": SPAWNED, "content": "ROOT-WAITS"}),
+        // The root did not collect: it gets the child's result and answers.
+        json!({"when": "subagent(s) reported",
+               "content": format!("ROOT-DONE {SECRET} bob@example.org CHILD-DONE {SECRET}")}),
     ])
     .await;
     seed(&pool, &fake, root.path()).await;
@@ -164,12 +182,17 @@ async fn a_turn_and_its_child_are_traced_masked_and_deleted_with_the_session() {
         .await
         .unwrap();
 
-    let (status, body) = chat(&app, &format!("TRACE-RUN {SECRET} bob@example.org")).await;
+    let message = format!("TRACE-RUN {SECRET} bob@example.org");
+    let release = async {
+        // The child's last request: what follows is its verdict.
+        until_asked(&fake, "child-shell").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        verdict.rollback().await.unwrap();
+    };
+    let ((status, body), ()) = tokio::join!(chat(&app, &message), release);
     assert_eq!(status, StatusCode::OK, "{body}");
     let compact = record(root.path(), 1).await;
     settled_child(&pool, "coding").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    verdict.rollback().await.unwrap();
     let files = wait_for_files(root.path(), 2).await;
 
     for file in &files {

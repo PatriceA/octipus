@@ -1416,8 +1416,8 @@ edits/creates at least one file.
 Detached subagents let a parent (root agent at depth 0, or an agent) spawn a
 child with `spawn_child mode: "detach"` and keep working, collecting the result
 later via `collect_children` — instead of blocking on `await`. Tracking lives
-in `DetachedChildManager` (`registerPendingChild` / `collect` / `collectAll` /
-`cancelAll`). Default budget: `maxPendingDetached = 6` per level.
+in `DetachedChildren` (`detach` / `collect_children` / `collect_before_answer` /
+`cancel_all`). Default budget: `maxPendingDetached = 6` per level.
 
 **Prereqs:** swarm enabled; root agent model bound; a task that fans out to
 ≥1 long-running child (e.g. "research X and Y in parallel, then summarize").
@@ -1439,7 +1439,8 @@ in `DetachedChildManager` (`registerPendingChild` / `collect` / `collectAll` /
 1. Spawn a detached child but craft the turn so the parent finishes **without**
    an explicit `collect_children`. **Expect** the pending child is
    auto-collected before the turn returns (bounded by
-   `computeAutoCollectTimeoutMs`), not silently abandoned.
+   `auto_collect_timeout`), not silently abandoned. The model writes one more
+   answer from its result; if that leaves the result out, it is added below.
 2. **Budget accounting:** confirm time spent waiting on collection is excluded
    from the parent's `elapsed()` (paused-ms accounting) and child token spend
    is reflected in the shared pool — the swarm wall-clock stays the canonical
@@ -1450,7 +1451,7 @@ in `DetachedChildManager` (`registerPendingChild` / `collect` / `collectAll` /
 1. Drive the parent to exceed `maxPendingDetached` (6) pending children.
    **Expect** the 7th detach is denied/queued per the spawn guard, not a crash.
 2. Cancel the session mid-run (or hit a hard error). **Expect**
-   `cancelAll` fires — every pending detached child is aborted, no orphaned
+   `cancel_all` fires — every pending detached child is aborted, no orphaned
    workers keep running (check `swarm_nodes` for a terminal cancelled state).
 
 ---

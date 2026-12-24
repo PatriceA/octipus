@@ -151,6 +151,10 @@ Cancellation propagates from a parent to its descendants. The agent manager stop
 
 `child.allowedToolIds = parent.allowedToolIds ∩ requiredToolIds`. The root Root agent's `allowedToolIds` is the **union** of all role `toolIds` — so children inherit their role's full toolbox via intersection rather than an empty set. Children that need a tool the parent lacks escalate via `request_user_approval`.
 
+### Children Left at the End of a Turn
+
+Every `spawn_child` starts its child in the background. A parent that answers without `collect_children` does not end its turn there: the run waits for the pending children (`DetachedChildren::collect_before_answer`, bounded by `auto_collect_timeout`), gives their results to the model for one unified answer, and appends the results when that answer quotes little of them (`ensure_child_relay`). A user message ends the wait early and is read first. Children still pending afterwards, and all pending children of a run that fails or is stopped, are cancelled. A parent on a vendor CLI does the same in its own run (`settle_detached`): one merge turn when enough time and turns are left, otherwise the results are appended.
+
 ### Child Approvals and Questions
 
 A child's approval request (and a CLI child's question) goes to the user in the root session, like any agent's. Its parent is told as well. The `DetachedChildManager` listens to the permission manager's request and resolution events for its pending children's agent ids and their descendants (`AgentManager.isDescendant`). Pipeline handles carry no agent id and are not matched. An open request ends a `collect_children` wait early: that child comes back `status="waiting"` with a `pendingApproval` / `pendingQuestion` element, and its siblings come back as still running. A parent doing other work gets one notice, kept apart from steering (`takeNotices()`): a native parent receives it as system context before its next model call, a CLI parent on its next tool response's run context. It is dropped if the request is answered before delivery. The finalize auto-collect is not woken. The parent cannot answer the request; it collects again later.

@@ -65,6 +65,15 @@ import { useSessionValue } from '@/components/chat/use-session-value';
 import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
 
+function isMonitorWake(role: string, content: string, trigger?: string): boolean {
+  if (role !== 'user' || !content.startsWith('Monitor wake-up (')) return false;
+  if (trigger) return trigger === 'monitor';
+  // Older refused wakes and live messages may have no trigger. Require the
+  // generated UUID header and the observation envelope in that case.
+  return /^Monitor wake-up \([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\)\./i.test(content)
+    && content.includes('\n\n<untrusted_tool_result source="monitor observation">');
+}
+
 const EXTERNAL_CHANNELS: ReadonlySet<string> = new Set(EXTERNAL_CHANNEL_TYPES);
 
 interface ToolCallInfo {
@@ -245,6 +254,8 @@ export default function ChatPage() {
   const appliedMessageLoadsRef = useRef(new Map<string, number>());
   const messageLoadsRef = useRef(new Map<string, number>());
   const historyInFlightRef = useRef(new Set<string>());
+  const monitorHistoryRefreshRef = useRef(new Set<string>());
+  const monitorHistoryTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const historyPauseUntilRef = useRef(new Map<string, number>());
   const [selectedSessionId, setActiveSessionId] = useState<string | null>(newSessionParam === '1' ? null : sessionParam);
   const [selectionWorkspaceId, setSelectionWorkspaceId] = useState<string | null | undefined>();
@@ -428,12 +439,28 @@ export default function ChatPage() {
   }, [queryClient, setPendingDraft]);
 
   // Load messages for a session
-  const loadSessionMessages = useCallback(async (sessionId: string) => {
+  const loadSessionMessages = useCallback(async function loadHistory(sessionId: string, monitorCompleted = false) {
+    if (monitorCompleted && !paneRoot.current?.isConnected) return;
     const workspaceId = api.getWorkspaceId();
     const scope = JSON.stringify([workspaceId, sessionId]);
     const destination = destinationRef.current;
     if (destination.workspaceId !== workspaceId || destination.activeSessionId !== sessionId) return;
-    if (workspaceLoadingRef.current || historyInFlightRef.current.has(scope) || Date.now() < (historyPauseUntilRef.current.get(scope) ?? 0)) return;
+    if (workspaceLoadingRef.current) return;
+    if (historyInFlightRef.current.has(scope)) {
+      if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
+      return;
+    }
+    const pauseFor = (historyPauseUntilRef.current.get(scope) ?? 0) - Date.now();
+    if (pauseFor > 0) {
+      if (monitorCompleted && !monitorHistoryTimersRef.current.has(scope)) {
+        const timer = setTimeout(() => {
+          monitorHistoryTimersRef.current.delete(scope);
+          if (api.getWorkspaceId() === workspaceId) void loadHistory(sessionId, true);
+        }, pauseFor);
+        monitorHistoryTimersRef.current.set(scope, timer);
+      }
+      return;
+    }
     historyInFlightRef.current.add(scope);
     const revision = (messageLoadsRef.current.get(sessionId) ?? 0) + 1;
     messageLoadsRef.current.set(sessionId, revision);
@@ -457,14 +484,8 @@ export default function ChatPage() {
             content: m.content,
             timestamp: new Date(m.createdAt),
             ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
-            // Refused wake-ups may have been stored without a trigger.
-            ...(m.role === 'user' && m.content.startsWith('Monitor wake-up (')
-              && (m.metadata?.trigger === 'monitor' || (!m.metadata?.trigger
-                && /^Monitor wake-up \([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\)\./i.test(m.content)
-                && m.content.includes('\n\n<untrusted_tool_result source="monitor observation">')))
-              && { monitorWake: true }),
-            // A turn refused by a spend budget keeps its card after a reload.
             ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
+            ...(isMonitorWake(m.role, m.content, m.metadata?.trigger) && { monitorWake: true }),
             // Sent from an interactive answer's suggestion: its chip.
             ...((m.metadata?.inlineUiProvenance || m.metadata?.inlineUiAction) && { fromInlineUi: true }),
             // An answer from a view's button: its values under the bubble.
@@ -689,12 +710,29 @@ export default function ChatPage() {
       if (api.getWorkspaceId() !== workspaceId || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return;
       if (error instanceof ApiError && error.status === 429) {
         historyPauseUntilRef.current.set(scope, Date.now() + error.retryAfterMs);
+        if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is taking a short pause because the server limited automatic refreshes. Your agent continues working. Sync resumes automatically.' }));
       } else {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
       }
-    } finally { historyInFlightRef.current.delete(scope); }
+    } finally {
+      historyInFlightRef.current.delete(scope);
+      // A completion can arrive while a history snapshot predating it is loading.
+      if (monitorHistoryRefreshRef.current.delete(scope) && api.getWorkspaceId() === workspaceId) {
+        void loadHistory(sessionId, true);
+      }
+    }
   }, [updateSessionState, clearPendingDraft]);
+
+  useEffect(() => {
+    const timers = monitorHistoryTimersRef.current;
+    const pending = monitorHistoryRefreshRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      pending.clear();
+    };
+  }, [workspaceId, activeSessionId]);
 
   useEffect(() => {
     setMounted(true);
@@ -1107,6 +1145,7 @@ export default function ChatPage() {
         const result = (payload.response ?? {}) as Record<string, any>;
         handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
+        if (payload.monitorWake === true && sid) void loadSessionMessages(sid, true);
         // The turn set the session's title and counts; the list isn't polled
         // as often while the gateway is live.
         void queryClient.invalidateQueries({ queryKey: launcherSessionsKey(api.getWorkspaceId()), refetchType: 'none' }).then(loadSessions);
@@ -1161,6 +1200,7 @@ export default function ChatPage() {
             role: payload.role === 'user' ? 'user' : 'assistant',
             content: payload.content,
             timestamp: new Date(event.timestamp),
+            ...(isMonitorWake(payload.role, payload.content, payload.metadata?.trigger) && { monitorWake: true }),
             // Another tab's message from an interactive answer keeps its chip there too.
             ...((payload.inlineUiProvenance || payload.inlineUiAction) ? { fromInlineUi: true } : {}),
             ...(payload.inlineUiAction ? { inlineUiAction: payload.inlineUiAction } : {}),
