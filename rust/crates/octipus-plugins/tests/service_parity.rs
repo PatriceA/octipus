@@ -1,22 +1,23 @@
 //! The plugin package service against Node's on a real Postgres: the same
 //! steps (bundled Reader, the echo fixture's install, settings, secrets,
 //! enable, disable, upgrade, uninstall, approvals and their refusals) run by
-//! Node's service (`tests/service-peer.ts`) on one database and by
-//! [`PluginPackages`] on another, migrated alike; each step's outcome and the
-//! rows left in `plugin_packages`, the `plugin_package` audit rows and the
-//! vault's system secrets must be equal. Then the Reader's view must equal
-//! Node's recorded one in `conformance/baseline/57-plugins-recording.json`
+//! [`PluginPackages`]; each step's outcome and the rows left in
+//! `plugin_packages`, the `plugin_package` audit rows and the vault's system
+//! secrets must be the ones saved from Node. Then the Reader's view must
+//! equal Node's, and the one recorded in `conformance/baseline/57-plugins-recording.json`
 //! (`tests/fixtures/reader_view_baseline.json`), and an in-process package
 //! must list disabled with its reason.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_plugins::declarations::SandboxHost;
 use octipus_plugins::service::{
     Change, InstallOptions, NoHost, PackageRow, PluginConfig, PluginPackageError, PluginPackages,
@@ -121,7 +122,7 @@ async fn outcome<T>(pool: &PgPool, step: &str, r: Result<T, PluginPackageError>)
     v
 }
 
-/// Times and the per-side workspace path are not compared.
+/// Times and the workspace path are not compared.
 fn normalize(v: &Value, workspace: &str) -> Value {
     match v {
         Value::Object(o) => Value::Object(
@@ -460,45 +461,20 @@ async fn rust_side(pool: PgPool, workspace: &Path) -> Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn service_matches_node_on_postgres() {
     let pg = Pg::start();
-    let node_db = migrated(&pg.url).await;
-    sqlx::query("CREATE DATABASE rust_side")
-        .execute(&node_db)
-        .await
-        .unwrap();
-    let rust_url = pg
-        .url
-        .rsplit_once('/')
-        .map(|(base, _)| format!("{base}/rust_side"))
-        .unwrap();
-    let rust_db = migrated(&rust_url).await;
-
-    let node_ws = tempfile::tempdir().unwrap();
+    let rust_db = migrated(&pg.url).await;
     let rust_ws = tempfile::tempdir().unwrap();
-    let mut cmd = node_command(
-        &pg.url,
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/service-peer.ts"),
-    );
-    cmd.current_dir(repo_root())
-        .env("WORKSPACE_PATH", node_ws.path())
-        .env("LOG_LEVEL", "fatal")
-        .arg(ACTOR)
-        .arg(echo_dir());
-    let out = tokio::process::Command::from(cmd)
-        .kill_on_drop(true)
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "Node peer failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let node: Value = serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|e| panic!("peer output: {e}: {}", String::from_utf8_lossy(&out.stdout)));
     let rust = rust_side(rust_db.clone(), rust_ws.path()).await;
 
-    let n = |k: &str| normalize(&node[k], &node_ws.path().display().to_string());
-    let r = |k: &str| normalize(&rust[k], &rust_ws.path().display().to_string());
+    // The Reader's content hash changes with every edit of it: masked. The
+    // echo plugin's stays, so the way of hashing is still compared.
+    let reader_hash = rust["results"][0]["packages"][0]["content_hash"]
+        .as_str()
+        .unwrap();
+    let n = |k: &str| saved::saved("service", k);
+    let r = |k: &str| -> Value {
+        let got = normalize(&rust[k], &rust_ws.path().display().to_string()).to_string();
+        serde_json::from_str(&got.replace(reader_hash, "<reader hash>")).unwrap()
+    };
     for key in ["results", "packages", "audit", "vaultSeen", "vault"] {
         let (want, got) = (n(key), r(key));
         if want != got {
@@ -510,12 +486,12 @@ async fn service_matches_node_on_postgres() {
         }
     }
     assert_eq!(
-        node["vaultSeen"].as_array().map(Vec::len),
+        n("vaultSeen").as_array().map(Vec::len),
         Some(1),
         "Node stored the secret"
     );
 
-    // The Reader's view: Node's live one, and the conformance recording.
+    // The Reader's view: Node's, and the conformance recording.
     let mut diffs = Vec::new();
     matches(&n("readerView"), &r("readerView"), "readerView", &mut diffs);
     assert!(
@@ -577,7 +553,6 @@ async fn service_matches_node_on_postgres() {
     assert_eq!(enable.code, "incomplete");
     assert!(enable.message.contains("never loads"), "{}", enable.message);
 
-    node_db.close().await;
     rust_db.close().await;
     drop(pg);
 }

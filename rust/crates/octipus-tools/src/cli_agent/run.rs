@@ -26,8 +26,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
+use super::acp::AcpClient;
 use super::args::{BuiltCommand, agy_isolation_error};
-use super::codex_app::CodexApp;
+use super::codex_app::{CodexApp, Step};
 use super::command::js_prefix;
 use super::parser::{CliOutputParser, CliSignal, is_codex_hook_trust_warning};
 use super::vendors::{grok_tool_isolation_error, muse_protocol_step, vibe_answer};
@@ -240,6 +241,74 @@ fn signal_name(n: i32) -> String {
     }
 }
 
+/// The client of an agent that is spoken to over JSON-RPC. It turns the
+/// agent's messages into events of the format the parser knows.
+enum Client {
+    Codex(CodexApp),
+    Acp(AcpClient),
+}
+
+impl Client {
+    fn of(built: &BuiltCommand) -> Option<Self> {
+        let codex = built.codex_app.clone().map(CodexApp::new).map(Self::Codex);
+        codex.or_else(|| built.acp.clone().map(AcpClient::new).map(Self::Acp))
+    }
+
+    fn open(&self) -> String {
+        match self {
+            Self::Codex(_) => CodexApp::open(),
+            Self::Acp(_) => AcpClient::open(),
+        }
+    }
+
+    fn step(&mut self, message: &Value) -> Step {
+        match self {
+            Self::Codex(c) => c.step(message),
+            Self::Acp(c) => c.step(message),
+        }
+    }
+
+    fn steer(&mut self, id: &str, text: &str) -> Vec<String> {
+        match self {
+            Self::Codex(c) => c.steer(id, text),
+            Self::Acp(c) => c.steer(id, text),
+        }
+    }
+
+    const fn opened(&self) -> bool {
+        match self {
+            Self::Codex(c) => c.opened(),
+            Self::Acp(c) => c.opened(),
+        }
+    }
+
+    const fn finished(&self) -> bool {
+        match self {
+            Self::Codex(c) => c.finished(),
+            Self::Acp(c) => c.finished(),
+        }
+    }
+
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Codex(_) => "Codex",
+            Self::Acp(c) => c.flavor().name,
+        }
+    }
+
+    /// What may help when no session opens.
+    fn open_hint(&self) -> String {
+        match self {
+            Self::Codex(_) => String::new(),
+            Self::Acp(c) => format!(
+                " Octipus needs {} {} or later.",
+                c.flavor().name,
+                c.flavor().since
+            ),
+        }
+    }
+}
+
 /// Run state shared by the event handlers.
 #[allow(clippy::struct_excessive_bools)] // executeCLI's handler flags
 struct State<'p, H: RunHooks> {
@@ -254,7 +323,7 @@ struct State<'p, H: RunHooks> {
     stopped: Option<String>,
     isolation_verified: bool,
     agy_result_received: bool,
-    codex: Option<CodexApp>,
+    client: Option<Client>,
     consecutive_non_json: u32,
     non_json_warned: bool,
 }
@@ -278,11 +347,11 @@ impl<H: RunHooks> State<'_, H> {
                     }
                 }
                 IoCmd::Steer(id, text) => {
-                    if let Some(codex) = &mut self.codex
+                    if let Some(client) = &mut self.client
                         && self.stdin_open
                         && self.stopped.is_none()
                     {
-                        for line in codex.steer(&id, &text) {
+                        for line in client.steer(&id, &text) {
                             self.stdin.send(line);
                         }
                     }
@@ -345,14 +414,22 @@ impl<H: RunHooks> State<'_, H> {
         }
     }
 
-    /// One translated Codex event: the hooks and the parser, as for a line of
-    /// `codex exec --json`.
-    fn codex_event(&mut self, event: &Value, adapter: &str) {
+    /// One event of a [`Client`]: the hooks and the parser, as for a line of
+    /// the CLI's own output.
+    fn client_event(&mut self, event: &Value, spec: &RunSpec, cwd: &std::path::Path) {
+        if matches!(self.client, Some(Client::Acp(_)))
+            && event["event"] == "step_update"
+            && let Some(reason) = agy_isolation_error(event, cwd, None)
+        {
+            self.run_error.get_or_insert(reason.to_owned());
+            self.stop(reason.to_owned());
+            return;
+        }
         let mut before = Before::Parse;
         self.with_hooks(|h, io| before = h.before_parse(event, io));
         if !matches!(before, Before::Skip) {
-            self.parse(event, adapter);
-            let over = self.codex.as_ref().is_some_and(CodexApp::finished);
+            self.parse(event, &spec.adapter);
+            let over = self.client.as_ref().is_some_and(Client::finished);
             if over && !self.hooks.owns_stdin() {
                 self.stdin_open = false;
                 self.stdin.finish();
@@ -599,21 +676,25 @@ pub async fn run_cli_hooked<H: RunHooks>(
         run_error: None,
         stopped: None,
         // Muse's isolation is its per-run config, which muse enforces; it
-        // reports none in-stream (`prepareMuseHome`).
-        isolation_verified: !spec.octipus_tools_only || spec.adapter == "Muse Code",
+        // reports none in-stream (`prepareMuseHome`). An ACP agent names no
+        // tools either: the client refuses every foreign call that asks, and
+        // the first one it sees ends the run (`client_event`).
+        isolation_verified: !spec.octipus_tools_only
+            || spec.adapter == "Muse Code"
+            || built.acp.is_some(),
         agy_result_received: false,
-        codex: built.codex_app.clone().map(CodexApp::new),
+        client: Client::of(built),
         consecutive_non_json: 0,
         non_json_warned: false,
     };
     if let Some(prompt) = &built.stdin_prompt {
         st.stdin.send(prompt.clone());
     }
-    if st.codex.is_some() {
-        st.stdin.send(CodexApp::open());
+    if let Some(open) = st.client.as_ref().map(Client::open) {
+        st.stdin.send(open);
     }
     // muse serve: input stays open until the turn ends (`museProtocolStep`).
-    if !built.keep_stdin_open && built.muse_turn.is_none() && st.codex.is_none() {
+    if !built.keep_stdin_open && built.muse_turn.is_none() && st.client.is_none() {
         st.stdin_open = false;
         st.stdin.finish();
     }
@@ -629,7 +710,8 @@ pub async fn run_cli_hooked<H: RunHooks>(
         .timeout
         .filter(|_| spec.active.is_none())
         .map(|t| Instant::now() + t);
-    let open_limit = built.codex_app.as_ref().and_then(|c| c.open_limit);
+    let codex_limit = built.codex_app.as_ref().and_then(|c| c.open_limit);
+    let open_limit = codex_limit.or_else(|| built.acp.as_ref().and_then(|a| a.open_limit));
     let open_by = open_limit.map(|t| Instant::now() + t);
     let mut active_check = tokio::time::interval(ACTIVE_CHECK);
     let mut poll = tokio::time::interval_at(Instant::now() + POLL, POLL);
@@ -711,6 +793,17 @@ pub async fn run_cli_hooked<H: RunHooks>(
                     }
                     Ok(v) => st.mask_value(v),
                 };
+                if let Some(client) = &mut st.client {
+                    st.consecutive_non_json = 0;
+                    let step = client.step(&event);
+                    for line in step.write {
+                        st.stdin.send(line);
+                    }
+                    for event in step.events {
+                        st.client_event(&event, spec, &cwd);
+                    }
+                    continue;
+                }
                 if !st.verify_isolation(spec, &cwd, &event) {
                     continue;
                 }
@@ -723,17 +816,6 @@ pub async fn run_cli_hooked<H: RunHooks>(
                         st.stdin_open = false;
                         st.stdin.finish();
                     }
-                }
-                if let Some(codex) = &mut st.codex {
-                    st.consecutive_non_json = 0;
-                    let step = codex.step(&event);
-                    for line in step.write {
-                        st.stdin.send(line);
-                    }
-                    for event in step.events {
-                        st.codex_event(&event, &spec.adapter);
-                    }
-                    continue;
                 }
                 let mut before = Before::Parse;
                 st.with_hooks(|h, io| before = h.before_parse(&event, io));
@@ -809,8 +891,9 @@ pub async fn run_cli_hooked<H: RunHooks>(
                 let ms = spec.timeout.unwrap_or_default().as_millis();
                 st.stop(format!("CLI agent {} timed out after {ms}ms of active work", spec.display_name));
             }
-            () = async { if let Some(t) = open_by { sleep_until(t).await } else { std::future::pending().await } }, if !stopped_now && st.codex.as_ref().is_some_and(|c| !c.opened()) => {
-                let reason = format!("Codex did not open a session within {} seconds.", open_limit.unwrap_or_default().as_secs());
+            () = async { if let Some(t) = open_by { sleep_until(t).await } else { std::future::pending().await } }, if !stopped_now && st.client.as_ref().is_some_and(|c| !c.opened()) => {
+                let (name, hint) = st.client.as_ref().map_or_else(Default::default, |c| (c.name(), c.open_hint()));
+                let reason = format!("{name} did not open a session within {} seconds.{hint}", open_limit.unwrap_or_default().as_secs());
                 st.run_error.get_or_insert(reason.clone());
                 st.stop(reason);
             }
@@ -845,7 +928,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
     let status = status.ok_or("CLI exit status unavailable")?;
     let exit_code = status.code();
     let signal = std::os::unix::process::ExitStatusExt::signal(&status).map(signal_name);
-    let stderr = st.mask_text(&stderr);
+    let mut stderr = st.mask_text(&stderr);
 
     if spec.buffer_output {
         // ponytail: Mistral Vibe is the only buffered agent CLI, so its parseOutput is the one applied.
@@ -853,7 +936,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
         st.parser
             .post_parse_buffered_events(&spec.display_name, &raw_stdout);
         st.drain();
-    } else if !tail_line.trim().is_empty() {
+    } else if !tail_line.trim().is_empty() && st.client.is_none() {
         match serde_json::from_str::<Value>(&tail_line) {
             Ok(event) if !event.is_null() => {
                 let event = st.mask_value(event);
@@ -875,6 +958,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
         ));
     }
     if spec.adapter == "Antigravity"
+        && st.client.is_none()
         && !st.agy_result_received
         && st.run_error.is_none()
         && st.stopped.is_none()
@@ -883,12 +967,19 @@ pub async fn run_cli_hooked<H: RunHooks>(
         st.run_error =
             Some("Antigravity exited without a terminal result; completion is unverified.".into());
     }
-    if st.codex.as_ref().is_some_and(|c| !c.finished())
+    if let Some(client) = st.client.as_ref().filter(|c| !c.finished())
         && st.run_error.is_none()
         && st.stopped.is_none()
-        && exit_code == Some(0)
     {
-        st.run_error = Some("Codex exited before its turn ended; completion is unverified.".into());
+        if exit_code == Some(0) {
+            let name = client.name();
+            st.run_error = Some(format!(
+                "{name} exited before its turn ended; completion is unverified."
+            ));
+        } else if !client.opened() {
+            // An old version does not know the command it was started with.
+            stderr.push_str(&client.open_hint());
+        }
     }
     let lost = st.parser.open_background_tasks();
     if !lost.is_empty() {

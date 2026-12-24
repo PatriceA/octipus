@@ -364,6 +364,13 @@ response or a flavor entry says otherwise.
 
 Effort: medium, inside the ACP work.
 
+**Status, 2026-12-24:** strategy 2 and the queue for unknown agents are built
+(`MidTurn` in `octipus-tools/src/cli_agent/acp.rs`), Antigravity behind
+`OCTIPUS_ANTIGRAVITY_TRANSPORT=acp`. Measured with `agy` 1.6.3: the first prompt
+is answered at once, the second one joins the running turn and answers for it.
+While a permission question is open the prompt is refused; Octipus sends it
+again. Strategies 1 and 3 wait for an agent that needs them.
+
 ---
 
 ## Testing

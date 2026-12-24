@@ -2,10 +2,10 @@
 //!
 //! - the Reader, installed and enabled through the Rust service, starts in
 //!   the registry, lists its declared tools, and its calls answer as Node's
-//!   Reader does: the wasm Reader (`rust/plugins/reader`) and Node's
-//!   (`plugins/reader`, `node server.mjs`, run here as a `package` in bwrap
-//!   behind its egress proxy; Node only as the reference) get the same
-//!   answers from one fake host API, and both reach it stamped;
+//!   Reader did: the same results and the same stamped requests to one fake
+//!   host API (saved answers);
+//! - so does a `package`, a separate program in bwrap behind its egress proxy
+//!   (`fixtures/host-plugin`);
 //! - the isolation suites' success and refusal paths that run through the
 //!   start check: sandbox (sandbox.isolation.test.ts), in-process
 //!   (in-process.isolation.test.ts), and the installed-package half of
@@ -14,6 +14,8 @@
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 #[path = "common/mod.rs"]
 mod wasm_common;
 
@@ -324,14 +326,14 @@ async fn audit_ops(pool: &PgPool, name: &str) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
+async fn the_reader_and_a_sandboxed_package_run_through_the_registry() {
     assert!(
         octipus_tools::shell::sandbox::detect_runner().is_some(),
         "this test needs bwrap or firejail"
     );
     let pg = Pg::start();
     let wasm_db = migrated(&pg.url).await;
-    let node_db = another_db(&pg, &wasm_db, "node_side").await;
+    let package_db = another_db(&pg, &wasm_db, "package_side").await;
     let host = FakeHost::start(Arc::new(host_answer)).await.unwrap();
     let api: SocketAddr = host.url.trim_start_matches("http://").parse().unwrap();
     let vault = MemVault::default();
@@ -359,66 +361,77 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
         .await
         .unwrap();
 
-    // Node's Reader, the bundled one, as a sandboxed `package` behind its proxy.
-    let node_ws = tempfile::tempdir().unwrap();
-    let node_reg = registry(Some(api), Some(launcher()));
-    let node_svc = PluginPackages::new(
-        node_db.clone(),
-        config(node_ws.path(), sandbox(true, Some("bwrap"))),
-        registry_host(&node_reg),
+    // A separate program as a sandboxed `package` behind its proxy.
+    let package_ws = tempfile::tempdir().unwrap();
+    let package_reg = registry(Some(api), Some(launcher()));
+    let package_svc = PluginPackages::new(
+        package_db.clone(),
+        config(package_ws.path(), sandbox(true, Some("bwrap"))),
+        registry_host(&package_reg),
         &vault,
     );
-    node_svc
-        .install_bundled("reader", ACTOR, false)
+    package_svc
+        .install_from_directory(&sample("host-plugin"), ACTOR, &InstallOptions::default())
         .await
         .unwrap();
-    node_svc
-        .configure("reader", &enable_with_scopes(&ALL), ACTOR)
+    package_svc
+        .configure("host-plugin", &enable_with_scopes(&["web:read"]), ACTOR)
         .await
         .unwrap();
 
-    for (reg, svc, runtime) in [
-        (&wasm_reg, &wasm_svc, "wasm"),
-        (&node_reg, &node_svc, "package"),
+    for (reg, svc, runtime, name, listing) in [
+        (
+            &wasm_reg,
+            &wasm_svc,
+            "wasm",
+            "reader",
+            "Reader (plugin reader), 4 tools",
+        ),
+        (
+            &package_reg,
+            &package_svc,
+            "package",
+            "host-plugin",
+            "Host (test fixture) (plugin host-plugin), 1 tool",
+        ),
     ] {
         // Before a sync nothing runs; the view says so.
         assert!(
-            !svc.package_view("reader").await.unwrap()["connected"]
+            !svc.package_view(name).await.unwrap()["connected"]
                 .as_bool()
                 .unwrap()
         );
         reg.sync_with(svc).await.unwrap();
         let state = reg.servers();
         assert_eq!(state.len(), 1, "{state:?}");
-        assert_eq!(state[0].id, "plugin-reader");
+        assert_eq!(state[0].id, server_id(name));
         assert_eq!(state[0].runtime, runtime);
         assert!(state[0].connected, "{runtime}: {:?}", state[0].problem);
         assert_eq!(state[0].problem, None);
-        assert_eq!(
-            reg.listing("plugin-reader").as_deref(),
-            Some("Reader (plugin reader), 4 tools")
-        );
-        let view = svc.package_view("reader").await.unwrap();
+        assert_eq!(reg.listing(&server_id(name)).as_deref(), Some(listing));
+        let view = svc.package_view(name).await.unwrap();
         assert_eq!(view["connected"], true, "{view}");
         assert_eq!(view["problem"], Value::Null, "{view}");
     }
 
-    // The tool registry lists the same declared tools, in manifest order, with the manifest's words.
-    let listed = |reg: &PluginServers| {
-        reg.tools()
-            .into_iter()
-            .map(|t| (t.server_id, t.name, t.effect, t.description))
-            .collect::<Vec<_>>()
-    };
-    let wasm_tools = listed(&wasm_reg);
-    assert_eq!(
-        wasm_tools.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
-        // The manifest as Postgres keeps it (jsonb orders keys by length); Node reads the same row.
-        ["read_url", "save_note", "create_tasks", "reader_action"]
-    );
-    assert_eq!(wasm_tools, listed(&node_reg));
+    // The tool registry lists the declared tools, in manifest order, with the manifest's words.
+    let manifest: Value = serde_json::from_str(
+        &std::fs::read_to_string(staged.path().join("reader/octipus-plugin.json")).unwrap(),
+    )
+    .unwrap();
+    // The manifest as Postgres keeps it: jsonb orders keys by length.
+    let names = ["read_url", "save_note", "create_tasks", "reader_action"];
+    let listed = wasm_reg.tools();
+    assert_eq!(listed.len(), names.len());
+    for (tool, name) in listed.iter().zip(names) {
+        let declared = &manifest["tools"][name];
+        assert_eq!(tool.server_id, "plugin-reader");
+        assert_eq!(tool.name, name);
+        assert_eq!(json!(tool.effect), declared["effect"], "{name}");
+        assert_eq!(json!(tool.description), declared["description"], "{name}");
+    }
 
-    // Each call: the same result, the same host API requests, both stamped live.
+    // Each call: Node's result and its requests to the host API, stamped live.
     let calls = [
         ("read_url", json!({ "url": "https://news.example.com/a" })),
         (
@@ -453,32 +466,51 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
             .await
             .unwrap();
         let wasm_seen = host.seen();
-        host.clear();
-        let node = node_reg
-            .call(
-                &node_svc,
-                &server_id("reader"),
-                tool,
-                &args,
-                Some(grant(&ALL)),
-            )
-            .await
-            .unwrap();
-        let node_seen = host.seen();
-        assert_eq!(wasm, node, "{tool} {args}");
-        assert_eq!(wasm_seen, node_seen, "{tool} {args}");
-        for s in &wasm_seen {
-            assert_eq!(s.egress, Some(("reader".to_owned(), true)), "{tool}: {s:?}");
-            assert_eq!(s.auth.as_deref(), Some("Bearer ocph_test"));
-        }
+        let requests: Vec<Value> = wasm_seen
+            .iter()
+            .map(|s| {
+                json!({
+                    "method": s.method, "path": s.path, "auth": s.auth,
+                    "body": s.body, "egress": s.egress,
+                })
+            })
+            .collect();
+        assert_eq!(
+            json!({ "result": wasm, "requests": requests }),
+            saved::saved("reader-calls", &format!("{tool} {args}")),
+            "{tool} {args}"
+        );
     }
+    // The separate program gets through its proxy, stamped as itself.
+    host.clear();
+    let r = package_reg
+        .call(
+            &package_svc,
+            &server_id("host-plugin"),
+            "read_url",
+            &json!({ "url": "https://news.example.com/a" }),
+            Some(grant(&["web:read"])),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["content"][0]["text"], "A plan", "{r}");
+    let seen = host.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].path, "/api/plugin-host/web/read");
+    assert_eq!(seen[0].body, json!({ "url": "https://news.example.com/a" }));
+    assert_eq!(seen[0].egress, Some(("host-plugin".to_owned(), true)));
+    assert_eq!(seen[0].auth.as_deref(), Some("Bearer ocph_test"));
+
     // Without a grant the call reaches no host, on either runtime.
     host.clear();
-    for (reg, svc) in [(&wasm_reg, &wasm_svc), (&node_reg, &node_svc)] {
+    for (reg, svc, name) in [
+        (&wasm_reg, &wasm_svc, "reader"),
+        (&package_reg, &package_svc, "host-plugin"),
+    ] {
         let r = reg
             .call(
                 svc,
-                "plugin-reader",
+                &server_id(name),
                 "read_url",
                 &json!({ "url": "https://x.example.com" }),
                 None,
@@ -503,9 +535,12 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
     );
 
     // Disabled: the server stays registered, stopped, and lists no tools.
-    for (reg, svc) in [(&wasm_reg, &wasm_svc), (&node_reg, &node_svc)] {
+    for (reg, svc, name) in [
+        (&wasm_reg, &wasm_svc, "reader"),
+        (&package_reg, &package_svc, "host-plugin"),
+    ] {
         svc.configure(
-            "reader",
+            name,
             &Change {
                 enabled: Some(false),
                 ..Change::default()
@@ -520,7 +555,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
         let refused = reg
             .call(
                 svc,
-                "plugin-reader",
+                &server_id(name),
                 "read_url",
                 &json!({ "url": "https://x.example.com" }),
                 Some(grant(&ALL)),
@@ -528,7 +563,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
             .await
             .unwrap_err();
         assert!(
-            refused.to_string().contains("reader is disabled"),
+            refused.to_string().contains(&format!("{name} is disabled")),
             "{refused}"
         );
         assert_eq!(host.seen().len(), before);
@@ -540,7 +575,7 @@ async fn the_reader_runs_through_the_registry_and_answers_as_nodes() {
         );
         assert!(reg.tools().is_empty());
         // Uninstalled: gone.
-        svc.uninstall("reader", ACTOR).await.unwrap();
+        svc.uninstall(name, ACTOR).await.unwrap();
         reg.sync_with(svc).await.unwrap();
         assert!(reg.servers().is_empty());
     }

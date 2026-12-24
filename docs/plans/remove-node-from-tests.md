@@ -1,8 +1,9 @@
 # Remove Node from the backend tests
 
 Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`,
-`octipus-agent` and `octipus-api` (2026-12-23) and `octipus-models` (2026-12-24).
-The other crates, 15 test files, and step 4 are not started.
+`octipus-agent` and `octipus-api` (2026-12-23), `octipus-models`, `octipus-memory`,
+`octipus-rag`, `octipus-db`, `octipus-core` and `octipus-plugins` (2026-12-24). The
+other crates, 5 test files, and step 4 are not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -117,7 +118,8 @@ its `.mjs` file, because the tests check that it never loads.
 
 One test counted under E moved to step 3:
 `the_reader_runs_through_the_registry_and_answers_as_nodes`. It compares the Rust
-Reader live with the Node Reader in `plugins/reader`.
+Reader live with the Node Reader in `plugins/reader`. Since step 3 it is
+`the_reader_and_a_sandboxed_package_run_through_the_registry`.
 
 ### Step 3. Save the remaining answers (B1, B2)
 
@@ -192,9 +194,48 @@ in another time zone and temporary folder. The crate passes with a trap in place
 One test is gone: `local_engine::manifest_copy_matches_node`. It compared the list of
 local models with the old backend's copy, and the Rust list is now the only one.
 
-**Still to do:** `octipus-db`, `octipus-memory`, `octipus-rag`,
-`octipus-plugins`, `octipus-artifacts`, `octipus-core`, `octipus-collab`,
-`octipus-cli` and the `octipus` binary.
+**`octipus-memory` and `octipus-rag` (done 2026-12-24).** The 8 tests that started
+Node, in four test files, no longer do. Both recordings were equal, the second in
+another time zone and temporary folder, and both crates pass with a trap in place of
+`node`.
+
+- Three were live copies of tests that already checked saved answers, and are gone:
+  `rust_recalls_like_node`, `rust_writes_like_node` and `rust_ranks_like_node`. Only
+  they checked the exact times of a row, so the saved answers now hold each time as
+  hours from the test's start instead of `<set>`.
+- `chunk_boundaries_match_node` is now `generated_chunk_boundaries_match_node`. Its
+  other half, the hand-written documents, was already saved.
+- The reads in `index_rows_match_node` now run over the rows Rust wrote, not Node's.
+  The test first checks that both are equal.
+
+**`octipus-db`, `octipus-core` and `octipus-plugins` (done 2026-12-24).** No test in
+eight test files starts Node any more. Two of them, `package.rs` and `registry.rs` of
+`octipus-plugins`, were missing from the earlier count: they ran the Node Reader inside
+the sandbox. Both recordings were equal, the second in another time zone and temporary
+folder. All three crates pass with a trap in place of `node`, and each of the 23 saved
+entries was corrupted on purpose to see its test fail.
+
+- **Upgrading a database Node made** stays tested, also while Node is still migrating.
+  A small Rust stand-in does what Node's migrator did: a test compares its SQL,
+  statement by statement, with what Postgres logged from the real one. The list of the
+  214 migrations Node applied is saved too, so changing one of them fails a test.
+- **Vector indexes:** the saved answers hold what each step changed, not the whole
+  schema, so a new migration does not break them.
+- **Plugin service:** the Reader's content hash is masked, because it changes with every
+  edit of that plugin. The sample plugin's hash is compared exactly.
+- **Programs in the sandbox:** `fixtures/host-plugin`, a small Python server, replaces
+  the Node Reader. The WebAssembly Reader is checked against Node's saved answers.
+
+No whole test is gone. These parts are:
+
+| Part | Why |
+|---|---|
+| Node half of `pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js` | Only described Node's database library |
+| Node runs on Rust's indexes in `vector_indexes_pg` | Only checked Node |
+| The recorder in `manifest_parity` | Its answers were already saved |
+
+**Still to do:** `octipus-artifacts` (2 files), `octipus-collab`, `octipus-cli` and the
+`octipus` binary.
 
 ### Step 4. Remove the reference
 
@@ -205,6 +246,9 @@ local models with the old backend's copy, and the Rust list is now the only one.
   checkout. Install Chromium without `npx`.
 - Replace the two upgrade scripts with a test that upgrades a saved database from
   the last Node version.
+- Delete the Node Reader and Research in `plugins/`. Nothing runs their servers any
+  more, but `service_parity.rs` still installs the Reader from there and two browser
+  tests (`tests/web/reader-plugin.spec.ts`, `research-plugin.spec.ts`) load their pages.
 - Update `AGENTS.md` (the last sentence of D14), `AGENT.md`, `docs/TESTING.md`
   and `contract/README.md`.
 

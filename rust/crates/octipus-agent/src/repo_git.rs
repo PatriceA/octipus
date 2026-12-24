@@ -598,7 +598,11 @@ mod tests {
                 .spawn()
                 .unwrap();
             let mut input = child.stdin.take().unwrap();
-            std::io::Write::write_all(&mut input, b"protocol=https\nhost=h\n\n").unwrap();
+            // `git config` reads no input and may be gone before it is written.
+            match std::io::Write::write_all(&mut input, b"protocol=https\nhost=h\n\n") {
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+                written => written.unwrap(),
+            }
             drop(input);
             let out = child.wait_with_output().unwrap();
             Ok::<_, String>(String::from_utf8(out.stdout).unwrap())

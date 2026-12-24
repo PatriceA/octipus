@@ -75,6 +75,7 @@ pub use stage_guard::ran_no_turn;
 mod resilience;
 mod resume_guard;
 mod retained;
+use resilience::merge_entry;
 pub use resilience::{auth_remediation, classify_failure};
 pub use resume_guard::RESUME_WATCHDOG;
 use resume_guard::merge_into;
@@ -2419,10 +2420,7 @@ impl<E: PipelineEffects> PipelineManager<E> {
                         .and_then(|d| d.get(&item.id))
                         .cloned();
                     let entry = existing.unwrap_or_else(|| saved.to_json());
-                    update_pipeline(db, id, PipelineUpdate {
-                        merge: Some(json!({ "deferredItems": merged(latest.as_ref(), "deferredItems", &item.id, entry) })),
-                        ..PipelineUpdate::default()
-                    }).await?;
+                    merge_entry(db, id, "deferredItems", &item.id, entry).await?;
                     update_item(db, &item.id, "pending", None, None, false).await?;
                     cursor = Some(head);
                     current_item = None;
@@ -3985,11 +3983,8 @@ impl<E: PipelineEffects> PipelineManager<E> {
                             )
                             .await;
                     }
-                    update_pipeline(db, &run.id, PipelineUpdate {
-                        merge: Some(json!({ "environmentCorrections": merged(p.as_ref(), "environmentCorrections", attempt_id, json!(1)) })),
-                        ..PipelineUpdate::default()
-                    })
-                    .await?;
+                    merge_entry(db, &run.id, "environmentCorrections", attempt_id, json!(1))
+                        .await?;
                     stage.input.push_str(&format!("\n\nENVIRONMENT REPORT NEEDS CORRECTION (one retry of this stage, not the item): {reason}\nA failed ad-hoc probe is not an environment blocker. Check the correct workspace package cwd and use its installed dependencies (zod may only resolve in packages/shared; tsx may be absent). Use available tools; coordinator-only plan tools are not yours. Run the required contract gates. Report environmentBlocked only if a required gate or a declared toolchain/service is still unavailable; include the exact required command and error. Do not fabricate file changes. Respect run invariants: do not rerun a benchmark without a relevant change or newly recorded rule; report blockedOnDecision when a real user choice is pending."));
                     stage.partial = None;
                 }
@@ -4599,10 +4594,13 @@ impl<E: PipelineEffects> PipelineManager<E> {
                     .await
                     .map(After::Visit);
             }
-            update_pipeline(db, &run.id, PipelineUpdate {
-                merge: Some(json!({ "decisionReuse": merged(p.as_ref(), "decisionReuse", attempt_id, json!(pending.item_id)) })),
-                ..PipelineUpdate::default()
-            })
+            merge_entry(
+                db,
+                &run.id,
+                "decisionReuse",
+                attempt_id,
+                json!(pending.item_id),
+            )
             .await?;
             return Ok(After::Rerun(
                 format!(
@@ -4849,12 +4847,19 @@ impl<E: PipelineEffects> PipelineManager<E> {
             },
         )
         .await?;
+        merge_entry(
+            db,
+            &run.id,
+            "stageProviders",
+            &node.node_key,
+            Value::Object(provider),
+        )
+        .await?;
         update_pipeline(db, &run.id, PipelineUpdate {
             status: (!lane).then_some("paused"),
             summary: (!lane).then_some(summary.as_str()),
             merge: Some(json!({
                 "providerBlock": { "nodeKey": node.node_key, "attemptId": attempt_id, "resetsAt": resets_at, "error": message },
-                "stageProviders": merged(current.as_ref(), "stageProviders", &node.node_key, Value::Object(provider)),
             })),
             ..PipelineUpdate::default()
         }).await?;
@@ -5006,11 +5011,22 @@ impl<E: PipelineEffects> PipelineManager<E> {
             .cloned()
             .unwrap_or_default();
         provider.insert("quota".to_owned(), json!("available"));
-        update_pipeline(&self.db, &run.id, PipelineUpdate {
-            merge: Some(json!({ "stageProviders": merged(p.as_ref(), "stageProviders", &node.node_key, Value::Object(provider)) })),
-            drop: &drop,
-            ..PipelineUpdate::default()
-        })
+        merge_entry(
+            &self.db,
+            &run.id,
+            "stageProviders",
+            &node.node_key,
+            Value::Object(provider),
+        )
+        .await?;
+        update_pipeline(
+            &self.db,
+            &run.id,
+            PipelineUpdate {
+                drop: &drop,
+                ..PipelineUpdate::default()
+            },
+        )
         .await
     }
 
@@ -7606,17 +7622,6 @@ fn truthy(v: &Value) -> bool {
     !matches!(v, Value::Null | Value::Bool(false))
         && v.as_str() != Some("")
         && v.as_f64() != Some(0.0)
-}
-
-/// `{...metadata[key], [entry]: value}`.
-fn merged(p: Option<&PipelineRow>, key: &str, entry: &str, value: Value) -> Value {
-    let mut map = p
-        .and_then(|p| p.metadata.get(key))
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    map.insert(entry.to_owned(), value);
-    Value::Object(map)
 }
 
 /// First `n` UTF-16 units, as `String.prototype.slice(0, n)` (never half a

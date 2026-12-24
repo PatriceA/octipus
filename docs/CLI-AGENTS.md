@@ -664,6 +664,10 @@ a second turn in the same process. Set the environment variable
 messages wait as described next. This switch goes away once the app-server has
 proven itself.
 
+Antigravity can do the same over the
+[Agent Client Protocol](https://agentclientprotocol.com); see
+[Live messages for Antigravity](#live-messages-for-antigravity-acp).
+
 Adapters without live input receive guidance through Octipus tool
 responses or follow-up invocations. A running command is allowed to finish;
 steering does not terminate commands or restart children.
@@ -987,6 +991,27 @@ lookups, without a separate Google API model lookup or key. Model availability
 and vendor credits depend on the logged-in account. `--effort` supports `low`,
 `medium`, `high`, `xhigh` and `max`. By default runs use the stored CLI login;
 explicit `inheritApiKeys` selects Gemini API authentication instead.
+
+#### Live messages for Antigravity (ACP)
+
+By default a message to a running Antigravity agent waits for its next Octipus
+tool result. Set the environment variable `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` and
+restart to run `agy acp` instead (Antigravity 1.5 or newer, tested with 1.6.3).
+A message then joins the running turn, and the model reads it with its next
+request. Conversations continue across both settings.
+
+It is off by default because Antigravity ends every tool call after 3 minutes in
+this mode, and has no setting for that. For a longer call Octipus answers after
+150 seconds that the tool is still running, and gives the model a tool
+`wait_for_tool` to collect the result. The call itself is not repeated. Each
+extra wait costs one model request and counts as a turn, so runs that wait long
+for child agents or builds are better off with the default.
+
+The same private home, settings and `octipus-managed` agent apply. Over ACP
+Antigravity does not report which agent it loaded, so Octipus refuses every
+permission request for a tool that is not its own, and ends the run at the first
+such call. If Antigravity asks for a sign-in, run `agy acp --login` on the
+machine as the user Octipus runs as.
 
 ### What invalidates a stored session
 

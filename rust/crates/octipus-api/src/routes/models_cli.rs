@@ -415,7 +415,12 @@ async fn vendor_cli_catalog(install: &Install<'_>, adapter: &str) -> Option<Vec<
     let ctx = settings::ctx(install.state).await.ok()?;
     let binary = summary::cli_binary(&ctx, adapter).await?;
     let built = {
-        let read_env = |name: &str| provider_discovery::env(install.state, name);
+        // The catalog command needs the settings file of the default launch.
+        let read_env = |name: &str| {
+            (name != "OCTIPUS_ANTIGRAVITY_TRANSPORT")
+                .then(|| provider_discovery::env(install.state, name))
+                .flatten()
+        };
         let env = BuildEnv {
             tmp_dir: std::env::temp_dir(),
             home: std::env::home_dir()?,

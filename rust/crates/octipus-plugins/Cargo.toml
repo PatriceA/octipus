@@ -57,6 +57,7 @@ hyper.workspace = true
 octipus-db.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "process"] }
+sha1.workspace = true
 
 [lints]
 workspace = true

@@ -29,6 +29,9 @@ async fn start(calls: Arc<AtomicUsize>) -> CliToolBridge {
     let execute = Arc::new(move |name: String, args: serde_json::Map<String, Value>| {
         calls.fetch_add(1, Ordering::SeqCst);
         async move {
+            if args.contains_key("slow") {
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            }
             Ok(if name == "fail" {
                 json!({ "isError": true, "content": [{ "type": "text", "text": "failed" }] })
             } else {
@@ -191,6 +194,60 @@ async fn stdio_bridge_lists_and_calls_through_the_rust_bridge() {
             .unwrap()
             .contains("TOOL_NOT_REGISTERED_FOR_AGENT")
     );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let _ = child.kill().await;
+    bridge.close().await;
+}
+
+/// A client that ends long calls by itself gets "still running" in time, and
+/// then the result. The tool runs once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_long_call_is_collected_after_the_limit() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let bridge = start(calls.clone()).await;
+    let mut child = mcp(&bridge, &bridge.key)
+        .env("OCTIPUS_AGENT_CALL_LIMIT_SECONDS", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut ask = async |id: u64, method: &str, params: Value| -> Value {
+        let msg = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        stdin
+            .write_all(format!("{msg}\n").as_bytes())
+            .await
+            .unwrap();
+        loop {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(20), lines.next_line());
+            let line = line.await.unwrap().unwrap().unwrap();
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            if msg["id"] == id {
+                return msg["result"].clone();
+            }
+        }
+    };
+    ask(
+        1,
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": { "name": "test", "version": "1" } }),
+    )
+    .await;
+    let listed = ask(2, "tools/list", json!({})).await;
+    assert_eq!(listed["tools"][0]["name"], "wait_for_tool");
+    let text = |r: &Value| r["content"][0]["text"].as_str().unwrap().to_owned();
+    let call = json!({ "name": "create_note", "arguments": { "slow": true } });
+    let pending = text(&ask(3, "tools/call", call).await);
+    assert!(pending.starts_with("Still running"), "{pending}");
+    let id = pending.split('"').nth(3).unwrap();
+    let wait = json!({ "name": "wait_for_tool", "arguments": { "call": id } });
+    let done = ask(4, "tools/call", wait.clone()).await;
+    assert_eq!(text(&done), r#"create_note {"slow":true}"#);
+    let again = ask(5, "tools/call", wait).await;
+    assert_eq!(again["isError"], true, "collected once");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let _ = child.kill().await;
     bridge.close().await;

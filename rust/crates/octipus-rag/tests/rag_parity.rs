@@ -1,17 +1,19 @@
 //! RAG ranking parity: a fixed corpus with fake (hand-written) embeddings,
-//! searched by Node's `EmbeddingService` (tests/rag-peer.ts) and by this
-//! crate, must give the same rows in the same order with the same scores.
-//! `fixtures/rag-ranking.json` is Node's answer, recorded with
-//! `RECORD_RAG_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Needs Docker and, for the live comparison, the repository's `node_modules`.
+//! searched by this crate, must give the same rows in the same order with the
+//! same scores.
+//! `fixtures/rag-ranking.json` and `fixtures/node-answers/rag.json` hold the
+//! answers, recorded from the old Node backend. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
 
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
+
 use std::path::PathBuf;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_rag::{
     AnyTermOptions, GuestKnowledge, KnowledgeScope, SearchScope, fts_search, hybrid_search,
     hybrid_search_any_term, vector_search,
@@ -123,7 +125,7 @@ fn personal(ws: Option<&str>) -> Value {
     json!({ "kind": "personal", "userId": U1, "workspaceId": ws })
 }
 
-/// The searches, in the peer's op format.
+/// The searches.
 fn ops() -> Vec<Value> {
     let q = "invoice payment";
     let recall = "Please check invoice INV2024 payment reminders for wholesale accounts";
@@ -174,7 +176,7 @@ fn knowledge(v: &Value) -> KnowledgeScope {
     }
 }
 
-/// Run `op` through this crate, serialised like the peer's output.
+/// Run `op` through this crate, serialised like the saved answers.
 async fn rust(db: &PgPool, op: &Value) -> Value {
     let k = knowledge(&op["knowledge"]);
     let query = op["query"].as_str().unwrap();
@@ -249,41 +251,45 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
     out.unwrap()
 }
 
-fn node(pg: &Pg, ops: &[Value]) -> Vec<Value> {
-    let out = node_command(
-        &pg.url,
-        &repo_root().join("rust/crates/octipus-rag/tests/rag-peer.ts"),
+/// `at` as whole hours from the corpus' `now()`: `-720h` is 30 days before it.
+fn from_seed(at: &str, seed: i64) -> String {
+    let ms = chrono::DateTime::parse_from_rfc3339(at)
+        .unwrap()
+        .timestamp_millis()
+        - seed;
+    assert_eq!(ms % 3_600_000, 0, "{at} is not whole hours from the seed");
+    format!("{:+}h", ms / 3_600_000)
+}
+
+/// The corpus' `now()` when row 3, the only verified one, was written, in milliseconds.
+async fn seed_time(db: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT floor(extract(epoch FROM created_at + interval '30 days') * 1000)::bigint
+         FROM embeddings WHERE id = '00000000-0000-4000-8000-000000000003'",
     )
-    .arg(Value::Array(ops.to_vec()).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "rag peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+    .fetch_one(db)
+    .await
+    .unwrap()
 }
 
 /// Numbers compare as f64 (JavaScript prints `0`, serde `0.0`).
 /// `matchedLexemes` comes from a set operation (no order promised): sorted.
-/// With `mask_times`, absolute verification times become `"<set>"`, so the
-/// recorded fixture does not depend on the day it was recorded.
-fn normalise(v: &mut Value, mask_times: bool) {
+/// With `seed`, verification times become their distance from it, as the
+/// recorded answers hold them.
+fn normalise(v: &mut Value, seed: Option<i64>) {
     match v {
-        Value::Array(a) => a.iter_mut().for_each(|x| normalise(x, mask_times)),
+        Value::Array(a) => a.iter_mut().for_each(|x| normalise(x, seed)),
         Value::Object(o) => {
             if let Some(Value::Array(m)) = o.get_mut("matchedLexemes") {
                 m.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
             }
-            if mask_times
+            if let Some(seed) = seed
                 && let Some(t) = o.get_mut("lastVerifiedAt")
-                && !t.is_null()
+                && let Some(at) = t.as_str()
             {
-                *t = json!("<set>");
+                *t = from_seed(at, seed).into();
             }
-            o.values_mut().for_each(|x| normalise(x, mask_times));
+            o.values_mut().for_each(|x| normalise(x, seed));
         }
         // ponytail: 6 decimals, because pgvector's float32 maths differs in
         // the 7th between CPUs (CI runner vs the recording machine).
@@ -296,45 +302,19 @@ fn normalise(v: &mut Value, mask_times: bool) {
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/rag-ranking.json (record with RECORD_RAG_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/rag-ranking.json");
     let mut v: Vec<Value> = serde_json::from_str(&text).unwrap();
     for x in &mut v {
-        normalise(x, true);
+        normalise(x, None);
     }
     v
 }
 
-/// Node and Rust on the same database: equal, scores included; and Node's
-/// answer is still the recorded fixture.
-#[tokio::test]
-async fn rust_ranks_like_node() {
-    let (pg, db) = seeded().await;
-    let ops = ops();
-    let mut from_node = Value::Array(node(&pg, &ops));
-    normalise(&mut from_node, false);
-    for (i, op) in ops.iter().enumerate() {
-        let mut got = rust(&db, op).await;
-        normalise(&mut got, false);
-        assert_eq!(got, from_node[i], "op {i} differs from Node: {op}");
-    }
-    normalise(&mut from_node, true);
-    if std::env::var_os("RECORD_RAG_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        Value::Array(recorded()),
-        "Node's ranking moved away from the recorded fixture"
-    );
-}
-
-/// Rust alone against the recorded Node answer (survives the removal of src/).
+/// Rust against the recorded Node answer.
 #[tokio::test]
 async fn rust_ranks_like_the_recorded_fixture() {
     let (_pg, db) = seeded().await;
+    let seed = seed_time(&db).await;
     let want = recorded();
     let ops = ops();
     assert_eq!(
@@ -344,7 +324,7 @@ async fn rust_ranks_like_the_recorded_fixture() {
     );
     for (i, op) in ops.iter().enumerate() {
         let mut got = rust(&db, op).await;
-        normalise(&mut got, true);
+        normalise(&mut got, Some(seed));
         assert_eq!(
             got, want[i],
             "op {i} differs from the recorded Node ranking: {op}"
@@ -402,11 +382,10 @@ fn fixture_is_not_degenerate() {
     );
 }
 
-/// Exercise boundary inputs against the real Node implementation without
-/// changing the accepted ranking fixture. Each test owns its database.
+/// Boundary inputs against Node's saved answers. Each test owns its database.
 #[tokio::test]
 async fn boundary_searches_match_node() {
-    let (pg, db) = seeded().await;
+    let (_pg, db) = seeded().await;
     let mut cases = Vec::new();
     for function in ["vector", "fts", "hybrid", "anyTerm"] {
         cases.push(json!({"fn": function, "knowledge": personal(None),
@@ -430,11 +409,13 @@ async fn boundary_searches_match_node() {
             "query": "invoice payment", "vector": [1, 0, 0, 0], "limit": 10,
             "perSource": cap}));
     }
-    let mut expected = Value::Array(node(&pg, &cases));
-    normalise(&mut expected, false);
+    let seed = seed_time(&db).await;
+    let mut expected = saved::saved("rag", "boundary searches");
+    normalise(&mut expected, None);
+    assert_eq!(expected.as_array().unwrap().len(), cases.len());
     for (i, op) in cases.iter().enumerate() {
         let mut got = rust(&db, op).await;
-        normalise(&mut got, false);
+        normalise(&mut got, Some(seed));
         assert_eq!(got, expected[i], "boundary case {i}: {op}");
         let rows = got.get("candidates").unwrap_or(&got).as_array().unwrap();
         match i {
@@ -529,7 +510,7 @@ fn keyword_budget_deduplicates_before_truncation_and_uses_unicode_numbers() {
 async fn guest_folder_slugs_match_node() {
     const NOTE_AB: &str = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const NOTE_A_B: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
-    let (pg, db) = seeded().await;
+    let (_pg, db) = seeded().await;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO notes (id, user_id, workspace_id, slug, title, body_sha256) VALUES
          ('{NOTE_AB}', '{U1}', '{W_SPACE}', 'ab', 'AB', 'ab'),
@@ -566,25 +547,21 @@ async fn guest_folder_slugs_match_node() {
         ]
         .map(str::to_owned),
     );
-    let mut cases: Vec<Value> = inputs
-        .iter()
-        .map(|f| json!({"fn": "guestNoteFolders", "folders": [f]}))
-        .collect();
     let guest = json!({"fn": "hybrid", "knowledge": {"kind": "space", "workspaceId": W_SPACE,
         "guest": {"folders": ["a\u{85}b"], "filesRoot": FILES_ROOT}},
         "query": "guest invoice", "vector": [1, 0, 0, 0], "limit": 10});
-    cases.push(guest.clone());
-    let expected = node(&pg, &cases);
+    let slugs = saved::saved("rag", "guest folder slugs");
+    assert_eq!(slugs.as_object().unwrap().len(), inputs.len());
 
-    for (i, input) in inputs.iter().enumerate() {
+    for input in &inputs {
         let slug = octipus_rag::slugify(input);
         let got: Vec<String> = Some(slug).filter(|s| !s.is_empty()).into_iter().collect();
-        assert_eq!(json!(got), expected[i], "slugify({input:?})");
+        assert_eq!(json!(got), slugs[input], "slugify({input:?})");
     }
-    let mut want = expected[inputs.len()].clone();
-    normalise(&mut want, false);
+    let mut want = saved::saved("rag", "guest folder search");
+    normalise(&mut want, None);
     let mut got = rust(&db, &guest).await;
-    normalise(&mut got, false);
+    normalise(&mut got, None);
     assert_eq!(got, want, "guest a<NEL>b search");
     let sources: Vec<_> = got
         .as_array()

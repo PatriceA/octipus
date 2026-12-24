@@ -1,0 +1,12 @@
+{
+  "name": "host-plugin",
+  "version": "1.0.0",
+  "apiVersion": "1.0.0",
+  "title": "Host (test fixture)",
+  "description": "A minimal plugin package for the tests: a separate program that asks the host API for a web page.",
+  "server": { "command": "python3", "args": ["server.py"] },
+  "tools": {
+    "read_url": { "effect": "read", "description": "Fetch a web page through Octipus and return its title" }
+  },
+  "host": ["web:read"]
+}
