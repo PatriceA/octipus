@@ -8230,7 +8230,10 @@
      "skill_id",
      "path"
     ]
-   }
+   },
+   "requires": [
+    "skill_bundles"
+   ]
   },
   {
    "name": "run_skill_script",
@@ -8261,7 +8264,10 @@
      "skill_id",
      "script"
     ]
-   }
+   },
+   "requires": [
+    "skill_bundles"
+   ]
   },
   {
    "name": "update_skill",

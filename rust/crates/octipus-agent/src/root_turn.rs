@@ -645,13 +645,24 @@ impl RootTurnRunner {
                     tracing::warn!(%agent_id, role = %turn.role, "Root agent returned empty — falling back to last send_status_update message");
                     response = last;
                 }
+                // Answered after its tools kept failing: the reply explains,
+                // the task is not done, and the turn says so.
+                let gave_up = outcome.end == crate::runner::RunEnd::GaveUp;
+                let (status, error) = if gave_up {
+                    (
+                        "tool_error",
+                        Some("tool calls kept failing; the task is not done"),
+                    )
+                } else {
+                    ("completed", None)
+                };
                 self.emit(TurnEventKind::WorkerCompleted, turn, completed(json!({})));
-                finish("completed", None).await;
+                finish(status, error.map(str::to_owned)).await;
                 self.swarm(
                     "swarm.node_completed",
                     &agent_id,
                     turn,
-                    terminal("completed", None),
+                    terminal(status, error),
                 );
                 // After the user message, without the closing answer.
                 let mut transcript = agent.turn_transcript();
@@ -663,6 +674,9 @@ impl RootTurnRunner {
                 return TurnResult {
                     response,
                     agent_id,
+                    // ponytail: still Success to the session, so the reply
+                    // reaches every channel and the transcript is kept; the
+                    // turn record and swarm events carry the give-up.
                     outcome: TurnOutcome::Success,
                     transcript,
                     answer_tokens,

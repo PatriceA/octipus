@@ -814,7 +814,11 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
         ("b", "browser__open"),
         ("d", "data__csv_query"),
     ] {
-        assert_eq!(results[id], format!("Tool not found: {name}"));
+        let text = &results[id];
+        assert!(
+            text.starts_with(&format!("Tool not found: {name}. ")),
+            "{text}"
+        );
     }
     assert!(results["bad"].contains("path"), "{}", results["bad"]);
     assert!(results["ok"].contains("tasks"), "{}", results["ok"]);

@@ -153,25 +153,40 @@ async fn failure_streak_nudges_then_disables_tools() {
         { "match": { "tool": "broken" }, "reply": { "toolCalls": [{ "name": "broken", "arguments": {} }] } },
     ]))
     .await;
-    let (tool, _) = recording("broken", Err("disk missing"));
+    let (tool, seen) = recording("broken", Err("disk missing"));
     let mut agent = Agent::new(fake.provider(), config(20), "sys", vec![tool]);
     let out = agent.run("do it").await.unwrap();
     assert_eq!(
         (out.text.as_str(), out.iterations),
         ("The broken tool fails every time: disk missing.", 9)
     );
+    assert_eq!((out.end, seen.lock().unwrap().len()), (RunEnd::GaveUp, 2));
     let notices: Vec<&str> = agent
         .messages()
         .iter()
-        .filter(|m| m.role == Role::User && m.content.starts_with("[SYSTEM] Every tool call"))
+        .filter(|m| m.content.contains("[SYSTEM] Every tool call"))
         .map(|m| m.content.as_str())
         .collect();
     assert_eq!(notices.len(), 2);
+    // The nudge rides on the round's tool result; the tool ran twice (one
+    // retry), the later identical repeats were refused unrun.
+    let nudge = agent
+        .messages()
+        .iter()
+        .find(|m| m.role == Role::Tool && m.content.contains("last 4 rounds failed"))
+        .expect("nudge in a tool result");
+    assert!(nudge.content.starts_with(
+        "Not run: this exact broken call already failed in this run with: disk missing"
+    ));
     assert!(
-        notices[0]
-            .contains("last 4 rounds failed. Recent errors: \"disk missing\". Do not keep trying")
+        nudge.content.contains("\"disk missing\"")
+            && nudge.content.contains("Do not repeat these calls")
     );
-    assert!(notices[1].contains("Tools are now disabled for this run."));
+    assert!(!nudge.content.contains("or stop"));
+    assert!(
+        notices[1].starts_with("[SYSTEM]")
+            && notices[1].contains("Tools are now disabled for this run.")
+    );
     assert_eq!(fake.finish().last().unwrap()["tools"], 0);
 }
 
@@ -385,7 +400,10 @@ async fn unknown_tool_preserves_call_id_and_allows_recovery() {
     assert_eq!(out.text, "Recovered without missing tool.");
     let messages = agent.messages();
     assert_eq!(messages[3].role, Role::Tool);
-    assert_eq!(messages[3].content, "Tool not found: missing");
+    assert_eq!(
+        messages[3].content,
+        "Tool not found: missing. Call only the tools you were given."
+    );
     assert_eq!(
         messages[3].tool_call_id.as_ref(),
         Some(&messages[2].tool_calls[0].id)
