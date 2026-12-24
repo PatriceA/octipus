@@ -13,6 +13,8 @@ mod common;
 mod full_traces;
 #[path = "agent_tools/project_folder.rs"]
 mod project_folder;
+#[path = "agent_tools/steering.rs"]
+mod steering;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -98,7 +100,13 @@ impl Fake {
                         if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
                             tokio::time::sleep(Duration::from_millis(ms)).await;
                         }
-                        let calls = msg.get("tool_calls").cloned();
+                        let mut calls = msg.get("tool_calls").cloned();
+                        // `$CHILD`: the id in the spawn reply just received.
+                        if let Some(c) = &mut calls
+                            && let Some(id) = last.split(r#"dispatchId=\""#).nth(1).and_then(|s| s.get(..36))
+                        {
+                            *c = serde_json::from_str(&c.to_string().replace("$CHILD", id)).unwrap();
+                        }
                         let finish = if calls.is_some() { "tool_calls" } else { "stop" };
                         let usage =
                             json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});

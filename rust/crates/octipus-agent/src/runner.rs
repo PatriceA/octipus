@@ -858,7 +858,7 @@ impl<M: ChatModel> Agent<M> {
         let mut iteration = 0;
         let mut retries = 0;
         loop {
-            max_iterations += self.steering.take_grants();
+            max_iterations = max_iterations.saturating_add(self.steering.take_grants());
             if iteration >= max_iterations {
                 // Guidance that just arrived brought an iteration with it.
                 if !self.steering.close_if_empty() {
