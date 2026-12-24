@@ -652,7 +652,17 @@ write emits `steering_submitted`, and replay emits `steering_delivered`. Inputs
 not acknowledged before process exit are retained for a follow-up. Acknowledged
 input does not prove the requested change was applied. See the
 [Claude CLI reference](https://code.claude.com/docs/en/cli-reference).
-Codex and other adapters without live stdin receive guidance through Octipus tool
+
+Codex runs over its [app-server](https://learn.chatgpt.com/docs/app-server) and
+takes a message into the running turn (`turn/steer`). The model reads it with its
+next request; a running command finishes first. `steering_delivered` means that
+Codex reported the message as read. A message that arrives as the turn ends starts
+a second turn in the same process. Set the environment variable
+`OCTIPUS_CODEX_TRANSPORT=exec` and restart to go back to `codex exec`, where
+messages wait as described next. This switch goes away once the app-server has
+proven itself.
+
+Adapters without live input receive guidance through Octipus tool
 responses or follow-up invocations. A running command is allowed to finish;
 steering does not terminate commands or restart children.
 

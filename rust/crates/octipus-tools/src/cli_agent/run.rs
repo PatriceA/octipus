@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
 use super::args::{BuiltCommand, agy_isolation_error};
+use super::codex_app::CodexApp;
 use super::command::js_prefix;
 use super::parser::{CliOutputParser, CliSignal, is_codex_hook_trust_warning};
 use super::vendors::{grok_tool_isolation_error, muse_protocol_step, vibe_answer};
@@ -111,6 +112,7 @@ pub struct RunOutcome {
 enum IoCmd {
     Write(String),
     EndStdin,
+    Steer(String, String),
     Stop(String),
     Timer(Option<Duration>),
 }
@@ -128,6 +130,14 @@ impl RunIo {
     pub fn write(&mut self, data: String) {
         if self.stdin_open {
             self.cmds.push(IoCmd::Write(data));
+        }
+    }
+
+    /// Hands a message to a CLI that takes them while it works (Codex over
+    /// its app-server); `id` comes back in its read receipt.
+    pub fn steer(&mut self, id: String, text: String) {
+        if self.stdin_open {
+            self.cmds.push(IoCmd::Steer(id, text));
         }
     }
 
@@ -244,6 +254,7 @@ struct State<'p, H: RunHooks> {
     stopped: Option<String>,
     isolation_verified: bool,
     agy_result_received: bool,
+    codex: Option<CodexApp>,
     consecutive_non_json: u32,
     non_json_warned: bool,
 }
@@ -264,6 +275,16 @@ impl<H: RunHooks> State<'_, H> {
                 IoCmd::Write(data) => {
                     if self.stdin_open && self.stopped.is_none() {
                         self.stdin.send(data);
+                    }
+                }
+                IoCmd::Steer(id, text) => {
+                    if let Some(codex) = &mut self.codex
+                        && self.stdin_open
+                        && self.stopped.is_none()
+                    {
+                        for line in codex.steer(&id, &text) {
+                            self.stdin.send(line);
+                        }
                     }
                 }
                 IoCmd::EndStdin => {
@@ -322,6 +343,23 @@ impl<H: RunHooks> State<'_, H> {
                 self.text.push_str(&r.text);
             }
         }
+    }
+
+    /// One translated Codex event: the hooks and the parser, as for a line of
+    /// `codex exec --json`.
+    fn codex_event(&mut self, event: &Value, adapter: &str) {
+        let mut before = Before::Parse;
+        self.with_hooks(|h, io| before = h.before_parse(event, io));
+        if !matches!(before, Before::Skip) {
+            self.parse(event, adapter);
+            let over = self.codex.as_ref().is_some_and(CodexApp::finished);
+            if over && !self.hooks.owns_stdin() {
+                self.stdin_open = false;
+                self.stdin.finish();
+            }
+            self.with_hooks(|h, io| h.after_parse(event, io));
+        }
+        self.with_hooks(H::settle);
     }
 
     /// `this.stop()`: the first reason wins.
@@ -564,14 +602,18 @@ pub async fn run_cli_hooked<H: RunHooks>(
         // reports none in-stream (`prepareMuseHome`).
         isolation_verified: !spec.octipus_tools_only || spec.adapter == "Muse Code",
         agy_result_received: false,
+        codex: built.codex_app.clone().map(CodexApp::new),
         consecutive_non_json: 0,
         non_json_warned: false,
     };
     if let Some(prompt) = &built.stdin_prompt {
         st.stdin.send(prompt.clone());
     }
+    if st.codex.is_some() {
+        st.stdin.send(CodexApp::open());
+    }
     // muse serve: input stays open until the turn ends (`museProtocolStep`).
-    if !built.keep_stdin_open && built.muse_turn.is_none() {
+    if !built.keep_stdin_open && built.muse_turn.is_none() && st.codex.is_none() {
         st.stdin_open = false;
         st.stdin.finish();
     }
@@ -587,6 +629,8 @@ pub async fn run_cli_hooked<H: RunHooks>(
         .timeout
         .filter(|_| spec.active.is_none())
         .map(|t| Instant::now() + t);
+    let open_limit = built.codex_app.as_ref().and_then(|c| c.open_limit);
+    let open_by = open_limit.map(|t| Instant::now() + t);
     let mut active_check = tokio::time::interval(ACTIVE_CHECK);
     let mut poll = tokio::time::interval_at(Instant::now() + POLL, POLL);
     let mut kill_at: Option<Instant> = None;
@@ -680,6 +724,17 @@ pub async fn run_cli_hooked<H: RunHooks>(
                         st.stdin.finish();
                     }
                 }
+                if let Some(codex) = &mut st.codex {
+                    st.consecutive_non_json = 0;
+                    let step = codex.step(&event);
+                    for line in step.write {
+                        st.stdin.send(line);
+                    }
+                    for event in step.events {
+                        st.codex_event(&event, &spec.adapter);
+                    }
+                    continue;
+                }
                 let mut before = Before::Parse;
                 st.with_hooks(|h, io| before = h.before_parse(&event, io));
                 let kind = event.get("type").and_then(Value::as_str).map(str::to_owned);
@@ -754,6 +809,11 @@ pub async fn run_cli_hooked<H: RunHooks>(
                 let ms = spec.timeout.unwrap_or_default().as_millis();
                 st.stop(format!("CLI agent {} timed out after {ms}ms of active work", spec.display_name));
             }
+            () = async { if let Some(t) = open_by { sleep_until(t).await } else { std::future::pending().await } }, if !stopped_now && st.codex.as_ref().is_some_and(|c| !c.opened()) => {
+                let reason = format!("Codex did not open a session within {} seconds.", open_limit.unwrap_or_default().as_secs());
+                st.run_error.get_or_insert(reason.clone());
+                st.stop(reason);
+            }
             _ = poll.tick(), if !stopped_now => {
                 st.with_hooks(|h, io| { h.poll(io); h.settle(io); });
             }
@@ -822,6 +882,13 @@ pub async fn run_cli_hooked<H: RunHooks>(
     {
         st.run_error =
             Some("Antigravity exited without a terminal result; completion is unverified.".into());
+    }
+    if st.codex.as_ref().is_some_and(|c| !c.finished())
+        && st.run_error.is_none()
+        && st.stopped.is_none()
+        && exit_code == Some(0)
+    {
+        st.run_error = Some("Codex exited before its turn ended; completion is unverified.".into());
     }
     let lost = st.parser.open_background_tasks();
     if !lost.is_empty() {

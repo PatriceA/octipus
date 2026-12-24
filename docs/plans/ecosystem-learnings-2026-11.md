@@ -49,7 +49,7 @@ status in the session list and launcher (#644, #648).
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
 | E1–E5 | Not started | |
-| F2 Codex app-server | Not started | Root runs use `codex exec --json` (`cli_agent/args.rs:769-773`) |
+| F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
 | F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |

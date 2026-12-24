@@ -16,6 +16,7 @@
 #   @burst <count>   emit the next count protocol lines in one stdout write
 #   @wait <name>     wait until <root>/<name> exists (the test's actions are done)
 #   @muse-log        write muse's session log for the stdin's sessionId
+#   __MSG__          replaced by the last clientUserMessageId on stdin (Codex)
 #   __SID__          replaced by the first sessionId the worker sent on stdin
 root="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "$1 $2 $3" = "mcp list --json" ]; then cat "$root/codex-mcp.json"; exit 0; fi
@@ -33,6 +34,7 @@ env | grep -E '^(HOME|PATH|TMPDIR|TMP|TEMP|OCTIPUS_AGENT_URL|OCTIPUS_AGENT_KEY|n
 [ -n "$VIBE_HOME" ] && [ -f "$VIBE_HOME/config.toml" ] && cp "$VIBE_HOME/config.toml" "$out/vibe-config"
 : > "$out/stdin"
 field() { printf '%s' "$1" | sed -n "s/.*\"$2\":\"\\([^\"]*\\)\".*/\\1/p"; }
+msg() { grep -o '"clientUserMessageId":"[^"]*"' "$out/stdin" | tail -1 | cut -d'"' -f4; }
 sid() { grep -o '"sessionId":"[^"]*"' "$out/stdin" | head -1 | cut -d'"' -f4; }
 while IFS= read -r line <&3 || [ -n "$line" ]; do
   case "$line" in
@@ -54,7 +56,7 @@ while IFS= read -r line <&3 || [ -n "$line" ]; do
     '@wait '*) while [ ! -e "$root/${line#@wait }" ]; do sleep 0.02; done ;;
     '@muse-log') log="${XDG_DATA_HOME:-$HOME/.local/share}/muse/sessions/2026/01/01/$(sid)"
       mkdir -p "$log"; : > "$log/session.jsonl" ;;
-    *) line="${line//__CWD__/$PWD}"; printf '%s\n' "${line//__SID__/$(sid)}" ;;
+    *) line="${line//__CWD__/$PWD}"; [[ "$line" == *__MSG__* ]] && line="${line//__MSG__/$(msg)}"; printf '%s\n' "${line//__SID__/$(sid)}" ;;
   esac
 done 3< "$root/spawns/$n.txt"
 cat >> "$out/stdin"

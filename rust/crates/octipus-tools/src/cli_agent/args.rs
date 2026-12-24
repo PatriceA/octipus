@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use octipus_models::js::{number_to_string, stringify, utf16_len};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::parser::{resolve_path, truthy};
@@ -143,6 +143,8 @@ pub struct BuiltCommand {
     pub cleanup_paths: Vec<PathBuf>,
     /// Muse Code: the turn, written once the session is open (`museTurn`).
     pub muse_turn: Option<String>,
+    /// Codex over its app-server: what to open and send (`CodexApp`).
+    pub codex_app: Option<super::codex_app::CodexLaunch>,
 }
 
 /// `CLI_SPACE_MODES`: the locked mode of an adapter, if it has one.
@@ -749,6 +751,99 @@ fn json_str(s: &str) -> String {
     stringify(&json!(s))
 }
 
+/// The instructions and the prompt in one text. A resumed thread has the
+/// instructions already and gets only their per-turn tail.
+fn codex_prompt(system: Option<&str>, resumed: bool, prompt: &str) -> String {
+    let system = system.unwrap_or_default();
+    let instructions = match (resumed, volatile_marker(system)) {
+        (true, Some(at)) => &system[at..],
+        (true, None) => "",
+        (false, _) => system,
+    };
+    [instructions, prompt]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n---\n\n")
+}
+
+/// The run's bridge server name, and the host's own servers to switch off.
+fn codex_namespace(c: &CliConnection) -> Result<(String, &[NamedServer]), String> {
+    let Some(configured) = c.codex_mcp_servers.as_ref() else {
+        return Err("Scoped Codex launch requires discovered MCP configuration; refusing to launch an unscoped CLI run".into());
+    };
+    let seed = c.conversation_id.as_deref().unwrap_or(&c.url);
+    let hex = hex(&Sha256::digest(seed.as_bytes()));
+    let namespace = format!("octipus_run_{}", &hex[..16]);
+    if configured.iter().any(|s| s.name == namespace) {
+        return Err("Octipus MCP namespace conflicts with host configuration".into());
+    }
+    Ok((namespace, configured))
+}
+
+/// The thread settings of a run over `codex app-server`: what [`build_codex`]
+/// passes to `codex exec` as flags.
+fn codex_app_launch(
+    env: &BuildEnv<'_>,
+    c: &CliConnection,
+    settings: &CliSettings,
+    sandbox: &str,
+    model: Option<String>,
+) -> Result<super::codex_app::CodexLaunch, String> {
+    let (namespace, configured) = codex_namespace(c)?;
+    let mut servers: Map<String, Value> = configured
+        .iter()
+        .map(|s| (s.name.clone(), json!({ "enabled": false })))
+        .collect();
+    servers.insert(
+        namespace,
+        json!({ "command": env.mcp.command, "args": env.mcp.args,
+            "env_vars": ["OCTIPUS_AGENT_URL", "OCTIPUS_AGENT_KEY"],
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": CLI_BRIDGE_TOOL_TIMEOUT_SECONDS }),
+    );
+    let features: Map<String, Value> = CODEX_NATIVE_SUBAGENT_FEATURES
+        .iter()
+        .map(|f| ((*f).to_owned(), json!(false)))
+        .collect();
+    let mut config = json!({ "mcp_servers": servers, "features": features });
+    if sandbox == "workspace-write" && !locked(Some(c)) && !c.writable_runtime_paths.is_empty() {
+        config["sandbox_workspace_write"] = json!({ "writable_roots": c.writable_runtime_paths });
+    }
+    if let Some(effort) = settings.effort.as_ref().filter(|e| !e.is_empty()) {
+        config["model_reasoning_effort"] = json!(effort);
+    }
+    if c.shell_guard {
+        // The app-server ignores `--dangerously-bypass-hook-trust` and then
+        // skips the untrusted hook; this key is the same switch.
+        config["bypass_hook_trust"] = json!(true);
+        config["hooks"] = json!({ "PreToolUse": [{
+            "matcher": super::shell_guard::SHELL_GUARD_TOOL_MATCHER,
+            "hooks": [{ "type": "command", "command": env.hook()? }] }] });
+    }
+    let mut thread = Map::new();
+    // As `codex exec`: Octipus's own tools ask through the bridge.
+    thread.insert("approvalPolicy".into(), json!("never"));
+    thread.insert("sandbox".into(), json!(sandbox));
+    thread.insert("config".into(), config);
+    if let Some(cwd) = &c.working_directory {
+        thread.insert("cwd".into(), json!(cwd));
+    }
+    if let Some(model) = model {
+        thread.insert("model".into(), json!(model));
+    }
+    Ok(super::codex_app::CodexLaunch {
+        resume: None,
+        thread,
+        input: c
+            .images
+            .iter()
+            .map(|i| json!({ "type": "localImage", "path": i.path }))
+            .collect(),
+        open_limit: Some(super::codex_app::OPEN_LIMIT),
+    })
+}
+
 #[allow(clippy::too_many_lines)] // one adapter, flag by flag as Node
 fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
     let BuildRequest {
@@ -766,6 +861,29 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
         resolve_codex_sandbox_mode(settings.permission_mode.as_deref())?
     };
     let resumed = resume.filter(|r| !r.is_first_run);
+    if let Some(c) = connection
+        && env.var("OCTIPUS_CODEX_TRANSPORT").as_deref() != Some("exec")
+    {
+        let input = codex_prompt(system_prompt, resumed.is_some(), &prompt);
+        let extra = settings.extra_args.iter().flatten();
+        let mut launch = codex_app_launch(env, c, settings, &sandbox, model)?;
+        launch.resume = resumed.map(|r| r.id.clone());
+        launch
+            .input
+            .insert(0, json!({ "type": "text", "text": input }));
+        launch
+            .thread
+            .insert("ephemeral".into(), json!(resume.is_none()));
+        return Ok(BuiltCommand {
+            binary: "codex".into(),
+            args: std::iter::once("app-server".to_owned())
+                // The other allowed flag, `--color`, is for `exec` only.
+                .chain(extra.filter(|a| *a == "--strict-config").cloned())
+                .collect(),
+            codex_app: Some(launch),
+            ..BuiltCommand::default()
+        });
+    }
     let mut args: Vec<String> = match resumed {
         Some(r) => vec!["exec".into(), "resume".into(), r.id.clone()],
         None => vec!["exec".into()],
@@ -795,9 +913,7 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
         args.extend(["--disable".into(), feature.into()]);
     }
     if let Some(c) = connection {
-        let Some(configured) = c.codex_mcp_servers.as_ref() else {
-            return Err("Scoped Codex launch requires discovered MCP configuration; refusing to launch an unscoped CLI run".into());
-        };
+        let (namespace, configured) = codex_namespace(c)?;
         let mut servers: Vec<String> = configured
             .iter()
             .map(|s| format!("{}={{enabled=false}}", json_str(&s.name)))
@@ -808,13 +924,6 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
             json_str(&env.mcp.command),
             launch_args.join(", ")
         );
-        let seed = c.conversation_id.as_deref().unwrap_or(&c.url);
-        let digest = Sha256::digest(seed.as_bytes());
-        let hex = hex(&digest);
-        let namespace = format!("octipus_run_{}", &hex[..16]);
-        if configured.iter().any(|s| s.name == namespace) {
-            return Err("Octipus MCP namespace conflicts with host configuration".into());
-        }
         servers.push(format!("{namespace}={server}"));
         args.extend([
             "-c".into(),
@@ -856,18 +965,9 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
         stdin_prompt,
         ..BuiltCommand::default()
     };
-    if let Some(system) = system_prompt.filter(|s| !s.is_empty()) {
-        let instructions = match (resumed, volatile_marker(system)) {
-            (Some(_), Some(at)) => &system[at..],
-            (Some(_), None) => "",
-            (None, _) => system,
-        };
-        let combined = [instructions, prompt.as_str()]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n---\n\n");
+    if system_prompt.is_some_and(|s| !s.is_empty()) {
         args.push("-".into());
+        let combined = codex_prompt(system_prompt, resumed.is_some(), &prompt);
         return Ok(codex(args, Some(combined)));
     }
     if prompt.contains('\n') || utf16_len(&prompt) > 1024 {
@@ -1039,6 +1139,7 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         cwd: Some(cwd),
         cleanup_paths: vec![home],
         muse_turn: None,
+        codex_app: None,
     })
 }
 

@@ -483,6 +483,8 @@ fn process_env(root: &Path, scenario: &str) -> Vec<(String, String)> {
             root.join("tmp").to_string_lossy().into_owned(),
         ),
         ("NODE_ENV".into(), "test".into()),
+        // Node ran `codex exec`; its recordings are compared with that.
+        ("OCTIPUS_CODEX_TRANSPORT".into(), "exec".into()),
         ("LOG_LEVEL".into(), "fatal".into()),
     ]
 }
