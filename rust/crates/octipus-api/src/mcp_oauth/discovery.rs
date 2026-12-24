@@ -457,6 +457,9 @@ pub(super) async fn discover(guard: &Guard, server: &Url, sse: bool) -> Result<S
 }
 
 #[cfg(test)]
+mod catalog;
+
+#[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;

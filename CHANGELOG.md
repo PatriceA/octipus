@@ -128,6 +128,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
+  vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
+  what each vendor asks for. See
+  [Hosted servers](docs/MCP-INTEGRATION.md#hosted-servers).
+
 - **Sign in to remote MCP servers.** Hosted MCP servers that use OAuth now get a
   **Sign in** button on the MCP page. Octipus finds the sign-in service,
   registers itself, stores the tokens encrypted and renews them. If a service
