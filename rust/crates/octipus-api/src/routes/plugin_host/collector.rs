@@ -526,8 +526,9 @@ impl Picker<'_> {
                 "Your rules deny reads of the selected repository.",
             )));
         }
+        // Every part of the repository in what both sides approved.
         let git =
-            |args: &'static [&'static str], ok: &'static [i32]| run_git(&roots, &cwd, args, ok);
+            |args: &'static [&'static str], ok: &'static [i32]| run_git(approved, &cwd, args, ok);
         let common = match git(
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
             &[0],

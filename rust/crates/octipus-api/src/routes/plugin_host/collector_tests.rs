@@ -260,6 +260,29 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
     git(&upstream, &["commit", "-q", "-m", "upstream only"]);
     let ahead = git(&upstream, &["rev-parse", "HEAD"]);
 
+    // The transfer updates refs in the repository, which starts this hook.
+    let hook = repo.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::copy(&signer, &hook).unwrap();
+    git(
+        &repo,
+        &[
+            "config",
+            "core.hooksPath",
+            hook.parent().unwrap().to_str().unwrap(),
+        ],
+    );
+    // One that takes objects from a folder of the environment which the
+    // admin did not approve for the plugin.
+    let private = dir.with_extension("private");
+    std::fs::create_dir_all(&private).unwrap();
+    git(&private, &["init", "-q"]);
+    let borrows = dir.join("borrows");
+    std::fs::create_dir_all(&borrows).unwrap();
+    git(&borrows, &["init", "-q"]);
+    let objects = format!("{}\n", private.join(".git/objects").display());
+    std::fs::write(borrows.join(".git/objects/info/alternates"), objects).unwrap();
+
     let seen = Arc::new(Mutex::new(Vec::new()));
     let origin = tracker(Arc::clone(&seen), upstream.clone()).await;
     let file = dir.join("credential-connections.json");
@@ -278,7 +301,7 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
     }
     vault_row(&pool, "tracker-token", SECRET, &json!({})).await;
     vault_row(&pool, "stale-token", "revoked-s3cret", &json!({})).await;
-    let envs = json!([{"id": "env1", "name": "Host", "userId": USER, "backend": "host", "enabled": true, "roots": [root]}]);
+    let envs = json!([{"id": "env1", "name": "Host", "userId": USER, "backend": "host", "enabled": true, "roots": [root, private]}]);
     sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', $1, 'json', 'security')")
         .bind(envs.to_string())
         .execute(&pool)
@@ -309,6 +332,15 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
         (HOST_API_EGRESS_KEY_HEADER, key.key()),
         ("authorization", bearer.as_str()),
     ];
+
+    for (name, wanted) in [("demo", None), ("borrows", Some("outside the folders"))] {
+        let uri = format!(
+            "/api/plugin-host/collector/repositories?environmentId=env1&root={root}&repository={root}/{name}"
+        );
+        let (s, b, _) = send(&app, "GET", &uri, None, &h, "10.9.6.1").await;
+        assert_eq!(s == StatusCode::OK, wanted.is_none(), "{b}");
+        assert!(b.to_string().contains(wanted.unwrap_or("release")), "{b}");
+    }
 
     let request = json!({
         "environmentId": "env1",
@@ -501,5 +533,6 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
     assert_eq!(jobs, 1);
     assert!(!marker.exists(), "nothing the repository names ran");
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&private);
     let _ = std::fs::remove_dir_all(&upstream);
 }
