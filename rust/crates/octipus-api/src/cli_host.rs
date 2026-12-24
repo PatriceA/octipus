@@ -444,6 +444,9 @@ pub(crate) async fn provider_env(
     if tool.adapter == "Claude Code" && tool.name != "Claude Code" {
         return crate::routes::models::cli::provider_env(state, tool, settings).await;
     }
+    if tool.adapter == "Antigravity" && settings.gemini_api_key() {
+        return crate::routes::models::cli::gemini_env(state).await;
+    }
     Ok(Vec::new())
 }
 
@@ -1706,6 +1709,10 @@ impl RunHost for Host {
         ok(Ok(()))
     }
 }
+
+#[cfg(test)]
+#[path = "cli_host_sign_in_tests.rs"]
+mod sign_in_tests;
 
 #[cfg(test)]
 mod tests {

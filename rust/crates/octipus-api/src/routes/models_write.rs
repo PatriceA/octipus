@@ -124,6 +124,13 @@ fn validate_metadata(model_id: &str, metadata: &Value) -> Result<(), Reply> {
         })
         .transpose()?;
     if let Some(tool) = cli_tool_for(model_id) {
+        if let Some(sign_in) = config.get("signIn")
+            && (tool.adapter != "Antigravity" || sign_in != args::GOOGLE_CLOUD_SIGN_IN)
+        {
+            return Err(bad(
+                "signIn can only be \"google-cloud\", on an Antigravity model. Leave it out for the CLI's own login or an API key.",
+            ));
+        }
         if let Some(extra) = extra {
             args::validate_scoped_extra_args(tool.adapter, &extra).map_err(bad)?;
         }
