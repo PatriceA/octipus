@@ -236,7 +236,7 @@ pub(crate) async fn daily_spend(
         "SELECT coalesce(sum(used), 0)::bigint FROM (
            SELECT greatest(c.input_tokens + c.output_tokens - coalesce(c.cached_input_tokens, 0), 0)::bigint AS used FROM cost_log c
             WHERE c.user_id::text = $1 AND c.workspace_id::text = $2 AND c.created_at >= {DAY}
-              AND (c.request_type = 'companion-briefing' OR EXISTS (SELECT 1 FROM companion_wakes w JOIN companion_settings s ON s.id = w.settings_id
+              AND (c.request_type IN ('companion-briefing', 'companion-lookaround') OR EXISTS (SELECT 1 FROM companion_wakes w JOIN companion_settings s ON s.id = w.settings_id
                 WHERE w.session_id::text = c.session_id::text AND s.user_id::text = $1 AND s.workspace_id::text = $2
                   AND w.started_at <= c.created_at AND c.created_at <= coalesce(w.finished_at, w.lease_until)))
            UNION ALL SELECT coalesce(a.billable_tokens, a.total_tokens, 0)::bigint FROM agents a

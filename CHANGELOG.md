@@ -219,6 +219,12 @@ labels reflect blast radius, not contract guarantees.
   It replaces the Project desk with its state filters and session inspector. See
   [Project home](docs/WORKSPACE_DESK.md#project-home).
 
+- **Companion suggestions.** Turn on look-around on the Companion page and twice a
+  day your Companion model proposes up to five things to ask it, from your open
+  goals, to-dos and recent conversation titles. They appear on Today; one click
+  sends the request shown, or drops it for good. It is off by default. See
+  [docs/COMPANION-SUPERVISION.md](docs/COMPANION-SUPERVISION.md#look-around-suggestions).
+
 - **The companion moves with what it is doing.** It hops when work is done,
   shakes when something was interrupted, tilts when it needs you and bobs while
   it works. It leans toward the pointer in the appearance preview and the setup

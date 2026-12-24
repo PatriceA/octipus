@@ -10,6 +10,7 @@ import { WhichOne } from '@/components/ui/which-one';
 import { api } from '@/lib/api';
 import { useWorkspace } from '@/lib/workspace-context';
 import { GoalRecovery } from '@/components/companion/goal-recovery';
+import { LookAroundSwitch } from '@/components/companion/look-around';
 import { SupervisionSettings } from '@/components/companion/supervision-settings';
 import type { CompanionGoalView as CompanionGoal, CompanionLinkView as CompanionSessionLink, CompanionActionView as CompanionAction, CompanionInstructionView, CompanionReportView } from '../../../src/shared/companion-supervision';
 
@@ -95,6 +96,7 @@ function CompanionWorkspacePage() {
     ]} />}
     {!personal ? <p>Choose a personal workspace to supervise your projects.</p> : <>
       {onSupervision && activeWorkspace && <SupervisionSettings key={activeWorkspace.id} workspaceId={activeWorkspace.id} models={models.data?.models ?? []} />}
+      {onSupervision && activeWorkspace && <LookAroundSwitch key={`look-${activeWorkspace.id}`} workspaceId={activeWorkspace.id} />}
       {onGoals && (error || goals.error || detail.error || actions.error) && <p role="alert" className="text-error">{error || (goals.error || detail.error || actions.error)?.message}</p>}
       {onGoals && <WhichOne />}
       {onGoals && <details className="space-y-3 rounded-lg border border-outline-variant p-3">

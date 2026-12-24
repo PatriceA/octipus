@@ -821,6 +821,113 @@ pub(crate) async fn get_settings(
     )
 }
 
+/// `GET /companion/suggestions`: look-around's switch, its last run and the
+/// cards still to decide.
+pub(crate) async fn suggestions(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+) -> Result<Reply, Failure> {
+    done(
+        async {
+            let s = scope(&p, false)?;
+            let db = state.db().map_err(|error| internal(&error.to_string()))?;
+            let found: String = sqlx::query_scalar(
+                "SELECT json_build_object(
+                   'enabled', coalesce(l.enabled, false), 'lastRunAt', l.last_run_at, 'lastError', l.last_error,
+                   'suggestions', coalesce((SELECT json_agg(json_build_object('id', c.id, 'title', c.title, 'why', c.why,
+                       'ask', c.ask, 'link', c.link, 'createdAt', c.created_at) ORDER BY c.created_at)
+                     FROM companion_suggestions c
+                    WHERE c.user_id = $1::uuid AND c.workspace_id = $2::uuid AND c.state = 'open'), '[]'::json))::text
+                 FROM (SELECT 1) one LEFT JOIN companion_lookaround l
+                   ON l.user_id = $1::uuid AND l.workspace_id = $2::uuid",
+            )
+            .bind(&s.user)
+            .bind(&s.ws)
+            .fetch_one(db)
+            .await?;
+            serde_json::from_str(&found).map_err(|error| internal(&error.to_string()))
+        }
+        .await,
+    )
+}
+
+/// `PUT /companion/suggestions` `{enabled}`: look-around on or off. Off also
+/// clears the cards.
+pub(crate) async fn put_suggestions(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = object_body(&headers, &bytes)?;
+    let enabled = member(&b, "enabled")?.as_bool().ok_or_else(invalid)?;
+    done(
+        async {
+            let s = scope(&p, true)?;
+            let db = state.db().map_err(|error| internal(&error.to_string()))?;
+            sqlx::query(
+                "INSERT INTO companion_lookaround (user_id, workspace_id, enabled) VALUES ($1::uuid, $2::uuid, $3)
+                 ON CONFLICT (user_id, workspace_id) DO UPDATE SET enabled = $3, last_error = NULL",
+            )
+            .bind(&s.user)
+            .bind(&s.ws)
+            .bind(enabled)
+            .execute(db)
+            .await?;
+            if !enabled {
+                sqlx::query(
+                    "UPDATE companion_suggestions SET state = 'expired', decided_at = now()
+                      WHERE user_id = $1::uuid AND workspace_id = $2::uuid AND state = 'open'",
+                )
+                .bind(&s.user)
+                .bind(&s.ws)
+                .execute(db)
+                .await?;
+            }
+            Ok(json!({ "enabled": enabled }))
+        }
+        .await,
+    )
+}
+
+/// `POST /companion/suggestions/{id}` `{action: "accept" | "dismiss"}`. The
+/// answer to an accept carries `ask`: the client sends it as the owner's own
+/// message.
+pub(crate) async fn decide_suggestion(
+    State(state): State<Arc<AppState>>,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Reply, Failure> {
+    let b = object_body(&headers, &bytes)?;
+    let decided = match member(&b, "action")?.as_str() {
+        Some("accept") => "accepted",
+        Some("dismiss") => "dismissed",
+        _ => return Err(invalid()),
+    };
+    done(
+        async {
+            let s = scope(&p, true)?;
+            let db = state.db().map_err(|error| internal(&error.to_string()))?;
+            let ask: Option<String> = sqlx::query_scalar(
+                "UPDATE companion_suggestions SET state = $4, decided_at = now()
+                  WHERE id::text = $1 AND user_id = $2::uuid AND workspace_id = $3::uuid AND state = 'open'
+                 RETURNING ask",
+            )
+            .bind(&id)
+            .bind(&s.user)
+            .bind(&s.ws)
+            .bind(decided)
+            .fetch_optional(db)
+            .await?;
+            let ask = ask.ok_or_else(|| fail("not_found", "That suggestion is no longer open"))?;
+            Ok(json!({ "state": decided, "ask": ask }))
+        }
+        .await,
+    )
+}
+
 /// `PUT /companion/settings` (`CompanionService.saveSettings`).
 pub(crate) async fn put_settings(
     State(state): State<Arc<AppState>>,
