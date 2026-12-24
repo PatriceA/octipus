@@ -227,6 +227,19 @@ async fn account_models(
     out
 }
 
+/// The Gemini API key of an Antigravity row that runs on one: the server's
+/// variable, else the key saved on the Secrets page.
+///
+/// # Errors
+/// No key is configured.
+pub(crate) async fn gemini_env(state: &AppState) -> Result<Vec<(String, String)>, String> {
+    let install = Install { state };
+    let key = provider_discovery::key(&install, "system", "GEMINI_API_KEY", "gemini_api_key")
+        .await
+        .ok_or("Antigravity: no Gemini API key configured. Add gemini_api_key on the Secrets page or set GEMINI_API_KEY.")?;
+    Ok(vec![("GEMINI_API_KEY".into(), key)])
+}
+
 /// `toolConfig.buildEnv(settings)` of the z.ai GLM / Kimi variants: the
 /// Anthropic-compatible endpoint, the vendor key and the account model, as
 /// env pairs for the `claude` binary.

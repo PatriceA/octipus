@@ -1004,8 +1004,26 @@ execution are not supported.
 The Models page gets its choices from `agy models`, with coalesced cached
 lookups, without a separate Google API model lookup or key. Model availability
 and vendor credits depend on the logged-in account. `--effort` supports `low`,
-`medium`, `high`, `xhigh` and `max`. By default runs use the stored CLI login;
-explicit `inheritApiKeys` selects Gemini API authentication instead.
+`medium`, `high`, `xhigh` and `max`.
+
+#### Antigravity sign-in
+
+**Models → Edit → Sign-in** offers three ways. None is blocked.
+
+| Sign-in | What it uses | Stored on the model |
+|---|---|---|
+| Google account (default) | The login of this machine. Sign in once by running `agy` as the user Octipus runs as. See [Subscription logins and provider terms](#subscription-logins-and-provider-terms) | nothing |
+| Gemini API key | `GEMINI_API_KEY` of the server, else `gemini_api_key` from the Secrets page | `cliAgent.inheritApiKeys: true` |
+| Google Cloud (Gemini Enterprise, formerly Vertex AI) | [Application default credentials](https://antigravity.google/docs/business/authentication) of the server | `cliAgent.signIn: "google-cloud"` |
+
+For Google Cloud, run `gcloud auth application-default login` as the user
+Octipus runs as, or point `GOOGLE_APPLICATION_CREDENTIALS` to a service account
+file. The project is the `quota_project_id` of the credentials, else
+`GOOGLE_CLOUD_PROJECT` of the server, else the service account's own.
+`GOOGLE_CLOUD_LOCATION` is optional (`global`, `us` or `eu`). Without a project
+Octipus refuses the run, because `agy` would use the service for personal
+accounts instead. The `vertex_service_account` secret of the Vertex API provider
+is not used here.
 
 #### Live messages for Antigravity (ACP)
 

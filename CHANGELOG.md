@@ -128,6 +128,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Choose how Antigravity signs in.** Models → Edit offers the Google account, a
+  Gemini API key and Google Cloud (Gemini Enterprise, formerly Vertex AI). The API
+  key saved on the Secrets page now works too, not only `GEMINI_API_KEY`. See
+  [CLI agents](docs/CLI-AGENTS.md#antigravity-sign-in).
+
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
   Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
