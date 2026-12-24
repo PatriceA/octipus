@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'r
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { desktopSettingsGroups } from '@/components/settings/settings-map';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
+import { useHomeView } from '@/hooks/useHomeView';
 import { openQuickAddTodo } from '@/components/todos/quick-add-dialog';
 import { useAuth } from '@/lib/auth-context';
 import { useRooms } from '@/lib/rooms';
@@ -60,6 +61,7 @@ function matches(entry: Destination, query: string) {
 
 export function WorkspaceDock() {
   const { activeWorkspace, access } = useWorkspace();
+  const homeLabel = useHomeView().startsHere ? 'Project home' : 'Desktop';
   const { user } = useAuth();
   const desktop = useDesktopPanes();
   const location = useLocation();
@@ -377,7 +379,7 @@ export function WorkspaceDock() {
         <img src="/companion-mark.svg" width="32" height="32" alt="" />
       </PaneControl>
       <span className="workspace-dock-divider" aria-hidden />
-      <Link href="/" aria-label="Desktop" title="Desktop" aria-current={location.pathname === '/' ? 'page' : undefined}><House size={18} aria-hidden /></Link>
+      <Link href="/" aria-label={homeLabel} title={homeLabel} aria-current={location.pathname === '/' ? 'page' : undefined}><House size={18} aria-hidden /></Link>
       <PaneControl onClick={() => show('', true)} aria-label="Add a window" aria-haspopup="dialog"><Plus size={19} aria-hidden /></PaneControl>
       {sessionEntry && <Link href={sessionEntry.href} onClick={event => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

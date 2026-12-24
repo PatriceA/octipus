@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { WorkspaceRun } from '../../../src/shared/workspace-desk';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
+import { useCompanionConversation } from '@/hooks/useCompanionConversation';
 import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
@@ -38,9 +39,6 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   const drag = useRef<{ pointer: number; x: number; y: number; start: CompanionPosition; moved: boolean } | null>(null);
   const [offset, setOffset] = useState<CompanionPosition | null>(null);
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const settings = useCompanionChat();
   const connection = useGatewayStatus();
   const id = settings.data?.supervisorSessionId;
@@ -49,30 +47,8 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     queryKey: ['workspace-live-work', workspaceId],
     enabled: false,
   });
-  const conversation = useQuery({
-    queryKey: ['desktop-companion-messages', workspaceId, id],
-    queryFn: () => api.get<{ messages: { id: string; role: string; content: string }[] }>(
-      `/sessions/${encodeURIComponent(id!)}/messages?roles=user,assistant&page=true&limit=12`,
-    ),
-    enabled: open && !!id,
-    refetchInterval: open ? 15000 : false,
-    retry: false,
-  });
-  async function send() {
-    const message = text.trim();
-    if (!id || !message || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      await api.post('/chat', { sessionId: id, message, outputMode: 'inline' });
-      setText(current => current.trim() === message ? '' : current);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      void conversation.refetch();
-      setBusy(false);
-    }
-  }
+  const { conversation, text, setText, sending, error, send } = useCompanionConversation({ workspaceId, sessionId: id, active: open, limit: 12 });
+  const busy = sending !== null;
 
   const sessions = updates ? snapshot.data?.sessions ?? [] : [];
   const blockers = sessions.filter(session => session.needsInput);

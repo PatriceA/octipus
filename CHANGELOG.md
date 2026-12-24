@@ -211,6 +211,14 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A workspace opens as a project.** A personal workspace other than your default
+  one now opens on its project home: the Companion conversation, and your goals
+  and chats grouped by what they need, such as Needs you, Working and Ready for
+  review. On a phone these are two tabs. Mark a goal reviewed once you have seen
+  its result. With Companion off, one card sets it up and the list still works.
+  It replaces the Project desk with its state filters and session inspector. See
+  [Project home](docs/WORKSPACE_DESK.md#project-home).
+
 - **The companion moves with what it is doing.** It hops when work is done,
   shakes when something was interrupted, tilts when it needs you and bobs while
   it works. It leans toward the pointer in the appearance preview and the setup

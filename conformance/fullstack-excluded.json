@@ -60,6 +60,7 @@
   "plugin-marketplace.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "plugin-packages.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "plugin-pages.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "project-home.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "protection-settings.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "reader-plugin.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "recall.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
@@ -125,9 +126,7 @@
    "while away: notifies, updates the tab icon, counts unseen moments, and a click opens the conversation": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit"
   },
   "consolidation.spec.ts": {
-   "failed refresh keeps the snapshot but marks its live state unconfirmed": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
-   "project discovery keeps partial results and exposes a retry": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
-   "unavailable workspace status is not displayed as zero or idle; retry recovers": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
+   "project discovery keeps partial results and exposes a retry": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
   },
   "errors.spec.ts": {
    "error handling 503 on KB shows readiness banner": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
@@ -180,14 +179,6 @@
    "notifications inbox a 200 that says success:false is surfaced, not swallowed": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "notifications inbox mark all read empties the unread view": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
    "notifications inbox shows unread by default, with links to what happened": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it"
-  },
-  "project-desk.spec.ts": {
-   "dark desk keeps session states and plan information readable": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "desk shows state, evidence and plan changes without percentages; drafts survive selection/filtering": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "idea save failure preserves draft and reports the error": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "long evolving plans keep the inspector compact and retain the full-plan link": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "mobile session inspector traps focus and closes back to the selected session": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
-   "workspace banner follows the saved companion appearance after a change": "order-dependent: passes only when no parallel spec has changed the shared fixture user's state (notes, companion appearance, calendar, role agents) first; its stubs set that state"
   },
   "qa-september.spec.ts": {
    "Secrets hides unused setup while keeping configured providers accessible": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",

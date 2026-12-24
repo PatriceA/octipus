@@ -1,9 +1,9 @@
-# Project Desk and settings
+# Project home and settings
 
 Open the Octipus mark in the dock or press Ctrl+K (Cmd+K on Mac) to
 search for a page, session or setting. The desktop offers a new or unfinished
-session, a recent conversation and Today when available. Choose **Project desk**
-for session state and the inspector. Shared and remote workspaces respect the
+session, a recent conversation and Today when available. **Project home** shows
+the Companion conversation and your threads. Shared and remote workspaces respect the
 current space and its permissions.
 
 Use the window placement controls to preview a position before committing.
@@ -29,42 +29,42 @@ Settings and Administration let you search directly or browse one group at a tim
   restores any edits you have yet to save.
 - In Memory, **Source and history** reveals the original wording and past changes.
 
-## What the state means
+## Project home
 
-| State | Evidence |
+A personal workspace other than your default one opens on its project home: the
+Companion conversation, and your threads next to it. On a phone these are two
+tabs. The default workspace keeps its desktop; its project home is one link away.
+
+A **thread** is a Companion goal with all its sessions, or one of your own chats
+in this workspace that belongs to no goal. The threads therefore also work with
+Companion off. The first rule that matches decides the group:
+
+| Group | When |
 | --- | --- |
-| Working | A live owner worker was observed; read-only Companion briefing helpers are excluded |
-| Needs you | An actual pending request or a pipeline awaiting approval |
-| Needs investigation | A recorded failure or blocked plan step; this is not automatically a consent request |
-| Paused | The session, pipeline, or last run is paused/stopped; no automatic resume is implied |
-| Updated | A run finished; this does not certify completion of the project |
-| No active run | No active work is recorded in the available observations |
-| Status unconfirmed | An observation is missing, a stored running worker is not live, or a declared pipeline cannot be read |
+| Done | The goal is completed or cancelled, or the chat is completed |
+| Needs you | A request or question waits, the last run failed, a plan step is blocked, or Companion needs a decision |
+| Working | An agent or pipeline runs, or an instruction waits for its turn (shown as **Queued**, with the reason) |
+| Paused | You paused it, or its last run was stopped |
+| Ready for review | A goal's last run finished after you last reviewed it |
+| Idle | Everything else |
 
-Plans can grow. The desk shows current activity, recorded outcomes, next steps,
-and plan revision summaries without converting a task count into project
-completion. The inspector shows recent recorded changes and a compact excerpt of the latest plan revision; on smaller screens it
-opens as a keyboard-accessible dialog.
+**Mark reviewed** says you have seen a goal's results. A run that finishes later
+puts it back under Ready for review. Chats have no such mark: a finished chat is
+Idle. A finished run never means that the work is done; only you or a verified
+goal decide that.
 
-`GET /api/sessions/desk` returns one bounded owner-scoped snapshot. It starts with
-30 recent personal sessions, adds up to 30 old pending-request sessions and up
-to 30 live execution sessions, and reads at most four recent runs per session.
-Candidates and pipeline references are checked for owner, workspace, and session
-ownership independently of admin-wide diagnostic privileges. Raw session context,
-tool arguments, and credential material are not returned.
+Write to Companion in the box under the conversation. Enter sends, Shift+Enter
+starts a new line. **Save for later** makes a to-do of the text instead. If
+saving fails, the text stays. With Companion off, choose a model and
+**Coordinate** to start; see [Companion supervision](COMPANION-SUPERVISION.md).
 
-The browser refreshes this snapshot every 30 seconds while visible. Failed or
-older-than-90-second snapshots show unconfirmed state instead of retaining a
-“Working” badge. Partial source failures are visible, with a retry. The list
-shows at most four entries from the selected filter, prioritizing decisions and
-live work; the complete conversation list remains accessible from “View all
-sessions.”
+The list refreshes every 30 seconds and when work changes. If a refresh fails,
+the last list stays with its time and a **Retry**. It first shows up to 50 goals
+and 50 chats, with the ones that need you or run now in front. **Show more
+threads**, **View all sessions** and **All goals** lead to the rest. Technical
+details are in the [API reference](API.md#companion-threads).
 
-The Companion composer uses the saved supervisor session ID and the shared
-gateway. It does not create a replacement controller or infer identity from a
-title. An unsent draft survives filtering and selection. Saving an idea uses the
-normal task API and protects the draft until the save succeeds; errors retain
-the text. Long ideas retain their full content in the task notes.
+Shared spaces have no project home; they link to their rooms and to-dos.
 
 ## Navigation and page language
 
@@ -111,13 +111,11 @@ Activity, loaded only after expansion.
 
 ## Validation
 
-Backend regressions cover false live state, failures versus decisions, expanding
-plans, missing observations, personal/shared boundaries, old pending sessions,
-briefing helpers, foreign/missing pipeline references, and per-session history
-limits. Browser coverage includes actual gateway dispatch, failed/slow idea
-saves, selection and filter drafts, mobile focus restoration, new session setup,
-settings discovery/back navigation, stale snapshots, menu persistence, and the
-existing app page flows.
+API tests cover each thread group and which rule wins, pending requests,
+reviewing, isolation between users and workspaces, limits, and that the answer of
+`GET /api/sessions/desk` is unchanged. Browser tests cover the project home on
+desktop and phone, in light and dark, with Companion off, and its loading, empty,
+failed and stale lists, next to settings discovery and the existing page flows.
 
 ## Appearance
 

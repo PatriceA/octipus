@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phase 0 built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0 and 1 built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -37,7 +37,7 @@ folder.
 
 | Part | Exists | Missing |
 |---|---|---|
-| Home | Desk at `/?view=project` (`web/components/dashboard/project-desk.tsx`), fed by `GET /api/sessions/desk` | Coordinator chat, thread groups; it shows four sessions and its composer only saves a to-do |
+| Home | Project home (`web/components/dashboard/project-home.tsx`), fed by `GET /api/companion/threads` | – |
 | Threads | Goals, session links, queued actions (`routes/companion.rs`, `companion_dispatch.rs`) | A goal needs an outcome and criteria, and completes only with passed verification evidence |
 | Setup | Repo registry, Companion standing instructions | Workspace instructions, a repo list per workspace |
 | Parallel work | Worktrees for lanes and swarm children (`octipus-agent/src/swarm/worktree.rs`), checkout claims | A worktree per session |
@@ -87,6 +87,8 @@ is refused; a chat without a project behaves as before.
 
 ## Phase 1: project home
 
+Status: built. See [Project home](../WORKSPACE_DESK.md#project-home).
+
 - Turn the desk into two parts: the Companion conversation, and the thread list.
   On a phone they are tabs.
 - Add `GET /api/companion/threads`. Leave the `/api/sessions/desk` response
@@ -99,7 +101,7 @@ is refused; a chat without a project behaves as before.
 | Done | The thread or goal is completed or cancelled |
 | Needs you | Pending approval or question, failed or blocked run, or `needs_decision` |
 | Working | Running agent or pipeline, or a queued action (shown as "Queued") |
-| Paused | Paused by the owner |
+| Paused | Paused by the owner, or its last run was stopped |
 | Ready for review | The last run finished after the owner last reviewed the thread |
 | Idle | Everything else |
 
@@ -109,7 +111,13 @@ is refused; a chat without a project behaves as before.
 - The default workspace keeps today's home screen. Other personal workspaces
   open on the project home.
 
-Existing goals appear as threads, so this phase is useful before phase 2.
+Existing goals appear as threads, so this phase is useful before phase 2. The
+workspace's own chats that belong to no goal are threads too, so the list also
+works with Companion off.
+
+`companion_goals.reviewed_at` and `POST /api/companion/threads/{id}/reviewed`
+moved here from phase 2, because nothing else records a review. Chats have no such
+mark, so a finished chat is Idle.
 
 **Done when** each group has an API test, a pending approval moves a thread to
 Needs you, and the browser suite covers desktop, phone and Companion off.
@@ -143,13 +151,13 @@ selected.
 ## Phase 2: light threads
 
 **Data.** Migration on `companion_goals`: `kind` (`goal` or `thread`, default
-`goal`) and `reviewed_at`. Outcome and criteria may be empty only for a thread,
-enforced by a CHECK.
+`goal`). Outcome and criteria may be empty only for a thread, enforced by a
+CHECK. `reviewed_at` exists since phase 1.
 
 **API.** `POST /api/companion/threads` with `requestKey`, `title`, `request` and
 an optional `projectPath`. One transaction creates the goal, session, link and
 queued action. Repeating a request key returns the same thread. Add actions to
-mark a thread reviewed, done or cancelled.
+mark a thread done or cancelled.
 
 **Companion tool.** `start_thread` does the same with a `basis` quote. "Fix the
 login bug and look into slow search" becomes two calls, each quoting its own
