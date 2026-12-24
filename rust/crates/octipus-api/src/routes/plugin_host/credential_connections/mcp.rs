@@ -505,7 +505,7 @@ async fn open(
     let Value::Object(child) = child else {
         return Err(MISMATCH.into());
     };
-    let inner = Transport::start(&child, itx)?;
+    let inner = Transport::start(&child, itx, None)?;
     forward(irx, events, masks);
     Ok(Arc::new(Session {
         source,

@@ -42,7 +42,8 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
 | B3 approvals from the tray | Partial | Animated tray icon (`web/src-tauri/src/companion.rs`), no approvals in its menu; the in-window companion is not always on top |
 | B4–B6 | Not started | Suggestions are still a static list (`octipus-api/src/routes/hooks/suggestions.rs`); the away digest exists (`web/components/dashboard/away-digest.tsx`) |
-| C1–C5, C7 | Not started | MCP clients use static headers (`octipus-tools/src/mcp_client/config.rs:140-255`); inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
+| C1 sign-in to remote MCP servers | Built | `octipus-api/src/mcp_oauth.rs`, `web/components/mcp/sign-in.tsx`. One sign-in per server, not per workspace, because servers belong to the install; it is on the MCP page. Not tried with a real vendor yet |
+| C2–C5, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |

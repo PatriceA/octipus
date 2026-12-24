@@ -784,7 +784,12 @@ impl Bridge {
                 .await
                 .map(Transport::Bound)
         } else {
-            Transport::start(&server, etx)
+            let remote = matches!(transport_name, "sse" | "streamable-http");
+            let bearer = match self.connector.get().filter(|_| remote) {
+                Some(connector) => connector.bearer(&server).await,
+                None => None,
+            };
+            Transport::start(&server, etx, bearer)
         }
         .inspect_err(|err| {
             tracing::error!(server_id = id, err, "Failed to connect to MCP server");
