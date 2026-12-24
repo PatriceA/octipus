@@ -473,10 +473,19 @@ fn path_of(resource: &str) -> Option<&str> {
         .or_else(|| resource.strip_prefix("maintenance-root:"))
 }
 
-/// Two resources collide when equal or one directory holds the other.
+/// The environment and path of a checkout on another machine.
+fn remote_of(resource: &str) -> Option<(&str, &str)> {
+    resource.strip_prefix("remote:")?.split_once(":/")
+}
+
+/// Two resources collide when equal or one directory holds the other on the
+/// same machine.
 pub(crate) fn overlaps(a: &str, b: &str) -> bool {
+    let nested = |x: &str, y: &str| is_inside(x, y) || is_inside(y, x);
     a == b
-        || matches!((path_of(a), path_of(b)), (Some(x), Some(y)) if is_inside(x, y) || is_inside(y, x))
+        || matches!((path_of(a), path_of(b)), (Some(x), Some(y)) if nested(x, y))
+        || matches!((remote_of(a), remote_of(b)), (Some(x), Some(y))
+            if x.0 == y.0 && nested(&format!("/{}", x.1), &format!("/{}", y.1)))
 }
 
 /// The checkout the action's session works in, to claim; `Err(reason)`: the
@@ -488,8 +497,8 @@ async fn own_checkout(
     action: &str,
     (user, ws, session): (&str, Option<&str>, &str),
 ) -> Result<Result<Option<String>, String>, sqlx::Error> {
-    let why = match checkout(state, user, ws, session).await {
-        Ok(folder) => return Ok(Ok(folder.map(|f| format!("checkout:{f}")))),
+    let why = match checkout(state, tx, user, ws, session).await {
+        Ok(folder) => return Ok(Ok(folder)),
         Err(ProjectError::Failed(why)) => {
             tracing::error!(session, "The project folder cannot be checked: {why}");
             return Ok(Err(
@@ -536,9 +545,8 @@ async fn held_by_peers(
         {
             return Ok(true);
         }
-        match checkout(state, &owner, peer_ws.as_deref(), &peer).await {
-            Ok(Some(folder)) => {
-                let key = format!("checkout:{folder}");
+        match checkout(state, tx, &owner, peer_ws.as_deref(), &peer).await {
+            Ok(Some(key)) => {
                 if resources.iter().any(|r| overlaps(r, &key)) {
                     return Ok(true);
                 }
@@ -558,6 +566,8 @@ async fn held_by_peers(
 
 /// `reserveCompanionPaths`, called with the `dispatch` claim mutex held:
 /// `Ok(None)` and the action's paths are claimed; `Some(reason)` it waits.
+/// It takes no other connection than `tx`: read `host` before the transaction
+/// begins, which also loads the settings a first time.
 ///
 /// # Errors
 /// A failed query.

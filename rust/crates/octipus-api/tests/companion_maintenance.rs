@@ -509,3 +509,93 @@ async fn a_project_path_outside_the_owners_folders_claims_nothing() {
     pool.close().await;
     drop(pg);
 }
+
+/// Checking who may start takes no second connection while the claim holds
+/// one, and two chats in one checkout of an SSH environment take turns.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn claims_need_one_connection_and_cover_remote_checkouts() {
+    let (pg, url, pool) = common::start_pg().await;
+    let base = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(base.path()).unwrap();
+    std::fs::create_dir_all(base.join("repo/.git")).unwrap();
+    allow(&pool, &base).await;
+    let environments = json!([{"id": "box", "name": "Box", "userId": ALICE, "backend": "ssh", "enabled": true,
+        "roots": ["/srv"], "ssh": {"host": "box.example", "user": "alice"}}]);
+    let mut seed = format!(
+        "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false);
+         INSERT INTO workspaces (id, user_id, slug, name, files_dir, is_default, kind)
+           VALUES ('{WS}', '{ALICE}', 'default', 'Default', 'default', true, 'personal');
+         INSERT INTO companion_settings (user_id, workspace_id, enabled, autonomy, revision, options)
+           VALUES ('{ALICE}', '{WS}', true, 'coordinate', 1, '{{\"maxConcurrent\": 10}}');
+         INSERT INTO settings (key, value, value_type, category)
+           VALUES ('security.executionEnvironments', '{environments}', 'json', 'test');"
+    );
+    let local = json!({"devMode": true, "projectPath": base.join("repo")});
+    let remote =
+        |path: &str| json!({"devMode": true, "projectPath": path, "executionEnvironmentId": "box"});
+    for (n, context) in [
+        local,
+        remote("/srv/app"),
+        remote("/srv/x/../app/web"),
+        remote("/srv/other"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        use std::fmt::Write as _;
+        let (g, s) = (
+            format!("77777777-7777-4777-8777-77777777777{n}"),
+            format!("cccccccc-0000-4000-8000-00000000000{n}"),
+        );
+        write!(
+            seed,
+            "INSERT INTO sessions (id, user_id, workspace_id, channel_type, channel_id, kind, title, context)
+               VALUES ('{s}', '{ALICE}', '{WS}', 'webchat', 'p{n}', 'chat', 'Project', '{context}');
+             INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
+               acceptance_criteria, state, priority) VALUES ('{g}', '{ALICE}', '{WS}', gen_random_uuid(), 't', 'r', 'o', '[]', 'active', 3 - {n});
+             INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership) VALUES ('{g}', '{s}', 'work', 'owner');
+             INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message) VALUES ('{g}', gen_random_uuid(), '{s}', {BOTH});"
+        )
+        .unwrap();
+    }
+    sql(&pool, &seed).await;
+    let one = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(5))
+        .connect(&url)
+        .await
+        .unwrap();
+    let state = Arc::new(AppState::new(None, None).unwrap().with_native(Native::new(
+        one.clone(),
+        HashMap::from([(
+            "MASTER_KEY".to_owned(),
+            "test-only-master-key-0123456789abcdef".to_owned(),
+        )]),
+    )));
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    let mut claims: Vec<String> = sqlx::query_scalar("SELECT resource FROM companion_claims")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    claims.sort();
+    let here = format!("checkout:{}", base.join("repo").display());
+    assert_eq!(
+        claims,
+        [
+            here.as_str(),
+            "remote:box:/srv/app",
+            "remote:box:/srv/other"
+        ]
+    );
+    let (status, why): (String, Option<String>) = sqlx::query_as(
+        "SELECT status, result FROM companion_actions WHERE session_id = 'cccccccc-0000-4000-8000-000000000002'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "queued", "{why:?}");
+    assert!(why.unwrap().starts_with("Waiting: another"));
+    one.close().await;
+    pool.close().await;
+    drop(pg);
+}

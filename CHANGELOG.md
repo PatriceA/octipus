@@ -79,13 +79,16 @@ labels reflect blast radius, not contract guarantees.
   files, `workspace.additionalPaths` and the folders of their own execution
   environments, or the files of the shared space. It is checked when it is set and
   again before each stage and lane. A run with a stored path outside them stops
-  with the reason; set another repository or add its folder. Update installs with
-  several users.
+  with the reason; set another repository or add its folder. When the check itself
+  fails, a run with parallel plan items stops with the reason too. Update installs
+  with several users.
 
 - A project folder reserves a checkout for supervised work only when the owner of
   the chat may use that folder and the chat uses it (`devMode`). Supervised work in
   another folder fails with the reason instead of waiting, and the folders of other
-  chats no longer hold it up. Update installs with several users.
+  chats no longer hold it up. Chats that work in the same project of an SSH
+  environment take turns as well. Work waits while the settings cannot be read.
+  Update installs with several users.
 
 - A file attached to a goal is available only while it lies in a folder its owner
   may use. This is checked again each time, also for goals from earlier versions.

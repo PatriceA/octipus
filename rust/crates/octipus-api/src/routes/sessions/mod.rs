@@ -210,7 +210,10 @@ pub(crate) fn may_act(session: Option<&Session>, user: &str) -> bool {
 }
 
 /// `isSharedWorkspaceId`.
-pub(crate) async fn is_shared_workspace(db: &PgPool, ws: Option<&str>) -> Result<bool, Failure> {
+pub(crate) async fn is_shared_workspace(
+    db: impl sqlx::PgExecutor<'_>,
+    ws: Option<&str>,
+) -> Result<bool, Failure> {
     let Some(ws) = ws.filter(|w| is_uuid(w)) else {
         return Ok(false);
     };
@@ -1910,10 +1913,18 @@ pub(crate) async fn context(
 // ── execution environment ────────────────────────────────────────────────
 
 /// `configuredExecutionEnvironments()`: the stored list, parsed (a value the
-/// schema refuses throws, like Node).
+/// schema refuses throws, like Node). Settings that could not be read are an
+/// error: without its environment, a session would work somewhere else.
 pub(crate) async fn configured_environments(state: &AppState) -> Result<Vec<Value>, Failure> {
-    let stored = setting(state, ENVIRONMENTS)
-        .await
+    let unavailable = || {
+        Failure::internal("The execution environments cannot be read: the settings are unavailable")
+    };
+    let native = state.native.as_ref().ok_or_else(unavailable)?;
+    let settings = native.settings().current().await.ok_or_else(unavailable)?;
+    let stored = settings
+        .service
+        .get(ENVIRONMENTS)
+        .cloned()
         .unwrap_or_else(|| json!([]));
     crate::host_schema::environments(Some(&stored))
         .map(|v| v.as_array().cloned().unwrap_or_default())

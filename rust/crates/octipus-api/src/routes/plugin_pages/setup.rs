@@ -217,15 +217,8 @@ async fn environments(
     user: &str,
     workspace: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
-    let stored = crate::routes::sessions::setting(state, "security.executionEnvironments")
-        .await
-        .unwrap_or_else(|| json!([]));
-    let all = crate::host_schema::environments(Some(&stored))
-        .map_err(|issues| Failure::Internal(crate::host_schema::message(&issues)))?;
+    let all = crate::routes::sessions::configured_environments(state).await?;
     Ok(all
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
         .into_iter()
         .filter(|e| {
             e.get("enabled") == Some(&Value::Bool(true))

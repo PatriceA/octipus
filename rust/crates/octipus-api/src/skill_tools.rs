@@ -24,24 +24,42 @@ const HEADING: &str = "Available skills (call `get_skill` with the id to load th
 /// The caller as the REST handlers see them: a member of the shared space the
 /// turn runs in (its role), else the personal workspace.
 pub(crate) async fn principal(c: &Caller) -> Principal {
-    member(&c.db, &c.user_id, c.workspace_id.as_deref()).await
+    let ws = c.workspace_id.as_deref();
+    member(&c.db, &c.user_id, ws).await.unwrap_or_else(|err| {
+        tracing::error!(%err, "The caller's workspace cannot be read; the call gets none");
+        Principal {
+            user: Some(user(&c.user_id)),
+            workspace: None,
+        }
+    })
 }
 
-/// [`principal`] of the user `id` in the workspace `ws`.
-pub(crate) async fn member(db: &sqlx::PgPool, id: &str, ws: Option<&str>) -> Principal {
-    let user = User {
+fn user(id: &str) -> User {
+    User {
         id: id.to_owned(),
         username: id.to_owned(),
         is_admin: false,
         scopes: Vec::new(),
         credential: Credential::ApiToken,
         actor_user_id: None,
-    };
+    }
+}
+
+/// [`principal`] of the user `id` in the workspace `ws`.
+///
+/// # Errors
+/// A failed query.
+pub(crate) async fn member(
+    db: &sqlx::PgPool,
+    id: &str,
+    ws: Option<&str>,
+) -> Result<Principal, sqlx::Error> {
+    let user = user(id);
     let Some(ws) = ws.map(str::to_owned) else {
-        return Principal {
+        return Ok(Principal {
             user: Some(user),
             workspace: None,
-        };
+        });
     };
     let shared: Option<(bool, Option<String>)> = sqlx::query_as(
         "SELECT w.archived_at IS NOT NULL,
@@ -52,8 +70,7 @@ pub(crate) async fn member(db: &sqlx::PgPool, id: &str, ws: Option<&str>) -> Pri
     .bind(&ws)
     .bind(id)
     .fetch_optional(db)
-    .await
-    .unwrap_or(None);
+    .await?;
     let workspace = match shared {
         // A shared space whose membership is gone gets no workspace at all.
         Some((_, None)) => None,
@@ -64,10 +81,10 @@ pub(crate) async fn member(db: &sqlx::PgPool, id: &str, ws: Option<&str>) -> Pri
         }),
         None => Some(Workspace::Personal { id: ws }),
     };
-    Principal {
+    Ok(Principal {
         user: Some(user),
         workspace,
-    }
+    })
 }
 
 /// The calling agent's context (role, `content_storage_off`); a root is the

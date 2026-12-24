@@ -99,7 +99,7 @@ pub fn scan_roots_of(root: &str, paths: &WorkspacePaths) -> Vec<String> {
 /// that is not the user's or does not exist (`workspaceSegment`); a database
 /// failure.
 pub async fn personal_files_root(
-    db: &PgPool,
+    db: impl sqlx::PgExecutor<'_>,
     paths: &WorkspacePaths,
     user_id: &str,
     workspace_id: Option<&str>,

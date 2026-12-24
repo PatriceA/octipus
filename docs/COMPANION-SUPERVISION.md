@@ -87,7 +87,7 @@ Settings expose concurrent supervised sessions, daily tokens, tokens per backgro
 
 Turn, observation and pipeline-stage reservations share workspace locking. Stage workers and their native child pools receive the available token slice. Timestamped usage charges the UTC day in which it occurred; legacy agent totals are a conservative fallback. Calls already in progress can exceed an estimate. Budget contention pauses at a saved checkpoint instead of classifying the project as failed.
 
-Persistent claims serialize supervised checkout work and overlapping maintenance directories, including adopted active work. A chat's project folder counts only when its owner may use it; work in another folder fails with the reason. They coordinate enrolled work; unrelated external processes are not enrolled automatically. Quiet hours delay routine app notifications while authorized background work can continue. Recovery decisions and evidence remain visible on the Companion page.
+Persistent claims serialize supervised checkout work and overlapping maintenance directories, including adopted active work. A chat's project folder counts only when its owner may use it; work in another folder fails with the reason. In an SSH environment the claim names the environment and the project's path there. They coordinate enrolled work; unrelated external processes are not enrolled automatically. Quiet hours delay routine app notifications while authorized background work can continue. Recovery decisions and evidence remain visible on the Companion page.
 
 ## Managed activation
 

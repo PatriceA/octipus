@@ -43,7 +43,7 @@ use sqlx::PgPool;
 
 use crate::AppState;
 use crate::agent_host::{AgentSettings, KeyedProvider, capabilities, is_lite, usable_window};
-use crate::project_folder::Use;
+use crate::project_folder::{Error as ProjectError, Use};
 
 /// `COMMAND_TOOLS`.
 const COMMAND_TOOLS: [&str; 3] = ["shell__run", "shell__run_background", "run_test_container"];
@@ -524,7 +524,7 @@ impl NativeEffects {
         let repo =
             match crate::project_folder::of_pipeline(&state, &run.pipeline_id, Use::Stage).await {
                 Ok(repo) => repo.map(|r| r.to_string_lossy().into_owned()),
-                Err(why) => return failed(why),
+                Err(why) => return failed(String::from(why)),
             };
         let root = match (run.cwd.clone(), repo) {
             (Some(cwd), _) => cwd,
@@ -1286,25 +1286,28 @@ impl PipelineEffects for NativeEffects {
 
     /// #32: lanes run in worktrees of the run's own repository, validated
     /// on every round; without a usable one the loop stays serial (logged).
+    /// When the check itself fails, the run stops: its items may have work
+    /// in their worktrees.
     async fn lanes_for(
         &self,
         pipeline_id: &str,
-    ) -> Option<octipus_agent::pipeline_lanes::GitLanes> {
+    ) -> Result<Option<octipus_agent::pipeline_lanes::GitLanes>, String> {
         use octipus_agent::pipeline_lanes as lanes;
         match self.repository(pipeline_id, Use::Lanes).await {
-            Ok(Some(repo)) => Some(lanes::lanes_for(repo, &lanes_home(), pipeline_id)),
+            Ok(Some(repo)) => Ok(Some(lanes::lanes_for(repo, &lanes_home(), pipeline_id))),
             Ok(None) => {
                 tracing::warn!(
                     pipeline_id,
                     "{}: none is set; items run one at a time",
                     lanes::NEEDS_REPOSITORY
                 );
-                None
+                Ok(None)
             }
-            Err(why) => {
+            Err(ProjectError::Refused(why)) => {
                 tracing::warn!(pipeline_id, "{why}; items run one at a time");
-                None
+                Ok(None)
             }
+            Err(ProjectError::Failed(why)) => Err(why),
         }
     }
 
@@ -1313,8 +1316,30 @@ impl PipelineEffects for NativeEffects {
         if let Some(cwd) = cwd {
             return self.workspace_head(Some(cwd)).await;
         }
-        let repo = self.repository(pipeline_id, Use::Stage).await.ok()??;
-        self.workspace_head(Some(&repo.to_string_lossy())).await
+        let found = async {
+            let Some(repo) = self.repository(pipeline_id, Use::Stage).await? else {
+                return Ok(None);
+            };
+            let repo = repo.to_string_lossy().into_owned();
+            Ok(Some(repo))
+        };
+        match found.await {
+            Ok(repo) => self.workspace_head(Some(&repo?)).await,
+            Err(ProjectError::Refused(why)) => {
+                tracing::warn!(
+                    pipeline_id,
+                    "The attempt is recorded without a commit: {why}"
+                );
+                None
+            }
+            Err(ProjectError::Failed(why)) => {
+                tracing::error!(
+                    pipeline_id,
+                    "The attempt is recorded without a commit: {why}"
+                );
+                None
+            }
+        }
     }
 
     /// `workspaceHead` for a lane's worktree; the run's own workspace is not
@@ -1578,9 +1603,14 @@ impl NativeEffects {
         &self,
         pipeline_id: &str,
         purpose: Use,
-    ) -> Result<Option<std::path::PathBuf>, String> {
-        let state = self.state.upgrade().ok_or("The server is stopping")?;
+    ) -> Result<Option<std::path::PathBuf>, ProjectError> {
+        let state = self.server()?;
         crate::project_folder::of_pipeline(&state, pipeline_id, purpose).await
+    }
+
+    fn server(&self) -> Result<Arc<AppState>, ProjectError> {
+        let stopping = || ProjectError::Failed("The server is stopping".to_owned());
+        self.state.upgrade().ok_or_else(stopping)
     }
 
     /// The folder a run's commands run in: its repository (#32), else the
