@@ -679,6 +679,15 @@ impl Shown {
     }
 }
 
+/// What else waits in the chat, after an answer.
+fn more(waiting: usize) -> String {
+    match waiting {
+        0 => String::new(),
+        1 => " (1 more approval waiting here.)".into(),
+        n => format!(" ({n} more approvals waiting here.)"),
+    }
+}
+
 /// `tryResolveApprovalFromChannel`: answer the approval `shown` (from
 /// [`newest_shown`]) posted in this chat (and thread) for this user, if the
 /// message is an answer. Without one, only a closed approval recorded by
@@ -765,11 +774,6 @@ pub(crate) async fn try_resolve(
         }
         waiting
     };
-    let more = match waiting {
-        0 => String::new(),
-        1 => " (1 more approval waiting here.)".into(),
-        n => format!(" ({n} more approvals waiting here.)"),
-    };
     let content = match (outcome, approved, option) {
         (Decision::Resolved(_), true, Some(o)) => format!("Chose \"{o}\". Continuing..."),
         (Decision::Resolved(_), true, None) => "Approved. Continuing...".into(),
@@ -788,7 +792,7 @@ pub(crate) async fn try_resolve(
         &entry.channel_id
     };
     let msg = Outbound {
-        content: content + &more,
+        content: content + &more(waiting),
         thread_id: entry.thread.clone(),
         reply_to: None,
         attachments: Vec::new(),
