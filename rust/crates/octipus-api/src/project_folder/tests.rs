@@ -23,6 +23,20 @@ fn a_checkout_is_the_enclosing_one_inside_the_folders() {
     }
 }
 
+/// Only a folder that is not there or not open to the server is refused; one
+/// that cannot be read now can be asked for again.
+#[test]
+fn a_folder_that_cannot_be_read_now_is_not_refused() {
+    use rustix::io::Errno;
+    let refused = |e: Errno| matches!(unread("/srv/app", &e.into()), Error::Refused(_));
+    for lasting in [Errno::NOENT, Errno::NOTDIR, Errno::ACCESS] {
+        assert!(refused(lasting), "{lasting}");
+    }
+    for passing in [Errno::IO, Errno::STALE, Errno::TIMEDOUT, Errno::NFILE] {
+        assert!(!refused(passing), "{passing}");
+    }
+}
+
 /// The same path on this machine, over SSH and in another environment are
 /// three checkouts; one inside the other on one machine is the same.
 #[test]

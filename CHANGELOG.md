@@ -96,7 +96,8 @@ labels reflect blast radius, not contract guarantees.
   the chat may use that folder and the chat uses it (`devMode`). Supervised work in
   another folder fails with the reason instead of waiting, and the folders of other
   chats no longer hold it up. Chats that work in the same project of an SSH
-  environment take turns as well. Work waits while the settings cannot be read.
+  environment take turns as well. Work waits while the settings or
+  the folder cannot be read.
   Update installs with several users.
 
 - A file attached to a goal is available only while it lies in a folder its owner

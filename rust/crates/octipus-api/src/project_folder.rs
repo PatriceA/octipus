@@ -72,7 +72,7 @@ fn within(files: &WorkspaceFs, path: &str) -> Result<String, Error> {
             "Project folder {path} is outside this workspace's files and the additional workspace paths. Choose a folder inside them, or ask an admin to add its parent to workspace.additionalPaths."
         ))
     })?;
-    existing(path, folder).map_err(Error::Refused)
+    existing(path, folder)
 }
 
 /// The files of a chat in the host or sandbox environment `env`, rooted at
@@ -97,7 +97,7 @@ pub(crate) fn in_environment(env: &Value, path: Option<&str>) -> Result<Workspac
             ))
         })?;
     if let Some(path) = path {
-        existing(path, files.root.clone()).map_err(Error::Refused)?;
+        existing(path, files.root.clone())?;
     }
     Ok(files)
 }
@@ -137,14 +137,28 @@ impl From<Error> for String {
     }
 }
 
-fn existing(path: &str, folder: String) -> Result<String, String> {
+fn existing(path: &str, folder: String) -> Result<String, Error> {
     match std::fs::metadata(&folder) {
         Ok(m) if m.is_dir() => Ok(folder),
-        Ok(_) => Err(format!("Project folder {path} is not a folder.")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+        Ok(_) => Err(Error::Refused(format!(
+            "Project folder {path} is not a folder."
+        ))),
+        Err(e) => Err(unread(path, &e)),
+    }
+}
+
+/// Why the project folder `path` cannot be read. A disk or network folder
+/// that does not answer now is no answer about the folder.
+fn unread(path: &str, e: &std::io::Error) -> Error {
+    use std::io::ErrorKind;
+    match e.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => Error::Refused(format!(
             "Project folder {path} does not exist. It may have been moved, deleted or unmounted."
         )),
-        Err(e) => Err(format!("Project folder {path} cannot be read: {e}")),
+        ErrorKind::PermissionDenied => Error::Refused(format!(
+            "Project folder {path} cannot be opened by the server: {e}"
+        )),
+        _ => Error::Failed(format!("Project folder {path} cannot be read: {e}")),
     }
 }
 
@@ -587,7 +601,7 @@ pub(crate) async fn run_repository(
             )));
         };
         let folder = existing(&path, folder.clone())
-            .map_err(|why| Error::Refused(format!("{named}: {why}")))?;
+            .map_err(|e| e.map(|why| format!("{named}: {why}")))?;
         if purpose == Use::Stage {
             return Ok(folder.into());
         }
