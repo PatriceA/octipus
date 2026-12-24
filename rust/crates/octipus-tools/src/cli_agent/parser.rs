@@ -1622,6 +1622,11 @@ impl CliOutputParser {
                     ("isError", Some(json!(false))),
                 ]),
             ),
+            // Codex also reports its own notes here, such as an unknown key in
+            // config.toml; the run goes on.
+            "error" if str_of(item, "severity") == Some("warning") => {
+                self.emit("observation", json!({ "warning": item.get("message") }));
+            }
             "error" => self.codex_error(item.get("message")),
             _ => {}
         }
@@ -1916,6 +1921,32 @@ mod tests {
                 json!({"type": "file_change", "path": "/w/a.txt", "action": "edit"})
             );
         }
+    }
+
+    /// As Codex 0.180.0 writes it for an old key in config.toml.
+    #[test]
+    fn a_codex_warning_does_not_fail_the_run() {
+        let note = "Codex is ignoring 1 unrecognized configuration setting. Check for typos or deprecated settings.";
+        let item = |severity: Value| {
+            json!({"type": "item.completed", "item": {
+                "id": "item_0", "type": "error", "message": note, "severity": severity}})
+        };
+        let run = |event: Value| {
+            let mut p = CliOutputParser::new("/w");
+            p.parse(&event, "Codex CLI");
+            p.drain_signals()
+        };
+        let failed = |s: &[CliSignal]| s.iter().any(|s| matches!(s, CliSignal::RunError(_)));
+        let warned = run(item(json!("warning")));
+        assert!(!failed(&warned), "{warned:?}");
+        assert!(
+            warned.iter().any(
+                |s| matches!(s, CliSignal::Emit { kind: "observation", data } if data["warning"] == note)
+            ),
+            "{warned:?}"
+        );
+        assert!(failed(&run(item(json!("error")))));
+        assert!(failed(&run(item(Value::Null))));
     }
 
     #[test]

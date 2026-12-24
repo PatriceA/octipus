@@ -122,12 +122,12 @@ fn js_regex(pattern: &str) -> regress::Regex {
 
 static PROMPT_TOO_LONG: LazyLock<regress::Regex> = LazyLock::new(|| {
     js_regex(
-        "prompt is too long|context[_ ]length[_ ]exceeded|exceeds? the context window|maximum context length",
+        "prompt is too long|ran out of room in the model.s context window|context[_ ]length[_ ]exceeded|exceeds? the context window|maximum context length",
     )
 });
 static DEAD_SESSION: LazyLock<regress::Regex> = LazyLock::new(|| {
     js_regex(
-        "no conversation found|session not found|sessionNotFound|invalid run configuration: unknown tool names",
+        "no conversation found|session not found|sessionNotFound|no rollout found for thread|invalid run configuration: unknown tool names",
     )
 });
 static BRIDGED_TOOL: LazyLock<regress::Regex> = LazyLock::new(|| {
@@ -3237,6 +3237,19 @@ impl Drop for MuseGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As Codex 0.180.0 writes it when its session file is gone.
+    #[test]
+    fn a_lost_codex_thread_is_a_dead_session() {
+        let stderr = "Error: thread/resume: thread/resume failed: no rollout found for thread id 01980000-0000-7000-8000-000000000001 (code -32600)";
+        assert!(matches(&DEAD_SESSION, stderr));
+    }
+
+    #[test]
+    fn a_full_codex_context_is_too_long() {
+        let message = "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.";
+        assert!(matches(&PROMPT_TOO_LONG, message));
+    }
 
     #[test]
     fn scratch_rejects_unsafe_bases() {
