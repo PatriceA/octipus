@@ -79,7 +79,8 @@ impl Fake {
                     async move {
                         rec.lock().unwrap().push(body.clone());
                         // The first entry whose `when` (if any) is in the
-                        // request's last message; `delay_ms` holds the reply.
+                        // request's last message; `delay_ms` holds the reply,
+                        // `status` is an error instead of one.
                         let last = body["messages"]
                             .as_array()
                             .and_then(|m| m.last())
@@ -99,6 +100,11 @@ impl Fake {
                         .unwrap_or_else(|| json!({"content": "done"}));
                         if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
                             tokio::time::sleep(Duration::from_millis(ms)).await;
+                        }
+                        if let Some(code) = msg.get("status").and_then(Value::as_u64) {
+                            let code = StatusCode::from_u16(code.try_into().unwrap()).unwrap();
+                            return (code, axum::Json(json!({"error": {"message": "scripted"}})))
+                                .into_response();
                         }
                         let mut calls = msg.get("tool_calls").cloned();
                         // `$CHILD`: the id in the spawn reply just received.
