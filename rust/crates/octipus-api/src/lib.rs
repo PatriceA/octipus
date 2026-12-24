@@ -18,6 +18,7 @@
 mod agent_host;
 mod approvals;
 pub mod boot_workers;
+mod chat_media;
 mod cli_host;
 pub mod collab_host;
 pub mod companion_dispatch;

@@ -36,6 +36,7 @@ pub mod root_turn;
 mod runner;
 pub mod service;
 pub mod session_compaction;
+pub mod shown_media;
 mod steering;
 pub mod swarm;
 pub mod text;
@@ -43,6 +44,7 @@ pub mod tool_events;
 pub mod trajectories;
 pub mod work_plan;
 
+pub use compaction::REPLAY_RECENT_IMAGES;
 pub use compaction::{
     AUTO_COMPACT_FILL, AUTO_COMPACT_TOKENS, CONTEXT_OVERFLOW_TRUNCATED_MARKER, CheckpointOptions,
     CheckpointSummary, CompactionOptions, DEFAULT_TOOL_OUTPUT_SOFT_CAP, FileOperations,

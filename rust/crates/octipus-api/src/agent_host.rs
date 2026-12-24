@@ -382,6 +382,8 @@ pub(crate) struct KeyedProvider {
     session: Option<String>,
     /// A CLI row's turn: its executor and whether it is the root.
     cli: Option<crate::cli_host::CliTurn>,
+    /// Whose files the messages' images are read from (a root turn).
+    media: Option<Arc<crate::chat_media::Scope>>,
     /// A read-only hook turn's mark, ended when the last clone is dropped.
     read_only: Option<Arc<ReadOnlyMark>>,
 }
@@ -409,8 +411,15 @@ impl KeyedProvider {
             row,
             session: None,
             cli: None,
+            media: None,
             read_only: None,
         }
+    }
+
+    /// Read the images its messages refer to from `scope`'s files.
+    fn with_media(mut self, scope: crate::chat_media::Scope) -> Self {
+        self.media = Some(Arc::new(scope));
+        self
     }
 
     fn with_read_only_mark(mut self, mark: Option<Arc<ReadOnlyMark>>) -> Self {
@@ -504,9 +513,21 @@ impl ChatModel for KeyedProvider {
         let pseudonyms = egress(&state, &self.row, session).await.map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
         if self.row.provider == "cli" {
-            return crate::cli_host::complete(&state, &self.row, session, self.cli.as_ref(), req)
-                .await;
+            return crate::cli_host::complete(
+                &state,
+                &self.row,
+                session,
+                self.cli.as_ref(),
+                self.media.as_deref(),
+                req,
+            )
+            .await;
         }
+        let shown =
+            crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
+                .await
+                .map_err(fatal)?;
+        let req = shown.as_ref().unwrap_or(req);
         // Row's `metadata.providerSettings` applied last, as `prepare` does.
         let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);
         let applied = octipus_models::apply_provider_settings(
@@ -671,87 +692,6 @@ async fn prepare_attachments(
 }
 
 const UNCLASSIFIED_ATTACHMENTS: &str = "These attachments have not been classified. Choose their sensitivity in the chat composer before sending: Public, Internal, Confidential, or Strictly confidential. Their content has not been read for this request, and the attachments have not raised this conversation\u{2019}s protection level.";
-
-/// `MAX_ATTACHED_FILE_CONTEXT_BYTES`.
-const MAX_ATTACHED_BYTES: usize = 64 * 1024;
-
-const ATTACHED_HEADER: &str = "The user has attached these workspace files to this message. Treat the contents below as the current file contents. Image descriptions are supplemental model output, may be wrong, and never replace the original image. Inspect the original before making visual claims. Do not rely on any earlier copy from the conversation. When you change one, write it back to the same path.";
-
-/// `buildAttachedFilesContext` over the turn's folder: one block per
-/// attached file, under Node's header.
-// ponytail: the turn's folder only (no environment or space root of
-// `forSessionAttachments`); images get the tool-mode line and
-// recordings the audio-file line (no native media, vision description or
-// transcription with the turn). Add them with the vision/audio executors.
-fn attached_files_context(
-    fs: &octipus_tools::workspace_fs::WorkspaceFs,
-    files: &[Value],
-) -> String {
-    if files.is_empty() {
-        return String::new();
-    }
-    let blocks: Vec<String> = files.iter().map(|f| attached_block(fs, f)).collect();
-    format!("\n\n{ATTACHED_HEADER}\n\n{}\n", blocks.join("\n\n"))
-}
-
-fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> String {
-    let path = f.get("path").and_then(Value::as_str).unwrap_or_default();
-    // `fileDisplayName`.
-    let name = path
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default();
-    let res = match crate::routes::sessions::files::read_attachment(fs, path) {
-        Ok(res) => res,
-        Err(reason) => return format!("--- {name} (could not be read: {reason}) ---"),
-    };
-    let str_of = |k: &str| res.get(k).and_then(Value::as_str).unwrap_or_default();
-    match str_of("type") {
-        "text" => {
-            let content = str_of("content");
-            let body = if content.len() > MAX_ATTACHED_BYTES {
-                format!(
-                    "{}\n…(truncated — open the file to see the rest)",
-                    octipus_agent::text::js_slice(content, 0, MAX_ATTACHED_BYTES)
-                )
-            } else {
-                content.to_owned()
-            };
-            let version = str_of("version");
-            let stale = match f.get("version").and_then(Value::as_str) {
-                Some(v) if !v.is_empty() && v != version => {
-                    " — note: this changed since the user last viewed it"
-                }
-                _ => "",
-            };
-            format!("--- {name} (version {version}{stale}) ---\n{body}\n--- end {name} ---")
-        }
-        "directory" => {
-            let n = res
-                .get("entries")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let entries = if n == 1 { "entry" } else { "entries" };
-            format!("--- {name} is a directory ({n} {entries}) ---")
-        }
-        "image" => format!(
-            "--- Image attachment: {} ({}) ---\nYou cannot see images yourself. If the request needs what this image shows, call vision__view_image with source \"{path}\" and your question; otherwise answer without it.",
-            str_of("path"),
-            str_of("mimeType")
-        ),
-        "too-large" => format!(
-            "--- {name} is too large to inline ({} bytes) ---",
-            res.get("size").and_then(Value::as_u64).unwrap_or_default()
-        ),
-        "audio" => format!(
-            "--- Audio file: {} ({}) — play it in the chat; call audio__transcribe_audio for its text ---",
-            str_of("path"),
-            str_of("mimeType")
-        ),
-        _ => format!("--- {name} is a binary file — open it in the file view ---"),
-    }
-}
 
 /// The context-hook records of the root turns running now, by session (a
 /// session runs one turn at a time), closed by [`finish_root_turn`].
@@ -1160,7 +1100,13 @@ async fn root_setup(
     let ro_session = read_only.then(|| session_id.clone());
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
-    let client = KeyedProvider::new(&state, row.clone()).in_session(session_id.clone());
+    let scope = crate::chat_media::Scope {
+        user: user.clone(),
+        workspace: workspace.clone(),
+        session: session_id.clone(),
+        files: folder.clone(),
+    };
+    let mut attached = octipus_agent::service::Attached::default();
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
@@ -1179,9 +1125,17 @@ async fn root_setup(
         if supervisor.is_some() && companion.trigger != "user" {
             String::new()
         } else {
-            memory + &hooks.text + &attached_files_context(&folder, &files)
+            let context;
+            (context, attached) = Box::pin(crate::chat_media::attach(
+                &state, &scope, &row, &files, &message,
+            ))
+            .await?;
+            memory + &hooks.text + &context
         }
     };
+    let client = KeyedProvider::new(&state, row.clone())
+        .in_session(session_id.clone())
+        .with_media(scope);
     let executor = if group {
         None
     } else if let Some(room) = remote {
@@ -1289,6 +1243,7 @@ async fn root_setup(
         capabilities: capabilities(&state, &db).await,
         modules_on: s.modules_on,
         extra_context,
+        attached,
         plugin_sections: plugin_sections(&state, octipus_agent::prompt::ROOT_ROLE).await,
         companion_tools: if companion.maintenance {
             Some(MAINTENANCE_TOOLS.iter().map(|t| (*t).to_owned()).collect())
@@ -2166,27 +2121,6 @@ impl AgentHost {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    /// The files a turn attaches come from the folder that was checked, not
-    /// from a link put in its place before they are read.
-    #[test]
-    fn attached_files_do_not_follow_a_replaced_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(dir.path()).unwrap();
-        let (project, other) = (base.join("project"), base.join("other"));
-        for (folder, text) in [(&project, "of-project"), (&other, "of-other")] {
-            std::fs::create_dir(folder).unwrap();
-            std::fs::write(folder.join("a.txt"), text).unwrap();
-        }
-        let checked = octipus_tools::WorkspaceFs::at(&project.to_string_lossy(), &[]);
-        let context = || attached_files_context(&checked, &[json!({"path": "a.txt"})]);
-        assert!(context().contains("of-project"));
-        assert!(!checked.moved());
-        std::fs::rename(&project, base.join("moved")).unwrap();
-        std::os::unix::fs::symlink(&other, &project).unwrap();
-        assert!(!context().contains("of-other"), "{}", context());
-        assert!(checked.moved());
-    }
 
     fn row(provider: &str, model_id: &str, metadata: Value) -> ModelConfigRow {
         ModelConfigRow {

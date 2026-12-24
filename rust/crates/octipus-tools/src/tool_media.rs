@@ -12,6 +12,9 @@ use crate::{ToolContext, ToolError, WorkspaceConfig, WorkspaceFs};
 /// The result key the executor shows the model images under (`TOOL_MEDIA_KEY`).
 pub const TOOL_MEDIA_KEY: &str = "__showModel";
 
+/// The key a plain-text result that also shows images is wrapped under.
+pub const TOOL_TEXT_KEY: &str = "__toolText";
+
 /// The workspace path and model-ready copy of `bytes`, or `None` where there
 /// is nowhere private to keep it (a space, or no workspace): the caller then
 /// answers as before.

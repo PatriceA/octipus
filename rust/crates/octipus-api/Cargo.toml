@@ -76,6 +76,8 @@ whoami = "2"
 yaml-rust2 = "0.13"
 
 [dev-dependencies]
+# Test images of attachments, with the decoders octipus-models uses.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 tokio-tungstenite.workspace = true

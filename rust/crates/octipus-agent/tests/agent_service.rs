@@ -195,6 +195,7 @@ impl RootAgentFactory for ScriptedFactory {
             model_name: None,
             provider: "custom-openai".into(),
             lite: false,
+            attachments: Vec::new(),
             composed: None,
         })
     }
@@ -1842,6 +1843,7 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
             capabilities: Vec::new(),
             modules_on: Vec::new(),
             extra_context: String::new(),
+            attached: octipus_agent::service::Attached::default(),
             plugin_sections: Vec::new(),
             companion_autonomy: None,
             companion_tools: Some(["companion__allowed".to_owned()].into()),

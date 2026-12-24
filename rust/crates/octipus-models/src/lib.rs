@@ -118,6 +118,9 @@ pub enum MediaKind {
 pub struct Media {
     pub kind: MediaKind,
     pub mime_type: String,
+    /// The workspace file it came from: what the model is told when the
+    /// pixels are not sent. `None`: bytes a caller built for one request.
+    pub path: Option<String>,
     pub data: Option<String>,
 }
 

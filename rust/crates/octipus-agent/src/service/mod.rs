@@ -169,12 +169,24 @@ pub struct RootAgent<M> {
     /// The lite root prompt: the classifier topic is a routing hint there,
     /// so the footer names it (`classifier(<topic>)`).
     pub lite: bool,
+    /// [`Attached::stored`].
+    pub attachments: Vec<Value>,
     /// The composed prompt and tools ([`compose_root`]): the turn then stores
     /// `promptContext` / `promptComposition` with the user row, the session's
     /// `toolGroups` / `staticPrompt` and native conversation snapshot, the
     /// lane as the agent's topic and the prompt fill for `session.stats`.
     /// `None` (a test factory): none of those are written.
     pub composed: Option<ComposedRoot>,
+}
+
+/// The files the person attached to a message, as the turn uses them.
+#[derive(Debug, Clone, Default)]
+pub struct Attached {
+    /// The images shown to the model with the message.
+    pub media: Vec<octipus_models::Media>,
+    /// One entry per file (`{ type, path, filename, mimeType, size, source }`),
+    /// stored with the message as `metadata.attachments`.
+    pub stored: Vec<Value>,
 }
 
 /// What the factory builds a root agent from.
@@ -1294,6 +1306,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         let hidden = opts.internal.hidden();
         let mut user_meta = json!({"trigger": trigger});
         hide(&mut user_meta, hidden);
+        if !built.attachments.is_empty() {
+            user_meta["attachments"] = json!(built.attachments);
+        }
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {

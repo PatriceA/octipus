@@ -516,6 +516,7 @@ fn with_png(content: &str, png: &str) -> Message {
     m.media.push(Media {
         kind: MediaKind::Image,
         mime_type: "image/png".into(),
+        path: None,
         data: Some(png.to_owned()),
     });
     m

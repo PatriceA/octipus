@@ -5,6 +5,9 @@ use super::*;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
+#[path = "project_folder/attachments.rs"]
+mod attachments;
+
 const SPACE: &str = "aaaaaaaa-0000-4000-8000-0000000000ff";
 const SPACE_CHAT: &str = "cccccccc-0000-4000-8000-0000000000ff";
 

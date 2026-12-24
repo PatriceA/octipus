@@ -196,11 +196,25 @@ pub fn build_summarization_prompt(
     sections.join("\n\n")
 }
 
-/// Node's `calculateTotalTokens`.
+/// What one image costs a request, roughly (`IMAGE_TOKENS`): providers bill
+/// by size, and the model-ready copy is at most 2048 px.
+const IMAGE_TOKENS: usize = 1500;
+
+/// How many of the newest messages with images are sent with their pixels
+/// (`media.replayRecentImages`'s default); an older one is a line of text.
+pub const REPLAY_RECENT_IMAGES: usize = 3;
+
+/// Node's `calculateTotalTokens`: the text, and the images a request replays.
 #[must_use]
 pub fn calculate_total_tokens<'a>(messages: impl IntoIterator<Item = &'a Message>) -> usize {
-    messages
+    let mut images = Vec::new();
+    let text: usize = messages
         .into_iter()
+        .inspect(|m| {
+            if !m.media.is_empty() {
+                images.push(m.media.len());
+            }
+        })
         .map(|m| {
             let calls = if m.tool_calls.is_empty() {
                 0
@@ -209,7 +223,9 @@ pub fn calculate_total_tokens<'a>(messages: impl IntoIterator<Item = &'a Message
             };
             estimate_tokens(&m.content) + calls
         })
-        .sum()
+        .sum();
+    let shown: usize = images.iter().rev().take(REPLAY_RECENT_IMAGES).sum();
+    text + shown * IMAGE_TOKENS
 }
 
 /// The summary's output budget: a fifth of what it replaces, within bounds.
@@ -823,6 +839,24 @@ mod tests {
         assert_eq!(
             text,
             "[USER]: hi\n\n[ASSISTANT]: \nTool calls: [{\"id\":\"c1\",\"name\":\"fs\",\"arguments\":{\"path\":\"/a\"}}]\n\n[TOOL (fs)]: Read file: /a"
+        );
+    }
+
+    #[test]
+    fn only_the_images_a_request_replays_count() {
+        let text = vec![Message::user("hi"); 5];
+        let mut images = text.clone();
+        for m in &mut images {
+            m.media.push(octipus_models::Media {
+                kind: octipus_models::MediaKind::Image,
+                mime_type: "image/png".into(),
+                path: Some("a.png".into()),
+                data: None,
+            });
+        }
+        assert_eq!(
+            calculate_total_tokens(&images) - calculate_total_tokens(&text),
+            REPLAY_RECENT_IMAGES * IMAGE_TOKENS
         );
     }
 

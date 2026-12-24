@@ -225,6 +225,30 @@ pub(crate) async fn turn_files(
     Ok(WorkspaceFs::with_root(&files.to_string_lossy(), &[]))
 }
 
+/// The files of `session`'s host or sandbox environment while it names no
+/// project: its chat's uploads go to the environment's first folder, not to
+/// [`turn_files`]. `None` with a project (those agree), without an
+/// environment and over SSH.
+///
+/// # Errors
+/// `executionEnvironmentFor` refuses the environment.
+pub(crate) async fn environment_files(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<WorkspaceFs>, String> {
+    let selected = crate::routes::sessions::turn_environment(state, user, ws, session).await?;
+    match selected {
+        Some((env, context))
+            if env["backend"] != "ssh" && named_in_environment(&context).is_none() =>
+        {
+            Ok(Some(in_environment(&env, None)?))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The folder of [`turn_files`].
 ///
 /// # Errors

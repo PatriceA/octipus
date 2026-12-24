@@ -79,6 +79,7 @@ fn message(m: &Value) -> Message {
                 MediaKind::Image
             },
             mime_type: x["mimeType"].as_str().unwrap().into(),
+            path: str_of(&x["path"]),
             data: str_of(&x["data"]),
         })
         .collect();

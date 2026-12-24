@@ -130,6 +130,24 @@ impl InstallHost {
         self.env.get(name).filter(|v| !v.is_empty()).cloned()
     }
 
+    pub(crate) fn db(&self) -> &PgPool {
+        &self.db
+    }
+
+    /// A text setting that is not empty.
+    pub(crate) fn setting(&self, key: &str) -> Option<String> {
+        self.service
+            .get(key)?
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// A whole-number setting.
+    pub(crate) fn number(&self, key: &str) -> Option<u64> {
+        self.service.get(key)?.as_u64()
+    }
+
     /// `vault.getByName('system', name)`; a failure reads as no secret.
     async fn system_secret(&self, name: &str) -> Option<String> {
         let keys = self.keys.as_ref()?;
@@ -675,21 +693,18 @@ impl VisionToolHost for InstallHost {
         path: &str,
         mime_type: &str,
         name: &str,
-        _ctx: &ToolContext,
+        ctx: &ToolContext,
     ) -> Result<String, String> {
-        // ponytail: plain text only; port the document processor's
-        // `extractText` (PDF, OCR, office formats) with documents ingest.
-        let text = mime_type.starts_with("text/")
-            || ["application/json", "application/xml"].contains(&mime_type);
-        if !text {
-            return Err(format!(
-                "Reading the text of {name} ({mime_type}) is not available on this backend yet."
-            ));
-        }
-        tokio::fs::read(path)
-            .await
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .map_err(|e| e.to_string())
+        let level = self.carried_level(Some(&ctx.session_id)).await;
+        crate::routes::documents_worker::text_for_turn(
+            self,
+            std::path::Path::new(path),
+            mime_type,
+            name,
+            &ctx.user_id,
+            level,
+        )
+        .await
     }
 }
 
