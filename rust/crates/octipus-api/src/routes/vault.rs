@@ -80,6 +80,13 @@ fn telephony(name: &str) -> bool {
     TELEPHONY_SECRET_NAMES.contains(&name)
 }
 
+/// The entry `name` has a new value: what holds the old one starts again.
+pub(crate) fn changed(state: &Arc<AppState>, name: &str) {
+    if telephony(name) {
+        voice::reset_telephony(Arc::clone(state));
+    }
+}
+
 // ── helpers ──────────────────────────────────────────────────────────────
 
 /// `(user id, admin)`, or the route's own 401.

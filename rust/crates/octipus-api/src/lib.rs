@@ -62,6 +62,7 @@ pub mod schedule_actions;
 pub mod schedule_fire;
 mod schedule_guard;
 mod schedule_watch;
+mod secret_requests;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
@@ -2356,6 +2357,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/chat/commands", "chat"),
     ("POST", "/api/chat/approve", "chat"),
     ("GET", "/api/chat/approvals/pending", "chat"),
+    ("POST", "/api/chat/approvals/{id}/secret", "chat"),
     ("GET", "/api/swarm/nodes", "swarm"),
     ("GET", "/api/swarm/nodes/{id}", "swarm"),
     ("POST", "/api/swarm/nodes/{id}/cancel", "swarm"),
@@ -2659,6 +2661,10 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ("/api/chat/commands", get(c::commands)),
             ("/api/chat/approve", post(c::approve)),
             ("/api/chat/approvals/pending", get(c::pending)),
+            (
+                "/api/chat/approvals/{id}/secret",
+                post(secret_requests::provide),
+            ),
         ]);
     }
     if state.native.is_some() && state.is_dark("swarm") {

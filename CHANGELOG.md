@@ -128,6 +128,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **An agent can ask for a key.** `request_secret` shows a card in the web app:
+  you enter the key, it goes straight into your vault, and the agent only learns
+  that it is there. The card can also allow the API the key is for. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
+
 - **Choose how Antigravity signs in.** Models → Edit offers the Google account, a
   Gemini API key and Google Cloud (Gemini Enterprise, formerly Vertex AI). The API
   key saved on the Secrets page now works too, not only `GEMINI_API_KEY`. See

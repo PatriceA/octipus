@@ -8074,6 +8074,96 @@
     }
    },
    {
+    "name": "request_secret",
+    "description": "Ask the user for a key, token or password that a task needs. The user enters it on a card in the web app and it goes straight into their vault: you never see it. Never ask for a secret in chat text. For an HTTP API, describe the connection too, so that the user can allow it on the same card and you can call the API with connections__request.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "name": {
+       "type": "string",
+       "description": "Name of the vault entry, e.g. weather-api-key"
+      },
+      "reason": {
+       "type": "string",
+       "description": "What the secret is for, where the user finds it and which rights it needs"
+      },
+      "replace": {
+       "type": "boolean",
+       "description": "Ask again although the entry exists, because the service refuses its value"
+      },
+      "connection": {
+       "type": "object",
+       "description": "The HTTP API that the secret is for. Ask for the smallest path prefix and the fewest methods that are enough.",
+       "properties": {
+        "id": {
+         "type": "string",
+         "description": "Connection name: letters, digits, dashes, underscores"
+        },
+        "origin": {
+         "type": "string",
+         "description": "HTTPS origin without a path, e.g. https://api.example.com"
+        },
+        "pathPrefix": {
+         "type": "string",
+         "description": "Allowed path prefix, e.g. /v1"
+        },
+        "auth": {
+         "type": "object",
+         "description": "{type: bearer}, {type: header, name, prefix?}, {type: basic, username} or {type: basic-token}",
+         "properties": {
+          "type": {
+           "type": "string",
+           "enum": [
+            "bearer",
+            "header",
+            "basic",
+            "basic-token"
+           ]
+          },
+          "name": {
+           "type": "string"
+          },
+          "prefix": {
+           "type": "string"
+          },
+          "username": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "type"
+         ]
+        },
+        "methods": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "enum": [
+           "GET",
+           "HEAD",
+           "POST",
+           "PUT",
+           "PATCH",
+           "DELETE"
+          ]
+         }
+        }
+       },
+       "required": [
+        "id",
+        "origin",
+        "auth",
+        "methods"
+       ]
+      }
+     },
+     "required": [
+      "name",
+      "reason"
+     ]
+    }
+   },
+   {
     "name": "send_status_update",
     "description": "Send a brief, persistent chat message for a meaningful finding, blocker or change of direction during a task. Work quietly otherwise: no routine narration, heartbeats or tool-by-tool summaries. Do not repeat an update already sent as public text. DO NOT use this to deliver the final answer — the final answer is your plain-text reply in the next LLM turn after all tool calls return. NEVER call send_status_update as your terminal action: after a child returns, respond directly. Use only when the user benefits from hearing the update before the task finishes.",
     "parameters": {

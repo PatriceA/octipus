@@ -52,6 +52,14 @@ describe('the event reaches the app', () => {
   });
 });
 
+describe('a request for a secret', () => {
+  test('is a message that points to the web app, not a prompt', () => {
+    const events = decodeApproval({ requestId: 'r', kind: 'secret', summary: 'An agent asks for a secret: weather-key', question: 'For the forecast\n\nEnter it in the Octipus web app, never in a chat.' });
+    expect(events.some(e => e.kind === 'approval')).toBe(false);
+    expect(events).toContainEqual({ kind: 'message', role: 'system', content: expect.stringContaining('web app') });
+  });
+});
+
 describe('every key produces an answer', () => {
   const build = (options: string[]) => {
     const onRespond = vi.fn();

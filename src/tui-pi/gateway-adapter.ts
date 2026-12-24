@@ -333,6 +333,16 @@ export function decodeGatewayEvent(event: { type: string; payload?: unknown }): 
     // up with no prompt, until the turn timed out.
     case 'agent.approval_required': {
       const requestId = pickString(payload, 'requestId') ?? '';
+      // A secret is entered in the web app only. Not a prompt here: it would
+      // block the terminal while the user is over there.
+      if (payload.kind === 'secret') {
+        out.push({
+          kind: 'message',
+          role: 'system',
+          content: `${pickString(payload, 'summary') ?? 'An agent asks for a secret.'}\n${pickString(payload, 'question') ?? ''}`,
+        });
+        return out;
+      }
       const rawOptions = payload.options;
       out.push({
         kind: 'approval',
