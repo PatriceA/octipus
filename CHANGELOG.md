@@ -132,6 +132,11 @@ labels reflect blast radius, not contract guarantees.
   `--verified`, `--model` and `--dir`. A `--to` date now includes that whole day.
   See [Observability](docs/OBSERVABILITY.md#trajectory-export).
 
+- **Turn a chat into a to-do, a goal or a pipeline.** **Session tools → Turn
+  into…** fills in your request. A to-do keeps the last answer and a link to
+  the chat in its notes, a goal takes the chat over as its work, and a pipeline
+  starts in the same chat. See [Chat commands](docs/CHAT-COMMANDS.md#turn-a-chat-into-other-work-web).
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it

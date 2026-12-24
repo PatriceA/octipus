@@ -39,6 +39,7 @@ import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
+import { HandOver } from '@/components/chat/hand-over';
 import DistillNudge from '@/components/chat/distill-nudge';
 import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
@@ -2259,6 +2260,8 @@ export default function ChatPage() {
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
+        {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} workspaceKind={activeWorkspace?.kind}
+          running={isLoading} onSend={text => { closeTools(); void sendMessage(text); }} />}
         {tool === 'learning' && <>
           <DistillNudge key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} hidden={isLoading} />
           <LearningPanel sessionId={activeSessionId} />
