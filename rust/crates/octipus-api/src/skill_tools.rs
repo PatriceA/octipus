@@ -417,6 +417,9 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
             let id = text(&args, "skill_id").ok_or("skill_id must be a non-empty string")?;
             let mut fields = args.clone();
             fields.as_object_mut().map(|o| o.remove("skill_id"));
+            let db = state.db().map_err(|e| e.to_string())?.clone();
+            let before = crate::self_changes::skill_row(&db, &id).await;
+            let skill = id.clone();
             let r = skills::update_skill(
                 State(state.clone()),
                 axum::Extension(p),
@@ -424,7 +427,12 @@ pub(crate) async fn call(c: &Caller, name: &str, args: Value) -> Result<String, 
                 Bytes::from(fields.to_string()),
             )
             .await;
-            reply(r).map(|v| v.to_string())
+            let out = reply(r).map(|v| v.to_string());
+            if out.is_ok() {
+                crate::self_changes::record_skill(&db, &c.user_id, &c.session_id, &skill, before)
+                    .await;
+            }
+            out
         }
         "read_skill_resource" => {
             let (Some(id), Some(path)) = (text(&args, "skill_id"), text(&args, "path")) else {

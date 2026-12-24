@@ -42,7 +42,8 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | B2 quick-ask panel | Built, tried on Linux only | `web/src-tauri/src/quick_ask.rs`, `web/components/quick-ask/`. Differs from the scope below: the window is opaque, takes the keyboard while you type, and replies are not spoken. Open: a try on Windows and macOS, a configurable shortcut |
 | B3 approvals from the tray | Partial | Animated tray icon (`web/src-tauri/src/companion.rs`), no approvals in its menu; the in-window companion is not always on top |
 | B4 look-around | Built | `octipus-api/src/companion_supervisor/lookaround.rs`, `web/components/companion/look-around.tsx`. One call with no tools instead of a read-only tool set. Calendar and mail are not read. Not tried with a real model |
-| B5–B6 | Not started | The away digest exists (`web/components/dashboard/away-digest.tsx`) |
+| B5 self-changes and salvage | Partial | Built: the chat line with View and Undo (`octipus-api/src/self_changes.rs`). Not built yet: the journal line per closed goal, and keeping decisions through consolidation |
+| B6 Companion improvements | Not started | The away digest exists (`web/components/dashboard/away-digest.tsx`) |
 | C1 sign-in to remote MCP servers | Built | `octipus-api/src/mcp_oauth.rs`, `web/components/mcp/sign-in.tsx`. One sign-in per server, not per workspace, because servers belong to the install; it is on the MCP page. Not tried with a real vendor yet |
 | C2 catalog of hosted MCP servers | Built | `src/shared/mcp-catalog.json` (42 entries), `web/components/mcp/catalog.tsx`, weekly probe in `.github/workflows/mcp-catalog.yml`. It ships with Octipus instead of the marketplace repository: it runs no code, so it needs no signature and no release with the marketplace key, and it works offline |
 | C3, C4, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
