@@ -993,6 +993,51 @@ fn a_host_environment_checks_what_git_works_with() {
     assert!(marker.exists(), "git itself runs it");
 }
 
+/// git's answers about a repository are read to their end, also in an
+/// environment whose output is cut for the model.
+#[test]
+fn a_long_configuration_is_judged_to_its_end() {
+    use octipus_tools::environment::{Backend, ExecutionEnvironment};
+    let t = Bounds::new();
+    let inside = t.base.join("inside");
+    let repo = inside.join("repo");
+    commit(&repo, "one");
+    let ctx = ToolContext {
+        environment: Some(ExecutionEnvironment {
+            backend: Backend::Host,
+            roots: vec![inside.to_string_lossy().into_owned()],
+            ..ExecutionEnvironment::default()
+        }),
+        ..t.ctx.clone()
+    };
+    let status = || {
+        let args = json!({"path": "repo"});
+        t.group.run("status", args.as_object().unwrap(), &ctx)
+    };
+    let marker = t.base.join("ran");
+    let config = repo.join(".git/config");
+    let long = std::fs::read_to_string(&config).unwrap()
+        + &format!(
+            "[branch \"x\"]\n\tdescription = {}\n",
+            "d".repeat(1_100_000)
+        );
+    std::fs::write(repo.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "two").unwrap();
+    let filter = format!(
+        "[filter \"f\"]\n\tclean = \"touch '{}'; cat\"\n",
+        marker.display()
+    );
+    std::fs::write(&config, long.clone() + &filter).unwrap();
+    status().unwrap();
+    assert!(!marker.exists());
+    std::fs::write(&config, long + "[made]\n\tup = 1\n").unwrap();
+    let said = status();
+    assert!(
+        matches!(&said, Err(ToolError::NotExecuted(m)) if m.contains("made.up")),
+        "{said:?}"
+    );
+}
+
 /// A receiver may update the files of the branch that is pushed, but only in
 /// the work tree that was checked.
 #[test]

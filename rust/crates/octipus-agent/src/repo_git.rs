@@ -346,12 +346,25 @@ pub fn output(args: &[String], dir: &str) -> Result<String, String> {
 }
 
 fn output_bytes(args: &[String], dir: &str, vars: &[(String, String)]) -> Result<Vec<u8>, String> {
+    let vars = vars.iter().map(|(k, v)| (k.into(), v.into()));
+    answer(args, dir, environment(false).into_iter().chain(vars))
+}
+
+/// All that `git <args>` says in `dir`, with `env` as its whole
+/// environment, for runs that only read.
+///
+/// # Errors
+/// git's own message, or that it did not answer in time.
+pub fn answer(
+    args: &[String],
+    dir: &str,
+    env: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Result<Vec<u8>, String> {
     let mut child = Command::new("git")
         .args(args)
         .current_dir(dir)
         .env_clear()
-        .envs(environment(false))
-        .envs(vars.iter().map(|(k, v)| (k, v)))
+        .envs(env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

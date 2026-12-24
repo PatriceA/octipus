@@ -23,6 +23,7 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use octipus_agent::repo_git::guard::Vars;
@@ -38,6 +39,7 @@ use self::repository::Source;
 use crate::environment::{Backend, ExecutionEnvironment};
 use crate::paths::resolve;
 use crate::permissions::{Level, Permission};
+use crate::shell::exec::{ExecOptions, MAX_OUTPUT_SIZE, Stream};
 use crate::shell::policy::tokenize_safe;
 use crate::shell::tool::resolve_shell_cwd;
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
@@ -956,8 +958,7 @@ impl ToolGroup for Git {
             None => None,
             Some(fs) => {
                 let dir = match &cwd {
-                    // git starts in `/`, so it reads no repository's
-                    // configuration but the new one's.
+                    // It reads no repository's configuration but the new one's.
                     _ if name == "clone" => "/",
                     Some(dir) if !std::path::Path::new(dir).exists() => {
                         return Err(ToolError::Failed("spawn git ENOENT".into()));
@@ -971,6 +972,9 @@ impl ToolGroup for Git {
                 Some(open_guard(fs, dir, changes).map_err(not_executed)?)
             }
         };
+        if let (Some(fs), Some(guard)) = (&files, &guard) {
+            contain_promisors(fs, guard)?;
+        }
         let call = Call {
             args,
             ctx,
@@ -980,7 +984,6 @@ impl ToolGroup for Git {
             egress: self.egress.as_deref(),
             cwd: cwd.as_deref(),
         };
-        call.contain_promisors()?;
         match name {
             "status" => call.status(),
             "log" => call.log(),
@@ -1037,18 +1040,63 @@ impl Drop for CallerScope {
     }
 }
 
+/// git's leading options in an execution environment, and how it is started
+/// there: with the identity of the environment's tool home.
+fn environment_git(
+    environment: &ExecutionEnvironment,
+) -> Result<(Vec<String>, ExecOptions), ToolError> {
+    use crate::environment as env;
+    let home = env::environment_tool_home(environment)?;
+    let mut options = env::environment_shell_options(environment);
+    options.timeout = Some(std::time::Duration::from_mins(2));
+    let Some(home) = home else {
+        return Ok((Vec::new(), options));
+    };
+    options.env.clone_from(&home.env);
+    options.unset_env = env::HOST_IDENTITY_ENV
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+    options
+        .extra_read_write
+        .push(home.dir.to_string_lossy().into_owned());
+    Ok((home.git_args, options))
+}
+
+/// All that git answers in an execution environment on this machine, as
+/// [`run_git_in_environment`] starts it: that one's output is for the model,
+/// cut and masked, and nothing can be judged by it.
+fn answer_in_environment(
+    environment: &ExecutionEnvironment,
+    args: &[String],
+    cwd: &str,
+    vars: &[(String, String)],
+) -> Result<Vec<u8>, String> {
+    let words = |e: ToolError| js::trim(e.message()).to_owned();
+    let (leading, mut options) = environment_git(environment).map_err(words)?;
+    let offline = NO_NETWORK.map(|(k, v)| (k.to_owned(), v.to_owned()));
+    let vars = vars.iter().cloned().chain(offline);
+    crate::environment::set_all(&mut options.env, vars);
+    let (env, mask) =
+        crate::environment::whole_environment(environment, ID, options).map_err(words)?;
+    let env = env.into_iter().map(|(k, v)| (k.into(), v.into()));
+    octipus_agent::repo_git::answer(&[&leading[..], args].concat(), cwd, env)
+        .map_err(|said| mask.text(&said))
+}
+
 /// `runGit` in the caller's execution environment: its cwd, its tool home's
 /// git options and identity, its vault bindings, masked output. On this
 /// host `cwd` was checked, and `vars` are laid over the environment.
+/// `whole`: output that would be cut is an error.
 fn run_git_in_environment(
     ctx: &ToolContext,
     environment: &ExecutionEnvironment,
     args: &[String],
     cwd: Option<&str>,
     vars: &[(String, String)],
+    whole: bool,
 ) -> Result<String, ToolError> {
     use crate::environment as env;
-    let home = env::environment_tool_home(environment)?;
     let directory = match cwd {
         Some(dir) if environment.backend == Backend::Host => dir.to_owned(),
         _ => {
@@ -1056,23 +1104,19 @@ fn run_git_in_environment(
             env::resolve_environment_cwd(requested.as_ref(), ctx)?.unwrap_or_default()
         }
     };
+    let (leading, mut options) = environment_git(environment)?;
     let command: Vec<String> = std::iter::once("git".to_owned())
-        .chain(home.iter().flat_map(|h| h.git_args.iter().cloned()))
+        .chain(leading)
         .chain(args.iter().cloned())
         .collect();
-    let mut options = env::environment_shell_options(environment);
-    options.timeout = Some(std::time::Duration::from_mins(2));
-    if let Some(h) = &home {
-        options.env.clone_from(&h.env);
-        options.unset_env = env::HOST_IDENTITY_ENV
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
-        options
-            .extra_read_write
-            .push(h.dir.to_string_lossy().into_owned());
-    }
     env::set_all(&mut options.env, vars.iter().cloned());
+    let said = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&said);
+    options.on_data = Some(Arc::new(move |stream, bytes: &[u8]| {
+        if stream == Stream::Stdout {
+            count.fetch_add(bytes.len(), Ordering::Relaxed);
+        }
+    }));
     let run = env::exec_in_environment(
         environment,
         "git",
@@ -1088,16 +1132,23 @@ fn run_git_in_environment(
             run.stderr
         }));
     }
+    if whole && said.load(Ordering::Relaxed) > MAX_OUTPUT_SIZE {
+        return Err(not_executed(
+            "What git says about the repository is too long to be checked",
+        ));
+    }
     Ok(run.stdout)
 }
 
 /// Spawn `git` with `args` in `cwd`; its output, or stderr as the error.
-/// `network`: it may connect to a remote.
+/// `network`: it may connect to a remote; `whole` as in
+/// [`run_git_in_environment`].
 fn run_git(
     args: &[String],
     cwd: Option<&str>,
     vars: &[(String, String)],
     network: bool,
+    whole: bool,
 ) -> Result<String, ToolError> {
     let in_environment = CALLER.with(|c| {
         c.borrow().as_ref().and_then(|ctx| {
@@ -1106,7 +1157,14 @@ fn run_git(
             if environment.backend == Backend::Host && !network {
                 vars.extend(NO_NETWORK.map(|(k, v)| (k.to_owned(), v.to_owned())));
             }
-            Some(run_git_in_environment(ctx, environment, args, cwd, &vars))
+            Some(run_git_in_environment(
+                ctx,
+                environment,
+                args,
+                cwd,
+                &vars,
+                whole,
+            ))
         })
     });
     if let Some(result) = in_environment {
@@ -1144,14 +1202,13 @@ fn run_git(
     }))
 }
 
-/// Asks git where the handler on this thread runs it.
+/// Asks git on this machine, as the handler on this thread runs it.
 fn ask(dir: &str, args: &[String], vars: &[(String, String)]) -> Result<Vec<u8>, String> {
-    if CALLER.with(|c| c.borrow().is_none()) {
-        return octipus_agent::repo_git::ask(dir, args, vars);
+    let environment = CALLER.with(|c| c.borrow().as_ref().and_then(|x| x.environment.clone()));
+    match environment {
+        None => octipus_agent::repo_git::ask(dir, args, vars),
+        Some(environment) => answer_in_environment(&environment, args, dir, vars),
     }
-    run_git(args, Some(dir), vars, false)
-        .map(String::into_bytes)
-        .map_err(|e| js::trim(e.message()).to_owned())
 }
 
 /// The repository at `dir`, judged for the runs of one call.
@@ -1164,11 +1221,12 @@ fn open_guard(fs: &WorkspaceFs, dir: &str, untracked: bool) -> Result<Guard, Str
 // ponytail: needs git ≥ 2.26 (`--show-scope`); Node's per-file fallback for
 // older git is not ported.
 fn environment_config(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> {
-    let mut entries = read_config(|args| {
-        Ok(run_git(args, cwd, &[], false).unwrap_or_else(|e| {
-            tracing::debug!(err = e.message(), "git config --show-scope failed");
-            String::new()
-        }))
+    let mut entries = read_config(|args| match run_git(args, cwd, &[], false, true) {
+        Err(ToolError::Failed(e)) if e.contains("show-scope") => {
+            tracing::debug!(err = e, "git config --show-scope failed");
+            Ok(String::new())
+        }
+        said => said.map_err(|e| js::trim(e.message()).to_owned()),
     })
     .map_err(not_executed)?;
     entries.retain(|e| e.key != "core.worktree");
@@ -1192,28 +1250,41 @@ enum Reach {
     Remote,
 }
 
-/// Every git run in a judged repository, the `at`th of the guard's: it takes
-/// only the listed settings of the repository.
-fn guarded(
+/// [`Guard::run`], with its refusals as the tool gives them.
+fn judged(
     guard: &Guard,
     at: usize,
-    cwd: Option<&str>,
     args: &[&str],
-    reach: Reach,
-) -> Result<String, ToolError> {
+    network: bool,
+) -> Result<(Vec<String>, Vars), ToolError> {
+    guard
+        .run(at, args, network)
+        .map_err(|e| match guard.repository() {
+            // git's own words where there is no repository.
+            Err(missing) if missing == e => ToolError::Failed(format!("{e}\n")),
+            _ => not_executed(e),
+        })
+}
+
+/// What git says about a judged repository, the `at`th of the guard's, for a
+/// decision of this server: all of it. git connects nowhere.
+fn told(guard: &Guard, at: usize, dir: &str, args: &[&str]) -> Result<String, ToolError> {
+    let (full, vars) = judged(guard, at, args, false)?;
+    ask(dir, &full, &vars)
+        .map(|said| js::trim(&String::from_utf8_lossy(&said)).to_owned())
+        .map_err(|said| ToolError::Failed(guard.shown(&said)))
+}
+
+/// Every git run in a judged repository: it takes only the listed settings
+/// of the repository.
+fn guarded(guard: &Guard, cwd: &str, args: &[&str], reach: Reach) -> Result<String, ToolError> {
     let network = match reach {
         Reach::Nowhere => false,
         Reach::Promisor => guard.entries().any(|e| promisor(e).is_some()),
         Reach::Remote => true,
     };
-    let (full, vars): (_, Vars) = guard.run(at, args, network).map_err(|e| {
-        match guard.repository() {
-            // git's own words where there is no repository.
-            Err(missing) if missing == e => ToolError::Failed(format!("{e}\n")),
-            _ => not_executed(e),
-        }
-    })?;
-    let out = run_git(&full, cwd, &vars, network);
+    let (full, vars) = judged(guard, 0, args, network)?;
+    let out = run_git(&full, Some(cwd), &vars, network, false);
     guard.settle().map_err(ToolError::Failed)?;
     match out {
         Ok(out) => Ok(js::trim(&out).to_owned()),
@@ -1230,8 +1301,31 @@ impl Call<'_> {
     /// A git run in the call's directory.
     fn run(&self, args: &[&str], reach: Reach) -> Result<String, ToolError> {
         if let Some(guard) = &self.guard {
-            return guarded(guard, 0, self.cwd, args, reach);
+            return guarded(guard, self.place(), args, reach);
         }
+        self.run_behind_boundary(args, reach, false)
+    }
+
+    /// What git says for a decision of this server ([`told`]).
+    fn told(&self, args: &[&str]) -> Result<String, ToolError> {
+        match &self.guard {
+            Some(guard) => told(guard, 0, self.place(), args),
+            None => self.run_behind_boundary(args, Reach::Nowhere, true),
+        }
+    }
+
+    /// Where git runs on this machine.
+    fn place(&self) -> &str {
+        self.cwd.unwrap_or(".")
+    }
+
+    /// A git run in an execution environment with a boundary of its own.
+    fn run_behind_boundary(
+        &self,
+        args: &[&str],
+        reach: Reach,
+        whole: bool,
+    ) -> Result<String, ToolError> {
         let entries = environment_config(self.cwd)?;
         let network = match reach {
             Reach::Nowhere => false,
@@ -1244,14 +1338,14 @@ impl Call<'_> {
                 .into_iter()
                 .chain(args.iter().map(|s| (*s).to_owned())),
         );
-        run_git(&full, self.cwd, &[], network).map(|out| js::trim(&out).to_owned())
+        run_git(&full, self.cwd, &[], network, whole).map(|out| js::trim(&out).to_owned())
     }
 
     /// The URLs git contacts for `remote`, as git resolves them after
     /// `insteadOf`, for a push with `pushurl` and `pushInsteadOf` too.
     /// Asking git touches no network.
     fn remote_urls(&self, push: bool, remote: &str) -> Result<Vec<String>, ToolError> {
-        let ask = |args: &[&str]| self.run(args, Reach::Nowhere);
+        let ask = |args: &[&str]| self.told(args);
         let mut urls = lines(&ask(&["ls-remote", "--get-url", "--", remote])?);
         if push {
             if named_remote(remote) {
@@ -1259,10 +1353,15 @@ impl Call<'_> {
                     "remote", "get-url", "--push", "--all", "--", remote,
                 ])?));
             } else {
-                let rules = lines(
-                    &ask(&["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"])
-                        .unwrap_or_default(),
-                );
+                let entries = match &self.guard {
+                    Some(guard) => guard.entries().cloned().collect(),
+                    None => environment_config(self.cwd)?,
+                };
+                let rules: Vec<String> = entries
+                    .iter()
+                    .filter(|e| e.key.starts_with("url.") && e.key.ends_with(".pushinsteadof"))
+                    .map(|e| format!("{} {}", e.key, e.value))
+                    .collect();
                 let rules: Vec<&str> = rules.iter().map(String::as_str).collect();
                 urls.extend(rewrite_insteadof(remote, &rules));
             }
@@ -1562,25 +1661,6 @@ impl Call<'_> {
         finish_clone(fs, staged)
     }
 
-    /// In a partial clone any command may fetch from the remote that promised
-    /// the missing objects, a submodule's from its own.
-    fn contain_promisors(&self) -> Result<(), ToolError> {
-        let (Some(fs), Some(guard)) = (&self.files, &self.guard) else {
-            return Ok(());
-        };
-        for (at, (repo, entries)) in guard.repositories().enumerate() {
-            let dir = repo.top.as_ref().unwrap_or(&repo.git_dir);
-            for remote in entries.iter().filter_map(promisor) {
-                let args = ["ls-remote", "--get-url", "--", remote];
-                let urls = guarded(guard, at, Some(dir), &args, Reach::Nowhere)?;
-                for url in lines(&urls).iter().filter(|url| local_push_url(url)) {
-                    repository::local_source(fs, dir, url, false, &ask).map_err(not_executed)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// `judgeRemote`: under a policy, the URLs git will contact, as git
     /// resolves them (asking git touches no network).
     fn judge_remote(&self, push: bool, remote: &str) -> Result<(), ToolError> {
@@ -1615,22 +1695,44 @@ impl Call<'_> {
         }
         // git goes to the top of the work tree before it reads a path.
         let base = repo.top.as_ref().unwrap_or(&repo.git_dir);
-        let sources = self
-            .remote_urls(push, remote)?
-            .into_iter()
-            .filter(|url| local_push_url(url))
-            .map(|url| {
-                let source = repository::local_source(fs, base, &url, push, &ask)?;
-                let given = match scheme_before(&url, "://") {
-                    Some(_) => repository::file_url_path(&url)?,
-                    None => url,
-                };
-                Ok((given, source))
-            })
-            .collect::<Result<_, String>>()
-            .map_err(not_executed)?;
+        let sources = local_sources(fs, base, self.remote_urls(push, remote)?, push)?;
         Service::new(service, sources)
     }
+}
+
+/// The repositories on this machine among `urls`, by the path git gives its
+/// other half; each lies where `fs` allows.
+fn local_sources(
+    fs: &WorkspaceFs,
+    base: &str,
+    urls: Vec<String>,
+    push: bool,
+) -> Result<Vec<(String, Source)>, ToolError> {
+    urls.into_iter()
+        .filter(|url| local_push_url(url))
+        .map(|url| {
+            let source = repository::local_source(fs, base, &url, push, &ask)?;
+            let given = match scheme_before(&url, "://") {
+                Some(_) => repository::file_url_path(&url)?,
+                None => url,
+            };
+            Ok((given, source))
+        })
+        .collect::<Result<_, String>>()
+        .map_err(not_executed)
+}
+
+/// In a partial clone any command may fetch from the remote that promised
+/// the missing objects, a submodule's from its own.
+fn contain_promisors(fs: &WorkspaceFs, guard: &Guard) -> Result<(), ToolError> {
+    for (at, (repo, entries)) in guard.repositories().enumerate() {
+        let dir = repo.top.as_ref().unwrap_or(&repo.git_dir);
+        for remote in entries.iter().filter_map(promisor) {
+            let urls = told(guard, at, dir, &["ls-remote", "--get-url", "--", remote])?;
+            local_sources(fs, dir, lines(&urls), false)?;
+        }
+    }
+    Ok(())
 }
 
 /// `localReceivePack`: for a run that reaches repositories on this machine,
@@ -1758,7 +1860,7 @@ fn finish_clone(fs: &WorkspaceFs, staged: staged::Staged) -> Result<(), ToolErro
     let target = staged.settle(fs).map_err(ToolError::Failed)?;
     let allowed = |repo: &repository::Repository| repository::allowed(fs, repo);
     staged::check_out(&target, &allowed, &ask, &|guard, args| {
-        guarded(guard, 0, Some(&target), args, Reach::Remote).map_err(|e| e.message().to_owned())
+        guarded(guard, &target, args, Reach::Remote).map_err(|e| e.message().to_owned())
     })
     .map_err(ToolError::Failed)
 }
