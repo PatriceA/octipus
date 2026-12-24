@@ -1765,7 +1765,7 @@ export default function HooksPage() {
                             'dot',
                             !hook.isEnabled ? 'dot-idle' : hook.lastError ? 'dot-err' : 'dot-ok dot-live',
                           )} />
-                          {!hook.isEnabled ? 'paused' : hook.lastError ? 'error' : 'active'}
+                          {!hook.isEnabled ? (hook.triggerConfig?.proposal ? 'proposed' : 'paused') : hook.lastError ? 'error' : 'active'}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">

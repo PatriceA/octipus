@@ -106,6 +106,12 @@ labels reflect blast radius, not contract guarantees.
   owner cannot opt in for them, and deleting the session or workspace deletes
   its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
 
+- **The agent can offer a schedule.** When a conversation shows recurring work,
+  or something you owe later, a card asks "Schedule this job?" with the time,
+  the task and what it may do. Nothing runs before you press **Schedule**. Turn
+  offers off by denying the `propose` action of the Scheduling tool. See
+  [Hooks](docs/HOOKS.md#proposed-schedules).
+
 - **Evals that judge the work, not the answer** (`octipus eval`). A test can
   name a fixture repository; with `--integration --workspace-dir <folder>` each
   attempt gets a fresh copy, and the new `command_passes` check runs a command
