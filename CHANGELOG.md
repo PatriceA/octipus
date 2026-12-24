@@ -61,6 +61,16 @@ labels reflect blast radius, not contract guarantees.
   the time, and you can cancel the wait. See
   [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
 
+- **Report a problem from the app.** The account menu drafts a GitHub issue with
+  the version, default model, recent errors and failed runs. Keys, addresses
+  and ids are removed, you read and edit the text, and you submit it on GitHub
+  yourself. Octipus sends nothing. See
+  [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
+
+- **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
+  the Pipelines and Goals pages and in
+  [Which way to get work done](docs/WAYS-TO-WORK.md).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a

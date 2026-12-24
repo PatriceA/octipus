@@ -862,7 +862,7 @@ Effort: medium.
 ### G4. One map of the ways to get work done, and promote actions
 
 Change:
-1. A decision table in the docs and in the app's help:
+1. *Done.* A decision table in the docs and in the app's help:
 
    | You want | Use |
    |---|---|

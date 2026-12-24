@@ -2,6 +2,21 @@
 
 Run `octipus doctor --json` to check the installation. If the backend failed to start, use [the restart runbook](RECOVERY.md) to inspect its logs on the host.
 
+## Report a Problem
+
+Choose **report a problem** in the account menu (top right). It drafts a GitHub
+issue with the Octipus version, the browser, the default model, the last errors
+of the window and the runs that failed in the last 24 hours. An administrator's
+draft also names the services with problems.
+
+Keys, web and e-mail addresses, IP addresses, ids and the names of home folders
+are removed. Error texts can still hold something private, and issues are
+public, so read the draft and delete what you do not want to share. Octipus
+sends nothing: **Continue on GitHub** opens the issue form with the text filled
+in, and you submit it with your own account.
+
+Report security problems [privately](../SECURITY.md), not as an issue.
+
 ## pgvector Extension Requires Superuser
 
 **Problem**: `CREATE EXTENSION vector` fails with "permission denied".
