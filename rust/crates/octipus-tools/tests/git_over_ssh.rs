@@ -1,0 +1,179 @@
+//! The git tool in an environment with a boundary of its own, where it asks
+//! git over SSH: a fake `ssh` runs the payload on this machine. The test runs
+//! itself again as a child with that `ssh` first on PATH.
+#![allow(clippy::unwrap_used)]
+
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use octipus_tools::environment::{Backend, ExecutionEnvironment, SshTarget};
+use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
+use octipus_tools::{Git, ToolContext, ToolError, ToolGroup};
+use serde_json::{Value, json};
+
+const CHILD: &str = "OCTIPUS_GIT_OVER_SSH_WORLD";
+const WEB: &str = "http://127.0.0.1:1/x";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+fn executable(path: &Path, text: &str) {
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Refuses `denied.example`.
+struct Judge;
+
+impl EgressJudge for Judge {
+    fn refuses(&self, _ctx: &ToolContext, target: &EgressTarget) -> Option<Denial> {
+        (target.host == "denied.example").then(|| Denial {
+            host: target.host.clone(),
+            rule: "test".into(),
+        })
+    }
+}
+
+struct World {
+    root: PathBuf,
+    ran: PathBuf,
+    ctx: ToolContext,
+}
+
+impl World {
+    fn run(&self, group: &Git, name: &str, args: &Value) -> Result<Value, ToolError> {
+        let mut args = args.as_object().unwrap().clone();
+        let path = self.root.join(args["path"].as_str().unwrap());
+        args["path"] = json!(path);
+        group.run(name, &args, &self.ctx)
+    }
+
+    fn denied(&self, name: &str, args: &Value) {
+        let said = self.run(&Git::with_egress(Arc::new(Judge)), name, args);
+        assert!(
+            matches!(&said, Err(ToolError::Failed(m)) if m.contains("egress policy")),
+            "{name} {args}: {said:?}"
+        );
+    }
+
+    /// Adds `config` to the settings of `work`.
+    fn configure(&self, config: &str) {
+        let file = self.root.join("work/.git/config");
+        let plain = "[core]\n\trepositoryformatversion = 0\n\tbare = false\n";
+        std::fs::write(file, format!("{plain}{config}")).unwrap();
+    }
+}
+
+#[test]
+fn what_git_connects_to_is_what_was_judged() {
+    let dir = tempfile::tempdir().unwrap();
+    let world = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir(world.join("bin")).unwrap();
+    let ssh = "#!/bin/sh\nfor payload; do :; done\nexec sh -c \"$payload\"\n";
+    executable(&world.join("bin/ssh"), ssh);
+    let mut path = vec![world.join("bin")];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "child", "--ignored", "--nocapture"])
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env(CHILD, &world)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+#[ignore = "child process of the test above"]
+fn child() {
+    let Some(world) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        return;
+    };
+    let root = world.join("root");
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    git(&root, &["clone", "-q", "--bare", "work", "hub.git"]);
+    git(&root, &["clone", "-q", "--bare", "work", "other.git"]);
+    git(&root.join("other.git"), &["branch", "extra"]);
+    let ran = world.join("ran");
+    std::fs::create_dir_all(root.join("hub.git/hooks")).unwrap();
+    executable(
+        &root.join("hub.git/hooks/post-receive"),
+        &format!("#!/bin/sh\ntouch '{}'\n", ran.display()),
+    );
+    let ctx = ToolContext {
+        environment: Some(ExecutionEnvironment {
+            id: "env".into(),
+            backend: Backend::Ssh,
+            roots: vec![root.to_string_lossy().into_owned()],
+            ssh: Some(SshTarget {
+                host: "remote.test".into(),
+                user: "me".into(),
+                port: 22,
+            }),
+            ..ExecutionEnvironment::default()
+        }),
+        ..ToolContext::default()
+    };
+    let t = World { root, ran, ctx };
+    pushes(&t);
+    denials(&t);
+}
+
+/// A push starts the receiver on that machine without its hooks, whatever
+/// the remote is called.
+fn pushes(t: &World) {
+    let hub = t.root.join("hub.git");
+    std::fs::create_dir_all(t.root.join("work/.git/remotes")).unwrap();
+    let push = |remote: &str| {
+        git(&hub, &["branch", "-f", "extra", "main"]);
+        let args = json!({"path": "work", "remote": remote, "branch": ""});
+        let said = t.run(&Git::new(), "push", &args);
+        assert_eq!(git(&hub, &["branch", "--list", "extra"]), "", "{said:?}");
+        assert!(!t.ran.exists(), "{remote}");
+    };
+    for name in ["r", "a/b", WEB] {
+        t.configure(&format!(
+            "[remote \"{name}\"]\n\turl = {WEB}\n\tpushurl = ../hub.git\n\tpush = :refs/heads/extra\n"
+        ));
+        push(name);
+    }
+    // As git kept its remotes before.
+    t.configure("");
+    let old = t.root.join("work/.git/remotes/host:name");
+    std::fs::write(
+        &old,
+        "URL: ../other.git\nURL: ../hub.git\nPush: :refs/heads/extra\n",
+    )
+    .unwrap();
+    push("host:name");
+    std::fs::remove_file(old).unwrap();
+    let args = json!({"path": "work", "remote": "../hub.git", "branch": "main:new"});
+    t.run(&Git::new(), "push", &args).unwrap();
+    assert!(!t.ran.exists());
+}
+
+/// Every address git would connect to is judged, by the name and in the
+/// place git takes it from.
+fn denials(t: &World) {
+    let denied = "https://denied.example/x";
+    let push = json!({"path": "work", "remote": WEB, "branch": "main"});
+    t.configure(&format!("[remote \"{WEB}\"]\n\tpushurl = {denied}\n"));
+    t.denied("push", &push);
+}

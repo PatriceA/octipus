@@ -592,6 +592,78 @@ fn a_pull_and_a_push_reach_only_local_repositories_inside_the_folders() {
     assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "two");
 }
 
+/// What a push reaches is what git makes of the remote, whatever its name
+/// looks like, and every one of its URLs.
+#[test]
+fn a_push_reaches_only_what_was_checked_whatever_the_remote_is_called() {
+    let t = Bounds::new();
+    let outside = t.outside("repo.git");
+    real_git(Path::new(&outside), &["branch", "extra"]);
+    let (work, hub) = (t.files.join("work"), t.files.join("hub.git"));
+    commit(&work, "one");
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    let ran = t.base.join("ran");
+    for repo in [Path::new(&outside), &hub] {
+        for hook in ["pre-receive", "update", "post-receive"] {
+            let file = repo.join("hooks").join(hook);
+            std::fs::create_dir_all(repo.join("hooks")).unwrap();
+            std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(&file, mode).unwrap();
+        }
+    }
+    let config = std::fs::read_to_string(work.join(".git/config")).unwrap();
+    let web = "http://127.0.0.1:1/x";
+    // A push of the remote's own refspec deletes a branch and sends nothing.
+    let push = |remote: &str| json!({"path": "work", "remote": remote});
+    let deletes = "\tpush = :refs/heads/extra\n";
+    for name in ["r", "a/b", web] {
+        for urls in [
+            format!("url = {web}\n\tpushurl = {outside}"),
+            format!("pushurl = {outside}"),
+            format!("url = {web}\n\turl = {outside}"),
+        ] {
+            let extra = format!("[remote \"{name}\"]\n\t{urls}\n{deletes}");
+            std::fs::write(work.join(".git/config"), format!("{config}{extra}")).unwrap();
+            t.refused("push", &push(name));
+        }
+        // One that may be reached runs none of its hooks.
+        real_git(&hub, &["branch", "-f", "extra", "HEAD"]);
+        let extra =
+            format!("[remote \"{name}\"]\n\turl = {web}\n\tpushurl = ../hub.git\n{deletes}");
+        std::fs::write(work.join(".git/config"), format!("{config}{extra}")).unwrap();
+        t.run("push", &push(name)).unwrap();
+        assert_eq!(real_git(&hub, &["branch", "--list", "extra"]), "");
+        assert!(!ran.exists());
+    }
+    real_git(Path::new(&outside), &["rev-parse", "extra"]);
+}
+
+/// git would take the URL it pushes to for the name of a remote when it
+/// negotiates, and fetch from the URL of that one.
+#[test]
+fn a_push_negotiates_with_no_other_remote() {
+    let t = Bounds::new();
+    let work = t.files.join("work");
+    commit(&work, "one");
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    commit(&work, "two");
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/x", other.local_addr().unwrap());
+    real_git(&work, &["config", "push.negotiate", "true"]);
+    real_git(&work, &["config", "http.lowSpeedLimit", "1"]);
+    real_git(&work, &["config", "http.lowSpeedTime", "1"]);
+    real_git(&work, &["remote", "add", "r", "../hub.git"]);
+    real_git(&work, &["config", "remote.../hub.git.url", &url]);
+    t.run(
+        "push",
+        &json!({"path": "work", "remote": "r", "branch": "main:new"}),
+    )
+    .unwrap();
+    assert!(other.accept().is_err(), "it connected to {url}");
+}
+
 #[test]
 fn a_receiver_found_by_its_short_name_runs_none_of_its_programs() {
     let t = Bounds::new();

@@ -580,15 +580,6 @@ pub fn git_count(value: &Value, what: &str) -> Result<String, ToolError> {
     }
 }
 
-/// A remote name or plain local path git resolves itself.
-fn named_remote(remote: &str) -> bool {
-    !remote.is_empty()
-        && remote
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        && git_remote_target(remote) == RemoteTarget::Local
-}
-
 /// Git's local-path classification, independent of the egress parser's
 /// conservative refusal of whitespace. A local receiver with spaces must
 /// still get hooks disabled and its repository configuration checked.
@@ -1248,6 +1239,16 @@ fn environment_config(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> 
     Ok(entries)
 }
 
+/// Whether anything is set for a remote of this name.
+fn configured(entries: &[ConfigEntry], remote: &str) -> bool {
+    let prefix = format!("remote.{remote}.");
+    entries.iter().any(|e| {
+        e.key
+            .strip_prefix(&prefix)
+            .is_some_and(|k| !k.contains('.'))
+    })
+}
+
 /// The name of a remote that promised the objects a partial clone misses.
 fn promisor(entry: &ConfigEntry) -> Option<&str> {
     if entry.key == "extensions.partialclone" {
@@ -1281,10 +1282,16 @@ fn judged(
         })
 }
 
+/// For answers this server reads: git's messages as they are written.
+fn plain_words() -> (String, String) {
+    ("LC_ALL".to_owned(), "C".to_owned())
+}
+
 /// What git says about a judged repository, the `at`th of the guard's, for a
 /// decision of this server: all of it. git connects nowhere.
 fn told(guard: &Guard, at: usize, dir: &str, args: &[&str]) -> Result<String, ToolError> {
-    let (full, vars) = judged(guard, at, args, false)?;
+    let (full, mut vars) = judged(guard, at, args, false)?;
+    vars.push(plain_words());
     ask(dir, &full, &vars)
         .map(|said| js::trim(&String::from_utf8_lossy(&said)).to_owned())
         .map_err(|said| ToolError::Failed(guard.shown(&said)))
@@ -1372,25 +1379,36 @@ impl Call<'_> {
                 .into_iter()
                 .chain(args.iter().map(|s| (*s).to_owned())),
         );
-        run_git(&full, self.cwd, &[], network, whole).map(|out| js::trim(&out).to_owned())
+        let words = [plain_words()];
+        let vars = if whole { &words[..] } else { &[] };
+        run_git(&full, self.cwd, vars, network, whole).map(|out| js::trim(&out).to_owned())
     }
 
     /// The URLs git contacts for `remote`, as git resolves them after
-    /// `insteadOf`, for a push with `pushurl` and `pushInsteadOf` too.
-    /// Asking git touches no network.
+    /// `insteadOf`, for a push all of them, with `pushurl` and
+    /// `pushInsteadOf`. Asking git touches no network.
     fn remote_urls(&self, push: bool, remote: &str) -> Result<Vec<String>, ToolError> {
-        let ask = |args: &[&str]| self.told(args);
-        let mut urls = lines(&ask(&["ls-remote", "--get-url", "--", remote])?);
-        if push {
-            if named_remote(remote) {
-                urls.extend(lines(&ask(&[
-                    "remote", "get-url", "--push", "--all", "--", remote,
-                ])?));
-            } else {
-                let entries = match &self.guard {
-                    Some(guard) => guard.entries().cloned().collect(),
-                    None => environment_config(self.cwd)?,
-                };
+        let mut urls = lines(&self.told(&["ls-remote", "--get-url", "--", remote])?);
+        if !push {
+            return Ok(urls);
+        }
+        let entries = match &self.guard {
+            Some(guard) => guard
+                .repositories()
+                .next()
+                .map_or_else(Vec::new, |(_, entries)| entries.to_vec()),
+            None => environment_config(self.cwd)?,
+        };
+        // A path or URL can be the name of a remote too: git decides, also
+        // by the files it kept remotes in once.
+        let pushed = ["remote", "get-url", "--push", "--all", "--", remote];
+        match self.told(&pushed) {
+            Ok(found) => urls.extend(lines(&found)),
+            Err(e)
+                if remote.contains(['/', ':'])
+                    && e.message().contains("No such remote")
+                    && !configured(&entries, remote) =>
+            {
                 let rules: Vec<String> = entries
                     .iter()
                     .filter(|e| e.key.starts_with("url.") && e.key.ends_with(".pushinsteadof"))
@@ -1399,6 +1417,7 @@ impl Call<'_> {
                 let rules: Vec<&str> = rules.iter().map(String::as_str).collect();
                 urls.extend(rewrite_insteadof(remote, &rules));
             }
+            Err(e) => return Err(e),
         }
         Ok(urls)
     }
@@ -1566,6 +1585,8 @@ impl Call<'_> {
 
     fn push(&self) -> Result<Value, ToolError> {
         let remote = self.remote()?;
+        // git would look the push URL up as the name of a remote to negotiate.
+        let negotiate = ["-c", "push.negotiate=false"].map(str::to_owned);
         let mut args = vec!["push".to_owned(), "--no-recurse-submodules".into()];
         if truthy(self.arg("setUpstream")) {
             args.push("-u".into());
@@ -1578,6 +1599,7 @@ impl Call<'_> {
         let service = self.service_option(true, &remote)?;
         self.judge_remote(true, &remote)?;
         args.splice(1..1, service.iter().map(|s| s.option.clone()));
+        args.splice(0..0, negotiate);
         let out = self.run(&refs(&args), Reach::Remote)?;
         Ok(json!({ "success": true, "output": out }))
     }
@@ -1721,14 +1743,15 @@ impl Call<'_> {
             return Ok(None);
         };
         // A group (`remotes.<name>`) stands for several remotes.
-        let group = format!("remotes.{}", remote.to_lowercase());
-        if guard.entries().any(|e| e.key == group) {
+        let group = format!("remotes.{remote}");
+        if guard.entries().any(|e| e.key.eq_ignore_ascii_case(&group)) {
             return Err(not_executed(format!(
                 "{remote} is a group of remotes; name one of them"
             )));
         }
-        // git goes to the top of the work tree before it reads a path.
-        let base = repo.top.as_ref().unwrap_or(&repo.git_dir);
+        // git goes to the top of the work tree before it reads a path, and
+        // stays where it is in a bare repository.
+        let base = repo.top.as_deref().unwrap_or_else(|| self.place());
         let sources = local_sources(fs, base, self.remote_urls(push, remote)?, push)?;
         Service::new(service, sources)
     }

@@ -40,6 +40,7 @@ labels reflect blast radius, not contract guarantees.
   a call names: the work tree, the git directory, linked and borrowed object
   stores and submodules must lie in the allowed folders. The same goes for a
   clone source and for every remote on this machine that a pull or push reaches.
+  Every URL of a remote counts, whatever the remote is called.
   A worktree that its main repository lists keeps working when that repository
   is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
   push no longer enter submodules. A push to a repository on this machine that

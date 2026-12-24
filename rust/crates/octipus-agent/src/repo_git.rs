@@ -461,6 +461,32 @@ mod tests {
         assert!(marker.exists());
     }
 
+    /// A run that may connect starts no git for a repository on this machine
+    /// that has no guard of its own.
+    #[test]
+    fn a_repository_that_was_not_checked_is_not_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        planted(&one, "");
+        planted(&two, "");
+        let guard = open(&one, false).unwrap();
+        for args in [
+            ["ls-remote", "--heads", "../two"],
+            ["fetch", "--quiet", "../two"],
+            ["push", "--all", "../two"],
+        ] {
+            let (full, vars) = guard.run(0, &args, true).unwrap();
+            let out = Command::new("git")
+                .args(full)
+                .current_dir(&one)
+                .envs(vars)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(said.contains("was not checked"), "{args:?}: {out:?}");
+        }
+    }
+
     /// Changes shown inside a submodule come from a git started in it.
     #[test]
     fn a_submodules_diff_program_does_not_run() {

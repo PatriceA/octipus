@@ -352,6 +352,13 @@ fn quoted(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("path is not UTF-8: {}", path.display()))
 }
 
+/// git's other half, for a repository nobody checked.
+const UNCHECKED: &str = r#"#!/bin/sh
+for repo; do :; done
+echo "fatal: the repository ${repo-} was not checked for this run" >&2
+exit 128
+"#;
+
 /// The program git starts for its own commands ([module](self)).
 fn launcher(private: &Path) -> Result<String, String> {
     let exec = exec_path()?;
@@ -598,6 +605,11 @@ impl Guard {
         let bin = root.join("bin");
         std::fs::create_dir(&bin).map_err(private_failed)?;
         write(&bin.join("git"), 0o700, launcher(&root)?.as_bytes()).map_err(private_failed)?;
+        // A repository on this machine is reached only through the service of
+        // its own guard ([`Self::service`]), which starts neither by name.
+        for service in ["git-upload-pack", "git-receive-pack", "git-upload-archive"] {
+            write(&bin.join(service), 0o700, UNCHECKED.as_bytes()).map_err(private_failed)?;
+        }
         for script in ["git-sh-setup", "git-sh-i18n"] {
             symlink(exec_path()?.join(script), bin.join(script)).map_err(private_failed)?;
         }
