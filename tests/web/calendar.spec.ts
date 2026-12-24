@@ -631,7 +631,8 @@ test('a new repeating event with a reminder and guests: their busy time, a free 
   await expect(panel.getByTestId('schedule-unknown')).toContainText('not shared with you');
   expect(api.freebusy[0]).toMatchObject({ provider: 'google', attendees: ['ada@x.dev', 'bob@x.dev'] });
   await panel.getByRole('button', { name: 'Find a time' }).click();
-  const expected = findFreeSlots([...busy['ada@x.dev'], { start: at('13:00'), end: at('14:00') }], { days: nextDays(TODAY, 7), durationMin: 60, notBefore: Date.now() })[0];
+  // From the browser's fixed noon, not the real time: that is later on a run after 12:00.
+  const expected = findFreeSlots([...busy['ada@x.dev'], { start: at('13:00'), end: at('14:00') }], { days: nextDays(TODAY, 7), durationMin: 60, notBefore: Date.parse(at('12:00')) })[0];
   await panel.getByRole('button', { name: new RegExp(new Date(expected.start).toLocaleTimeString(LOCALE, { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, '.')) }).first().click();
   await expect(panel.getByText('Not counted: bob@x.dev', { exact: false })).toBeVisible();
 
