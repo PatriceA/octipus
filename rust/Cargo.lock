@@ -2673,6 +2673,7 @@ dependencies = [
  "octipus-core",
  "octipus-db",
  "octipus-plugins",
+ "octipus-security",
  "octipus-tools",
  "postgresql_embedded",
  "regex",

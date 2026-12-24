@@ -89,7 +89,7 @@ directory (`OCTIPUS_PLUGIN_DATA_DIR`).
 
 ## Phase 3, the reader: declaration → contributions
 
-The `reader` module is the first to move. The bundled plugin `plugins/reader`, now **the example plugin** (the one plugin kept in the repository, [plugins/README.md](../../plugins/README.md)),
+The `reader` module is the first to move. The bundled plugin `plugins/reader`, now **the example plugin** (the one plugin kept in the repository, [rust/plugins/README.md](../../rust/plugins/README.md)),
 (a dependency-free stdio MCP server and a static page) does what the module
 did, through contributions only:
 

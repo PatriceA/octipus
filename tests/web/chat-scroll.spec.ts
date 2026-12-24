@@ -1,5 +1,5 @@
 import { json, selectChatSession } from './fixtures/api-stubs';
-import { expect, FULLSTACK, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
 
 test('chat opens at the latest message, follows late layout, and respects reading older messages', async ({ authenticatedPage: page }) => {
@@ -87,7 +87,6 @@ test('switching sessions keeps the composer, draft, attachment and reading posit
 });
 
 test('each free-floating Chat scrolls and returns to its own latest message', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Supplies two long histories and live messages through browser fixtures');
   const gateway = await stubGateway(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.route('**/api/sessions/*/messages**', route => {

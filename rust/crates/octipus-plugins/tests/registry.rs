@@ -284,6 +284,11 @@ fn wasm_reader_dir(into: &Path) -> PathBuf {
     )
     .unwrap();
     std::fs::copy(wasm, dir.join("reader.wasm")).unwrap();
+    std::fs::create_dir(dir.join("ui")).unwrap();
+    for file in std::fs::read_dir(src.join("ui")).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), dir.join("ui").join(file.file_name())).unwrap();
+    }
     dir
 }
 

@@ -197,14 +197,14 @@ async fn the_contract_paths_are_all_35_and_mount() {
     let _ = app(dead_pool());
 }
 
-/// Rows 175–209 of conformance/baseline/57-plugins-recording.json: an
+/// The 35 plugin-host rows recorded from Node (`57-plugin-host.json`): an
 /// unauthenticated request validates first (422) or is refused (401).
 #[tokio::test]
 async fn unauthenticated_requests_answer_as_recorded() {
     let rec: Value = serde_json::from_str(
         &std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../conformance/baseline/57-plugins-recording.json"
+            "/tests/fixtures/node-recordings/57-plugin-host.json"
         ))
         .unwrap(),
     )

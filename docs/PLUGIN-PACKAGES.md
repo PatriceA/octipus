@@ -62,7 +62,7 @@ Packages share the manifest, content pinning, signature and approval workflow. T
 | `wasm` | WebAssembly component (`wasm32-wasip2`) in Wasmtime, serving MCP over WASI stdio | Content hash |
 | `in-process` | WebAssembly component in Wasmtime exporting the [hook WIT interface](../rust/crates/octipus-plugins/src/in_process.rs) | Content hash and explicit in-process approval |
 
-For `wasm`, point `entry` at the package’s `.wasm` file and declare its tools. For an `in-process` hook component, set `entry` to the compiled component and leave out `server`. Legacy JavaScript in-process packages are disabled.
+For `wasm`, point `entry` at the package’s `.wasm` file and declare its tools. Its page folder (`ui.dir`) may hold scripts, which run in the browser; any other code file besides `entry` is refused. For an `in-process` hook component, set `entry` to the compiled component and leave out `server`. Legacy JavaScript in-process packages are disabled.
 
 Approve an in-process package from its row in **Admin → Plugin packages** after reviewing the content hash. The approval is tied to that hash. An upgrade or approval of changed content clears it. The API accepts `approveInProcess` on `PATCH /api/plugin-packages/:name`, for example with the same hash already recorded as the approved content hash.
 
@@ -2399,8 +2399,8 @@ product features, so onboarding does not offer them.
 
 The plugins Octipus ships are an explicit list, `SHIPPED_PLUGINS` in
 `rust/crates/octipus-plugins/src/service.rs` (today `['reader', 'research']`), of package directories
-under the configured bundled packages directory (`OCTIPUS_BUNDLED_PLUGINS`), or `plugins/` under the backend’s working directory. Release packages need a built WASM component. Any
-other directory under `plugins/` is never listed, installed as bundled or
+under the bundled packages directory: `OCTIPUS_BUNDLED_PLUGINS`, or `plugins/` under the backend’s working directory. That directory needs built packages. The repository has only the source ([build one](../rust/plugins/README.md#installing-them)), so a checkout without it lists none. Any
+other directory there is never listed, installed as bundled or
 treated as a shipped name; Octipus logs it once, as a warning. A bundled
 plugin is an ordinary plugin package; shipping with Octipus gives it no trust
 of its own:
@@ -2446,9 +2446,9 @@ you run a release install or a git checkout:
   refuses a plugin store or data directory that resolves inside
   `<install>/plugins` (a misconfigured `workspace.rootPath`), with an error
   that says so.
-- **Only the example plugins ship in `plugins/`.** The repository's
-  `.gitignore` ignores every other path under `plugins/`, and Octipus does not
-  offer one as bundled. New plugins are not added to the repository.
+- **The example plugins' source is in `rust/plugins/`.** The repository's
+  `.gitignore` ignores `plugins/`, and Octipus offers no other plugin there as
+  bundled. New plugins are not added to the repository.
 - **Legacy plugins and extensions.** The Rust host reports legacy JavaScript plugins and extensions as disabled. Runtime packages load from the installed package store.
 
 ## Installing and managing

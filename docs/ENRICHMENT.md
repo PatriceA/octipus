@@ -6,7 +6,7 @@ a tool/service + REST route + web page.
 ## Reading a web page
 
 The core no longer has a reader of its own. Reading a page in a clean view is
-the example plugin, Reader (`plugins/reader`, see
+the example plugin, Reader (`rust/plugins/reader`, see
 [PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#bundled-plugins)), which an admin
 installs under Admin → Plugin packages → Bundled.
 
@@ -18,7 +18,7 @@ rebuilds the article from an allowlist of tags.
 ## Deep Research
 
 The core no longer has a research module of its own. Researching a question in
-the background is the example plugin, Research (`plugins/research`, see
+the background is the example plugin, Research (`rust/plugins/research`, see
 [PLUGIN-PACKAGES.md](PLUGIN-PACKAGES.md#bundled-plugins)), which an admin
 installs under Admin → Plugin packages → Bundled. It is the core research
 module moved out, with what changed:

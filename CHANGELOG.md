@@ -126,6 +126,16 @@ labels reflect blast radius, not contract guarantees.
 
 **Rust cutover entry updated 2026-12-21.** Checked the merged source and installer scripts.
 
+- The old Node.js backend, kept only to compare the Rust backend with it, is
+  removed from the repository, together with the Node.js versions of the example
+  plugins Reader and Research. The Rust versions in `rust/plugins/` now include
+  their pages. An install from a checkout listed the Node.js versions under
+  **Admin → Plugin packages → Bundled**; build the Rust ones to list them again
+  (see `rust/plugins/README.md`).
+
+- A WebAssembly plugin package may have scripts in its page folder. Before, a
+  package with a `.js` page was refused.
+
 ### Added
 
 - **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that

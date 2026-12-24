@@ -1,4 +1,4 @@
-import { test, expect, FULLSTACK } from './fixtures/auth';
+import { test, expect } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 
@@ -7,7 +7,6 @@ const firstFile = { path: '/work/repo-one/shared.ts', evidenceId: '23', displayP
 const secondFile = { ...firstFile, path: '/work/repo-two/shared.ts', evidenceId: '22', group: 'repo-two' };
 
 test('phone session tools search and page recorded files, then review and refresh a repository diff', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Requires controlled file evidence and two Git fixtures.');
   await page.setViewportSize({ width: 390, height: 844 });
   await stubGateway(page);
   await page.route('**/api/sessions', route => json(route, 200, { sessions: [

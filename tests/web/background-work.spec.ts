@@ -1,9 +1,8 @@
-import { FULLSTACK, expect, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 import { stubGateway } from './fixtures/gateway';
 
 test('background work shows the queue and waits for a pipeline checkpoint', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Drives pipeline state through the browser fixture');
   await stubGateway(page);
   let pipeline = { id: 'pipeline-1', status: 'running', pausing: false };
   await page.route('**/api/sessions/desk?view=live', route => json(route, 200, {
@@ -38,7 +37,6 @@ test('background work shows the queue and waits for a pipeline checkpoint', asyn
 });
 
 test('closing a running session view leaves the turn and queued work alone', async ({ authenticatedPage: page }) => {
-  test.skip(!!FULLSTACK, 'Provides a running turn through the browser fixture');
   const gateway = await stubGateway(page);
   await page.route('**/api/sessions/desk?view=live', route => json(route, 200, {
     observedAt: new Date().toISOString(),
@@ -56,15 +54,4 @@ test('closing a running session view leaves the turn and queued work alone', asy
 
   await expect(page.getByRole('button', { name: 'Background work, 1 running, 1 queued' })).toBeVisible();
   expect(gateway.sent.some(frame => frame.type === 'session.stop' || frame.type === 'agent.stop')).toBe(false);
-});
-
-test('the dock reads background work from the Rust API', async ({ authenticatedPage: page }) => {
-  test.skip(!FULLSTACK, 'Requires the disposable Rust server');
-  const live = page.waitForResponse(response => new URL(response.url()).search === '?view=live'
-    && new URL(response.url()).pathname === '/api/sessions/desk');
-  await page.goto('/settings?tab=appearance');
-  expect((await live).ok()).toBe(true);
-  await page.getByRole('button', { name: 'Background work' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Background work' });
-  await expect(dialog.getByText('No background work in this workspace.')).toBeVisible();
 });

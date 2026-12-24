@@ -6,7 +6,7 @@ import { consentView, HASH, perms, preview, PREVIEW_ID, tickAll } from './fixtur
 import { json } from './fixtures/api-stubs';
 
 /**
- * The bundled Reader plugin's page (plugins/reader/ui, docs/PLUGIN-PACKAGES.md#bundled-plugins),
+ * The bundled Reader plugin's page (rust/plugins/reader/ui, docs/PLUGIN-PACKAGES.md#bundled-plugins),
  * every /api call stubbed; the page is the plugin's real UI files, served with
  * the headers the server sends (the sandboxing CSP):
  *   - it renders in its sandboxed frame, connects over the bridge's
@@ -18,7 +18,7 @@ import { json } from './fixtures/api-stubs';
  *   - Admin → Plugin packages lists it under Bundled and installs it (disabled).
  */
 
-const UI_DIR = join(import.meta.dirname, '..', '..', 'plugins', 'reader', 'ui');
+const UI_DIR = join(import.meta.dirname, '..', '..', 'rust', 'plugins', 'reader', 'ui');
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
 /** What src/plugins/packages/ui.ts sends with a file. */

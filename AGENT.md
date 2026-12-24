@@ -18,8 +18,7 @@ file there, add a one-line `CLAUDE.md` containing `@AGENT.md`.
 Octipus is a self-hosted AI workspace. The Rust backend handles HTTP,
 WebSockets, agents, tools and background jobs. The `octipus-mcp` binary serves
 MCP. PostgreSQL with pgvector holds application data. The backend and runtime
-image operate without Node. Node is used for client tooling and for the
-frozen conformance reference.
+image operate without Node. Node is used for client tooling only.
 
 Read the [Rust crate guide](rust/README.md),
 [development guide](docs/DEVELOPMENT.md), [testing guide](docs/TESTING.md)
@@ -90,8 +89,8 @@ stage expects to find still running; each stage starts what it needs.
   Either way, **verify it actually landed**: `git cat-file -e origin/main:<a
   file from each PR>` after merging. (This has bitten us more than once.)
 - **Tests:** add coverage for changed behavior and regression tests for bug
-  fixes. Use [Testing](docs/TESTING.md) to select the relevant Rust, client,
-  and conformance checks. Report exact commands and observed results.
+  fixes. Use [Testing](docs/TESTING.md) to select the relevant Rust and
+  client checks. Report exact commands and observed results.
 - **Before declaring done:** update affected contracts and documentation.
   Add an Unreleased entry to [CHANGELOG.md](CHANGELOG.md) for user- or
   operator-visible changes. Exercise UI changes in a browser.
@@ -145,4 +144,4 @@ and client behavior.
 3. If the answer still isn't obvious, ask in the PR / issue rather than
    guessing — wrong abstractions are expensive here.
 
-**Last updated 2026-12-21.** Checked source and contract references. Runtime tests were not run.
+**Last updated 2026-12-24.** Checked source and contract references.

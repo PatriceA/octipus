@@ -6,7 +6,7 @@
 # `docker compose down` (without -v), then start this file under the same
 # project name (`-p <name>`, default `octipus`), so it mounts the same
 # volumes. The database keeps its data; migrations and seeds that are already
-# applied are skipped. rust/scripts/upgrade-from-node.sh runs that path.
+# applied are skipped. rust/bin/octipus/tests/upgrade_from_node.rs tests that.
 name: octipus
 
 services:

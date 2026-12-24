@@ -728,8 +728,10 @@ pub(crate) fn read_contributions(m: &Value, dir: &Path) -> Result<Contributions,
 }
 
 /// `otherCodeFiles` + `pathImportProblem` (in-process-bundle.ts), for an `entry`.
-fn entry_problems(dir: &Path, entry: &str) -> Vec<String> {
-    fn walk(abs: &Path, rel: &str, entry: &str, out: &mut Vec<String>) {
+/// Scripts in `pages` (a `wasm` package's page folder) are allowed: they run in
+/// the browser's sandboxed frame, never here.
+fn entry_problems(dir: &Path, entry: &str, pages: Option<&str>) -> Vec<String> {
+    fn walk(abs: &Path, rel: &str, entry: &str, pages: Option<&str>, out: &mut Vec<String>) {
         let code = crate::zod::re(r"(?i)\.(?:[cm]?[jt]sx?|node|wasm)$");
         let Ok(read) = std::fs::read_dir(abs) else {
             return;
@@ -742,7 +744,9 @@ fn entry_problems(dir: &Path, entry: &str) -> Vec<String> {
                 format!("{rel}/{name}")
             };
             if item.file_type().is_ok_and(|t| t.is_dir()) {
-                walk(&item.path(), &child, entry, out);
+                if pages != Some(child.as_str()) {
+                    walk(&item.path(), &child, entry, pages, out);
+                }
             } else if code.is_match(&name) && child != entry {
                 out.push(child);
             }
@@ -750,7 +754,7 @@ fn entry_problems(dir: &Path, entry: &str) -> Vec<String> {
     }
     let mut problems = Vec::new();
     let mut others = Vec::new();
-    walk(dir, "", entry, &mut others);
+    walk(dir, "", entry, pages, &mut others);
     others.sort();
     if !others.is_empty() {
         let mut shown = others
@@ -1376,7 +1380,11 @@ impl<H: HostState, V: PluginVault> PluginPackages<H, V> {
                     format!("entry: {entry} is not a file in the package"),
                 ));
             }
-            let problems = entry_problems(staging, entry);
+            let pages = manifest
+                .get("ui")
+                .filter(|_| runtime_of(&manifest) == "wasm")
+                .map(|ui| ui.get("dir").and_then(Value::as_str).unwrap_or("ui"));
+            let problems = entry_problems(staging, entry, pages);
             if let Some(first) = problems.first() {
                 return Err(
                     PluginPackageError::new("invalid", format!("{first}; not installed"))
@@ -3528,6 +3536,21 @@ mod authoring_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_wasm_packages_page_folder_may_hold_more_code() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["p.wasm", "ui/app.js", "ui/lib/a.mjs", "lib/ui/b.js"] {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let found = |pages| entry_problems(dir.path(), "p.wasm", pages).join("\n");
+        assert!(found(None).contains("(found lib/ui/b.js, ui/app.js, ui/lib/a.mjs)"));
+        assert!(found(Some("ui")).contains("(found lib/ui/b.js)"));
+        std::fs::remove_file(dir.path().join("lib/ui/b.js")).unwrap();
+        assert_eq!(found(Some("ui")), "");
+    }
 
     #[test]
     fn versions_compare_like_node() {
