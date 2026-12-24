@@ -94,6 +94,6 @@ prompted. It needs an active
 personal conversation; enrolled group-channel continuations go to **Needs
 review**. With no model configured, the monitor posts a plain notice with what
 it observed and the saved follow-up instead.
-External observations are marked as data in the continuation message.
+External observations are marked as data in the continuation message. Web and desktop chat show the wake-up on one line. Expand it to read the saved instructions and observations.
 
 The gateway event bus is in-memory: events lost before persistence are not replayed after a crash. Use a tool fallback for important event waits, or have an external sender retry the authenticated event endpoint. Session turn serialization currently assumes the existing single Octipus agent-server process; running multiple agent servers against the same database requires distributed session coordination before it is supported. Browser push/DOM subscriptions, screenshot interpretation, recurring monitors, and composite boolean conditions are not part of this first version. For a recurring agent run, use a scheduled hook ([Hooks](./HOOKS.md#scheduled-tasks)): it runs at each scheduled time and does not wake on a change between runs.
