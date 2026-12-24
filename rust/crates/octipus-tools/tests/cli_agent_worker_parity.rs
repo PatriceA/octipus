@@ -672,9 +672,11 @@ impl WorkerHost for Host {
                 .unwrap_or(json!({ "behavior": "deny", "message": "no" })),
             self.s["permissionError"].as_str().map(str::to_owned),
         );
+        let delay = self.s["permissionDelayMs"].as_u64().unwrap_or(0);
         Some(Arc::new(move |event: Value| {
             let (answer, error) = (answer.clone(), error.clone());
             Box::pin(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 if let Some(e) = error {
                     return Err(e);
                 }
@@ -1424,6 +1426,144 @@ fn space_and_interrupt_scenarios_pin_delivery_and_refusal() {
         cancelled["turns"][0]["error"]["message"],
         "Claude Code failed during execution: interrupt acknowledgement timed out; queued steering was not delivered"
     );
+}
+
+/// A Claude Code that takes live input, busy with one long command. `steps`
+/// follow its `Bash` call; the fixture's Claude names no version and keeps the
+/// interrupt.
+async fn live_claude(name: &str, extra: &Value, steps: Vec<String>) -> (Value, Vec<Value>) {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root) = temp_root();
+    let mut lines = vec![
+        "@read".to_owned(),
+        r#"{"type":"system","subtype":"init","session_id":"vendor-1","claude_code_version":"2.1.286"}"#.to_owned(),
+        json!({ "type": "assistant", "message": { "id": "s1", "content": [
+            { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "make steer-marker" } }] } })
+        .to_string(),
+    ];
+    lines.extend(steps);
+    let mut scenario = scenarios()[7].clone();
+    let fields = scenario.as_object_mut().unwrap();
+    // No turn limit, the default: a message must not wrap it to 0.
+    fields.extend(
+        json!({ "name": name, "spawns": [lines], "maxIterations": u32::MAX })
+            .as_object()
+            .unwrap()
+            .clone(),
+    );
+    fields.extend(extra.as_object().unwrap().clone());
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario).await;
+    // The prompt first, then what the run added.
+    let sent = trace["spawns"][0]["stdin"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (trace, sent)
+}
+
+fn background(tasks: &[&str]) -> String {
+    let tasks: Vec<Value> = tasks.iter().map(|t| json!({ "task_id": t })).collect();
+    json!({ "type": "system", "subtype": "background_tasks_changed", "tasks": tasks }).to_string()
+}
+
+const READ: &str =
+    r#"{"type":"user","uuid":"__UUID__","message":{"role":"user","content":"read"}}"#;
+const MOVED: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Command was moved to the background"}]}}"#;
+
+/// A person's message does not wait for a long command: Claude moves it to the
+/// background and reads the message. The input stays open for the next message
+/// until Claude has reported on the command.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_message_does_not_wait_for_a_long_command() {
+    let (trace, sent) = live_claude(
+        "claude-live-person",
+        &json!({ "triggers": [
+            { "when": "steer-marker", "steer": "How far are you?" },
+            { "when": "\"status\":\"completed\"", "steer": "And the tests?" }] }),
+        vec![
+            "@read".into(),
+            background(&["b1"]),
+            MOVED.into(),
+            READ.into(),
+            assistant("s2", "The build runs."),
+            ok_result("The build runs."),
+            "@ack-user".into(),
+            assistant("s3", "Next."),
+            ok_result("Next."),
+            background(&[]),
+            assistant("s4", "Built and tested."),
+            ok_result("Built and tested."),
+            "@exit 0".into(),
+        ],
+    )
+    .await;
+    assert_eq!(
+        trace["turns"][0]["result"], "Built and tested.",
+        "{trace:#}"
+    );
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    for (frame, text) in sent.iter().zip(["How far are you?", "And the tests?"]) {
+        assert_eq!(frame["message"]["content"], text);
+        assert_eq!(frame["priority"], "now");
+        assert_eq!(frame["origin"], json!({ "kind": "human" }));
+    }
+    assert_eq!(trace["state"]["steeringQueue"], json!([]));
+}
+
+/// An urgent message would withdraw an open permission request, so it waits for
+/// the answer to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_message_leaves_an_open_permission_request_alone() {
+    let (trace, sent) = live_claude(
+        "claude-live-permission",
+        &json!({ "permission": { "behavior": "allow", "updatedInput": {} }, "permissionDelayMs": 4500 }),
+        vec![
+            r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}"#.into(),
+            "@read".into(),
+            "@read".into(),
+            MOVED.into(),
+            READ.into(),
+            ok_result("Read."),
+            "@exit 0".into(),
+        ],
+    )
+    .await;
+    assert_eq!(trace["turns"][0]["result"], "Read.", "{trace:#}");
+    assert_eq!(sent[0]["type"], "control_response", "{sent:?}");
+    assert_eq!(sent[1]["message"]["content"], "Also update the README.");
+}
+
+/// A parent agent's message is an ordinary one. When it is still unread after
+/// a few seconds, the command moves to the background.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parents_message_moves_a_long_command_without_posing_as_a_person() {
+    let (trace, sent) = live_claude(
+        "claude-live-parent",
+        // Sent before the command starts.
+        &json!({ "root": false, "triggers": [
+            { "when": "\"status\":\"running\"", "steer": "Also update the README." }] }),
+        vec![
+            "@read".into(),
+            "@read".into(),
+            background(&["b1"]),
+            MOVED.into(),
+            READ.into(),
+            ok_result("Read."),
+            background(&[]),
+            ok_result("Built."),
+            "@exit 0".into(),
+        ],
+    )
+    .await;
+    assert_eq!(trace["turns"][0]["result"], "Built.", "{trace:#}");
+    assert_eq!(sent[0]["message"]["content"], "Also update the README.");
+    assert_eq!(sent[0].get("priority"), None);
+    assert_eq!(sent[0].get("origin"), None);
+    assert_eq!(sent[1]["request"]["subtype"], "background_tasks");
 }
 
 /// Includes fake CLI spawn, permission stdin/stdout relay and teardown.

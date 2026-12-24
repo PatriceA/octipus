@@ -52,6 +52,7 @@ use crate::swarm_ext::{
     fork_refused, fork_task_message, maintenance_review, parse_plan, plan_tool_gaps, render_plan,
     scoped_tools, space_role, valid_resume_key,
 };
+use octipus_tools::cli_agent::agent_run::CliAgentRun;
 use octipus_tools::cli_agent::session_store::resume_style;
 
 /// Deliberately no timestamp: the stable prefix before it stays
@@ -435,6 +436,29 @@ struct Parent {
 pub(crate) struct Swarm {
     parents: Mutex<HashMap<String, Arc<Parent>>>,
     graphs: CallGraphs,
+    /// The steering queue of every running child (a root's is the runner's).
+    steering: Mutex<HashMap<String, Steering>>,
+    /// The vendor CLI run an agent works in right now.
+    cli: Mutex<HashMap<String, Weak<CliAgentRun>>>,
+}
+
+/// The queue `agent_id` takes guidance from while it runs.
+pub(crate) fn steering_of(state: &AppState, agent_id: &str) -> Option<Steering> {
+    let host = state.agents.get()?;
+    let child = lock(&host.swarm.steering).get(agent_id).cloned();
+    child.or_else(|| host.service.runner.steering(agent_id))
+}
+
+/// Whether `agent_id` has guidance it has not seen, which ends its waits for
+/// children. A CLI that reads messages only after its run is not woken.
+fn has_guidance(state: &Weak<AppState>, agent_id: &str) -> bool {
+    let Some(state) = state.upgrade() else {
+        return false;
+    };
+    if let Some(run) = state.agents.get().and_then(|h| h.swarm.cli_run(agent_id)) {
+        return run.accepts_mid_turn_steering() && run.worker().has_open_guidance();
+    }
+    steering_of(&state, agent_id).is_some_and(|s| s.pending())
 }
 
 impl Swarm {
@@ -442,14 +466,41 @@ impl Swarm {
         self.parents.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// `run` starts as `agent_id`: it takes the agent's guidance now.
+    pub(crate) fn cli_started(&self, agent_id: &str, run: &Arc<CliAgentRun>) {
+        lock(&self.cli).insert(agent_id.to_owned(), Arc::downgrade(run));
+    }
+
+    pub(crate) fn cli_ended(&self, agent_id: &str) {
+        lock(&self.cli).remove(agent_id);
+    }
+
+    fn cli_run(&self, agent_id: &str) -> Option<Arc<CliAgentRun>> {
+        lock(&self.cli).get(agent_id).and_then(Weak::upgrade)
+    }
+
+    /// End the waits of `agent_id` for its children, which keep running.
+    pub(crate) fn interrupt_waits(&self, agent_id: &str) {
+        let parent = self.parents().get(agent_id).cloned();
+        if let Some(p) = parent {
+            p.detached.interrupt_waits();
+        }
+    }
+
+    /// `agent_id` ended: it neither spawns nor takes guidance.
+    fn forget(&self, agent_id: &str) {
+        self.parents().remove(agent_id);
+        lock(&self.steering).remove(agent_id);
+    }
+
     /// The root of a turn: created on its first spawn, its id the root
     /// agent's (`parentNode.id = agentId`).
-    fn root(&self, agent_id: &str, levels: &LevelDefaults) -> Arc<Parent> {
+    fn root(&self, state: &Arc<AppState>, agent_id: &str, levels: &LevelDefaults) -> Arc<Parent> {
         let mut parents = self.parents();
         Arc::clone(parents.entry(agent_id.to_owned()).or_insert_with(|| {
             let node = SwarmNode::root_on(agent_id, "general", "root", levels);
             Arc::new(Parent {
-                detached: Arc::new(DetachedChildren::new(Arc::clone(&node))),
+                detached: detached(state, &node),
                 node,
                 ancestry: Vec::new(),
                 allowed: None,
@@ -469,6 +520,15 @@ impl Swarm {
             p.detached.count() > 0 || manager.get(id).is_some_and(|h| !h.status().is_terminal())
         });
     }
+}
+
+/// The children of `node`, whose waits end when guidance for it arrives.
+fn detached(state: &Arc<AppState>, node: &Arc<SwarmNode>) -> Arc<DetachedChildren> {
+    let (state, id) = (Arc::downgrade(state), node.id.clone());
+    Arc::new(DetachedChildren::with_guidance(
+        Arc::clone(node),
+        move || has_guidance(&state, &id),
+    ))
 }
 
 /// Publishes `swarm.*` events on the hub as the turn's user.
@@ -638,7 +698,7 @@ async fn parent_of(caller: &Caller) -> Result<(Arc<AppState>, Arc<Parent>, Level
         Some(p) => p,
         None if matches!(caller.parent, crate::turn_tools::AgentRef::RootOf(_)) => {
             host.swarm.sweep(&state);
-            host.swarm.root(&id, &levels)
+            host.swarm.root(&state, &id, &levels)
         }
         None => return Err("spawn_child: this agent cannot delegate".into()),
     };
@@ -652,10 +712,31 @@ async fn collect(caller: Caller, args: Value) -> String {
     };
     let store: Arc<dyn SwarmStore> = Arc::new(PgSwarmStore::new(caller.db.clone()));
     let timeout = args.get("timeoutMs").and_then(Value::as_f64);
-    let out = parent
+    let id = &parent.node.id;
+    // A message to a CLI parent wakes the wait when the CLI has it, so that
+    // the answer carries it (`Host::interrupt_waits`).
+    let queue = match state.agents.get().and_then(|h| h.swarm.cli_run(id)) {
+        Some(_) => None,
+        None => steering_of(&state, id),
+    };
+    let wake = async {
+        match queue {
+            Some(q) => q.arrived().await,
+            None => std::future::pending().await,
+        }
+    };
+    let collected = parent
         .detached
-        .collect_children(Some(store.as_ref()), &levels, timeout)
-        .await;
+        .collect_children(Some(store.as_ref()), &levels, timeout);
+    tokio::pin!(collected);
+    let out = tokio::select! {
+        biased;
+        out = &mut collected => out,
+        () = wake => {
+            parent.detached.interrupt_waits();
+            collected.await
+        }
+    };
     drop(state);
     out
 }
@@ -1728,7 +1809,7 @@ impl ChildRun<'_> {
             host.swarm.parents().insert(
                 id.clone(),
                 Arc::new(Parent {
-                    detached: Arc::new(DetachedChildren::new(Arc::clone(&node))),
+                    detached: detached(self.state, &node),
                     node: Arc::clone(&node),
                     ancestry: self.ancestry.to_vec(),
                     allowed: Some(self.allowed.clone()),
@@ -1883,6 +1964,7 @@ impl ChildRun<'_> {
             });
             agent = agent.with_log(RunLog::new(Arc::clone(log), trace.as_ref()));
         }
+        lock(&host.swarm.steering).insert(id.clone(), agent.steering());
         started(&id, Arc::clone(&handle), agent.steering());
         self.hooks.bind(&id);
         let at = self.open_attempt(&id, row, attempt.route).await;
@@ -1921,7 +2003,7 @@ impl ChildRun<'_> {
         };
         self.close_attempt(at, &id, result.as_ref().err().map(ToString::to_string))
             .await;
-        host.swarm.parents().remove(&id);
+        host.swarm.forget(&id);
         link_agent(&self.caller.db, &id, &self.parent_id).await;
         unfinished.disarm();
         AttemptOutcome {
@@ -1957,7 +2039,7 @@ impl Drop for Unfinished<'_, '_> {
             self.handle.stop("parent_stop");
         }
         if let Some(host) = self.run.state.agents.get() {
-            host.swarm.parents().remove(&self.id);
+            host.swarm.forget(&self.id);
         }
         let reason = ChildError::Cascaded {
             agent_id: self.id.clone(),

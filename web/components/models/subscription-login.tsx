@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertTriangle, Info } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useAuth } from '@/lib/auth-context';
 import { PROVIDER_TERMS_URL, sharingTerms, type SubscriptionLogin } from '@/lib/subscription-login';
 
@@ -13,14 +13,14 @@ function TermsLink() {
   );
 }
 
-/** The ⓘ on a CLI model that runs on a subscription login. */
-export function SubscriptionLoginInfo({ login }: { login: SubscriptionLogin }) {
+/** The ⓘ on a CLI model that runs on a subscription login, or on the choice of one (`label`). */
+export function SubscriptionLoginInfo({ login, label }: { login: SubscriptionLogin; label?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
     <div>
       <div className="flex justify-between">
-        <span className="text-on-surface-variant">Login</span>
+        {label ?? <span className="text-on-surface-variant">Login</span>}
         <button
           type="button"
           aria-expanded={open}
@@ -29,7 +29,7 @@ export function SubscriptionLoginInfo({ login }: { login: SubscriptionLogin }) {
           onClick={() => setOpen(!open)}
           className="inline-flex items-center gap-1 text-xs text-on-surface hover:text-primary cursor-pointer"
         >
-          {login.provider} account <Info className="w-3.5 h-3.5" aria-hidden />
+          {!label && `${login.provider} account`} <Info className="w-3.5 h-3.5 shrink-0" aria-hidden />
         </button>
       </div>
       <p id={id} hidden={!open} className="mt-1 text-xs text-on-surface-variant">

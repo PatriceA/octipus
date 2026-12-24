@@ -134,6 +134,11 @@ labels reflect blast radius, not contract guarantees.
   does not register clients, enter a client ID. See
   [Sign in to a remote server](docs/MCP-INTEGRATION.md#sign-in-to-a-remote-server).
 
+- **Choose how Antigravity signs in.** Models → Edit offers the Google account, a
+  Gemini API key and Google Cloud (Gemini Enterprise, formerly Vertex AI). The API
+  key saved on the Secrets page now works too, not only `GEMINI_API_KEY`. See
+  [CLI agents](docs/CLI-AGENTS.md#antigravity-sign-in).
+
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
   Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
@@ -252,6 +257,19 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- **A message no longer waits for a long command or for subagents.** Claude Code
+  (2.1.286 or later) now reads your message within a few seconds, also during a
+  long shell command, which continues in the background. An agent that waits for
+  its subagents is woken by your message, on every model, and its subagents keep
+  running. A message an agent sends to its subagent reaches a subagent on a vendor
+  CLI during its run, not after it. See
+  [CLI agents](docs/CLI-AGENTS.md).
+
+- A message to a running agent no longer ends its work when no turn limit is set
+  (`agent.maxIterations` 0, the default). It turned the missing limit into a limit
+  of zero: a vendor CLI was stopped with "CLI agent exceeded its turn limit", and
+  a turn on an API model hung.
 
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.

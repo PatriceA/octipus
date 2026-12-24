@@ -38,6 +38,8 @@ export interface Model {
     cliAgent?: {
       /** Allow server-side provider API keys into the CLI process. Defaults to false. */
       inheritApiKeys?: boolean;
+      /** Antigravity on Google Cloud credentials; without it, its login or an API key. */
+      signIn?: 'google-cloud';
       /** The operator lets shared spaces run on this machine's login. */
       sharedUse?: boolean;
       permissionMode?: string;

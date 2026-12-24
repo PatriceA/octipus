@@ -1,5 +1,7 @@
-//! Migration runner against throwaway Postgres containers and the real Node
-//! migrator. Needs Docker and the repository's `node_modules` (`npm ci`).
+//! Migration runner against throwaway Postgres containers. Databases of the
+//! old Node backend are made by [`node_migrate`], which sends Postgres what
+//! Node's migrator sent (`the_node_migrator_here_sends_what_nodes_sent`).
+//! Needs Docker.
 //!
 //! Each test starts its own `pgvector/pgvector:pg18` container (the image
 //! `contract/scripts/db.ts` dumps from), labelled `octipus-rust-test=1`, and
@@ -9,15 +11,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use octipus_db::{MigrateError, Migration, migrate, migrate_waiting, read_migrations};
-use sqlx::{Connection, PgConnection};
+use sqlx::{Connection, PgConnection, Row};
 
 mod common;
-use common::{DB, Pg, docker, node_command, repo_root};
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
+use common::{DB, Pg, docker, repo_root};
 
 fn migrations_dir() -> PathBuf {
     repo_root().join(octipus_db::MIGRATIONS_DIR)
@@ -47,18 +51,6 @@ impl Pg {
             "--no-privileges",
         ]);
         stable_dump(&dump)
-    }
-
-    /// The repository's Node migrator (`npm run db:migrate`), run from `cwd`,
-    /// which must contain `src/db/migrations`.
-    fn node_migrate(&self, cwd: &Path) {
-        let out = self.node_migrate_command(cwd).output().unwrap();
-        assert!(
-            out.status.success(),
-            "Node migrate failed:\n{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
     }
 
     /// A real backup of the whole database (schema and data, custom format)
@@ -92,15 +84,158 @@ impl Pg {
         ]);
         self.url.replace(&format!("/{DB}"), &format!("/{db}"))
     }
+}
 
-    fn node_migrate_command(&self, cwd: &Path) -> Command {
-        let mut cmd = node_command(
-            &self.url,
-            &common::node_reference().join("scripts/migrate.ts"),
-        );
-        cmd.current_dir(cwd);
-        cmd
+/// The migrations the old Node backend shipped, checked against the journal
+/// it left; the ones after them are Rust's own.
+fn node_migrations() -> Vec<Migration> {
+    let journal: Vec<(String, Option<i64>)> =
+        serde_json::from_value(saved::saved("migrator", "journal")).unwrap();
+    let mut migrations = read_migrations(&migrations_dir()).unwrap();
+    migrations.truncate(journal.len());
+    assert_eq!(
+        expected_rows(&migrations),
+        journal,
+        "a migration Node applied was changed"
+    );
+    migrations
+}
+
+/// Node's migrator (`npm run db:migrate`, drizzle's `migrate` over postgres-js)
+/// with `migrations` as its folder: the same statements in the same order on
+/// one connection, everything pending in one transaction.
+async fn node_migrate(url: String, migrations: Vec<Migration>) {
+    let mut conn = PgConnection::connect(&url).await.unwrap();
+    for sql in [
+        "CREATE EXTENSION IF NOT EXISTS vector",
+        r#"CREATE EXTENSION IF NOT EXISTS "uuid-ossp""#,
+        r#"CREATE SCHEMA IF NOT EXISTS "drizzle""#,
+        r#"CREATE TABLE IF NOT EXISTS "drizzle"."__drizzle_migrations" (
+            id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint )"#,
+    ] {
+        sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
     }
+    let last = sqlx::raw_sql(
+        r#"select id, hash, created_at from "drizzle"."__drizzle_migrations" order by created_at desc limit 1"#,
+    )
+    .fetch_optional(&mut conn)
+    .await
+    .unwrap()
+    .map(|row| row.get::<i64, _>("created_at"));
+    sqlx::raw_sql("begin").execute(&mut conn).await.unwrap();
+    for m in migrations {
+        if last.is_some_and(|last| last >= m.when) {
+            continue;
+        }
+        for sql in m.sql.split("--> statement-breakpoint") {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+                .execute(&mut conn)
+                .await
+                .unwrap();
+        }
+        sqlx::query(
+            r#"insert into "drizzle"."__drizzle_migrations" ("hash", "created_at") values($1, $2)"#,
+        )
+        .bind(m.hash)
+        .bind(m.when)
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    }
+    sqlx::raw_sql("commit").execute(&mut conn).await.unwrap();
+    conn.close().await.unwrap();
+}
+
+/// Every statement the server logged for sessions that touched the journal,
+/// one list per session: white space collapsed, parameters appended.
+fn migrator_statements(pg: &Pg) -> Vec<Vec<String>> {
+    let out = Command::new("docker")
+        .args(["logs", &pg.name])
+        .output()
+        .unwrap();
+    let mut sessions: Vec<(String, Vec<String>)> = Vec::new();
+    // A record starts with `@<pid>|`; its other lines belong to the statement.
+    for record in String::from_utf8_lossy(&out.stderr).split("\n@") {
+        let Some((pid, text)) = record.split_once('|') else {
+            continue;
+        };
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let at = sessions.iter().position(|(p, _)| p == pid);
+        if let Some(parameters) = text.strip_prefix("DETAIL: Parameters: ") {
+            let last = sessions[at.unwrap()].1.last_mut().unwrap();
+            *last = format!("{last} -- {parameters}");
+            continue;
+        }
+        let Some((_, sql)) = text
+            .strip_prefix("LOG: statement: ")
+            .map(|sql| ("", sql))
+            .or_else(|| text.strip_prefix("LOG: execute ")?.split_once(": "))
+        else {
+            continue;
+        };
+        let at = at.unwrap_or_else(|| {
+            sessions.push((pid.to_owned(), Vec::new()));
+            sessions.len() - 1
+        });
+        sessions[at].1.push(sql.to_owned());
+    }
+    sessions
+        .into_iter()
+        .map(|(_, statements)| statements)
+        .filter(|s| s.iter().any(|sql| sql.contains("__drizzle_migrations")))
+        .collect()
+}
+
+/// A fresh database, then one with nothing pending: the stand-in's statements
+/// are the ones Node's migrator sent for the same two migrations.
+#[tokio::test]
+async fn the_node_migrator_here_sends_what_nodes_sent() {
+    let pg = Pg::start();
+    let mut conn = pg.conn().await;
+    for sql in [
+        "ALTER SYSTEM SET log_statement = 'all'",
+        "ALTER SYSTEM SET log_line_prefix = '@%p|'",
+        "SELECT pg_reload_conf()",
+    ] {
+        sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+    }
+    conn.close().await.unwrap();
+    // The server reloads in the background: wait until a new session logs.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let mut conn = pg.conn().await;
+        let logs: String = sqlx::query_scalar("SHOW log_statement")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+        if logs == "all" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the server never reloaded");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let probe = [
+        ("0000_table", 1, "CREATE TABLE probe (id int)"),
+        (
+            "0001_rows",
+            2,
+            "INSERT INTO probe VALUES (1);\n--> statement-breakpoint\nINSERT INTO probe VALUES (2);",
+        ),
+    ];
+    let migrations = probe.map(|(tag, when, sql)| Migration::new(tag, when, sql));
+    node_migrate(pg.url.clone(), migrations.to_vec()).await;
+    node_migrate(pg.url.clone(), migrations.to_vec()).await;
+    let want: Vec<Vec<String>> =
+        serde_json::from_value(saved::saved("migrator", "statements")).unwrap();
+    // Docker may hand over the last log lines a moment later.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut sent = migrator_statements(&pg);
+    while sent != want && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        sent = migrator_statements(&pg);
+    }
+    assert_eq!(sent, want);
 }
 
 fn stable_dump(dump: &str) -> String {
@@ -214,26 +349,6 @@ async fn postgres18_layout_and_not_null_contract() {
     drop(pg);
 }
 
-/// A copy of the Node reference migrations (under `<tmp>/src/db/migrations`, the path
-/// Node reads from its cwd) holding the first `n` journal entries, with
-/// `edit` applied to each file's SQL.
-fn migrations_copy(n: usize, edit: impl Fn(usize, &str) -> String) -> tempfile::TempDir {
-    let node_dir = common::node_reference().join("src/db/migrations");
-    let migrations = read_migrations(&node_dir).unwrap();
-    let work = tempfile::tempdir().unwrap();
-    let dir = work.path().join("src/db/migrations");
-    fs::create_dir_all(dir.join("meta")).unwrap();
-    let mut journal: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(node_dir.join("meta/_journal.json")).unwrap())
-            .unwrap();
-    journal["entries"].as_array_mut().unwrap().truncate(n);
-    fs::write(dir.join("meta/_journal.json"), journal.to_string()).unwrap();
-    for (i, m) in migrations[..n].iter().enumerate() {
-        fs::write(dir.join(format!("{}.sql", m.tag)), edit(i, &m.sql)).unwrap();
-    }
-    work
-}
-
 /// `created_at` of every journal row: each migration exactly once.
 async fn assert_each_migration_once(conn: &mut PgConnection, migrations: &[Migration]) {
     let created: Vec<Option<i64>> = journal_rows(conn).await.into_iter().map(|r| r.2).collect();
@@ -259,26 +374,6 @@ async fn wait_for_statement(conn: &mut PgConnection, pid: i32, prefix: &str) {
         assert!(Instant::now() < deadline, "pid {pid} never ran `{prefix}`");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-}
-
-/// A migrations folder (`<tmp>/src/db/migrations`, as Node reads it from its
-/// cwd) holding exactly `entries` (tag, when, SQL).
-fn custom_migrations(entries: &[(&str, i64, &str)]) -> tempfile::TempDir {
-    let work = tempfile::tempdir().unwrap();
-    let dir = work.path().join("src/db/migrations");
-    fs::create_dir_all(dir.join("meta")).unwrap();
-    let journal = serde_json::json!({
-        "version": "7",
-        "dialect": "postgresql",
-        "entries": entries.iter().enumerate().map(|(idx, (tag, when, _))| serde_json::json!({
-            "idx": idx, "version": "7", "when": when, "tag": tag, "breakpoints": true
-        })).collect::<Vec<_>>(),
-    });
-    fs::write(dir.join("meta/_journal.json"), journal.to_string()).unwrap();
-    for (tag, _, sql) in entries {
-        fs::write(dir.join(format!("{tag}.sql")), sql).unwrap();
-    }
-    work
 }
 
 async fn pid(conn: &mut PgConnection) -> i32 {
@@ -445,15 +540,13 @@ async fn file_product_migration_backfills_latest_events_for_existing_sessions() 
 #[tokio::test]
 async fn database_migrated_by_node_applies_only_rust_owned_migrations() {
     let pg = Pg::start();
-    let reference = common::node_reference();
-    pg.node_migrate(&reference);
-    let node_migrations = read_migrations(&reference.join("src/db/migrations")).unwrap();
+    let node_migrations = node_migrations();
+    node_migrate(pg.url.clone(), node_migrations.clone()).await;
     let mut migrations = read_migrations(&migrations_dir()).unwrap();
     let mut conn = pg.conn().await;
     let before = journal_rows(&mut conn).await;
-    let (legacy, pending) = migrations.split_at(node_migrations.len());
+    let pending = &migrations[node_migrations.len()..];
     assert_eq!(without_ids(before.clone()), expected_rows(&node_migrations));
-    assert_eq!(without_ids(before.clone()), expected_rows(legacy));
     sqlx::query("INSERT INTO settings (key, value, category) VALUES ('phase7.fixture', 'preserve me', 'qa')")
         .execute(&mut conn)
         .await
@@ -506,8 +599,7 @@ async fn rust_completes_a_database_partially_migrated_by_node() {
     let pg = Pg::start();
     let migrations = read_migrations(&migrations_dir()).unwrap();
 
-    let work = migrations_copy(NODE_APPLIES, |_, sql| sql.to_owned());
-    pg.node_migrate(work.path());
+    node_migrate(pg.url.clone(), migrations[..NODE_APPLIES].to_vec()).await;
 
     let mut conn = pg.conn().await;
     assert_eq!(journal_rows(&mut conn).await.len(), NODE_APPLIES);
@@ -911,34 +1003,6 @@ async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js
     const CONNECT_MS: u64 = 200;
     let pg = Pg::start();
 
-    // Reference: postgres-js with Node's settings queues a query behind a busy
-    // connection for longer than connect_timeout and then runs it.
-    let node = Command::new("node")
-        .current_dir(common::node_reference())
-        .env("DATABASE_URL", &pg.url)
-        .arg("-e")
-        .arg(format!(
-            "const m = require('postgres'); const postgres = m.default ?? m;
-             const sql = postgres(process.env.DATABASE_URL,
-               {{ max: 1, idle_timeout: 0, connect_timeout: {CONNECT_MS} / 1000 }});
-             (async () => {{
-               await sql`SELECT 1`;
-               const held = sql.begin(tx => tx`SELECT pg_sleep({CONNECT_MS} * 3 / 1000.0)`);
-               const [row] = await sql`SELECT 42 AS v`;
-               await held;
-               await sql.end();
-               console.log(row.v);
-             }})().catch(e => {{ console.error(e.code || e.message); process.exit(1); }});"
-        ))
-        .output()
-        .unwrap();
-    assert!(
-        node.status.success(),
-        "postgres-js reference failed: {}",
-        String::from_utf8_lossy(&node.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&node.stdout).trim(), "42");
-
     let config = octipus_core::config::DatabaseConfig {
         url: None,
         data_dir: String::new(),
@@ -988,12 +1052,11 @@ async fn pool_queues_acquisitions_beyond_the_connection_timeout_like_postgres_js
 async fn node_starting_during_a_rust_migration_waits_and_applies_nothing() {
     const NODE_APPLIES: usize = 120;
     let pg = Pg::start();
-    let work = migrations_copy(NODE_APPLIES, |_, sql| sql.to_owned());
-    pg.node_migrate(work.path());
+    let mut migrations = read_migrations(&migrations_dir()).unwrap();
+    node_migrate(pg.url.clone(), migrations[..NODE_APPLIES].to_vec()).await;
 
     // Rust applies the rest; its first pending migration sleeps so that Node
     // starts while the Rust transaction is open. pg_sleep changes no schema.
-    let mut migrations = read_migrations(&migrations_dir()).unwrap();
     let slow = &migrations[NODE_APPLIES];
     migrations[NODE_APPLIES] = Migration::new(
         slow.tag.clone(),
@@ -1014,18 +1077,11 @@ async fn node_starting_during_a_rust_migration_waits_and_applies_nothing() {
     // Rust runs its first pending statement only with the journal locked.
     wait_for_statement(&mut observer, rust_pid, "SELECT pg_sleep(3)").await;
     // Node with the full journal, started while Rust holds the lock.
-    // Off the runtime thread: the Rust task must keep running meanwhile.
-    let mut node_cmd = pg.node_migrate_command(&common::node_reference());
-    let node = tokio::task::spawn_blocking(move || node_cmd.output())
-        .await
-        .unwrap()
-        .unwrap();
+    let node = tokio::spawn(node_migrate(pg.url.clone(), node_migrations()));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!node.is_finished(), "Node did not wait for Rust");
     let report = rust_run.await.unwrap().unwrap();
-    assert!(
-        node.status.success(),
-        "Node migrate failed:\n{}",
-        String::from_utf8_lossy(&node.stderr)
-    );
+    node.await.expect("Node migrate failed");
     assert_eq!(
         report.applied.len(),
         read_migrations(&migrations_dir()).unwrap().len() - NODE_APPLIES
@@ -1041,17 +1097,18 @@ async fn rust_waits_for_a_node_migration_in_progress_and_applies_only_its_own() 
     // new tables, open for a few seconds before Node inserts any journal row.
     // Node knows only its own pinned journal; Rust then applies exactly the
     // Rust-owned suffix past it (empty until the first such migration).
-    let node_len = read_migrations(&common::node_reference().join("src/db/migrations"))
-        .unwrap()
-        .len();
-    let work = migrations_copy(node_len, |i, sql| {
-        if i == 0 {
-            format!("{sql}\n--> statement-breakpoint\nSELECT pg_sleep(3);")
-        } else {
-            sql.to_owned()
-        }
-    });
-    let mut node = pg.node_migrate_command(work.path()).spawn().unwrap();
+    let mut node_side = node_migrations();
+    let node_len = node_side.len();
+    let first = &node_side[0];
+    node_side[0] = Migration::new(
+        first.tag.clone(),
+        first.when,
+        format!(
+            "{}\n--> statement-breakpoint\nSELECT pg_sleep(3);",
+            first.sql
+        ),
+    );
+    let node = tokio::spawn(node_migrate(pg.url.clone(), node_side));
 
     let migrations = read_migrations(&migrations_dir()).unwrap();
     let mut conn = pg.conn().await;
@@ -1079,7 +1136,7 @@ async fn rust_waits_for_a_node_migration_in_progress_and_applies_only_its_own() 
         .map(|m| m.tag.clone())
         .collect();
     assert_eq!(report.applied, rust_only);
-    assert!(node.wait().unwrap().success(), "Node migrate failed");
+    node.await.expect("Node migrate failed");
     assert_each_migration_once(&mut conn, &migrations).await;
     assert_contract_dump(&pg);
 }
@@ -1087,18 +1144,18 @@ async fn rust_waits_for_a_node_migration_in_progress_and_applies_only_its_own() 
 #[tokio::test]
 async fn rust_waits_for_a_pure_dml_node_migration_before_its_journal_insert() {
     let pg = Pg::start();
-    let create = ("0000_table", 1, "CREATE TABLE dml_probe (id int)");
-    let insert = (
+    let create = Migration::new("0000_table", 1, "CREATE TABLE dml_probe (id int)");
+    let insert = Migration::new(
         "0001_rows",
         2,
         "INSERT INTO dml_probe VALUES (1);\n--> statement-breakpoint\nSELECT pg_sleep(3);",
     );
-    pg.node_migrate(custom_migrations(&[create]).path());
+    node_migrate(pg.url.clone(), vec![create.clone()]).await;
 
     // Node inserts the row, then sleeps before its journal insert: the window
     // in which it holds no lock on the journal or any DDL lock.
-    let both = custom_migrations(&[create, insert]);
-    let mut node = pg.node_migrate_command(both.path()).spawn().unwrap();
+    let migrations = vec![create, insert];
+    let node = tokio::spawn(node_migrate(pg.url.clone(), migrations.clone()));
     let mut conn = pg.conn().await;
     let own_pid = pid(&mut conn).await;
     let deadline = Instant::now() + Duration::from_mins(1);
@@ -1115,10 +1172,9 @@ async fn rust_waits_for_a_pure_dml_node_migration_before_its_journal_insert() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let migrations = read_migrations(&both.path().join("src/db/migrations")).unwrap();
     let report = migrate(&mut conn, &migrations).await.unwrap();
     assert!(report.applied.is_empty(), "{:?}", report.applied);
-    assert!(node.wait().unwrap().success(), "Node migrate failed");
+    node.await.expect("Node migrate failed");
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM dml_probe")
         .fetch_one(&mut conn)
         .await

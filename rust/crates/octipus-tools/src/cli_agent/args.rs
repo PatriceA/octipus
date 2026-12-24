@@ -49,6 +49,25 @@ pub struct CliSettings {
     pub max_budget_usd: Option<f64>,
     pub extra_args: Option<Vec<String>>,
     pub inherit_api_keys: Option<bool>,
+    /// Antigravity only: [`GOOGLE_CLOUD_SIGN_IN`]. Without it the CLI runs on
+    /// its login, or on an API key with `inherit_api_keys`.
+    pub sign_in: Option<String>,
+}
+
+/// The `signIn` of an Antigravity row that runs on Google Cloud credentials.
+pub const GOOGLE_CLOUD_SIGN_IN: &str = "google-cloud";
+
+impl CliSettings {
+    #[must_use]
+    pub fn google_cloud(&self) -> bool {
+        self.sign_in.as_deref() == Some(GOOGLE_CLOUD_SIGN_IN)
+    }
+
+    /// Whether an Antigravity row runs on a Gemini API key.
+    #[must_use]
+    pub fn gemini_api_key(&self) -> bool {
+        self.inherit_api_keys == Some(true) && !self.google_cloud()
+    }
 }
 
 /// An original image read from the session workspace for this invocation.
@@ -993,6 +1012,61 @@ fn build_codex(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand
     Ok(codex(args, None))
 }
 
+/// What `agy` reads to run on Google Cloud's application default credentials
+/// (<https://antigravity.google/docs/business/authentication>). The run has a
+/// private HOME, so the file `gcloud` keeps under the real one is named.
+fn google_cloud_env(env: &BuildEnv<'_>) -> Result<Vec<(String, String)>, String> {
+    let var = |k: &str| (env.var)(k).filter(|v| !v.is_empty());
+    let file = var("GOOGLE_APPLICATION_CREDENTIALS").map_or_else(
+        || {
+            var("CLOUDSDK_CONFIG")
+                .map_or_else(|| env.home.join(".config").join("gcloud"), PathBuf::from)
+                .join("application_default_credentials.json")
+        },
+        PathBuf::from,
+    );
+    let mut out = vec![("AGY_ADC_AUTH".to_owned(), "true".to_owned())];
+    let project = var("GOOGLE_CLOUD_QUOTA_PROJECT").or_else(|| var("GOOGLE_CLOUD_PROJECT"));
+    match std::fs::read(&file) {
+        Ok(raw) => {
+            let credentials: Value = serde_json::from_slice(&raw).map_err(|_| {
+                format!(
+                    "The Google Cloud credentials in {} are not valid JSON.",
+                    file.display()
+                )
+            })?;
+            let named = ["quota_project_id", "project_id"]
+                .iter()
+                .any(|k| credentials[k].as_str().is_some_and(|p| !p.is_empty()));
+            // Without a project `agy` falls back to the service for personal accounts.
+            if project.is_none() && !named {
+                return Err("Antigravity on Google Cloud needs a project. Set GOOGLE_CLOUD_PROJECT for the Octipus server.".into());
+            }
+            out.push((
+                "GOOGLE_APPLICATION_CREDENTIALS".into(),
+                file.to_string_lossy().into_owned(),
+            ));
+        }
+        // On a Google Cloud machine the metadata server has the credentials.
+        Err(e)
+            if e.kind() == std::io::ErrorKind::NotFound
+                && var("GOOGLE_APPLICATION_CREDENTIALS").is_none() => {}
+        Err(e) => {
+            return Err(format!(
+                "Cannot read the Google Cloud credentials in {}: {e}",
+                file.display()
+            ));
+        }
+    }
+    if let Some(p) = project {
+        out.push(("GOOGLE_CLOUD_QUOTA_PROJECT".into(), p));
+    }
+    if let Some(l) = var("GOOGLE_CLOUD_LOCATION") {
+        out.push(("GOOGLE_CLOUD_LOCATION".into(), l));
+    }
+    Ok(out)
+}
+
 #[allow(clippy::too_many_lines)] // prepareAgyRuntime inlined
 fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, String> {
     let BuildRequest {
@@ -1077,6 +1151,11 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         .map_err(prepare_error)?;
     let gemini = home.path().join(".gemini");
     let model = env.model(settings, &["ANTIGRAVITY_MODEL", "GEMINI_MODEL"]);
+    let cloud = if settings.google_cloud() {
+        google_cloud_env(env)?
+    } else {
+        Vec::new()
+    };
     // Not the default: over ACP Antigravity ends every tool call after 3
     // minutes, so long ones cost extra model requests (see `CALL_LIMIT`).
     let acp = (env.var)("OCTIPUS_ANTIGRAVITY_TRANSPORT").as_deref() == Some("acp");
@@ -1092,7 +1171,7 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         "mainAgent": true, "subagent": false, "tools": [], "mcpServers": mcp_servers });
     let settings_path = home.path().join("settings.json");
     let agent_settings = json!({ "toolPermission": "always-proceed", "model": "",
-        "modelProvider": if settings.inherit_api_keys == Some(true) { "gemini" } else { "" },
+        "modelProvider": if settings.gemini_api_key() { "gemini" } else { "" },
         "customModelsConfig": {}, "agentMode": "", "disableSlashCommands": true,
         "artifactReviewPolicy": "always-proceed", "notifications": false, "statusLine": false, "title": false,
         "permissions": { "allow": [], "ask": [],
@@ -1112,7 +1191,7 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
     written.map_err(prepare_error)?;
     let home = home.keep();
     let home_str = home.to_string_lossy().into_owned();
-    let launch_env = vec![
+    let mut launch_env = vec![
         ("HOME".into(), home_str.clone()),
         ("USERPROFILE".into(), home_str),
         (
@@ -1127,9 +1206,8 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         ("OCTIPUS_AGENT_URL".into(), c.url.clone()),
         ("OCTIPUS_AGENT_KEY".into(), c.key.clone()),
     ];
+    launch_env.extend(cloud);
     if acp {
-        let has_key = settings.inherit_api_keys == Some(true)
-            && (env.var)("GEMINI_API_KEY").is_some_and(|k| !k.is_empty());
         let server = json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
             "env": [{ "name": "OCTIPUS_AGENT_URL", "value": c.url },
                 { "name": "OCTIPUS_AGENT_KEY", "value": c.key },
@@ -1152,7 +1230,7 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
                 ]
                 .into_iter()
                 .collect(),
-                auth_method: has_key.then_some("gemini-api-key"),
+                auth_method: settings.gemini_api_key().then_some("gemini-api-key"),
                 model,
                 effort: extra_value(&extra, "--effort"),
                 prompt,

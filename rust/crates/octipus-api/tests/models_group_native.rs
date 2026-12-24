@@ -812,6 +812,31 @@ async fn chunk_b2_models_answer_without_node() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
     assert_eq!(b["error"], "defaultMaxTokens must not exceed maxTokens.");
+    for (name, model, sign_in, expected) in [
+        (
+            "agy-cloud",
+            "cli/antigravity",
+            "google-cloud",
+            StatusCode::OK,
+        ),
+        (
+            "agy-typo",
+            "cli/antigravity",
+            "vertex",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "claude-cloud",
+            "cli/claude-code",
+            "google-cloud",
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let input = json!({"name": name, "provider": "cli", "modelId": model, "maxTokens": 1024,
+            "metadata": {"cliAgent": {"signIn": sign_in}}});
+        let (s, b) = call(&app, Method::POST, "/api/models", A, Some(input)).await;
+        assert_eq!(s, expected, "{name}: {b}");
+    }
 
     // ── provider listings (nothing configured, no network needed) ──
     assert_eq!(

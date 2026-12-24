@@ -223,6 +223,30 @@ Open:
 
 ## S4. Claude delivery without an interrupt (fixes G2, eases G3)
 
+**Built on 2026-12-24** (steps 1 to 3), measured on Claude Code 2.1.358 with a
+local stand-in for the model:
+
+| Sent while a command runs | Read by the model |
+|---|---|
+| plain frame or `priority: "next"` (before, Octipus itself held the message that long) | when the command ends |
+| `priority: "now"` without an origin | when the command ends; an Octipus call is cut off |
+| `priority: "now"`, `origin: human` | after about 1 s; the command or Octipus call continues in the background |
+| plain frame + `background_tasks` request | after about 1 s; an Octipus call is not moved |
+
+- A person's message uses the third row, after 3 s in which a short tool may end.
+  A parent agent's message uses the fourth: it must not pass as a person's.
+- `"now"` withdraws an open permission request, so the message waits for its answer.
+- `"now"` still ends a text the model is writing, as the interrupt did. `"next"`
+  would not, but then a long command holds the message.
+- The input stays open while moved work runs, so that a second message is not held
+  until it ends.
+- Versions before 2.1.286 keep the interrupt.
+- G3 for a waiting parent: the wake-up of `collect_children` was not connected in
+  the Rust port, and `steer_child` did not reach a CLI child during its run. Both
+  are now.
+- Open: steps 4 and 5. Codex and the adapters without live input still finish a
+  running command first.
+
 Steps:
 1. Measure today's path on the pinned CLI, using recorded fixtures plus one
    live check:
