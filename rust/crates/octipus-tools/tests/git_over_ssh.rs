@@ -107,7 +107,9 @@ fn child() {
     let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
     git(&work, &["init", "-q", "-b", "main"]);
-    git(&work, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    std::fs::write(work.join("a.txt"), "one").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "one"]);
     git(&root, &["clone", "-q", "--bare", "work", "hub.git"]);
     git(&root, &["clone", "-q", "--bare", "work", "other.git"]);
     git(&root.join("other.git"), &["branch", "extra"]);
@@ -176,4 +178,46 @@ fn denials(t: &World) {
     let push = json!({"path": "work", "remote": WEB, "branch": "main"});
     t.configure(&format!("[remote \"{WEB}\"]\n\tpushurl = {denied}\n"));
     t.denied("push", &push);
+
+    // What a partial clone misses comes from there.
+    let push = json!({"path": "work", "remote": "../hub.git", "branch": "main:p"});
+    for promise in [
+        format!("[remote \"p\"]\n\turl = {denied}\n\tpromisor = true\n"),
+        format!("[remote \"p\"]\n\turl = {denied}\n\tpartialCloneFilter = blob:none\n"),
+        format!("[extensions]\n\tpartialClone = {denied}\n"),
+    ] {
+        t.configure(&promise);
+        t.denied("push", &push);
+        t.denied("pull", &json!({"path": "work", "remote": "../hub.git"}));
+    }
+    t.configure(&format!(
+        "[remote \"p\"]\n\turl = {denied}\n\tpromisor = false\n"
+    ));
+    t.run(&Git::with_egress(Arc::new(Judge)), "push", &push)
+        .unwrap();
+
+    // Any other run connects nowhere under a policy.
+    let hub = t.root.join("hub.git");
+    git(&hub, &["config", "uploadpack.allowFilter", "true"]);
+    let from = format!("file://{}", hub.display());
+    let clone = [
+        "clone",
+        "-q",
+        "--filter=blob:none",
+        "--no-checkout",
+        &from,
+        "lazy",
+    ];
+    git(&t.root, &clone);
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    web.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/x", web.local_addr().unwrap());
+    let lazy = t.root.join("lazy");
+    git(&lazy, &["remote", "set-url", "origin", &url]);
+    git(&lazy, &["config", "http.lowSpeedLimit", "1"]);
+    git(&lazy, &["config", "http.lowSpeedTime", "1"]);
+    let diff = json!({"path": "lazy", "staged": true});
+    t.run(&Git::with_egress(Arc::new(Judge)), "diff", &diff)
+        .unwrap_err();
+    assert!(web.accept().is_err());
 }

@@ -965,7 +965,7 @@ impl ToolGroup for Git {
             }
         };
         let lazy = match (&files, &guard) {
-            (Some(fs), Some(guard)) => promisors(fs, guard)?,
+            (Some(fs), Some(guard)) => promisors(fs, guard, cwd.as_deref().unwrap_or("."))?,
             _ => Vec::new(),
         };
         let call = Call {
@@ -1154,7 +1154,7 @@ fn run_git(
         c.borrow().as_ref().and_then(|ctx| {
             let environment = ctx.environment.as_ref()?;
             let mut vars = vars.to_vec();
-            if environment.backend == Backend::Host && !network {
+            if !network {
                 vars.extend(NO_NETWORK.map(|(k, v)| (k.to_owned(), v.to_owned())));
             }
             Some(run_git_in_environment(
@@ -1249,12 +1249,23 @@ fn configured(entries: &[ConfigEntry], remote: &str) -> bool {
     })
 }
 
-/// The name of a remote that promised the objects a partial clone misses.
+/// The name of a remote that promised the objects a partial clone misses, by
+/// any setting that makes git take it for one.
 fn promisor(entry: &ConfigEntry) -> Option<&str> {
     if entry.key == "extensions.partialclone" {
-        return Some(&entry.value);
+        return Some(entry.value.as_str()).filter(|name| !name.is_empty());
     }
-    entry.key.strip_prefix("remote.")?.strip_suffix(".promisor")
+    let key = entry.key.strip_prefix("remote.")?;
+    let off = matches!(
+        entry.value.to_ascii_lowercase().as_str(),
+        "false" | "no" | "off" | "0"
+    );
+    key.strip_suffix(".partialclonefilter")
+        .or_else(|| key.strip_suffix(".promisor").filter(|_| !off))
+}
+
+fn promisor_names(entries: &[ConfigEntry]) -> BTreeSet<&str> {
+    entries.iter().filter_map(promisor).collect()
 }
 
 /// Where a git run may connect.
@@ -1370,7 +1381,7 @@ impl Call<'_> {
         let entries = environment_config(self.cwd)?;
         let network = match reach {
             Reach::Nowhere => false,
-            Reach::Promisor => entries.iter().any(|e| promisor(e).is_some()),
+            Reach::Promisor => !promisor_names(&entries).is_empty(),
             Reach::Remote => true,
         };
         let options = judge(&entries, network).map_err(|keys| not_executed(refusal(&keys)))?;
@@ -1723,7 +1734,22 @@ impl Call<'_> {
         let Some(judge) = self.egress else {
             return Ok(());
         };
-        let urls = self.remote_urls(push, remote)?;
+        let mut urls = self.remote_urls(push, remote)?;
+        // Those a partial clone may fetch from on the way.
+        match &self.guard {
+            Some(guard) => {
+                for (.., found) in promised(guard, self.place())? {
+                    urls.extend(found);
+                }
+            }
+            None if self.clones => {}
+            None => {
+                for name in promisor_names(&environment_config(self.cwd)?) {
+                    let ask = ["ls-remote", "--get-url", "--", name];
+                    urls.extend(lines(&self.told(&ask)?));
+                }
+            }
+        }
         enforce_git_remotes(judge, self.ctx, ID, &urls)
     }
 
@@ -1779,19 +1805,37 @@ fn local_sources(
         .map_err(not_executed)
 }
 
+/// The remotes that promised objects to the repositories of `guard`, whose
+/// first is asked in `place`: the folder git reads their paths from, the name
+/// and the URLs.
+type Promised = (String, String, Vec<String>);
+
+fn promised(guard: &Guard, place: &str) -> Result<Vec<Promised>, ToolError> {
+    let mut out = Vec::new();
+    for (at, (repo, entries)) in guard.repositories().enumerate() {
+        let dir = repo.top.as_deref().unwrap_or(place);
+        for remote in promisor_names(entries) {
+            let urls = told(guard, at, dir, &["ls-remote", "--get-url", "--", remote])?;
+            out.push((dir.to_owned(), remote.to_owned(), lines(&urls)));
+        }
+    }
+    Ok(out)
+}
+
 /// In a partial clone any command may fetch from the remote that promised
 /// the missing objects, a submodule's from its own. For each on this machine,
 /// the git option (`key=value`) with which that runs the checked [`Service`].
-fn promisors(fs: &WorkspaceFs, guard: &Guard) -> Result<Vec<Service>, ToolError> {
+fn promisors(fs: &WorkspaceFs, guard: &Guard, place: &str) -> Result<Vec<Service>, ToolError> {
     // The options count in submodules too, so one name stands for all.
-    let mut named: BTreeMap<&str, Vec<(String, Source)>> = BTreeMap::new();
-    for (at, (repo, entries)) in guard.repositories().enumerate() {
-        let dir = repo.top.as_ref().unwrap_or(&repo.git_dir);
-        for remote in entries.iter().filter_map(promisor).collect::<BTreeSet<_>>() {
-            let urls = told(guard, at, dir, &["ls-remote", "--get-url", "--", remote])?;
-            let found = local_sources(fs, dir, lines(&urls), false)?;
-            named.entry(remote).or_default().extend(found);
-        }
+    let mut named: BTreeMap<String, Vec<(String, Source)>> = BTreeMap::new();
+    for (dir, remote, urls) in promised(guard, place)? {
+        // A remote that is gone: git takes its name for a path.
+        let gone = !remote.contains(['/', ':']) && urls == [remote.as_str()];
+        let found = match local_sources(fs, &dir, urls, false) {
+            Err(_) if gone => continue,
+            found => found?,
+        };
+        named.entry(remote).or_default().extend(found);
     }
     let mut out = Vec::new();
     for (remote, sources) in named {
@@ -1959,25 +2003,27 @@ fn finish_clone(
         Err(e) if e.message().is_empty() => return Ok(()),
         Err(e) => return Err(unfinished(e)),
     }
-    let remotes: BTreeMap<&str, &str> = guard
-        .repositories()
-        .flat_map(|(_, entries)| entries)
-        .filter(|e| e.in_repository())
-        .filter_map(|e| {
-            let name = e.key.strip_prefix("remote.")?.strip_suffix(".url")?;
-            Some((name, e.value.as_str()))
-        })
-        .collect();
-    for (remote, url) in remotes {
-        // The operator may keep a copy elsewhere (`insteadOf`).
-        local_sources(fs, &target, vec![url.to_owned()], false).map_err(unfinished)?;
-        if let Some(judge) = egress {
-            let ask = ["ls-remote", "--get-url", "--", remote];
-            let urls = told(&guard, 0, &target, &ask)?;
-            enforce_git_remotes(judge, ctx, ID, &lines(&urls)).map_err(unfinished)?;
+    for (at, (repo, entries)) in guard.repositories().enumerate() {
+        let dir = repo.top.as_deref().unwrap_or(&target);
+        let remotes: BTreeMap<&str, &str> = entries
+            .iter()
+            .filter(|e| e.in_repository())
+            .filter_map(|e| {
+                let name = e.key.strip_prefix("remote.")?.strip_suffix(".url")?;
+                Some((name, e.value.as_str()))
+            })
+            .collect();
+        for (remote, url) in remotes {
+            // The operator may keep a copy elsewhere (`insteadOf`).
+            local_sources(fs, dir, vec![url.to_owned()], false).map_err(unfinished)?;
+            if let Some(judge) = egress {
+                let ask = ["ls-remote", "--get-url", "--", remote];
+                let urls = told(&guard, at, dir, &ask)?;
+                enforce_git_remotes(judge, ctx, ID, &lines(&urls)).map_err(unfinished)?;
+            }
         }
     }
-    let lazy = promisors(fs, &guard).map_err(unfinished)?;
+    let lazy = promisors(fs, &guard, &target).map_err(unfinished)?;
     let files = ["read-tree", "-m", "-u", "HEAD"];
     guarded(&guard, &target, &files, Reach::Remote, &lazy)
         .map(drop)

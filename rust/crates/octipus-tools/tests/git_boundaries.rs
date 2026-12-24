@@ -1113,6 +1113,54 @@ fn a_clone_is_judged_by_the_url_it_connects_to() {
     );
 }
 
+/// A partial clone also connects to the remote that promised what it misses,
+/// and a submodule to its own.
+#[test]
+fn a_promisor_is_judged_like_the_remote_that_is_named() {
+    let mut t = Bounds::new();
+    let config = WorkspaceConfig {
+        root_path: t.base.join("root").to_string_lossy().into_owned(),
+        additional_paths: Vec::new(),
+        session_folders: false,
+    };
+    t.group = Git::with_egress(std::sync::Arc::new(OneHost)).in_workspace(config);
+    let work = t.files.join("work");
+    commit(&t.files.join("inner"), "one");
+    commit(&work, "one");
+    real_git(&work, &["submodule", "--quiet", "add", "../inner", "sub"]);
+    real_git(&work, &["commit", "-qm", "sub"]);
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    let run = |name: &str| {
+        t.run(
+            name,
+            &json!({"path": "work", "remote": "../hub.git", "branch": "main"}),
+        )
+    };
+    for file in [
+        work.join(".git/config"),
+        work.join(".git/modules/sub/config"),
+    ] {
+        let before = std::fs::read_to_string(&file).unwrap();
+        for promise in [
+            "[remote \"p\"]\n\turl = http://127.0.0.1:1/x\n\tpromisor = true\n",
+            "[remote \"p\"]\n\turl = http://127.0.0.1:1/x\n\tpartialCloneFilter = blob:none\n",
+            "[extensions]\n\tpartialClone = http://127.0.0.1:1/x\n",
+        ] {
+            std::fs::write(&file, format!("{before}{promise}")).unwrap();
+            for name in ["pull", "push"] {
+                let said = run(name);
+                assert!(
+                    matches!(&said, Err(ToolError::Failed(m)) if m.contains("egress policy")),
+                    "{name} {promise}: {said:?}"
+                );
+            }
+        }
+        std::fs::write(&file, before).unwrap();
+    }
+    run("push").unwrap();
+    run("pull").unwrap();
+}
+
 /// git's answers about a repository are read to their end, also in an
 /// environment whose output is cut for the model.
 #[test]

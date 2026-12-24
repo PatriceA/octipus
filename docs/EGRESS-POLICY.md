@@ -209,7 +209,9 @@ the proxy, so a policy is applied before git starts:
 - **Repository configuration** the model could have written is accepted only
   from a known list (below), which holds no setting that reroutes a network
   run. With a policy, only pull, push and clone connect to a remote; other
-  actions do not fetch what a partial clone left out. The operator's global
+  actions do not fetch what a partial clone left out. For a pull or push in a
+  partial clone, the remote that has the missing objects is judged as well as
+  the one that is named. The operator's global
   and system git configuration is trusted and left alone.
 - **No git run of the git tool executes a program the repository names, with
   or without a policy.** git runs on the host, outside the shell sandbox,

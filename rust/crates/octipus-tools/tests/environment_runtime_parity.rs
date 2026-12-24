@@ -511,7 +511,13 @@ fn compare_ops(name: &str, backend: &str, ops: fn(&Path, &str) -> Vec<Value>) ->
     let logs = logs
         .replace(added, "")
         .replace("'config' '--no-includes'", "'config'");
-    let logs: Value = serde_json::from_str(&logs).unwrap();
+    let mut logs: Value = serde_json::from_str(&logs).unwrap();
+    // It also keeps git from connecting where nothing asks it to.
+    for run in logs["ssh"].as_array_mut().into_iter().flatten() {
+        if let Some(env) = run.pointer_mut("/input/env").and_then(Value::as_object_mut) {
+            env.retain(|k, _| k != "GIT_NO_LAZY_FETCH" && k != "GIT_ALLOW_PROTOCOL");
+        }
+    }
     for (name, log) in want["logs"].as_object().unwrap() {
         assert_eq!(&logs[name], log, "{backend}: what reached {name} differs");
     }
