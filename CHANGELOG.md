@@ -244,6 +244,11 @@ labels reflect blast radius, not contract guarantees.
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.
 
+- **Antigravity sees what the Octipus tools take.** Current versions show the
+  model only the names of MCP tools and put the parameters into files, which our
+  runs cannot read. Up to 40 KB of tools now arrive in full; the rest can still be
+  called by name.
+
 - **A message sent as a turn ends runs exactly once.** It could run twice, or,
   while an agent at its step limit wrote its closing summary, be shown as
   delivered and never read. Now it waits as the next turn, and if the turn

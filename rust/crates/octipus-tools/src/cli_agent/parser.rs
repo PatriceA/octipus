@@ -838,6 +838,9 @@ impl CliOutputParser {
                 parameters.and_then(|p| str_of(p, "ToolName")),
             ) {
                 (Some("call_mcp_tool"), Some("octipus"), Some(tool)) => format!("octipus.{tool}"),
+                (Some(name), ..) if name.starts_with(super::args::AGY_BRIDGED_PREFIX) => {
+                    format!("octipus.{}", &name[super::args::AGY_BRIDGED_PREFIX.len()..])
+                }
                 _ => match step.get("tool_name") {
                     None | Some(Value::Null) => "tool".into(),
                     other => js_string(other),
@@ -1881,6 +1884,23 @@ mod tests {
         );
         assert_eq!(info("rejected", json!("allowed")), None);
         assert_eq!(info("allowed_warning", Value::Null), None);
+    }
+
+    /// As Antigravity 1.6.3 reports a tool it shows in full.
+    #[test]
+    fn antigravity_names_a_bridged_tool_like_the_other_clis() {
+        let mut parser = CliOutputParser::new("/w");
+        let call = json!({ "event": "step_update", "step_update": { "conversation_id": "c", "step_index": 2,
+            "state": "ACTIVE", "step_type": "tool", "tool_name": "mcp_octipus_create_note",
+            "tool_info": { "name": "mcp_octipus_create_note", "parameters": { "text": "a" } } } });
+        parser.parse(&call, "Antigravity");
+        let used = parser.drain_signals().into_iter().find_map(|s| match s {
+            CliSignal::Emit { data, .. } if data["type"] == "cli_tool_use" => Some(data),
+            _ => None,
+        });
+        let used = used.unwrap();
+        assert_eq!(used["toolName"], "octipus.create_note");
+        assert_eq!(used["args"], json!({ "text": "a" }));
     }
 
     #[test]
