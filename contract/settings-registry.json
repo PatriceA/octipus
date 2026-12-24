@@ -2696,11 +2696,23 @@
       }
     },
     {
+      "key": "protection.localModel",
+      "category": "protection",
+      "valueType": "string",
+      "defaultValue": "",
+      "description": "The local model that answers for protected content and anonymizes it, by its name on the Models page. Empty: the default model when it is local, else the first local model by priority and name.",
+      "isSecret": false,
+      "envVar": "PROTECTION_LOCAL_MODEL",
+      "check": {
+        "kind": "plain"
+      }
+    },
+    {
       "key": "protection.remoteAtLevel3",
       "category": "protection",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Let conversations holding level 3 content (personal data) use remote models, pseudonymized. Off: level 3 stays on local models, like level 4.",
+      "description": "Let conversations holding level 3 content (personal data) use external API models once a local model replaced names and other identifying values with placeholders; the answer gets the real values back. Off: level 3 stays on local models, like level 4. CLI agents never get it.",
       "isSecret": false,
       "envVar": "PROTECTION_REMOTE_AT_LEVEL3",
       "check": {

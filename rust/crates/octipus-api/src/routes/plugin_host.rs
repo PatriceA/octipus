@@ -769,4 +769,4 @@ mod isolation_tests;
 #[cfg(test)]
 mod rc_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

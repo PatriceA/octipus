@@ -1,6 +1,7 @@
 'use client';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { usePathname } from 'next/navigation';
 import { type ReactNode, useState } from 'react';
 import { DesktopConnectionGate } from '@/components/desktop-connection-gate';
 import { ApiError } from '@/lib/api';
@@ -37,13 +38,17 @@ export function Providers({ children }: { children: ReactNode }) {
       })
   );
 
+  // The quick-ask window shares the app; the main window alone drives the
+  // tray and notifies.
+  const quickAsk = usePathname().startsWith('/quick-ask');
+
   const tree = (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <GatewayProvider>
           <WorkspaceProvider>
             <PermissionProvider>
-              <CompanionPresenceProvider>{children}</CompanionPresenceProvider>
+              {quickAsk ? children : <CompanionPresenceProvider>{children}</CompanionPresenceProvider>}
             </PermissionProvider>
           </WorkspaceProvider>
         </GatewayProvider>
@@ -51,5 +56,5 @@ export function Providers({ children }: { children: ReactNode }) {
     </QueryClientProvider>
   );
 
-  return IS_DESKTOP_BUILD ? <DesktopConnectionGate>{tree}</DesktopConnectionGate> : tree;
+  return IS_DESKTOP_BUILD ? <DesktopConnectionGate compact={quickAsk}>{tree}</DesktopConnectionGate> : tree;
 }

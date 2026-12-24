@@ -24,19 +24,42 @@ const HEADING: &str = "Available skills (call `get_skill` with the id to load th
 /// The caller as the REST handlers see them: a member of the shared space the
 /// turn runs in (its role), else the personal workspace.
 pub(crate) async fn principal(c: &Caller) -> Principal {
-    let user = User {
-        id: c.user_id.clone(),
-        username: c.user_id.clone(),
+    let ws = c.workspace_id.as_deref();
+    member(&c.db, &c.user_id, ws).await.unwrap_or_else(|err| {
+        tracing::error!(%err, "The caller's workspace cannot be read; the call gets none");
+        Principal {
+            user: Some(user(&c.user_id)),
+            workspace: None,
+        }
+    })
+}
+
+fn user(id: &str) -> User {
+    User {
+        id: id.to_owned(),
+        username: id.to_owned(),
         is_admin: false,
         scopes: Vec::new(),
         credential: Credential::ApiToken,
         actor_user_id: None,
-    };
-    let Some(ws) = c.workspace_id.clone() else {
-        return Principal {
+    }
+}
+
+/// [`principal`] of the user `id` in the workspace `ws`.
+///
+/// # Errors
+/// A failed query.
+pub(crate) async fn member(
+    db: &sqlx::PgPool,
+    id: &str,
+    ws: Option<&str>,
+) -> Result<Principal, sqlx::Error> {
+    let user = user(id);
+    let Some(ws) = ws.map(str::to_owned) else {
+        return Ok(Principal {
             user: Some(user),
             workspace: None,
-        };
+        });
     };
     let shared: Option<(bool, Option<String>)> = sqlx::query_as(
         "SELECT w.archived_at IS NOT NULL,
@@ -45,10 +68,9 @@ pub(crate) async fn principal(c: &Caller) -> Principal {
            FROM workspaces w WHERE w.id::text = $1 AND w.kind = 'shared'",
     )
     .bind(&ws)
-    .bind(&c.user_id)
-    .fetch_optional(&c.db)
-    .await
-    .unwrap_or(None);
+    .bind(id)
+    .fetch_optional(db)
+    .await?;
     let workspace = match shared {
         // A shared space whose membership is gone gets no workspace at all.
         Some((_, None)) => None,
@@ -59,10 +81,10 @@ pub(crate) async fn principal(c: &Caller) -> Principal {
         }),
         None => Some(Workspace::Personal { id: ws }),
     };
-    Principal {
+    Ok(Principal {
         user: Some(user),
         workspace,
-    }
+    })
 }
 
 /// The calling agent's context (role, `content_storage_off`); a root is the
@@ -233,6 +255,20 @@ pub(crate) fn resolve_in_bundle(root: &Path, resource: &str) -> Result<PathBuf, 
         .ok_or_else(|| "Path is outside the skill bundle.".into())
 }
 
+/// The ids of skills shipped as a directory bundle (a `SKILL.md` source).
+pub(crate) fn bundled(snap: &skill_registry::Snapshot) -> impl Iterator<Item = &str> {
+    snap.skills
+        .iter()
+        .filter(|s| s.sources.first().is_some_and(|s| is_skill_md(&s.path)))
+        .map(|s| s.id.as_str())
+}
+
+fn is_skill_md(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("skill.md"))
+}
+
 /// `skillResourceRoot`: the directory of a registered, user-visible skill
 /// that has a `SKILL.md`, never a caller-supplied root.
 pub(crate) async fn bundle_root(
@@ -241,18 +277,34 @@ pub(crate) async fn bundle_root(
     skill_id: &str,
 ) -> Result<PathBuf, String> {
     let snap = skills::snapshot(state).await.map_err(|e| e.to_string())?;
-    let skill = skills::registry_get(state, &snap, skill_id, Some(user))
+    let Some(skill) = skills::registry_get(state, &snap, skill_id, Some(user))
         .await
         .map_err(|e| e.to_string())?
-        .ok_or("Skill is not available to this user.")?;
+    else {
+        // A guessed id gets the valid ones, so a small model has a next step.
+        let hidden = skills::hidden_ids(state, Some(user))
+            .await
+            .unwrap_or_default();
+        let ids: Vec<&str> = bundled(&snap)
+            .filter(|id| !hidden.contains(*id))
+            .take(12)
+            .collect();
+        return Err(if ids.is_empty() {
+            format!(
+                "Unknown skill '{skill_id}'. No skill here has supporting files, so read_skill_resource cannot help; read files of the task with the file tools instead."
+            )
+        } else {
+            format!(
+                "Unknown skill '{skill_id}'. Skills with supporting files: {}. For files of the task, use the file tools instead.",
+                ids.join(", ")
+            )
+        });
+    };
     let source = snap
         .get(skill["id"].as_str().unwrap_or_default())
         .and_then(|s| s.sources.first())
         .map(|s| PathBuf::from(&s.path))
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("skill.md"))
-        })
+        .filter(|p| p.to_str().is_some_and(is_skill_md))
         .ok_or("This skill has no directory bundle of supporting files.")?;
     source
         .parent()

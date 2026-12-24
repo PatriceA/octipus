@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::persistence::AgentPersistence;
-use crate::swarm::{Activity, Workers};
+use crate::swarm::{Activity, DetachedChildren, Workers};
 use crate::trajectories::TurnLog;
 
 /// Events kept per agent for polling.
@@ -197,6 +197,9 @@ impl ConcurrencyLimitError {
 /// Called with an agent id whenever that agent is stopped.
 pub type StopHook = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// The detached children of an agent id, if it has started some.
+pub type ChildrenHook = Arc<dyn Fn(&str) -> Option<Arc<DetachedChildren>> + Send + Sync>;
+
 /// A manager event subscriber.
 pub type AgentEventHandler = Arc<dyn Fn(&AgentEvent) + Send + Sync>;
 
@@ -290,6 +293,13 @@ impl AgentHandle {
     #[must_use]
     pub fn total_tokens(&self) -> u64 {
         self.total_tokens.load(Ordering::Relaxed)
+    }
+
+    /// This agent's detached children, once it has started some.
+    #[must_use]
+    pub fn children(&self) -> Option<Arc<DetachedChildren>> {
+        let manager = self.manager.upgrade()?;
+        manager.children.get().and_then(|of| of(&self.id()))
     }
 
     /// Cancelled once the agent is stopped; the loop selects on it.
@@ -510,6 +520,7 @@ struct Inner {
     /// Called with the agent id when an agent is stopped, in memory or as a
     /// zombie row (`getPermissionManager().cancelWaits`).
     stop_hook: OnceLock<StopHook>,
+    children: OnceLock<ChildrenHook>,
     /// Live worker futures ([`WorkerGuard`]s), stopped or not: Node's
     /// `isSettling` over `agents` and `retiring`.
     workers: tokio::sync::watch::Sender<usize>,
@@ -603,6 +614,7 @@ impl AgentManager {
             max_concurrent: AtomicUsize::new(max_concurrent),
             persist: OnceLock::new(),
             stop_hook: OnceLock::new(),
+            children: OnceLock::new(),
             workers: tokio::sync::watch::Sender::new(0),
         }))
     }
@@ -624,6 +636,12 @@ impl AgentManager {
     /// permission manager's `cancel_waits`).
     pub fn set_stop_hook(&self, hook: StopHook) -> bool {
         self.0.stop_hook.set(hook).is_ok()
+    }
+
+    /// Where the detached children of an agent are (once; the swarm's
+    /// runtime). Its run collects them before it answers.
+    pub fn set_children(&self, children: ChildrenHook) -> bool {
+        self.0.children.set(children).is_ok()
     }
 
     /// `agent.maxConcurrentAgents` changed.

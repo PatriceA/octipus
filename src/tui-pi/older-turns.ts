@@ -7,11 +7,16 @@
  * `GET /sessions/:id/messages?page=true&before=<id>`, as the signed-in user.
  * The pane says when it reaches its top (`onReachTop`); this puts the page
  * above what is there and keeps the cursor: the oldest id loaded.
+ *
+ * A message's attachments come with it: their names at once, a preview of the
+ * newest images after (`loadImages`), where the terminal draws images.
  */
+import { imageProtocol } from '@/tui-kit/images';
+import { shownText, userMessageView } from '../shared/user-attachments';
 import type { ChatMessage, MessagesPane } from './components/messages-pane';
 
 /** A message as `/history` sends it. */
-export interface HistoryRow { id?: string; role: 'user' | 'assistant'; content: string; at: string }
+export interface HistoryRow { id?: string; role: 'user' | 'assistant'; content: string; at: string; attachments?: unknown }
 
 export const isHistoryRow = (v: unknown): v is HistoryRow => {
   const r = v as HistoryRow | null;
@@ -20,7 +25,7 @@ export const isHistoryRow = (v: unknown): v is HistoryRow => {
 
 /** One page of `GET /sessions/:id/messages?page=true`, the fields read here. */
 interface HistoryPage {
-  messages: Array<{ id: string; role: string; content: string; createdAt: string }>;
+  messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { attachments?: unknown } | null }>;
   hasMore: boolean;
 }
 
@@ -30,7 +35,18 @@ export const OLDER_PAGE = 100;
 export const RETRY_MS = 3000;
 const RETRY_MAX_MS = 60_000;
 
-export const toChatMessage = (row: HistoryRow): ChatMessage => ({ role: row.role, content: row.content, timestamp: new Date(row.at) });
+/** Images fetched for one replay or page: the newest ones. */
+export const MAX_PREVIEWS = 10;
+
+export const toChatMessage = (row: HistoryRow): ChatMessage => {
+  const timestamp = new Date(row.at);
+  if (row.role !== 'user') return { role: row.role, content: row.content, timestamp };
+  const view = userMessageView(row.content, row.attachments);
+  return {
+    role: row.role, content: shownText(view.content, view.attachments), timestamp,
+    ...(view.attachments && { attachments: view.attachments.map(({ kind, path, filename, size }) => ({ kind, path, filename, size })) }),
+  };
+};
 
 export class OlderTurns {
   /** The oldest message loaded from the server: the next page ends just before it. */
@@ -47,6 +63,7 @@ export class OlderTurns {
     private readonly sessionId: () => string,
     private readonly changed: () => void,
     private readonly now: () => number = Date.now,
+    private readonly drawsImages: () => boolean = () => imageProtocol() !== null,
   ) {
     pane.onReachTop = () => { void this.load(); };
   }
@@ -68,6 +85,29 @@ export class OlderTurns {
     this.generation++;
     this.loading = false;
     this.cursor = null;
+  }
+
+  /** Put a preview on the newest images of `messages`; one that cannot be read keeps its line. */
+  async loadImages(messages: readonly ChatMessage[]): Promise<void> {
+    if (!this.drawsImages()) return;
+    const generation = this.generation;
+    const sessionId = this.sessionId();
+    const images = messages.flatMap(m => m.attachments ?? []).filter(file => file.kind === 'image').slice(-MAX_PREVIEWS);
+    for (const file of images.reverse()) {
+      try {
+        const query = new URLSearchParams({ path: file.path, view: 'preview' });
+        const read = await this.getJson<{ dataUrl?: string }>(`/sessions/${encodeURIComponent(sessionId)}/files?${query}`);
+        if (generation !== this.generation) return;
+        const [, mimeType, data] = /^data:([^;,]+);base64,(.+)$/.exec(read.dataUrl ?? '') ?? [];
+        if (!mimeType || !data) throw new Error('it is not an image');
+        file.image = { kind: 'image', name: file.filename, mimeType, data };
+      } catch (error) {
+        if (generation !== this.generation) return;
+        file.problem = error instanceof Error ? error.message : String(error);
+      }
+      this.pane.invalidate();
+      this.changed();
+    }
   }
 
   /** Load the page before the cursor and put it above the transcript. */
@@ -99,9 +139,10 @@ export class OlderTurns {
     this.cursor = page.messages[0]?.id ?? null;
     const rows = page.messages
       .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-      .map(m => toChatMessage({ role: m.role as HistoryRow['role'], content: m.content, at: m.createdAt }));
+      .map(m => toChatMessage({ role: m.role as HistoryRow['role'], content: m.content, at: m.createdAt, attachments: m.metadata?.attachments }));
     this.pane.prependMessages(rows);
     this.pane.setOlder({ state: page.hasMore && this.cursor ? 'more' : 'none' });
     this.changed();
+    void this.loadImages(rows);
   }
 }

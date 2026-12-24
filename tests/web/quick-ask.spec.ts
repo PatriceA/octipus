@@ -1,0 +1,136 @@
+import type { Page } from '@playwright/test';
+import { json } from './fixtures/api-stubs';
+import { expect, test } from './fixtures/auth';
+import { type GatewayStub, stubGateway } from './fixtures/gateway';
+
+test.use({ launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } });
+
+/** The desktop app's side of the panel: what it was asked, and its two events. */
+async function desktop(page: Page, held: boolean) {
+  await page.addInitScript(held => {
+    const callbacks: Array<(event: unknown) => void> = [];
+    const listeners = new Map<string, number[]>();
+    const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+    Object.assign(window, {
+      __calls: calls,
+      __shortcut: (edge: 'press' | 'release') => listeners.get(`quick-ask:${edge}`)?.forEach(handler => callbacks[handler]({ payload: null })),
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+      __TAURI_INTERNALS__: {
+        transformCallback: (callback: (event: unknown) => void) => callbacks.push(callback) - 1,
+        invoke: async (command: string, args?: Record<string, unknown>) => {
+          if (command === 'plugin:event|listen') {
+            const event = args?.event as string;
+            listeners.set(event, [...listeners.get(event) ?? [], args?.handler as number]);
+            return args?.handler;
+          }
+          calls.push({ command, args });
+          return command === 'quick_ask_held' ? held : null;
+        },
+      },
+    });
+  }, held);
+}
+
+const asked = (page: Page, command: string) => page.evaluate(command =>
+  (window as unknown as { __calls: Array<{ command: string; args?: unknown }> }).__calls.filter(call => call.command === command).map(call => call.args), command);
+const shortcut = (page: Page, edge: 'press' | 'release') => page.evaluate(edge =>
+  (window as unknown as { __shortcut: (edge: string) => void }).__shortcut(edge), edge);
+
+async function server(page: Page, sttAvailable: boolean, gateway?: (stub: GatewayStub) => void) {
+  const stub = await stubGateway(page);
+  gateway?.(stub);
+  await page.route('**/api/companion/settings', route => json(route, 200, { supervisorSessionId: 'sess-1', modelName: 'm', enabled: true }));
+  await page.route('**/api/voice/status', route => json(route, 200, { sttAvailable, sttReason: null, ttsAvailable: false, ttsReason: null }));
+  const sent: unknown[] = [];
+  await page.route('**/api/chat', route => {
+    sent.push(route.request().postDataJSON());
+    return json(route, 200, { response: '## Done\n\nThe **release notes** are in [the draft](https://example.invalid/d).' });
+  });
+  await page.setViewportSize({ width: 400, height: 180 });
+  return sent;
+}
+
+test('a tap opens typing; the reply is plain text and opens its conversation', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  const sent = await server(page, true);
+  await page.goto('/quick-ask');
+  const panel = page.getByRole('main', { name: 'Quick ask' });
+  await panel.getByRole('textbox', { name: 'Ask your companion' }).fill('write the notes');
+  await page.keyboard.press('Enter');
+  const reply = panel.getByRole('button', { name: 'Done The release notes are in the draft.' });
+  await expect(reply).toBeVisible();
+  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'write the notes', outputMode: 'inline' }]);
+  expect(await asked(page, 'quick_ask_focus')).toHaveLength(1);
+  await reply.click();
+  await expect.poll(() => asked(page, 'quick_ask_open')).toEqual([{ session: 'sess-1' }]);
+  // The panel is the whole window: no app shell around it.
+  await expect(page.getByRole('button', { name: 'Open Octipus companion' })).toHaveCount(0);
+});
+
+test('holding the shortcut records, and releasing it sends what was said', async ({ authenticatedPage: page }) => {
+  await desktop(page, true);
+  const sent = await server(page, true);
+  const clips: Array<{ audio: string; format: string }> = [];
+  await page.route('**/api/voice/transcribe', route => {
+    clips.push(route.request().postDataJSON());
+    return json(route, 200, { text: 'what is left to do' });
+  });
+  await page.goto('/quick-ask');
+  const panel = page.getByRole('main', { name: 'Quick ask' });
+  await expect(panel).toContainText('Listening…');
+  await page.waitForTimeout(600);
+  await shortcut(page, 'release');
+  await expect(panel.getByRole('button', { name: /release notes/ })).toBeVisible();
+  expect(clips).toHaveLength(1);
+  expect(clips[0].audio.length).toBeGreaterThan(0);
+  expect(sent).toEqual([{ sessionId: 'sess-1', message: 'what is left to do', outputMode: 'inline' }]);
+});
+
+test('an approval asks for you; a long turn says so and hides', async ({ authenticatedPage: page }) => {
+  await page.clock.install();
+  await desktop(page, false);
+  let gateway: GatewayStub | undefined;
+  await server(page, true, stub => { gateway = stub; });
+  // The turn never ends.
+  await page.route('**/api/chat', () => {});
+  await page.goto('/quick-ask');
+  const panel = page.getByRole('main', { name: 'Quick ask' });
+  await panel.getByRole('textbox', { name: 'Ask your companion' }).fill('tidy up the notes');
+  await page.keyboard.press('Enter');
+  await expect(panel).toContainText('Thinking…');
+  gateway!.event('agent.approval_required', { requestId: 'r1', summary: 'Delete two notes?', question: 'Delete them?', options: [] }, 'sess-1');
+  await expect(panel.getByRole('button', { name: 'Needs you · Open chat' })).toBeVisible();
+  gateway!.event('approval.resolved', { requestId: 'r1' }, 'sess-1');
+  await expect(panel).toContainText('Thinking…');
+  await page.clock.fastForward('02:01');
+  await expect(panel.getByRole('button', { name: 'Still working · Open chat' })).toBeVisible();
+  await page.clock.fastForward(12_500);
+  await expect.poll(() => asked(page, 'quick_ask_hide')).toHaveLength(1);
+});
+
+test('a hidden panel loads again after a sign-in in the main window', async ({ authenticatedPage: page }) => {
+  await desktop(page, false);
+  await server(page, true);
+  await page.goto('/quick-ask');
+  await expect(page.getByRole('textbox', { name: 'Ask your companion' })).toBeVisible();
+  await page.evaluate(() => { (window as unknown as { __old: boolean }).__old = true; });
+  await shortcut(page, 'press');
+  await shortcut(page, 'release');
+  expect(await page.evaluate(() => (window as unknown as { __old?: boolean }).__old)).toBe(true);
+
+  await page.evaluate(() => localStorage.setItem('auth_token', 'another-sign-in'));
+  const reloaded = page.waitForEvent('load');
+  await shortcut(page, 'press');
+  await reloaded;
+});
+
+test('without speech recognition it asks for typing, and Escape hides it', async ({ authenticatedPage: page }) => {
+  await desktop(page, true);
+  await server(page, false);
+  await page.goto('/quick-ask');
+  const panel = page.getByRole('main', { name: 'Quick ask' });
+  await expect(panel).toContainText('The server cannot hear yet');
+  await expect(panel.getByRole('textbox', { name: 'Ask your companion' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect.poll(() => asked(page, 'quick_ask_hide')).toHaveLength(1);
+});

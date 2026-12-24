@@ -1180,11 +1180,9 @@ impl Speech<'_> {
         if level < 3 || speech::runs_locally(row) {
             return Ok(None);
         }
-        let label = LEVEL_LABELS[usize::try_from(level.clamp(1, 4) - 1).unwrap_or(0)];
-        Ok(Some(format!(
-            "This conversation holds {} content (protection level {level}), which stays on local models, and {} is not a local model. Bind a local model (Models page) or start a new conversation for other work.",
-            label.to_lowercase(),
-            row.model_id
+        Ok(Some(crate::protection_policy::refusal(
+            level,
+            &format!("{} is not a local model", row.model_id),
         )))
     }
 

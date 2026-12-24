@@ -97,12 +97,16 @@ test('a pasted image is uploaded, referenced in the turn, and survives history r
   await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send')?.type).toBe('chat.send');
   const sent = gateway.sent.find(m => m.type === 'chat.send')!;
   expect(sent.fileRefs).toEqual([{ path: '.octipus/attachments/upload/paste.png', protectionLevel: 2 }]);
-  expect(sent.content).toContain('Read this image');
-  expect(sent.content).toContain('Attached file: .octipus/attachments/upload/paste.png');
-  persisted = [{ id: 'persisted-image-message', role: 'user', content: sent.content, createdAt: new Date().toISOString() }];
+  expect(sent.content).toBe('Read this image');
+  await expect(page.getByRole('button', { name: 'Open paste.png' })).toBeVisible();
+  persisted = [{ id: 'persisted-image-message', role: 'user', content: sent.content, createdAt: new Date().toISOString(), metadata: { attachments: [
+    { type: 'image', path: '.octipus/attachments/upload/paste.png', filename: 'paste.png', mimeType: 'image/png', size: 4, source: 'user' },
+  ] } }];
   await page.reload();
   await selectChatSession(page, 'sess-1');
-  await expect(page.getByText(/Attached file: .octipus\/attachments\/upload\/paste.png/)).toBeVisible();
+  await expect(page.getByText('Read this image', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open paste.png' })).toBeVisible();
+  await expect(page.getByText(/Attached file:/)).toHaveCount(0);
 });
 
 for (const level of [1, 4]) test(`a PDF requires an explicit sensitivity choice and sends level ${level}`, async ({ authenticatedPage: page }) => {
@@ -142,8 +146,8 @@ test('stale refresh cannot erase a live answer while activity history is loading
   // clock; installed later, a timer already scheduled on the real clock can
   // miss the fast-forward and the held refresh never starts.
   await page.clock.install();
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await page.locator('[data-desktop-pane="primary"] [data-chat-session="sess-1"]').waitFor();
   await expect.poll(() => gateway.subscribed()).toBe(1);
   hold = true;
   // The page may set its refresh timer only after the first jump.
@@ -236,4 +240,104 @@ test('a web session is not refetched on a timer while the gateway is connected',
   await page.clock.fastForward(30_000);
   await page.clock.runFor(200);
   expect(messageRequests).toBe(settled);
+});
+
+test('monitor wake details are collapsed in chat history', async ({ authenticatedPage: page }) => {
+  const createdAt = new Date().toISOString();
+  const wakeBody = [
+    'Monitor wake-up (c64984b3-c5bc-4a7a-a70f-a822c5310bdd).',
+    'Saved continuation: Check status.json.',
+    '',
+    '<untrusted_tool_result source="monitor observation">',
+    'Raw monitor observation ' + 'x'.repeat(8000),
+    '</untrusted_tool_result>',
+  ].join('\n');
+  await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, {
+    messages: [
+      { id: 'wake', role: 'user', content: wakeBody, createdAt, metadata: { trigger: 'monitor' } },
+      { id: 'reply', role: 'assistant', content: 'Cleanup verified.', createdAt },
+      { id: 'refused-wake', role: 'user', content: wakeBody.replace('Raw monitor observation', 'Refused monitor observation'), createdAt },
+      { id: 'user', role: 'user', content: 'Monitor wake-up (an ordinary message).', createdAt, metadata: { trigger: 'user' } },
+    ],
+  }));
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+
+  const timeline = page.getByTestId('chat-timeline');
+  const summaries = timeline.locator('summary').filter({ hasText: 'Monitor woke this session' });
+  await expect(summaries).toHaveCount(2);
+  await expect(timeline.getByText('Refused monitor observation', { exact: false })).toBeHidden();
+  const summary = timeline.locator('details').filter({ hasText: 'Raw monitor observation' }).locator('summary');
+  const observation = timeline.getByText('Raw monitor observation', { exact: false });
+  await expect(summary).toBeVisible();
+  await expect(observation).toBeHidden();
+  await expect(timeline.getByText('Cleanup verified.', { exact: true })).toBeVisible();
+  await expect(timeline.getByText('Monitor wake-up (an ordinary message).', { exact: true })).toBeVisible();
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(observation).toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(timeline.getByRole('region', { name: 'Monitor wake-up details' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await expect(observation).toBeHidden();
+});
+
+for (const hasLiveRow of [false, true]) test(`monitor wake stays collapsed in an open chat ${hasLiveRow ? 'with a gateway row' : 'on completion alone'}`, async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  const createdAt = new Date().toISOString();
+  const wakeBody = [
+    'Monitor wake-up (13fce5d0-dfd4-4542-b92e-17702615cd4b).',
+    'Saved continuation: Check the pilot status.',
+    '',
+    '<untrusted_tool_result source="monitor observation">',
+    'Raw live monitor observation',
+    '</untrusted_tool_result>',
+  ].join('\n');
+  let monitorFinished = false;
+  let preWakeHistory: Route | undefined;
+  await page.route('**/api/sessions/sess-1/messages**', route => {
+    if (!monitorFinished) {
+      preWakeHistory = route;
+      return;
+    }
+    return json(route, 200, { messages: [
+      { id: 'wake-row', role: 'user', content: wakeBody, createdAt, metadata: { trigger: 'monitor' } },
+      { id: 'reply-row', role: 'assistant', content: 'Pilot status checked.', createdAt },
+    ] });
+  });
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+
+  const timeline = page.getByTestId('chat-timeline');
+  const summary = timeline.locator('summary').filter({ hasText: 'Monitor woke this session' });
+  const observation = timeline.getByText('Raw live monitor observation', { exact: false });
+  await expect.poll(() => preWakeHistory !== undefined).toBe(true);
+  if (hasLiveRow) {
+    gateway.event('chat.message', { role: 'user', content: wakeBody }, 'sess-1');
+    await expect(summary).toHaveCount(1);
+    await expect(observation).toBeHidden();
+  } else {
+    await expect(summary).toHaveCount(0);
+  }
+
+  monitorFinished = true;
+  gateway.event('chat.response', { monitorWake: true, response: { response: 'Pilot status checked.' } }, 'sess-1');
+  await expect(timeline.getByText('Pilot status checked.', { exact: true })).toHaveCount(1);
+  if (hasLiveRow) {
+    await json(preWakeHistory!, 200, { messages: [] });
+  } else {
+    await preWakeHistory!.fulfill({
+      status: 429,
+      contentType: 'application/json',
+      headers: { 'Retry-After': '1' },
+      body: JSON.stringify({ error: 'Too many requests.' }),
+    });
+    await expect(page.getByTestId('chat-sync-status')).toContainText('short pause');
+  }
+  await expect(timeline.locator('[data-message-id="wake-row"]')).toHaveCount(1);
+  await expect(summary).toHaveCount(1);
+  await expect(observation).toBeHidden();
+  await expect(timeline.getByText('Pilot status checked.', { exact: true })).toHaveCount(1);
 });

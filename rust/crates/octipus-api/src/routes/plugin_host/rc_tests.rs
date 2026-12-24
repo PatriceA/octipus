@@ -555,7 +555,7 @@ async fn web_connections_and_model_budget_against_postgres() {
         (s, b),
         (
             StatusCode::CONFLICT,
-            json!({"error": "This conversation holds confidential content (protection level 3), which stays on local models, and gpt-remote is not a local model. Bind a local model (Models page) or start a new conversation for other work.", "code": "protection_level"})
+            json!({"error": crate::protection_policy::refusal(3, "remote is not a local model"), "code": "protection_level"})
         )
     );
     let a = audit_of(&pool, "model.complete").await;

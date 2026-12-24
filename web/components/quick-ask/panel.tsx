@@ -1,0 +1,223 @@
+'use client';
+
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
+import type { CompanionAppearance, CompanionState } from '../../../src/shared/companion';
+import { CompanionAvatar } from '@/components/companion/companion-avatar';
+import { useCompanionChat } from '@/hooks/useCompanionChat';
+import { api } from '@/lib/api';
+import { useAuth } from '@/lib/auth-context';
+import { usePermissions } from '@/lib/permission-context';
+import { useWorkspace } from '@/lib/workspace-context';
+import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld } from '@/lib/tauri-quick-ask';
+import type { TranscribeAnswer, VoiceStatus } from '@/lib/types/voice';
+import { audioFormatOf, blobToBase64, type ClipRecorder, microphoneError, startClipRecorder } from '@/lib/voice-audio';
+import { plainText } from './plain-text';
+
+/** A press shorter than this asks for the keyboard instead of the microphone. */
+const TAP_MS = 350;
+const RECORD_MAX_MS = 60_000;
+const STILL_WORKING_MS = 120_000;
+const HIDE_MS = 12_000;
+
+type Phase =
+  | { name: 'idle' | 'listening' | 'sending' | 'thinking' }
+  | { name: 'typing'; note?: string }
+  | { name: 'reply' | 'failed'; text: string };
+
+const LABELS: Partial<Record<Phase['name'], string>> = {
+  idle: 'Hold the shortcut to talk, tap it to type.',
+  listening: 'Listening…',
+  sending: 'Sending…',
+  thinking: 'Thinking…',
+};
+const AVATAR: Record<Phase['name'], CompanionState> = {
+  idle: 'idle', typing: 'listening', listening: 'listening', sending: 'working',
+  thinking: 'working', reply: 'done', failed: 'interrupted',
+};
+
+/** What the two windows share that this one read when it loaded. */
+const identity = () => `${localStorage.getItem('auth_token')}|${localStorage.getItem('octipus.activeWorkspace')}`;
+
+/**
+ * The window stays loaded while hidden. After a sign-out, another sign-in or a
+ * workspace switch in the main window it would act on the old one (and an old
+ * token's refusal would clear the new one), so it loads again instead.
+ */
+function useReloadWhenStale(settled: boolean) {
+  useEffect(() => {
+    if (!settled) return;
+    const loaded = identity();
+    const check = () => { if (identity() !== loaded) window.location.reload(); };
+    window.addEventListener('storage', check);
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void onShortcut(check, () => {}).then(unlisten => { if (gone) unlisten(); else stop = unlisten; });
+    return () => { gone = true; window.removeEventListener('storage', check); stop?.(); };
+  }, [settled]);
+}
+
+export function QuickAskPanel() {
+  const { isAuthenticated, isLoading } = useAuth();
+  const settings = useCompanionChat();
+  const workspaces = useWorkspace();
+  const session = settings.data?.supervisorSessionId;
+  // Settled once the workspace is chosen (that writes what `identity` reads).
+  useReloadWhenStale(!isLoading && !(isAuthenticated && (workspaces.isLoading || settings.isLoading)));
+
+  if (session && isAuthenticated) return <Ask session={session} />;
+  const why = isLoading || (isAuthenticated && (workspaces.isLoading || settings.isLoading)) ? 'Starting…'
+    : !isAuthenticated ? 'Sign in to Octipus to use quick ask.'
+      : 'Quick ask talks to your companion. Set it up in your personal workspace first.';
+  return (
+    <Frame state="idle">
+      <p>{why}</p>
+      {why !== 'Starting…' && <button type="button" className="underline" onClick={() => void openFromQuickAsk(null)}>Open Octipus</button>}
+    </Frame>
+  );
+}
+
+function Frame({ state, children, onHover }: { state: CompanionState; children: React.ReactNode; onHover?: (over: boolean) => void }) {
+  const persona = useQuery({
+    queryKey: ['persona', 'me'],
+    queryFn: () => api.get<{ name?: string; appearance?: CompanionAppearance }>('/persona'),
+    enabled: useAuth().isAuthenticated,
+  });
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') void hideQuickAsk(); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, []);
+  return (
+    <main aria-label="Quick ask" className="flex h-screen items-center gap-3 overflow-hidden border border-outline-variant bg-surface-container p-4 text-sm text-on-surface"
+      onPointerEnter={() => onHover?.(true)} onPointerLeave={() => onHover?.(false)}>
+      <CompanionAvatar own appearance={persona.data?.appearance} state={state} animated size={44} />
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2" role="status">{children}</div>
+      <button type="button" aria-label="Close quick ask" className="self-start text-on-surface-variant" onClick={() => void hideQuickAsk()}>×</button>
+    </main>
+  );
+}
+
+function Ask({ session }: { session: string }) {
+  const queries = useQueryClient();
+  const { permissions, approvals } = usePermissions();
+  const [phase, setPhase] = useState<Phase>({ name: 'idle' });
+  const [text, setText] = useState('');
+  const [slow, setSlow] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  /** Bumped when the shortcut shows the panel again, to restart its timer. */
+  const [shown, setShown] = useState(0);
+  const busy = useRef(false);
+  const release = useRef<() => void>(() => {});
+  const needsYou = phase.name === 'thinking' && [...permissions, ...approvals].some(request => request.sessionId === session);
+
+  const type = useCallback((note?: string) => {
+    setPhase({ name: 'typing', note });
+    void focusQuickAsk();
+  }, []);
+
+  const send = useCallback(async (message: string) => {
+    busy.current = true;
+    setSlow(false);
+    setPhase({ name: 'thinking' });
+    const timer = setTimeout(() => setSlow(true), STILL_WORKING_MS);
+    try {
+      const answer = await api.post<{ response?: string }>('/chat', { sessionId: session, message, outputMode: 'inline' });
+      setPhase({ name: 'reply', text: plainText(answer.response ?? '') || 'Done.' });
+    } catch (reason) {
+      setPhase({ name: 'failed', text: reason instanceof Error ? reason.message : String(reason) });
+    } finally {
+      clearTimeout(timer);
+      busy.current = false;
+    }
+  }, [session]);
+
+  const talk = useCallback(async () => {
+    const pressedAt = Date.now();
+    let releasedAt: number | undefined;
+    const released = new Promise<void>(resolve => {
+      release.current = () => { releasedAt ??= Date.now(); resolve(); };
+    });
+    busy.current = true;
+    let recorder: ClipRecorder;
+    try {
+      const voice = await queries.fetchQuery({ queryKey: ['voice-status'], queryFn: () => api.get<VoiceStatus>('/voice/status'), staleTime: 60_000 })
+        .catch(() => null);
+      if (!voice?.sttAvailable) {
+        busy.current = false;
+        return type('The server cannot hear yet (Settings → Voice).');
+      }
+      recorder = await startClipRecorder(RECORD_MAX_MS);
+    } catch (reason) {
+      busy.current = false;
+      return type(microphoneError(reason));
+    }
+    setPhase({ name: 'listening' });
+    try {
+      await Promise.race([released, recorder.done]);
+      recorder.stop();
+      const clip = await recorder.done;
+      if (releasedAt !== undefined && releasedAt - pressedAt < TAP_MS) return type();
+      setPhase({ name: 'sending' });
+      const heard = await api.post<TranscribeAnswer>('/voice/transcribe', {
+        audio: await blobToBase64(clip), format: audioFormatOf(clip.type),
+      });
+      const said = heard.text?.trim();
+      if (!said) return type(heard.error || 'No speech was heard.');
+      await send(said);
+    } catch (reason) {
+      setPhase({ name: 'failed', text: reason instanceof Error ? reason.message : String(reason) });
+    } finally {
+      busy.current = false;
+    }
+  }, [queries, send, type]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    const press = () => {
+      setShown(n => n + 1);
+      // Still busy with the last one: the panel only shows where it is.
+      if (!busy.current) void talk();
+    };
+    void onShortcut(press, () => release.current()).then(async unlisten => {
+      if (gone) return unlisten();
+      stop = unlisten;
+      // The press that opened this window happened before anything listened.
+      if (await quickAskHeld()) press();
+      else type();
+    });
+    return () => { gone = true; stop?.(); };
+  }, [talk, type]);
+
+  const fading = !hovered && (phase.name === 'reply' || phase.name === 'failed' || (phase.name === 'thinking' && slow && !needsYou));
+  useEffect(() => {
+    if (!fading) return;
+    const timer = setTimeout(() => void hideQuickAsk(), HIDE_MS);
+    return () => clearTimeout(timer);
+  }, [fading, shown]);
+
+  const open = () => void openFromQuickAsk(session);
+  return (
+    <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered}>
+      {needsYou ? <button type="button" className="text-left underline" onClick={open}>Needs you · Open chat</button>
+        : phase.name === 'thinking' && slow ? <button type="button" className="text-left underline" onClick={open}>Still working · Open chat</button>
+          : phase.name === 'reply' ? <button type="button" className="line-clamp-6 text-left" title="Open chat" onClick={open}>{phase.text}</button>
+            : phase.name === 'failed' ? <><p className="line-clamp-4 text-error">{phase.text}</p><button type="button" className="text-left underline" onClick={open}>Open chat</button></>
+              : phase.name === 'typing' ? (
+                <form className="w-full" onSubmit={event => {
+                  event.preventDefault();
+                  const message = text.trim();
+                  if (!message || busy.current) return;
+                  setText('');
+                  void send(message);
+                }}>
+                  {phase.note && <p className="mb-1 text-xs text-on-surface-variant">{phase.note}</p>}
+                  <input autoFocus aria-label="Ask your companion" placeholder="Ask your companion…" value={text} maxLength={CHAT_MESSAGE_MAX_CHARS}
+                    className="w-full rounded-lg border border-outline-variant bg-surface px-3 py-2" onChange={event => setText(event.target.value)} />
+                </form>
+              ) : <p>{LABELS[phase.name]}</p>}
+    </Frame>
+  );
+}

@@ -58,17 +58,42 @@ On a channel, an image sent alone reaches the agent as an image (with or
 without a caption). It is not filed in the document library unless
 `media.fileChannelImages` is on, or it came with documents.
 
+## A document in the chat
+
+Claude (provider `anthropic`) and Gemini (provider `gemini`) get an attached
+**PDF itself**, with its layout, tables and pictures, when the model reads
+images. A request carries at most 100 pages, fewer on a model with a smaller
+context window (about a quarter of it: 20 pages at 200 000 tokens), and 14 MB
+of files. A longer PDF, any other model, `media.imageInput = describe`, and a
+protected conversation (level 2 and up, on a model that is not local) get the
+text. Follow-ups replay the PDF as they do images
+(`media.replayRecentImages`); after that a line names it. Gemini requests that
+hold a PDF go to Google's native endpoint, the others to its compatible one.
+
+Otherwise a PDF, and always a Word, Excel or PowerPoint file, reaches the model
+as its text, at most 64 KB of it; `vision__read_document_text` reads the rest. Reading a PDF's text needs `pdftotext`
+(`poppler-utils`), which the Docker image has. The turn does
+not wait for OCR: a PDF without a text layer is reported as a scan, and the
+agent reads it with that tool when the question needs it. A file that cannot be
+read is named with the reason. Text files arrive as they are.
+
+All files of one message share a text budget: about a quarter of the model's
+context window, between 8 KB and 256 KB. Small files stay whole and the large
+ones share what is left; a file that was cut says how much is shown and where
+the rest is.
+
 ## A recording in the chat
 
 An attached recording (web chat, TUI: MP3, WAV, M4A, OGG/Opus, WebM, FLAC,
 AAC, AMR) is transcribed with the turn by the Transcription lane, within the
 session's protection level; the model gets the transcript and the file's
-path. A recording over 25 MB is left for `audio__transcribe_audio`. With
-`media.audioInput = native`, a model that hears audio (*Hears audio*) also
-gets the recording itself (WAV or MP3, at most 10 MB, sent with its own turn
-only — later turns have the transcript; never confidential content to a
-remote model). Without a transcription
-engine the model is told the recording was not transcribed.
+path. A recording over 25 MB is left for `audio__transcribe_audio`. Without a
+transcription engine the model is told the recording was not transcribed.
+
+With `media.audioInput = native`, a model marked **Hears audio** also gets the
+recording itself (MP3 or WAV) next to the transcript. Claude, Ollama and CLI
+agents take no audio in a chat, and in a protected conversation (level 2 and
+up, on a model that is not local) only the transcript is used.
 
 Channel voice notes are transcribed the same way and kept with the
 conversation (`.octipus/attachments/…`), so the agent can transcribe,
@@ -83,8 +108,9 @@ communication, design, coding, review, qa):
   attachment path or an http(s) URL (fetched through the SSRF guard, at most
   25 MB). `region` crops first, in pixels of the original.
   - A model shown images after a tool result gets the pixels ("you can see it
-    now"). Mistral takes images in a user turn but not after a tool result:
-    there, and with `media.imageInput = describe`, the Vision lane looks.
+    now"): they follow the result as a message of their own. Mistral takes images in a
+    user turn but not after a tool result: there, and with
+    `media.imageInput = describe`, the Vision lane looks.
   - A model that cannot see gets the Vision lane's answer to its question,
     marked as another model's output.
   - A CLI agent gets the file.
@@ -214,8 +240,8 @@ that rejects the second is listed in `acceptsImagesAfterToolResults`
 | Key | Default | What |
 |-----|---------|------|
 | `media.imageInput` | `auto` | `auto`/`native`: as above. `describe`: describe every image up front. |
-| `media.audioInput` | `transcribe` | `native`: a model that hears audio also gets the recording itself (WAV/MP3). |
-| `media.replayRecentImages` | 3 | How many image-bearing messages keep their pixels. |
+| `media.audioInput` | `transcribe` | `native`: a model that hears audio also gets the recording itself (WAV/MP3), see [above](#a-recording-in-the-chat). |
+| `media.replayRecentImages` | 3 | How many messages with images, PDFs or recordings keep them. |
 | `media.fileChannelImages` | off | Also file images sent alone on a channel as documents. |
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-24.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

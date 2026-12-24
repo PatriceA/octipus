@@ -317,6 +317,12 @@ async fn dark_pipelines_mirror_effects_and_answer_stops_natively() {
 async fn settings_boundaries_reject_without_writes_and_record_valid_overrides() {
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
+    let repo = tempfile::tempdir().unwrap();
+    sqlx::query("INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.additionalPaths', $1, 'json', 'workspace')")
+        .bind(json!([repo.path()]).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
     let app = app(&pool);
     let uri = format!("/api/pipelines/{PAUSED}/settings");
     let initial: i32 =
@@ -356,7 +362,6 @@ async fn settings_boundaries_reject_without_writes_and_record_valid_overrides() 
         .unwrap();
     assert_eq!(count, 0, "invalid settings must not emit override events");
     // #32: lanes need the run's repository; raising the count names it.
-    let repo = tempfile::tempdir().unwrap();
     let init = std::process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(repo.path())

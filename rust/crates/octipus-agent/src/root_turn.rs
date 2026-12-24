@@ -248,6 +248,11 @@ pub struct TurnExtras {
     pub companion_briefing: bool,
 }
 
+/// How the message starts when a local model could not anonymize what an
+/// external one was to get. It names the model and what to do.
+pub const NOT_ANONYMIZED: &str =
+    "This conversation holds confidential content, which the local model";
+
 /// `humanizeProviderError` (`src/core/errors/humanize.ts`): a provider
 /// failure as the user reads it.
 #[must_use]
@@ -281,6 +286,10 @@ pub fn humanize_provider_error(raw: &str) -> String {
     let msg = crate::text::js_trim(raw);
     if msg.is_empty() {
         return "unknown error".into();
+    }
+    // It quotes the local model's failure, which would read as the chat model's.
+    if msg.contains(NOT_ANONYMIZED) {
+        return msg.to_owned();
     }
     if MALFORMED.test(msg) {
         return "The model produced malformed tool-call output (Ollama could not parse the response). This usually means the active model is too small for the requested task — try a larger model or simplify the prompt.".into();
@@ -645,13 +654,24 @@ impl RootTurnRunner {
                     tracing::warn!(%agent_id, role = %turn.role, "Root agent returned empty — falling back to last send_status_update message");
                     response = last;
                 }
+                // Answered after its tools kept failing: the reply explains,
+                // the task is not done, and the turn says so.
+                let gave_up = outcome.end == crate::runner::RunEnd::GaveUp;
+                let (status, error) = if gave_up {
+                    (
+                        "tool_error",
+                        Some("tool calls kept failing; the task is not done"),
+                    )
+                } else {
+                    ("completed", None)
+                };
                 self.emit(TurnEventKind::WorkerCompleted, turn, completed(json!({})));
-                finish("completed", None).await;
+                finish(status, error.map(str::to_owned)).await;
                 self.swarm(
                     "swarm.node_completed",
                     &agent_id,
                     turn,
-                    terminal("completed", None),
+                    terminal(status, error),
                 );
                 // After the user message, without the closing answer.
                 let mut transcript = agent.turn_transcript();
@@ -663,6 +683,9 @@ impl RootTurnRunner {
                 return TurnResult {
                     response,
                     agent_id,
+                    // ponytail: still Success to the session, so the reply
+                    // reaches every channel and the transcript is kept; the
+                    // turn record and swarm events carry the give-up.
                     outcome: TurnOutcome::Success,
                     transcript,
                     answer_tokens,

@@ -2,6 +2,7 @@
 
 import type { CompanionAppearance, CompanionIdentity } from '../../../src/shared/companion';
 import {
+  Bell,
   CheckCircle,
   ChevronDown,
   ChevronRight,
@@ -25,11 +26,13 @@ import { type InlineUiViewAction, type JsonObject, valueToText } from '../../../
 import { CompanionAvatar, type CompanionState } from '@/components/companion/companion-avatar';
 import DiffView from '@/components/chat/diff-view';
 import { TurnMediaList } from '@/components/chat/turn-media';
+import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
 import { Markdown } from '@/components/ui/markdown-renderer';
 import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@/lib/spend-budgets';
 import { initials } from '@/lib/rooms';
 import type { TurnMedia } from '@/lib/turn-media';
+import { shownText, type UserAttachment } from '../../../src/shared/user-attachments';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
@@ -70,12 +73,15 @@ export interface ChatMessageData {
   /** A reply received in this open tab, never reconstructed from history. */
   arrivedLiveAt?: number;
   activityOnly?: boolean;
+  monitorWake?: boolean;
   /**
    * Images and speech the turn made for the person, shown under the answer:
    * live from the turn result's `media`, on reload from the row's
    * `metadata.attachments` (`source: 'assistant'`). See `@/lib/turn-media`.
    */
   media?: TurnMedia[];
+  /** The files the person sent with this message. See `@/lib/user-attachments`. */
+  attachments?: UserAttachment[];
 }
 
 export interface TrackedAgent {
@@ -296,6 +302,19 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
   const [freshArrival] = useState(() => message.arrivedLiveAt !== undefined
     && Date.now() - message.arrivedLiveAt < 1500);
 
+  if (message.monitorWake) {
+    return (
+      <details className="group min-w-0 rounded-lg bg-surface-container-low text-xs text-on-surface-variant">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 hover:bg-surface-container focus-visible:outline focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+          <Bell size={14} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-medium">Monitor woke this session</span>
+          <ChevronDown size={14} className="shrink-0 group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <pre tabIndex={0} role="region" aria-label="Monitor wake-up details" className="m-0 max-h-52 overflow-auto whitespace-pre-wrap border-t border-outline-variant px-3 py-2 [overflow-wrap:anywhere]">{content}</pre>
+      </details>
+    );
+  }
+
   if (role === 'progress') {
     return (
       <div className="flex gap-3 py-2" data-testid="room-progress">
@@ -332,6 +351,9 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
     );
   }
 
+  const files = role === 'user' && message.attachments?.length && sessionId ? message.attachments : undefined;
+  const text = shownText(content, files);
+
   if (role === 'user' && message.author && !message.author.mine) {
     // Another member's post in a room: left, with their initials and name.
     return (
@@ -350,9 +372,10 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
             <span className="text-[10px] text-on-surface-variant px-1" data-testid="from-inline-ui">from an interactive answer</span>
           )}
           {message.inlineUiAction && <InlineUiActionValues context={message.inlineUiAction.context} align="start" />}
-          <div className="bg-surface-container-high text-on-surface px-4 py-2.5 rounded-2xl rounded-tl-md shadow-xs">
-            <p className="whitespace-pre-wrap text-sm">{content}</p>
-          </div>
+          {files && <UserAttachments attachments={files} sessionId={sessionId!} onOpenFile={onOpenFile} align="start" />}
+          {(text || !files) && <div className="bg-surface-container-high text-on-surface px-4 py-2.5 rounded-2xl rounded-tl-md shadow-xs">
+            <p className="whitespace-pre-wrap text-sm">{text}</p>
+          </div>}
           <span className="text-[10px] text-on-surface-variant/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>
@@ -369,9 +392,10 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
             <span className="text-[10px] text-on-surface-variant px-1" data-testid="from-inline-ui">from an interactive answer</span>
           )}
           {message.inlineUiAction && <InlineUiActionValues context={message.inlineUiAction.context} />}
-          <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
-            <p className="whitespace-pre-wrap text-sm">{content}</p>
-          </div>
+          {files && <UserAttachments attachments={files} sessionId={sessionId!} onOpenFile={onOpenFile} />}
+          {(text || !files) && <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
+            <p className="whitespace-pre-wrap text-sm">{text}</p>
+          </div>}
           <span className="text-[10px] text-on-surface-variant/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>

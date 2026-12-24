@@ -67,7 +67,7 @@ export interface OnboardingState {
     enabled: string[];
     byUseCase: Partial<Record<UseCaseId, Array<{ id: string; title: string }>>>;
     /** Every module, for the guide's picker (admins). */
-    available?: Array<{ id: string; title: string; description: string }>;
+    available?: Array<{ id: string; title: string; description: string; blocked?: string }>;
   };
   progress: OnboardingProgress;
 }

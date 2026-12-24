@@ -557,7 +557,7 @@ fn a_pull_and_a_push_reach_only_local_repositories_inside_the_folders() {
     // A partial clone fetches what it misses during any command.
     let promised = format!("[remote \"r\"]\n\turl = {outside}\n\tpromisor = true\n");
     std::fs::write(work.join(".git/config"), format!("{config}{promised}")).unwrap();
-    t.refused("status", &json!({"path": "work"}));
+    t.refused("pull", &json!({"path": "work", "remote": "../hub.git"}));
     std::fs::write(work.join(".git/config"), &config).unwrap();
     // As a path or URL of the call's own.
     for remote in [
@@ -590,6 +590,78 @@ fn a_pull_and_a_push_reach_only_local_repositories_inside_the_folders() {
     t.run("pull", &json!({"path": "work", "branch": "main"}))
         .unwrap();
     assert_eq!(std::fs::read_to_string(work.join("a.txt")).unwrap(), "two");
+}
+
+/// What a push reaches is what git makes of the remote, whatever its name
+/// looks like, and every one of its URLs.
+#[test]
+fn a_push_reaches_only_what_was_checked_whatever_the_remote_is_called() {
+    let t = Bounds::new();
+    let outside = t.outside("repo.git");
+    real_git(Path::new(&outside), &["branch", "extra"]);
+    let (work, hub) = (t.files.join("work"), t.files.join("hub.git"));
+    commit(&work, "one");
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    let ran = t.base.join("ran");
+    for repo in [Path::new(&outside), &hub] {
+        for hook in ["pre-receive", "update", "post-receive"] {
+            let file = repo.join("hooks").join(hook);
+            std::fs::create_dir_all(repo.join("hooks")).unwrap();
+            std::fs::write(&file, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(&file, mode).unwrap();
+        }
+    }
+    let config = std::fs::read_to_string(work.join(".git/config")).unwrap();
+    let web = "http://127.0.0.1:1/x";
+    // A push of the remote's own refspec deletes a branch and sends nothing.
+    let push = |remote: &str| json!({"path": "work", "remote": remote});
+    let deletes = "\tpush = :refs/heads/extra\n";
+    for name in ["r", "a/b", web] {
+        for urls in [
+            format!("url = {web}\n\tpushurl = {outside}"),
+            format!("pushurl = {outside}"),
+            format!("url = {web}\n\turl = {outside}"),
+        ] {
+            let extra = format!("[remote \"{name}\"]\n\t{urls}\n{deletes}");
+            std::fs::write(work.join(".git/config"), format!("{config}{extra}")).unwrap();
+            t.refused("push", &push(name));
+        }
+        // One that may be reached runs none of its hooks.
+        real_git(&hub, &["branch", "-f", "extra", "HEAD"]);
+        let extra =
+            format!("[remote \"{name}\"]\n\turl = {web}\n\tpushurl = ../hub.git\n{deletes}");
+        std::fs::write(work.join(".git/config"), format!("{config}{extra}")).unwrap();
+        t.run("push", &push(name)).unwrap();
+        assert_eq!(real_git(&hub, &["branch", "--list", "extra"]), "");
+        assert!(!ran.exists());
+    }
+    real_git(Path::new(&outside), &["rev-parse", "extra"]);
+}
+
+/// git would take the URL it pushes to for the name of a remote when it
+/// negotiates, and fetch from the URL of that one.
+#[test]
+fn a_push_negotiates_with_no_other_remote() {
+    let t = Bounds::new();
+    let work = t.files.join("work");
+    commit(&work, "one");
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    commit(&work, "two");
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    other.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/x", other.local_addr().unwrap());
+    real_git(&work, &["config", "push.negotiate", "true"]);
+    real_git(&work, &["config", "http.lowSpeedLimit", "1"]);
+    real_git(&work, &["config", "http.lowSpeedTime", "1"]);
+    real_git(&work, &["remote", "add", "r", "../hub.git"]);
+    real_git(&work, &["config", "remote.../hub.git.url", &url]);
+    t.run(
+        "push",
+        &json!({"path": "work", "remote": "r", "branch": "main:new"}),
+    )
+    .unwrap();
+    assert!(other.accept().is_err(), "it connected to {url}");
 }
 
 #[test]
@@ -837,4 +909,419 @@ fn an_ordinary_repository_works_through_every_command() {
     p.t.run("clone", &json!({"url": "./work", "path": "again"}))
         .unwrap();
     assert!(p.t.files.join("again/theirs").exists());
+}
+
+/// Whoever can write the folder of a clone has no say in how it is made.
+#[test]
+fn a_clone_takes_no_settings_from_its_folder_while_it_is_made() {
+    let t = Bounds::new();
+    let source = t.files.join("source");
+    commit(&source, "one");
+    std::fs::write(source.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    commit(&source, "two");
+    let head = real_git(&source, &["rev-parse", "HEAD"]);
+    real_git(&source, &["pack-refs", "--all"]);
+    // git waits at this file, while the clone's own configuration exists.
+    let gate = source.join(".git/refs/heads/main");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let (marker, config) = (t.base.join("ran"), t.files.join("copy/.git/config"));
+    let planted = format!(
+        "[filter \"f\"]\n\tsmudge = \"touch '{}'; cat\"\n",
+        marker.display()
+    );
+    std::thread::spawn(move || {
+        loop {
+            let mut open = std::fs::OpenOptions::new().write(true).open(&gate).unwrap();
+            if let Ok(text) = std::fs::read_to_string(&config)
+                && !text.contains("smudge")
+            {
+                let _ = std::fs::write(&config, text + &planted);
+            }
+            let _ = std::io::Write::write_all(&mut open, format!("{head}\n").as_bytes());
+            drop(open);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let url = format!("file://{}", source.display());
+    t.run("clone", &json!({"url": url, "path": "copy"}))
+        .unwrap();
+    let copy = t.files.join("copy");
+    assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "two");
+    assert!(!marker.exists());
+    assert_eq!(real_git(&copy, &["status", "--porcelain"]), "");
+    assert_eq!(
+        real_git(&copy, &["rev-parse", "--abbrev-ref", "main@{upstream}"]),
+        "origin/main"
+    );
+    // Nothing is left of the place it was made in.
+    let left = std::fs::read_dir(t.base.join("root")).unwrap();
+    assert!(left.flatten().all(|e| e.file_name() == "users"));
+}
+
+/// An empty repository, and a folder that is taken.
+#[test]
+fn a_clone_ends_as_git_ends_it() {
+    let t = Bounds::new();
+    real_git(
+        &t.files,
+        &["init", "-q", "--bare", "-b", "trunk", "empty.git"],
+    );
+    t.run("clone", &json!({"url": "./empty.git", "path": "a/b"}))
+        .unwrap();
+    let copy = t.files.join("a/b");
+    assert_eq!(
+        real_git(&copy, &["symbolic-ref", "HEAD"]),
+        "refs/heads/trunk"
+    );
+    let again = t.run("clone", &json!({"url": "./empty.git", "path": "a/b"}));
+    let Err(ToolError::Failed(said)) = again else {
+        panic!("{again:?}");
+    };
+    assert!(said.contains("already exists and is not an empty directory"));
+    // An upstream git records with the first push.
+    commit(&copy, "one");
+    t.run(
+        "push",
+        &json!({"path": "a/b", "branch": "trunk", "setUpstream": true}),
+    )
+    .unwrap();
+    assert_eq!(
+        real_git(&copy, &["rev-parse", "--abbrev-ref", "trunk@{upstream}"]),
+        "origin/trunk"
+    );
+}
+
+/// A host environment has no boundary of its own: git keeps to its folders
+/// and judges the repositories in them as it does without an environment.
+#[test]
+fn a_host_environment_checks_what_git_works_with() {
+    use octipus_tools::environment::{Backend, ExecutionEnvironment};
+    let t = Bounds::new();
+    let (inside, outside) = (t.base.join("inside"), t.base.join("outside"));
+    let ctx = ToolContext {
+        environment: Some(ExecutionEnvironment {
+            backend: Backend::Host,
+            roots: vec![inside.to_string_lossy().into_owned()],
+            ..ExecutionEnvironment::default()
+        }),
+        ..t.ctx.clone()
+    };
+    let run = |name: &str, args: Value| t.group.run(name, args.as_object().unwrap(), &ctx);
+    commit(&outside, "secret");
+    commit(&inside.join("repo"), "one");
+
+    // Ordinary work, in the environment's folder.
+    let repo = inside.join("repo");
+    real_git(&repo, &["config", "user.name", "t"]);
+    real_git(&repo, &["config", "user.email", "t@example.com"]);
+    std::fs::write(inside.join("repo/b.txt"), "b").unwrap();
+    run("add", json!({"path": "repo", "files": ["b.txt"]})).unwrap();
+    run("commit", json!({"path": "repo", "message": "two"})).unwrap();
+    run("clone", json!({"url": "./repo", "path": "copy"})).unwrap();
+    assert!(inside.join("copy/b.txt").exists());
+    run("pull", json!({"path": "copy"})).unwrap();
+
+    // A repository elsewhere, a source elsewhere, a destination elsewhere.
+    std::fs::create_dir(inside.join("link")).unwrap();
+    let pointer = format!("gitdir: {}\n", outside.join(".git").display());
+    std::fs::write(inside.join("link/.git"), pointer).unwrap();
+    for (name, args) in [
+        ("log", json!({"path": "link"})),
+        ("clone", json!({"url": "../outside", "path": "c1"})),
+        ("clone", json!({"url": "./repo", "path": "../outside/c2"})),
+    ] {
+        let said = run(name, args.clone());
+        assert!(
+            matches!(&said, Err(ToolError::NotExecuted(m)) if m.contains("outside")),
+            "{name} {args}: {said:?}"
+        );
+    }
+    assert!(!outside.join("c2").exists());
+
+    // The settings of a submodule count.
+    let marker = t.base.join("ran");
+    commit(&inside.join("inner"), "inner");
+    real_git(
+        &repo,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            "../inner",
+            "sub",
+        ],
+    );
+    let sub = repo.join("sub");
+    std::fs::write(sub.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    std::fs::write(sub.join("a.txt"), "other").unwrap();
+    let program = format!("touch '{}'; cat", marker.display());
+    real_git(&sub, &["config", "filter.f.clean", &program]);
+    let said = run("status", json!({"path": "repo"}));
+    assert!(!marker.exists(), "{said:?}");
+    real_git(&repo, &["status"]);
+    assert!(marker.exists(), "git itself runs it");
+}
+
+/// Refuses every host but `git.example`.
+struct OneHost;
+
+impl octipus_tools::git::EgressJudge for OneHost {
+    fn refuses(
+        &self,
+        _ctx: &ToolContext,
+        target: &EgressTarget,
+    ) -> Option<octipus_tools::git::Denial> {
+        (target.host != "git.example").then(|| octipus_tools::git::Denial {
+            host: target.host.clone(),
+            rule: "test".into(),
+        })
+    }
+}
+
+/// The URL that is judged is the one git connects to, whatever the project
+/// the clone is asked for in says about URLs.
+#[test]
+fn a_clone_is_judged_by_the_url_it_connects_to() {
+    let mut t = Bounds::new();
+    let config = WorkspaceConfig {
+        root_path: t.base.join("root").to_string_lossy().into_owned(),
+        additional_paths: Vec::new(),
+        session_folders: false,
+    };
+    t.group = Git::with_egress(std::sync::Arc::new(OneHost)).in_workspace(config);
+    let project = t.files.join("project");
+    commit(&project, "one");
+    real_git(
+        &project,
+        &[
+            "config",
+            "url.https://git.example/.insteadOf",
+            "http://127.0.0.1:1/",
+        ],
+    );
+    t.ctx.project_path = Some(project.to_string_lossy().into_owned());
+    let said = t.run(
+        "clone",
+        &json!({"url": "http://127.0.0.1:1/r.git", "path": "copy"}),
+    );
+    assert!(
+        matches!(&said, Err(ToolError::Failed(m)) if m.contains("denied by the operator's egress policy")),
+        "{said:?}"
+    );
+}
+
+/// Without its source a partial clone still answers what it can, and says
+/// why it cannot do more. Nothing is fetched from outside the folders.
+#[test]
+fn a_partial_clone_works_without_its_source() {
+    let t = Bounds::new();
+    let source = t.files.join("source");
+    commit(&source, "one");
+    commit(&source, "two");
+    let private = t.outside("repo");
+    real_git(
+        Path::new(&private),
+        &["config", "uploadpack.allowFilter", "true"],
+    );
+    real_git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let from = format!("file://{}", source.display());
+    real_git(
+        &t.files,
+        &["clone", "-q", "--filter=blob:none", &from, "copy"],
+    );
+    let copy = t.files.join("copy");
+    std::fs::rename(&source, t.files.join("moved")).unwrap();
+    let run = |name: &str, args: Value| {
+        let mut args = args;
+        args["path"] = json!("copy");
+        t.run(name, &args)
+    };
+    let works = || {
+        run("status", json!({})).unwrap();
+        run("log", json!({})).unwrap();
+        let said = run("checkout", json!({"target": "HEAD~1"}));
+        assert!(
+            matches!(&said, Err(ToolError::Failed(m)) if m.contains("partial clone")),
+            "{said:?}"
+        );
+    };
+    works();
+    real_git(&copy, &["remote", "set-url", "origin", &private]);
+    works();
+    real_git(&copy, &["remote", "remove", "origin"]);
+    real_git(&copy, &["config", "core.repositoryFormatVersion", "1"]);
+    real_git(&copy, &["config", "extensions.partialClone", "origin"]);
+    run("status", json!({})).unwrap();
+    run("log", json!({})).unwrap();
+    run("checkout", json!({"target": "HEAD~1"})).unwrap_err();
+    // A pull from another repository does not need it.
+    real_git(&copy, &["remote", "add", "new", "../moved"]);
+    real_git(&copy, &["checkout", "-q", "main"]);
+    run("pull", json!({"remote": "new", "branch": "main"})).unwrap();
+    // One that promises nothing any more.
+    real_git(&copy, &["config", "--unset", "extensions.partialClone"]);
+    real_git(&copy, &["config", "remote.old.url", &private]);
+    real_git(&copy, &["config", "remote.old.promisor", "false"]);
+    run("pull", json!({"remote": "new", "branch": "main"})).unwrap();
+}
+
+/// A partial clone also connects to the remote that promised what it misses,
+/// and a submodule to its own.
+#[test]
+fn a_promisor_is_judged_like_the_remote_that_is_named() {
+    let mut t = Bounds::new();
+    let config = WorkspaceConfig {
+        root_path: t.base.join("root").to_string_lossy().into_owned(),
+        additional_paths: Vec::new(),
+        session_folders: false,
+    };
+    t.group = Git::with_egress(std::sync::Arc::new(OneHost)).in_workspace(config);
+    let work = t.files.join("work");
+    commit(&t.files.join("inner"), "one");
+    commit(&work, "one");
+    real_git(&work, &["submodule", "--quiet", "add", "../inner", "sub"]);
+    real_git(&work, &["commit", "-qm", "sub"]);
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    let run = |name: &str| {
+        t.run(
+            name,
+            &json!({"path": "work", "remote": "../hub.git", "branch": "main"}),
+        )
+    };
+    for file in [
+        work.join(".git/config"),
+        work.join(".git/modules/sub/config"),
+    ] {
+        let before = std::fs::read_to_string(&file).unwrap();
+        for promise in [
+            "[remote \"p\"]\n\turl = http://127.0.0.1:1/x\n\tpromisor = true\n",
+            "[remote \"p\"]\n\turl = http://127.0.0.1:1/x\n\tpartialCloneFilter = blob:none\n",
+            "[extensions]\n\tpartialClone = http://127.0.0.1:1/x\n",
+        ] {
+            std::fs::write(&file, format!("{before}{promise}")).unwrap();
+            for name in ["pull", "push"] {
+                let said = run(name);
+                assert!(
+                    matches!(&said, Err(ToolError::Failed(m)) if m.contains("egress policy")),
+                    "{name} {promise}: {said:?}"
+                );
+            }
+        }
+        std::fs::write(&file, before).unwrap();
+    }
+    run("push").unwrap();
+    run("pull").unwrap();
+}
+
+/// git's answers about a repository are read to their end, also in an
+/// environment whose output is cut for the model.
+#[test]
+fn a_long_configuration_is_judged_to_its_end() {
+    use octipus_tools::environment::{Backend, ExecutionEnvironment};
+    let t = Bounds::new();
+    let inside = t.base.join("inside");
+    let repo = inside.join("repo");
+    commit(&repo, "one");
+    let ctx = ToolContext {
+        environment: Some(ExecutionEnvironment {
+            backend: Backend::Host,
+            roots: vec![inside.to_string_lossy().into_owned()],
+            ..ExecutionEnvironment::default()
+        }),
+        ..t.ctx.clone()
+    };
+    let status = || {
+        let args = json!({"path": "repo"});
+        t.group.run("status", args.as_object().unwrap(), &ctx)
+    };
+    let marker = t.base.join("ran");
+    let config = repo.join(".git/config");
+    let long = std::fs::read_to_string(&config).unwrap()
+        + &format!(
+            "[branch \"x\"]\n\tdescription = {}\n",
+            "d".repeat(1_100_000)
+        );
+    std::fs::write(repo.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    std::fs::write(repo.join("a.txt"), "two").unwrap();
+    let filter = format!(
+        "[filter \"f\"]\n\tclean = \"touch '{}'; cat\"\n",
+        marker.display()
+    );
+    std::fs::write(&config, long.clone() + &filter).unwrap();
+    status().unwrap();
+    assert!(!marker.exists());
+    std::fs::write(&config, long + "[made]\n\tup = 1\n").unwrap();
+    let said = status();
+    assert!(
+        matches!(&said, Err(ToolError::NotExecuted(m)) if m.contains("made.up")),
+        "{said:?}"
+    );
+}
+
+/// A receiver may update the files of the branch that is pushed, but only in
+/// the work tree that was checked.
+#[test]
+fn a_push_updates_no_work_tree_that_was_not_checked() {
+    let t = Bounds::new();
+    let (work, hub) = (t.files.join("work"), t.files.join("hub.git"));
+    commit(&work, "one");
+    real_git(&t.files, &["clone", "-q", "--bare", "work", "hub.git"]);
+    real_git(
+        &hub,
+        &["config", "receive.denyCurrentBranch", "updateInstead"],
+    );
+    let (away, near) = (t.base.join("outside/tree"), t.files.join("near"));
+    for (tree, branch) in [(&away, "away"), (&near, "near")] {
+        let tree = tree.to_str().unwrap();
+        real_git(&hub, &["worktree", "add", "-q", "-b", branch, tree]);
+        real_git(&work, &["branch", branch]);
+    }
+    std::fs::write(work.join("a.txt"), "two").unwrap();
+    real_git(&work, &["commit", "-qam", "two"]);
+    for branch in ["away", "near"] {
+        real_git(&work, &["branch", "-f", branch, "main"]);
+    }
+    let push = |remote: &str, branch: &str| {
+        t.run(
+            "push",
+            &json!({"path": "work", "remote": remote, "branch": branch}),
+        )
+    };
+    let said = push("../hub.git", "away");
+    assert_eq!(std::fs::read_to_string(away.join("a.txt")).unwrap(), "one");
+    assert!(
+        matches!(&said, Err(ToolError::Failed(m)) if m.contains("was not checked")),
+        "{said:?}"
+    );
+    // The one the remote names, and a branch no work tree has.
+    push("../near", "near").unwrap();
+    assert_eq!(std::fs::read_to_string(near.join("a.txt")).unwrap(), "two");
+    push("../hub.git", "main").unwrap();
+}
+
+/// What a partial clone left out comes from its source on this machine, with
+/// the settings of the source that were judged.
+#[test]
+fn a_partial_clone_is_completed_from_a_checked_source() {
+    let t = Bounds::new();
+    let source = t.files.join("source");
+    commit(&source, "one");
+    commit(&source, "two");
+    real_git(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", source.display());
+    for (path, url) in [("copy", url), ("short", "../source".to_owned())] {
+        let from = format!("file://{}", source.display());
+        real_git(
+            &t.files,
+            &["clone", "-q", "--filter=blob:none", &from, path],
+        );
+        let copy = t.files.join(path);
+        real_git(&copy, &["remote", "set-url", "origin", &url]);
+        t.run("checkout", &json!({"path": path, "target": "HEAD~1"}))
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "one");
+    }
 }

@@ -401,6 +401,46 @@ pub fn strip_swarm_scaffolding(text: &str) -> String {
     blank.replace_all(&out, "\n\n").trim().to_owned()
 }
 
+/// A genuine relay carries at least this fraction of the collected material,
+const RELAY_MIN_LENGTH: f64 = 0.4;
+/// or at least this fraction of its distinctive words.
+const RELAY_MIN_OVERLAP: f64 = 0.5;
+
+/// Node's `ensureChildRelay`: a model that was given its children's results
+/// may still answer "I have the results", and the user sees only that. When
+/// the answer is far shorter than `children` and quotes little of it, the
+/// results are appended as they are.
+#[must_use]
+pub fn ensure_child_relay(answer: &str, children: &str) -> String {
+    let words = |s: &str| -> std::collections::HashSet<String> {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().nth(4).is_some())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (answer_text, children) = (answer.trim(), children.trim());
+    let (said, found) = (words(answer_text), words(children));
+    #[allow(clippy::cast_precision_loss)] // lengths of texts
+    let share = |part: usize, whole: usize| part as f64 / whole as f64;
+    if children.is_empty()
+        || share(answer_text.len(), children.len()) >= RELAY_MIN_LENGTH
+        || found.is_empty() && !answer_text.is_empty()
+        || share(found.intersection(&said).count(), found.len()) >= RELAY_MIN_OVERLAP
+    {
+        return answer.to_owned();
+    }
+    tracing::warn!(
+        answer = answer_text.len(),
+        children = children.len(),
+        "The answer leaves out what the subagents reported; appending their results"
+    );
+    if answer_text.is_empty() {
+        return children.to_owned();
+    }
+    format!("{answer_text}\n\n---\n\nFull results from the delegated work:\n\n{children}")
+}
+
 /// Rounds in which every tool call failed before the agent is nudged / its
 /// tools are disabled.
 pub const FAILURE_STREAK_NUDGE_AT: usize = 4;
@@ -474,17 +514,142 @@ impl FailureStreak {
             ));
         }
         if self.streak == FAILURE_STREAK_NUDGE_AT {
+            // No "or stop" here: a small model takes that exit and drops the task.
             return StreakVerdict::Nudge(format!(
-                "{head}Do not keep trying variations of the same call. Work out why it fails (a wrong path, a missing dependency, a permission you do not have) and change approach, or stop and report plainly what is blocking you."
+                "{head}Do not repeat these calls or variations of them. Work out why they fail (a made-up name or id, a wrong path, a missing dependency, a permission you do not have), then take a different next step that moves the task forward with the tools you have. Explain a blocker only when no tool can make progress."
             ));
         }
         StreakVerdict::None
     }
+
+    /// Forget the streak: a new run starts clean.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Whether the run is in a nudged streak: an answer now gives up rather
+    /// than finishes.
+    #[must_use]
+    pub const fn gave_up(&self) -> bool {
+        self.streak >= FAILURE_STREAK_NUDGE_AT
+    }
+}
+
+/// Identical calls that failed this run: one retry is allowed (a timeout or
+/// a rate limit may pass), a third try is refused without running, its answer
+/// naming the earlier error.
+#[derive(Debug, Default)]
+pub struct RepeatedFailures {
+    /// Call key → (times failed, last error).
+    failed: std::collections::HashMap<String, (u32, String)>,
+}
+
+impl RepeatedFailures {
+    /// The refusal of `name(args)` when that exact call already failed twice.
+    #[must_use]
+    pub fn refusal(&self, name: &str, args: &serde_json::Value) -> Option<String> {
+        let (times, error) = self.failed.get(&call_key(name, args))?;
+        if *times < 2 {
+            return None;
+        }
+        let error = crate::text::js_slice(error, 0, 300);
+        Some(format!(
+            "Not run: this exact {name} call already failed in this run with: {error} Repeating it cannot help. Change the arguments, use a different tool, or go on with the task without it."
+        ))
+    }
+
+    /// Note one round's calls that ran. A success may have changed what an
+    /// earlier failed call would find, so each gets one more try; this
+    /// round's failures then count, so pairing a bad call with a good one
+    /// does not hide it.
+    // ponytail: such a pair still runs the bad call every other round;
+    // per-resource tracking if that shows.
+    pub fn record_round<'a>(
+        &mut self,
+        ran: impl IntoIterator<Item = (&'a str, &'a serde_json::Value, &'a Result<String, String>)>,
+    ) {
+        let ran: Vec<_> = ran.into_iter().collect();
+        if ran.iter().any(|(_, _, out)| out.is_ok()) {
+            for (times, _) in self.failed.values_mut() {
+                *times = (*times).min(1);
+            }
+        }
+        for (name, args, out) in ran {
+            if let Err(e) = out {
+                let entry = self.failed.entry(call_key(name, args)).or_default();
+                entry.0 += 1;
+                entry.1.clone_from(e);
+            }
+        }
+    }
+
+    /// Forget everything: a new run starts clean.
+    pub fn clear(&mut self) {
+        self.failed.clear();
+    }
+}
+
+/// `name` and `args` with object keys sorted, so key order does not matter.
+fn call_key(name: &str, args: &serde_json::Value) -> String {
+    fn canonical(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::Object(m) => {
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort();
+                out.push('{');
+                for k in keys {
+                    out.push_str(&serde_json::Value::String(k.clone()).to_string());
+                    out.push(':');
+                    canonical(&m[k], out);
+                    out.push(',');
+                }
+                out.push('}');
+            }
+            serde_json::Value::Array(a) => {
+                out.push('[');
+                for x in a {
+                    canonical(x, out);
+                    out.push(',');
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut out = format!("{name}\u{0}");
+    canonical(args, &mut out);
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_failures_refuse_only_the_identical_call() {
+        let mut r = RepeatedFailures::default();
+        let a = serde_json::json!({"skill_id": "dummy", "path": "x"});
+        let b = serde_json::json!({"path": "x", "skill_id": "dummy"});
+        let bad: Result<String, String> = Err("Unknown skill 'dummy'.".into());
+        let good: Result<String, String> = Ok("ok".into());
+        assert!(r.refusal("read_skill_resource", &a).is_none());
+        r.record_round([("read_skill_resource", &a, &bad)]);
+        // One retry is allowed.
+        assert!(r.refusal("read_skill_resource", &b).is_none());
+        // A success in the same round does not hide the failure.
+        r.record_round([("read_skill_resource", &a, &bad), ("read_file", &b, &good)]);
+        let refused = r.refusal("read_skill_resource", &b).unwrap();
+        assert!(refused.starts_with("Not run: this exact read_skill_resource call"));
+        assert!(refused.contains("Unknown skill 'dummy'."));
+        let other = serde_json::json!({"skill_id": "s", "path": "x"});
+        assert!(r.refusal("read_skill_resource", &other).is_none());
+        assert!(r.refusal("read_file", &a).is_none());
+        // A later success earns one more try, and a further failure refuses again.
+        r.record_round([("read_file", &a, &good)]);
+        assert!(r.refusal("read_skill_resource", &a).is_none());
+        r.record_round([("read_skill_resource", &a, &bad)]);
+        assert!(r.refusal("read_skill_resource", &a).is_some());
+    }
 
     #[test]
     fn every_pattern_compiles() {

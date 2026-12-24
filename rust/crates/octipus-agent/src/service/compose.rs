@@ -1471,6 +1471,8 @@ pub struct TurnSetup<M> {
     pub modules_on: Vec<String>,
     /// [`ComposeInput::extra_context`].
     pub extra_context: String,
+    /// What the person attached to this message.
+    pub attached: super::Attached,
     /// [`ComposeInput::plugin_sections`].
     pub plugin_sections: Vec<(String, String)>,
     /// [`ComposeInput::companion_autonomy`].
@@ -1599,6 +1601,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 capabilities: capabilities.clone(),
                 modules_on: modules_on.clone(),
                 extra_context: String::new(),
+                attached: super::Attached::default(),
                 plugin_sections: Vec::new(),
                 companion_autonomy: None,
                 companion_tools: None,
@@ -1648,6 +1651,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             capabilities,
             modules_on,
             extra_context,
+            attached,
             plugin_sections,
             companion_autonomy,
             companion_tools,
@@ -1729,6 +1733,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
         let mut agent =
             crate::Agent::new(m.client, m.config, composed.system_prompt.clone(), tools)
                 .with_prompt_context(composed.turn_context.clone())
+                .with_turn_media(attached.media)
                 .with_final_tools(final_tools(&composed.tools));
         // The role's registered tools the lazy path does not show stay
         // callable by name (after `describe_tool`), as in Node; nothing the
@@ -1758,6 +1763,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             model_name: m.model_name,
             provider: m.provider,
             lite: m.lite,
+            attachments: attached.stored,
             composed: Some(composed),
         })
     }
@@ -1804,7 +1810,11 @@ mod tests {
             .into_iter()
             .map(|t| t.name)
             .collect();
-        assert_eq!(shown.len(), 15, "{shown:?}");
+        // Without a skill bundle the two bundle tools stay hidden.
+        assert_eq!(shown.len(), 13, "{shown:?}");
+        assert!(!shown.contains(&"read_skill_resource".to_owned()));
+        let bundles = advertised_root_tools(&registered_root_tools(true, &[]), &["skill_bundles"]);
+        assert_eq!(bundles.len(), 15);
         assert!(
             shown.contains(&"codemode".to_owned()) && !shown.contains(&"remember_this".to_owned())
         );

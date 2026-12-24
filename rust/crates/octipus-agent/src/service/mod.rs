@@ -169,12 +169,24 @@ pub struct RootAgent<M> {
     /// The lite root prompt: the classifier topic is a routing hint there,
     /// so the footer names it (`classifier(<topic>)`).
     pub lite: bool,
+    /// [`Attached::stored`].
+    pub attachments: Vec<Value>,
     /// The composed prompt and tools ([`compose_root`]): the turn then stores
     /// `promptContext` / `promptComposition` with the user row, the session's
     /// `toolGroups` / `staticPrompt` and native conversation snapshot, the
     /// lane as the agent's topic and the prompt fill for `session.stats`.
     /// `None` (a test factory): none of those are written.
     pub composed: Option<ComposedRoot>,
+}
+
+/// The files the person attached to a message, as the turn uses them.
+#[derive(Debug, Clone, Default)]
+pub struct Attached {
+    /// The images shown to the model with the message.
+    pub media: Vec<octipus_models::Media>,
+    /// One entry per file (`{ type, path, filename, mimeType, size, source }`),
+    /// stored with the message as `metadata.attachments`.
+    pub stored: Vec<Value>,
 }
 
 /// What the factory builds a root agent from.
@@ -1294,6 +1306,9 @@ impl<F: RootAgentFactory> AgentService<F> {
         let hidden = opts.internal.hidden();
         let mut user_meta = json!({"trigger": trigger});
         hide(&mut user_meta, hidden);
+        if !built.attachments.is_empty() {
+            user_meta["attachments"] = json!(built.attachments);
+        }
         let user_at = chrono::Utc::now();
         if let Some(c) = &built.composed {
             if !c.prompt_context().is_empty() {
@@ -1452,7 +1467,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             // `loadHistory` read (snapshot plus unseen rows, or checkpoint
             // summary plus rows), then this turn.
             let mut messages = loaded.messages;
-            messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
+            let mut asked = json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id});
+            let shown = crate::session_compaction::stored_media(Some(&json!(built.attachments)));
+            crate::session_compaction::refer_to_media(&mut asked, &shown);
+            messages.push(asked);
             let now = at(chrono::Utc::now());
             messages.extend(ran.transcript.iter().map(|m| {
                 let mut v =
@@ -1468,6 +1486,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 if let Some(id) = &m.tool_call_id {
                     v["toolCallId"] = json!(id);
                 }
+                crate::session_compaction::refer_to_media(&mut v, &m.media);
                 v
             }));
             messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));

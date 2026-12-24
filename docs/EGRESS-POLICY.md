@@ -209,7 +209,9 @@ the proxy, so a policy is applied before git starts:
 - **Repository configuration** the model could have written is accepted only
   from a known list (below), which holds no setting that reroutes a network
   run. With a policy, only pull, push and clone connect to a remote; other
-  actions do not fetch what a partial clone left out. The operator's global
+  actions do not fetch what a partial clone left out. For a pull or push in a
+  partial clone, the remote that has the missing objects is judged as well as
+  the one that is named. The operator's global
   and system git configuration is trusted and left alone.
 - **No git run of the git tool executes a program the repository names, with
   or without a policy.** git runs on the host, outside the shell sandbox,
@@ -220,6 +222,22 @@ the proxy, so a policy is applied before git starts:
   nothing, `protocol.ext.allow=never`, no automatic housekeeping
   (`gc.auto=0`, `maintenance.auto=false`) and `diff.submodule=short`; diff also gets `--no-ext-diff
   --no-textconv`.
+  - **git works with the configuration that was judged.** The server copies a
+    repository's configuration to a private directory, judges the copy, and
+    starts git with it (`GIT_COMMON_DIR`); objects, refs and the index stay in
+    the repository. A change to `.git/config` while an action runs counts from
+    the next action for every command that may start a program or connect to a
+    remote. Commands that only name branches, refs and worktrees read the file
+    as it is. The same holds for submodules and for the other end of a pull or
+    push on this machine. What git itself sets, such as a branch's upstream, is
+    written back. The private directory lies in the system's temporary folder,
+    or in `~/.octipus` when that folder is mounted `noexec`.
+  - **In a host execution environment** the same checks apply, with the folders
+    of that environment. Sandbox and SSH environments run git behind their own
+    boundary.
+  - **A clone** is made in a private folder and moved to its destination, then
+    its files are checked out.
+    `gh repo clone` works in the same way, with the same destinations.
   - **Accepted**: the settings listed in `repo_git/policy.rs`
     (`octipus-agent`). They describe the repository (`core.*` file
     handling, `extensions.*`), its remotes' URLs and refspecs, branches,
@@ -243,7 +261,9 @@ the proxy, so a policy is applied before git starts:
     you need in the operator's global configuration.
   - **A push to, or a pull or clone from, a repository on this machine**
     starts git there with the same switch-offs and with that repository's
-    settings judged in the same way.
+    settings judged in the same way. Where that repository updates its files on
+    a push (`receive.denyCurrentBranch`), only the work tree the remote names is
+    updated; a branch that another of its work trees has checked out is refused.
   - git reads a submodule's settings while it works on the repository around
     it, so they count in the same way. So do those of any other repository
     in the work tree when an action can change the index, such as a checkout.
@@ -290,13 +310,6 @@ What the policy does not do, in one place:
   end to end here (bwrap was).
 - **Roles:** a role chain is as strong as the spawn paths that carry it (the
   swarm spawner and worker-spawner); a scheduled artifact refresh has no role.
-- **git configuration is read, then git runs:** a `.git/config` changed in
-  between (by a concurrent sandboxed command) is not seen. `core.worktree`
-  and a `.git` file pointing elsewhere make git read another directory's
-  configuration — which is then the configuration listed and judged, but the
-  files git touches are that directory's. git before 2.26 has no
-  `--show-scope`: the repository's own file and its worktree file are read
-  instead.
 - **github:** `get_file` no longer follows the `download_url` GitHub returns
   (gh would contact whatever host it names): large files come from the same
   relative contents endpoint as raw. In an SSH execution environment gh runs

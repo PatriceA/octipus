@@ -34,6 +34,7 @@ chat: another tab, another app, or the window closed. Status as of 2026-10-18.
 | Tray icon animated in the user's companion, status line, server status, start local server, notifications / start at login / keep running toggles, quit | `web/src-tauri/src/companion.rs` |
 | Close-to-tray, start hidden at login, second launch focuses the running app, macOS Dock reopen | `web/src-tauri/src/lib.rs` |
 | Windows + macOS `cargo check` / `cargo test` in CI | `.github/workflows/ci.yml` |
+| Quick-ask panel on a global shortcut: hold to talk, tap to type ([DESKTOP.md](../DESKTOP.md#quick-ask)) | `web/src-tauri/src/quick_ask.rs`, `web/components/quick-ask/` |
 
 ## Next ideas (not started)
 
@@ -45,9 +46,8 @@ chat: another tab, another app, or the window closed. Status as of 2026-10-18.
    subscription) so a phone with the PWA installed hears about finished work.
 3. **TUI presence.** Terminal notification (OSC 9 / OSC 777, bell) when a turn
    finishes while the terminal is unfocused.
-4. **Summon from anywhere.** A global shortcut (Tauri `global-shortcut`
-   plugin) that opens a small quick-ask window; recent conversations in the
-   tray menu.
+4. **Recent conversations in the tray menu.** (The quick-ask window of this
+   item is done.)
 5. **Quiet hours.** A schedule that mutes notifications and lets the companion
    doze, per device.
 6. **Desk pet (opt-in).** A tiny always-on-top transparent window with the

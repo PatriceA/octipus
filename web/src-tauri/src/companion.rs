@@ -27,9 +27,10 @@ use tauri_plugin_store::StoreExt as _;
 use crate::{read_backend_url, SETTINGS_STORE};
 
 const TRAY_ID: &str = "companion";
-const MAIN_WINDOW: &str = "main";
+pub const MAIN_WINDOW: &str = "main";
 const NOTIFICATIONS_MUTED_KEY: &str = "notificationsMuted";
 const CLOSE_TO_TRAY_KEY: &str = "closeToTray";
+const QUICK_ASK_KEY: &str = "quickAsk";
 /// How often the server status in the menu is re-checked.
 const SERVER_POLL: Duration = Duration::from_secs(10);
 const MAX_FRAMES: usize = 16;
@@ -129,6 +130,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     });
     let autostart = CheckMenuItem::with_id(app, "autostart", "Start at login", true, autostart_on, None::<&str>)?;
     let keep = CheckMenuItem::with_id(app, "keep", "Keep running when the window closes", true, close_to_tray(app), None::<&str>)?;
+    let quick_ask_on = store_flag(app, QUICK_ASK_KEY, true);
+    let label = format!("Quick ask ({})", crate::quick_ask::SHORTCUT);
+    let quick_ask = CheckMenuItem::with_id(app, "quick-ask", label, true, quick_ask_on, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Octipus", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[
         &status,
@@ -140,10 +144,12 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         &notifications,
         &autostart,
         &keep,
+        &quick_ask,
         &PredefinedMenuItem::separator(app)?,
         &quit,
     ])?;
 
+    let quick_ask_item = quick_ask_on.then(|| quick_ask.clone());
     let icon = app.default_window_icon().cloned().ok_or_else(|| tauri::Error::AssetNotFound("default window icon".into()))?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -169,14 +175,45 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 Ok(on) => set_store_flag(app, CLOSE_TO_TRAY_KEY, on),
                 Err(e) => log::warn!("could not read the keep-running toggle: {e}"),
             },
+            "quick-ask" => toggle_quick_ask(app, &quick_ask),
             "quit" => app.exit(0),
             _ => {}
         })
         .build(app)?;
 
+    if quick_ask_on {
+        // Taken by another program, or Wayland: the menu says it is off.
+        if let Err(e) = crate::quick_ask::set_shortcut(app, true) {
+            log::warn!("quick-ask shortcut not registered: {e}");
+            if let Some(item) = &quick_ask_item {
+                if let Err(e) = item.set_checked(false) {
+                    log::warn!("could not reset the quick-ask toggle: {e}");
+                }
+            }
+        }
+    }
+
     app.manage(Companion { generation: AtomicU64::new(0), status, server, start_server });
     watch_server(app.clone());
     Ok(())
+}
+
+fn toggle_quick_ask(app: &AppHandle, item: &CheckMenuItem<Wry>) {
+    let wanted = match item.is_checked() {
+        Ok(on) => on,
+        Err(e) => {
+            log::warn!("could not read the quick-ask toggle: {e}");
+            return;
+        }
+    };
+    if let Err(e) = crate::quick_ask::set_shortcut(app, wanted) {
+        notify(app, "Could not change the quick-ask shortcut", &e);
+        if let Err(e) = item.set_checked(!wanted) {
+            log::warn!("could not reset the quick-ask toggle: {e}");
+        }
+        return;
+    }
+    set_store_flag(app, QUICK_ASK_KEY, wanted);
 }
 
 fn toggle_autostart(app: &AppHandle, item: &CheckMenuItem<Wry>) {

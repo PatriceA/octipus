@@ -1036,6 +1036,20 @@ async fn detect_model_capabilities(state: &AppState) -> Result<usize, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Private folders of git runs and clones that a killed server left.
+async fn sweep_git_folders(state: &AppState) {
+    let root = crate::routes::sessions::setting(state, "workspace.rootPath").await;
+    let root = root.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+    let root = crate::agent_host::install_root(root);
+    let swept = tokio::task::spawn_blocking(move || {
+        octipus_agent::repo_git::guard::sweep_private();
+        octipus_tools::git::sweep_clones(&root);
+    });
+    if let Err(err) = swept.await {
+        tracing::error!(%err, "Left-over git folders were not removed");
+    }
+}
+
 /// The DB-affecting one-shots of Node's boot (`src/index.ts`), in its
 /// order, each logged and never stopping the boot: orphaned permission
 /// requests released, stale `running` agents failed, agent events older
@@ -1111,6 +1125,7 @@ pub async fn boot(state: &Arc<AppState>, all_leases: bool, mcp_token: &std::path
     if let Err(err) = ensure_mcp_bootstrap_token(&db, mcp_token).await {
         tracing::error!(%err, "MCP token bootstrap failed (non-fatal)");
     }
+    sweep_git_folders(state).await;
     match recover_background_jobs(&db).await {
         Ok(0) => {}
         Ok(interrupted) => tracing::info!(interrupted, "Background jobs reconciled after restart"),

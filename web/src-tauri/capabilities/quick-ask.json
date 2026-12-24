@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "quick-ask",
+  "description": "The quick-ask panel: core APIs, the backend address it talks to, and its own window's commands. No tray or notification commands: those stay with the main window.",
+  "windows": [
+    "quick-ask"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-get-backend-url",
+    "allow-quick-ask-held",
+    "allow-quick-ask-hide",
+    "allow-quick-ask-focus",
+    "allow-quick-ask-open"
+  ]
+}

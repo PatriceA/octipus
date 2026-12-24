@@ -48,19 +48,23 @@ The CLI transports are covered with protocol fixtures; these tests do not compac
 an operator's live CLI history. Codex's protocol is documented in the
 [official app-server reference](https://learn.chatgpt.com/docs/app-server#trigger-thread-compaction).
 
-## Pasted attachments
+## Attachments
 
-The web UI uploads pasted or selected files to the authenticated session's
-workspace through `POST /api/sessions/:id/attachments`. Limits are ten attachments
-per message and 10 MiB per file. Generated directories prevent name collisions.
-The message records each file path, and both WebSocket and REST delivery carry
-the file references. Those text references survive history reloads.
+The web UI uploads pasted, dropped or selected files of any kind to the
+session's workspace through `POST /api/sessions/:id/attachments`. Limits are ten
+attachments per message and 10 MiB per file; the composer says which files it
+left out and why. Generated directories prevent name collisions. If an upload
+fails, the message and its files return to the composer.
 
-Image context includes its exact path for a CLI image-reading tool. When a vision
-model is configured, its description and extracted text are also supplied to the
-general agent. Missing configuration or failed analysis is explicit in the agent
-context. This is a file reference plus optional vision analysis, not automatic
-injection of raw image bytes into every vendor CLI prompt.
+The files belong to the message (`metadata.attachments` of the user's row), not
+to its text. The chat shows images as thumbnails, recordings with a player and
+other files as cards. Each opens in the chat's file view: text, Markdown, images
+and PDFs are shown there, and every file up to 10 MiB downloads from there.
+Older messages, and messages of the TUI, name their files in `Attached file:`
+lines; the web chat shows those the same way.
+
+What the model gets of an image, a recording or a document is in
+[Images and audio](MEDIA.md).
 
 ### TUI images
 

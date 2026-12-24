@@ -879,10 +879,10 @@ pub fn environment_spawn_background(
 }
 
 /// The credential values a run's answer is masked with.
-struct Mask(Vec<String>);
+pub(crate) struct Mask(Vec<String>);
 
 impl Mask {
-    fn text(&self, s: &str) -> String {
+    pub(crate) fn text(&self, s: &str) -> String {
         if self.0.is_empty() {
             return s.to_owned();
         }
@@ -956,6 +956,17 @@ fn credential_options(
         values.push(value.clone());
     }
     Ok(Mask(values))
+}
+
+/// The whole environment of a program that [`exec_in_environment`] starts on
+/// this machine, and the values to mask in what it says.
+pub(crate) fn whole_environment(
+    environment: &ExecutionEnvironment,
+    tool_id: &str,
+    mut options: ExecOptions,
+) -> Result<(Env, Mask), ToolError> {
+    let mask = credential_options(environment, tool_id, &mut options)?;
+    Ok((exec::build_child_env(&options), mask))
 }
 
 /// `environmentCredentialOptions` + `shellOperationsFor(…).exec`: `command`

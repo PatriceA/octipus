@@ -2737,6 +2737,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "image",
  "ipnet",
  "mail-parser",
  "markup5ever_rcdom",

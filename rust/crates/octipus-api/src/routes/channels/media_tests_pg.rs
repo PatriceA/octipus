@@ -417,7 +417,7 @@ async fn images_are_attached_to_the_turn_or_described_by_the_vision_lane() {
         "{asked}"
     );
     assert!(
-        asked.contains("--- Image attachment: ") && asked.contains("/.octipus/attachments/"),
+        asked.contains("--- Image attachment: .octipus/attachments/"),
         "{asked}"
     );
     let kept = walk(&dir.path().join("ws"));

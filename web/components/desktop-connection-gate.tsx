@@ -2,6 +2,7 @@
 
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { pingBackend, resolveBackendUrl, setBackendUrl } from '@/lib/tauri-backend';
+import { hideQuickAsk, onShortcut, openFromQuickAsk } from '@/lib/tauri-quick-ask';
 
 type Phase = 'checking' | 'connected' | 'prompt';
 
@@ -14,7 +15,7 @@ type Phase = 'checking' | 'connected' | 'prompt';
  * Renders `children` unchanged once a backend is reachable. The web build never
  * mounts this (Providers only uses it when `isDesktop()` is true).
  */
-export function DesktopConnectionGate({ children }: { children: ReactNode }) {
+export function DesktopConnectionGate({ children, compact = false }: { children: ReactNode; compact?: boolean }) {
   const [phase, setPhase] = useState<Phase>('checking');
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -62,6 +63,15 @@ export function DesktopConnectionGate({ children }: { children: ReactNode }) {
     }
   }, [url]);
 
+  // The server may be back by the next press.
+  useEffect(() => {
+    if (!compact || phase !== 'prompt') return;
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void onShortcut(() => window.location.reload(), () => {}).then(unlisten => { if (gone) unlisten(); else stop = unlisten; });
+    return () => { gone = true; stop?.(); };
+  }, [compact, phase]);
+
   if (phase === 'connected') return <>{children}</>;
 
   if (phase === 'checking') {
@@ -69,6 +79,17 @@ export function DesktopConnectionGate({ children }: { children: ReactNode }) {
       <div className="flex h-screen items-center justify-center text-sm text-neutral-400">
         Connecting to backend…
       </div>
+    );
+  }
+
+  // The quick-ask window has no room for the form: the main window has it.
+  if (compact) {
+    return (
+      <main aria-label="Quick ask" className="flex h-screen flex-col items-start justify-center gap-2 p-4 text-sm text-neutral-200">
+        <p role="status">Octipus is not reachable at {url}.</p>
+        <button type="button" className="underline" onClick={() => void openFromQuickAsk(null)}>Open Octipus</button>
+        <button type="button" className="underline" onClick={() => void hideQuickAsk()}>Close</button>
+      </main>
     );
   }
 

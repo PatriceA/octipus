@@ -35,6 +35,7 @@ import { SessionTools, type SessionTool } from '@/components/chat/session-tools'
 import { useChatWindowHeader, useChatWindowVisible } from '@/components/desktop/chat-window-header';
 import { PaneControl } from '@/components/desktop/pane-control';
 import { randomId } from '@/lib/random-id';
+import { attachmentOf, attachmentsText, type UserAttachment, userMessageView } from '../../../src/shared/user-attachments';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
 import MonitorPanel from '@/components/chat/monitor-panel';
@@ -63,6 +64,15 @@ import SessionModelControlsPanel from '@/components/chat/session-model-controls'
 import { useSessionValue } from '@/components/chat/use-session-value';
 import type { TranscriptPosition } from '@/components/chat/message-timeline';
 import type { AgentCompletionReason } from '../../../src/shared/agent-completion';
+
+function isMonitorWake(role: string, content: string, trigger?: string): boolean {
+  if (role !== 'user' || !content.startsWith('Monitor wake-up (')) return false;
+  if (trigger) return trigger === 'monitor';
+  // Older refused wakes and live messages may have no trigger. Require the
+  // generated UUID header and the observation envelope in that case.
+  return /^Monitor wake-up \([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\)\./i.test(content)
+    && content.includes('\n\n<untrusted_tool_result source="monitor observation">');
+}
 
 const EXTERNAL_CHANNELS: ReadonlySet<string> = new Set(EXTERNAL_CHANNEL_TYPES);
 
@@ -244,6 +254,8 @@ export default function ChatPage() {
   const appliedMessageLoadsRef = useRef(new Map<string, number>());
   const messageLoadsRef = useRef(new Map<string, number>());
   const historyInFlightRef = useRef(new Set<string>());
+  const monitorHistoryRefreshRef = useRef(new Set<string>());
+  const monitorHistoryTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const historyPauseUntilRef = useRef(new Map<string, number>());
   const [selectedSessionId, setActiveSessionId] = useState<string | null>(newSessionParam === '1' ? null : sessionParam);
   const [selectionWorkspaceId, setSelectionWorkspaceId] = useState<string | null | undefined>();
@@ -427,17 +439,33 @@ export default function ChatPage() {
   }, [queryClient, setPendingDraft]);
 
   // Load messages for a session
-  const loadSessionMessages = useCallback(async (sessionId: string) => {
+  const loadSessionMessages = useCallback(async function loadHistory(sessionId: string, monitorCompleted = false) {
+    if (monitorCompleted && !paneRoot.current?.isConnected) return;
     const workspaceId = api.getWorkspaceId();
     const scope = JSON.stringify([workspaceId, sessionId]);
     const destination = destinationRef.current;
     if (destination.workspaceId !== workspaceId || destination.activeSessionId !== sessionId) return;
-    if (workspaceLoadingRef.current || historyInFlightRef.current.has(scope) || Date.now() < (historyPauseUntilRef.current.get(scope) ?? 0)) return;
+    if (workspaceLoadingRef.current) return;
+    if (historyInFlightRef.current.has(scope)) {
+      if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
+      return;
+    }
+    const pauseFor = (historyPauseUntilRef.current.get(scope) ?? 0) - Date.now();
+    if (pauseFor > 0) {
+      if (monitorCompleted && !monitorHistoryTimersRef.current.has(scope)) {
+        const timer = setTimeout(() => {
+          monitorHistoryTimersRef.current.delete(scope);
+          if (api.getWorkspaceId() === workspaceId) void loadHistory(sessionId, true);
+        }, pauseFor);
+        monitorHistoryTimersRef.current.set(scope, timer);
+      }
+      return;
+    }
     historyInFlightRef.current.add(scope);
     const revision = (messageLoadsRef.current.get(sessionId) ?? 0) + 1;
     messageLoadsRef.current.set(sessionId, revision);
     try {
-      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
+      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; trigger?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
         `/sessions/${sessionId}/messages?roles=user,assistant,system&limit=10000`, { retryRateLimit: false }
       ).catch((error: unknown) => {
         if (api.getWorkspaceId() === workspaceId && error instanceof ApiError && (error.status === 404 || error.status === 410)) clearPendingDraft(sessionId);
@@ -456,14 +484,16 @@ export default function ChatPage() {
             content: m.content,
             timestamp: new Date(m.createdAt),
             ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
-            // A turn refused by a spend budget keeps its card after a reload.
             ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
+            ...(isMonitorWake(m.role, m.content, m.metadata?.trigger) && { monitorWake: true }),
             // Sent from an interactive answer's suggestion: its chip.
             ...((m.metadata?.inlineUiProvenance || m.metadata?.inlineUiAction) && { fromInlineUi: true }),
             // An answer from a view's button: its values under the bubble.
             ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
             // The answer's images and speech (generate_image, speak).
             ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
+            // What the person attached: shown as files, not as text.
+            ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
           }))
         : [welcomeMessage()];
 
@@ -680,12 +710,29 @@ export default function ChatPage() {
       if (api.getWorkspaceId() !== workspaceId || (error instanceof ApiError && error.body.code === 'read_scope_changed')) return;
       if (error instanceof ApiError && error.status === 429) {
         historyPauseUntilRef.current.set(scope, Date.now() + error.retryAfterMs);
+        if (monitorCompleted) monitorHistoryRefreshRef.current.add(scope);
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is taking a short pause because the server limited automatic refreshes. Your agent continues working. Sync resumes automatically.' }));
       } else {
         setHistoryErrors(prev => ({ ...prev, [sessionId]: 'Chat sync is temporarily unavailable. Your displayed messages are kept; Octipus will retry automatically.' }));
       }
-    } finally { historyInFlightRef.current.delete(scope); }
+    } finally {
+      historyInFlightRef.current.delete(scope);
+      // A completion can arrive while a history snapshot predating it is loading.
+      if (monitorHistoryRefreshRef.current.delete(scope) && api.getWorkspaceId() === workspaceId) {
+        void loadHistory(sessionId, true);
+      }
+    }
   }, [updateSessionState, clearPendingDraft]);
+
+  useEffect(() => {
+    const timers = monitorHistoryTimersRef.current;
+    const pending = monitorHistoryRefreshRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+      pending.clear();
+    };
+  }, [workspaceId, activeSessionId]);
 
   useEffect(() => {
     setMounted(true);
@@ -1098,6 +1145,7 @@ export default function ChatPage() {
         const result = (payload.response ?? {}) as Record<string, any>;
         handleChatResponse({ ...result, sessionId: eventSessionId ?? result.sessionId }, { id: event.id, timestamp: event.timestamp });
         refreshDistillNudge(eventSessionId ?? result.sessionId);
+        if (payload.monitorWake === true && sid) void loadSessionMessages(sid, true);
         // The turn set the session's title and counts; the list isn't polled
         // as often while the gateway is live.
         void queryClient.invalidateQueries({ queryKey: launcherSessionsKey(api.getWorkspaceId()), refetchType: 'none' }).then(loadSessions);
@@ -1152,6 +1200,7 @@ export default function ChatPage() {
             role: payload.role === 'user' ? 'user' : 'assistant',
             content: payload.content,
             timestamp: new Date(event.timestamp),
+            ...(isMonitorWake(payload.role, payload.content, payload.metadata?.trigger) && { monitorWake: true }),
             // Another tab's message from an interactive answer keeps its chip there too.
             ...((payload.inlineUiProvenance || payload.inlineUiAction) ? { fromInlineUi: true } : {}),
             ...(payload.inlineUiAction ? { inlineUiAction: payload.inlineUiAction } : {}),
@@ -1697,21 +1746,24 @@ export default function ChatPage() {
     }
     // Snapshot edit-and-continue attachments for this turn; cleared once sent.
     let fileRefs: Array<{ path: string; version?: string; protectionLevel?: 1 | 2 | 3 | 4 }> | undefined = attachedFiles.length ? attachedFiles : undefined;
+    let sentFiles: UserAttachment[] = attachedFiles.map(file => attachmentOf(file.path));
     // Chat/work split override: 'auto' → no override (heuristic decides).
     const outputModeOverride = outputMode === 'auto' ? undefined : outputMode === 'chat' ? 'inline' : 'file';
 
     if (attachments?.length) {
       try {
         if (attachments.length + (fileRefs?.length ?? 0) > 10) throw new Error('Attach at most 10 files per message.');
-        const result = await api.upload<{ uploaded: Array<{ path: string; name: string }> }>(
+        const result = await api.upload<{ uploaded: Array<{ path: string; name: string; mimeType?: string; size?: number }> }>(
           `/sessions/${sid}/attachments`, attachments.map(attachment => attachment.file));
         if (!canDispatch()) { cancelSend(); return; }
         fileRefs = [...(fileRefs ?? []), ...result.uploaded.map(file => ({ path: file.path }))];
-        userInput = [userInput, ...result.uploaded.map(file => `Attached file: ${file.path}`)].filter(Boolean).join('\n\n');
+        sentFiles = [...sentFiles, ...result.uploaded.map(file => attachmentOf(file.path, file))];
       } catch (error) {
-        if (!canDispatch()) { cancelSend(); return; }
+        // The text and files go back to the composer, whatever went wrong.
+        cancelSend();
+        if (!canDispatch()) return;
         updateSessionState(sid, prev => ({ ...prev, messages: [...prev.messages, {
-          id: Date.now().toString(), role: 'system', content: `Attachment upload failed: ${error instanceof Error ? error.message : String(error)}. Please attach the files again.`, timestamp: new Date(),
+          id: Date.now().toString(), role: 'system', content: `Attachment upload failed: ${error instanceof Error ? error.message : String(error)}. Your message and files are back in the composer.`, timestamp: new Date(),
         }] }));
         return;
       }
@@ -1721,11 +1773,15 @@ export default function ChatPage() {
       fileRefs = fileRefs.map(file => ({ ...file, protectionLevel: options.attachmentProtectionLevel }));
     }
 
+    // The server takes no empty message: one made only of files names them.
+    if (!userInput && sentFiles.length) userInput = attachmentsText(sentFiles);
+
     const userMessage: ChatMessageData = {
       id: Date.now().toString(),
       role: 'user',
       content: userInput,
       timestamp: new Date(),
+      ...(sentFiles.length ? { attachments: sentFiles } : {}),
       ...(options?.inlineUiProvenance ? { fromInlineUi: true } : {}),
       ...(options?.inlineUiAction ? { inlineUiAction: { blockId: options.inlineUiAction.action.blockId, name: options.inlineUiAction.action.name, context: options.inlineUiAction.action.context } } : {}),
     };

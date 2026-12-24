@@ -89,9 +89,10 @@ jobs:
         with:
           tool: cargo-nextest
 
-      # ffmpeg: local transcription. Chromium: browser tool tests. Ubuntu 24
-      # blocks unprivileged user namespaces, which the offline embedded test
-      # and the sandbox tests create.
+      # ffmpeg: local transcription. poppler-utils: text of PDFs.
+      # Chromium: browser tool tests. Ubuntu 24 blocks unprivileged
+      # user namespaces, which the offline embedded test and the sandbox tests
+      # create.
       - name: Test prerequisites
         env:
           # The build Playwright 1.66.1 uses. Its sha256 goes with the version.
@@ -99,7 +100,7 @@ jobs:
           CHROMIUM_SHA256: bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends ffmpeg
+          sudo apt-get install -yq --no-install-recommends ffmpeg poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           # The runner already has the libraries Chromium needs.
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/chromium.zip" \

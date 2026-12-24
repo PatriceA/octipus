@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quick-ask-open"
+description = "Enables the quick_ask_open command without any pre-configured scope."
+commands.allow = ["quick_ask_open"]
+
+[[permission]]
+identifier = "deny-quick-ask-open"
+description = "Denies the quick_ask_open command without any pre-configured scope."
+commands.deny = ["quick_ask_open"]

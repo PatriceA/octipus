@@ -21,7 +21,7 @@ use octipus_agent::agent_manager::{AgentContext, AgentEvent, AgentEventKind, Age
 use octipus_agent::root_turn::{
     TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
 };
-use octipus_agent::swarm::ChildResult;
+use octipus_agent::swarm::{ChildResult, DetachedChildren, PgSwarmStore, SwarmStore as _};
 use octipus_models::registry::{KeyVault, ModelConfigRow, resolve_model_key};
 use octipus_models::{
     ClassifiedError, Completion, FailoverReason, RecoveryAction, Request, Role, Usage,
@@ -355,6 +355,7 @@ pub(crate) async fn complete(
     row: &ModelConfigRow,
     session: Option<&str>,
     turn: Option<&CliTurn>,
+    media: Option<&crate::chat_media::Scope>,
     req: &Request,
 ) -> Result<Completion, ClassifiedError> {
     let tool = cli_tool_for(&row.model_id)
@@ -428,7 +429,10 @@ pub(crate) async fn complete(
         };
         return Ok(answer(a.content, usage, a.model, started));
     }
-    agent_run(state, row, session, turn, req, binary, started, owner).await
+    agent_run(
+        state, row, session, turn, media, req, binary, started, owner,
+    )
+    .await
 }
 
 /// `toolConfig.buildEnv(settings)` for the z.ai GLM / Kimi variants; empty
@@ -456,6 +460,7 @@ async fn agent_run(
     row: &ModelConfigRow,
     session: Option<&str>,
     turn: Option<&CliTurn>,
+    media: Option<&crate::chat_media::Scope>,
     req: &Request,
     binary: PathBuf,
     started: Instant,
@@ -529,6 +534,9 @@ async fn agent_run(
         profile.as_ref(),
         sess.as_ref(),
     )?;
+    let (images, unsupplied) = crate::chat_media::cli_images(state, media, req)
+        .await
+        .map_err(fatal)?;
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let worker_setup = WorkerSetup {
         agent_id: agent_id.clone(),
@@ -550,7 +558,7 @@ async fn agent_run(
         workspace_cwd: cwd.clone(),
         borrowed_project,
         worktree_cwd: worktree,
-        images: Vec::new(),
+        images,
         connection: None,
         prompt_dumps: false,
         shell_guard: flag("agent.cliShellGuard") != Some(false) && exe.is_some(),
@@ -630,7 +638,12 @@ async fn agent_run(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .pop_if(|m| m.role == "user")
-        .map(|m| m.content);
+        .map(|m| {
+            std::iter::once(m.content)
+                .chain(unsupplied)
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
     // Guidance sent while the vendor CLI runs reaches it as live input
     // (`CliAgentRun.steer`): the agent's loop, a root's or a child's, only
     // drains its queue between calls.
@@ -835,6 +848,16 @@ fn ok<T: Send + 'static>(v: T) -> BoxFuture<'static, T> {
 }
 
 impl Host {
+    /// The children that this agent's `spawn_child` calls started.
+    fn children(&self) -> Option<Arc<DetachedChildren>> {
+        self.state
+            .upgrade()?
+            .agents
+            .get()?
+            .swarm
+            .children_of(&self.agent_id)
+    }
+
     fn publish(&self, kind: TurnEventKind, data: Value) {
         let Some(state) = self.state.upgrade() else {
             return;
@@ -1686,24 +1709,41 @@ impl RunHost for Host {
             background_ask: p["background"] == "ask",
         })
     }
-    // ponytail: detached children are awaited by spawn_child itself (zero
-    // detach cap), so the run has none to collect.
     fn detached_count(&self) -> usize {
-        0
+        self.children().map_or(0, |c| c.count())
     }
     fn detached_list(&self) -> Vec<PendingDetached> {
-        Vec::new()
+        let list = self.children().map(|c| c.list()).unwrap_or_default();
+        list.into_iter()
+            .map(|p| PendingDetached {
+                child_id: p.child_id,
+                topic: p.info.topic,
+                running_ms: p.running_ms,
+            })
+            .collect()
     }
     fn take_notices(&self) -> Vec<String> {
-        Vec::new()
+        self.children()
+            .map(|c| c.take_notices())
+            .unwrap_or_default()
     }
     fn auto_collect_timeout(&self) -> Duration {
-        Duration::ZERO
+        self.children()
+            .map_or(Duration::ZERO, |c| c.finalize_timeout())
     }
-    fn collect_all(&self, _timeout: Duration) -> BoxFuture<'_, Vec<ChildResult>> {
-        ok(Vec::new())
+    fn collect_all(&self, timeout: Duration) -> BoxFuture<'_, Vec<ChildResult>> {
+        Box::pin(async move {
+            match self.children() {
+                Some(c) => c.collect_all(timeout).await,
+                None => Vec::new(),
+            }
+        })
     }
-    fn cancel_all(&self, _reason: &str) {}
+    fn cancel_all(&self, reason: &str) {
+        if let Some(c) = self.children() {
+            c.cancel_all(reason);
+        }
+    }
     /// `cancelWaits(agentId)`: the run's pending approvals expire, which
     /// releases their waiters as unapproved.
     fn cancel_waits(&self) {
@@ -1715,7 +1755,7 @@ impl RunHost for Host {
         });
     }
     fn redeliver_last(&self) -> usize {
-        0
+        self.children().map_or(0, |c| c.redeliver_last())
     }
     fn interrupt_waits(&self) {
         if let Some(state) = self.state.upgrade()
@@ -1724,8 +1764,11 @@ impl RunHost for Host {
             host.swarm.interrupt_waits(&self.agent_id);
         }
     }
-    fn mark_collected(&self, _node_id: String) -> BoxFuture<'_, Result<(), String>> {
-        ok(Ok(()))
+    fn mark_collected(&self, node_id: String) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let store = PgSwarmStore::new(self.db.clone());
+            store.mark_collected(&node_id).await
+        })
     }
     fn inline_ui_repair(&self, _text: String) -> BoxFuture<'_, Result<Option<String>, String>> {
         ok(Ok(None))

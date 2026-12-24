@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::project_folder::{Error as ProjectError, checkout};
 
 /// What `maintenance_inspect` reads at most (a file larger than this is refused).
 pub(crate) const INSPECT_LIMIT: u64 = 2 * 1024 * 1024;
@@ -279,6 +280,7 @@ pub(crate) async fn run(
         )));
     }
     reserve_maintenance_paths(
+        state,
         db,
         &host,
         &ctx.user_id,
@@ -465,61 +467,137 @@ pub(crate) async fn release_claims(db: &PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// `companionCheckout(path)`: the nearest enclosing git checkout of the real
-/// path, else the real path itself.
-pub(crate) fn checkout(path: &str) -> std::io::Result<String> {
-    let real = std::fs::canonicalize(path)?;
-    let mut at = real.as_path();
-    while let Some(parent) = at.parent() {
-        if at.join(".git").exists() {
-            return Ok(at.to_string_lossy().into_owned());
-        }
-        at = parent;
-    }
-    Ok(real.to_string_lossy().into_owned())
-}
-
 fn path_of(resource: &str) -> Option<&str> {
     resource
         .strip_prefix("checkout:")
         .or_else(|| resource.strip_prefix("maintenance-root:"))
 }
 
-/// Two resources collide when equal or one directory holds the other.
+/// The environment and path of a checkout on another machine.
+fn remote_of(resource: &str) -> Option<(&str, &str)> {
+    resource.strip_prefix("remote:")?.split_once(":/")
+}
+
+/// Two resources collide when equal or one directory holds the other on the
+/// same machine.
 pub(crate) fn overlaps(a: &str, b: &str) -> bool {
+    let nested = |x: &str, y: &str| is_inside(x, y) || is_inside(y, x);
     a == b
-        || matches!((path_of(a), path_of(b)), (Some(x), Some(y)) if is_inside(x, y) || is_inside(y, x))
+        || matches!((path_of(a), path_of(b)), (Some(x), Some(y)) if nested(x, y))
+        || matches!((remote_of(a), remote_of(b)), (Some(x), Some(y))
+            if x.0 == y.0 && nested(&format!("/{}", x.1), &format!("/{}", y.1)))
+}
+
+/// The checkout the action's session works in, to claim; `Err(reason)`: the
+/// action waits, or it failed because its folder is not its owner's, for
+/// which it would wait forever.
+async fn own_checkout(
+    state: &AppState,
+    tx: &mut sqlx::PgTransaction<'_>,
+    action: &str,
+    (user, ws, session): (&str, Option<&str>, &str),
+) -> Result<Result<Option<String>, String>, sqlx::Error> {
+    let why = match checkout(state, tx, user, ws, session).await {
+        Ok(folder) => return Ok(Ok(folder)),
+        Err(ProjectError::Failed(why)) => {
+            tracing::error!(session, "The project folder cannot be checked: {why}");
+            return Ok(Err(
+                "Waiting: the project folder cannot be checked".to_owned()
+            ));
+        }
+        Err(ProjectError::Refused(why)) => format!("Failed: {why}"),
+    };
+    sqlx::query(
+        "UPDATE companion_actions SET status = 'failed', result = $2, updated_at = now()
+          WHERE id = $1::uuid AND status = 'queued'",
+    )
+    .bind(action)
+    .bind(&why)
+    .execute(&mut **tx)
+    .await?;
+    Ok(Err(why))
+}
+
+/// Whether another session at work holds one of `resources` without a claim.
+/// A session's context is its user's, so only what that user may do counts.
+async fn held_by_peers(
+    state: &AppState,
+    tx: &mut sqlx::PgTransaction<'_>,
+    host: Option<&Host>,
+    session: &str,
+    resources: &[String],
+) -> Result<bool, sqlx::Error> {
+    let peers: Vec<(bool, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT coalesce(s.context->>'companionMaintenance', 'false') <> 'false', s.user_id::text,
+                s.workspace_id::text, s.id::text
+           FROM sessions s WHERE s.id <> $1::uuid
+            AND EXISTS (SELECT 1 FROM companion_session_links l WHERE l.session_id = s.id AND l.active AND l.ownership = 'owner')
+            AND (EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.status = 'running')
+              OR EXISTS (SELECT 1 FROM pipelines p WHERE p.session_id = s.id AND p.status IN ('running','awaiting_approval')))",
+    )
+    .bind(session)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (peer_maintenance, owner, peer_ws, peer) in peers {
+        if peer_maintenance
+            && resources.iter().any(|r| r.starts_with("maintenance:"))
+            && host.is_some_and(|h| h.runtime(&owner).is_ok())
+        {
+            return Ok(true);
+        }
+        match checkout(state, tx, &owner, peer_ws.as_deref(), &peer).await {
+            Ok(Some(key)) => {
+                if resources.iter().any(|r| overlaps(r, &key)) {
+                    return Ok(true);
+                }
+            }
+            Ok(None) | Err(ProjectError::Refused(_)) => {}
+            Err(ProjectError::Failed(why)) => {
+                tracing::error!(
+                    session = peer,
+                    "The project folder cannot be checked: {why}"
+                );
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `reserveCompanionPaths`, called with the `dispatch` claim mutex held:
 /// `Ok(None)` and the action's paths are claimed; `Some(reason)` it waits.
+/// It takes no other connection than `tx`: read `host` before the transaction
+/// begins, which also loads the settings a first time.
 ///
 /// # Errors
 /// A failed query.
 pub(crate) async fn reserve(
+    state: &AppState,
     tx: &mut sqlx::PgTransaction<'_>,
     host: Option<&Host>,
     action: &str,
-) -> Result<Option<&'static str>, sqlx::Error> {
+) -> Result<Option<String>, sqlx::Error> {
     const BUSY: &str =
         "Waiting: another supervised execution owns this checkout or maintenance runtime";
+    let busy = || Ok(Some(BUSY.to_owned()));
     let found: Option<(String, bool, Option<String>, String)> = sqlx::query_as(
         "SELECT a.session_id::text, coalesce(s.context->>'companionMaintenance', 'false') <> 'false',
-                s.context->>'projectPath', g.user_id::text
+                g.workspace_id::text, g.user_id::text
            FROM companion_actions a JOIN sessions s ON s.id = a.session_id
            JOIN companion_goals g ON g.id = a.goal_id WHERE a.id = $1::uuid",
     )
     .bind(action)
     .fetch_optional(&mut **tx)
     .await?;
-    let Some((session, maintenance, project, user)) = found else {
-        return Ok(Some(BUSY));
+    let Some((session, maintenance, ws, user)) = found else {
+        return busy();
     };
     let mut resources: Vec<String> = Vec::new();
     if maintenance {
         let Some(runtime) = host.and_then(|h| h.runtime(&user).ok()) else {
             return Ok(Some(
-                "Waiting: the maintenance runtime is not configured, or its directory changed",
+                "Waiting: the maintenance runtime is not configured, or its directory changed"
+                    .to_owned(),
             ));
         };
         resources.push(format!("maintenance:{user}"));
@@ -529,21 +607,10 @@ pub(crate) async fn reserve(
                 .iter()
                 .map(|r| format!("maintenance-root:{r}")),
         );
-    } else if let Some(path) = project {
-        if let Ok(c) = checkout(&path) {
-            resources.push(format!("checkout:{c}"));
-        } else {
-            // Waiting would hold the queue forever for a path that cannot be resolved.
-            const GONE: &str = "Failed: the project path cannot be resolved";
-            sqlx::query(
-                "UPDATE companion_actions SET status = 'failed', result = $2, updated_at = now()
-                      WHERE id = $1::uuid AND status = 'queued'",
-            )
-            .bind(action)
-            .bind(GONE)
-            .execute(&mut **tx)
-            .await?;
-            return Ok(Some(GONE));
+    } else {
+        match own_checkout(state, tx, action, (&user, ws.as_deref(), &session)).await? {
+            Ok(own) => resources.extend(own),
+            Err(waits) => return Ok(Some(waits)),
         }
     }
     if resources.is_empty() {
@@ -559,28 +626,10 @@ pub(crate) async fn reserve(
         .iter()
         .any(|(r, s)| *s != session && resources.iter().any(|x| overlaps(x, r)))
     {
-        return Ok(Some(BUSY));
+        return busy();
     }
-    let peers: Vec<(bool, Option<String>)> = sqlx::query_as(
-        "SELECT coalesce(s.context->>'companionMaintenance', 'false') <> 'false', s.context->>'projectPath'
-           FROM sessions s WHERE s.id <> $1::uuid
-            AND EXISTS (SELECT 1 FROM companion_session_links l WHERE l.session_id = s.id AND l.active AND l.ownership = 'owner')
-            AND (EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.status = 'running')
-              OR EXISTS (SELECT 1 FROM pipelines p WHERE p.session_id = s.id AND p.status IN ('running','awaiting_approval')))",
-    )
-    .bind(&session)
-    .fetch_all(&mut **tx)
-    .await?;
-    for (peer_maintenance, peer_project) in peers {
-        if peer_maintenance && resources.iter().any(|r| r.starts_with("maintenance:")) {
-            return Ok(Some(BUSY));
-        }
-        if let Some(Ok(c)) = peer_project.as_deref().map(checkout) {
-            let key = format!("checkout:{c}");
-            if resources.iter().any(|r| overlaps(r, &key)) {
-                return Ok(Some(BUSY));
-            }
-        }
+    if held_by_peers(state, tx, host, &session, &resources).await? {
+        return busy();
     }
     for resource in resources {
         sqlx::query(
@@ -602,12 +651,13 @@ pub(crate) async fn reserve(
 /// # Errors
 /// A failed query.
 pub(crate) async fn reserve_maintenance_paths(
+    state: &AppState,
     db: &PgPool,
     host: &Host,
     user: &str,
     workspace: Option<&str>,
     session: &str,
-) -> Result<Option<&'static str>, sqlx::Error> {
+) -> Result<Option<String>, sqlx::Error> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT id FROM companion_claim_mutex WHERE id = 'dispatch' FOR UPDATE")
         .fetch_one(&mut *tx)
@@ -623,8 +673,8 @@ pub(crate) async fn reserve_maintenance_paths(
     .fetch_optional(&mut *tx)
     .await?;
     let out = match action {
-        Some(id) => reserve(&mut tx, Some(host), &id).await?,
-        None => Some("Waiting: this session has no Companion action"),
+        Some(id) => reserve(state, &mut tx, Some(host), &id).await?,
+        None => Some("Waiting: this session has no Companion action".to_owned()),
     };
     if out.is_none() {
         tx.commit().await?;
@@ -704,18 +754,5 @@ mod tests {
         // A path swapped for a symlink after resolution is not followed.
         std::os::unix::fs::symlink(root.join("f"), root.join("l")).unwrap();
         assert!(read_path(&root.join("l").to_string_lossy()).is_err());
-    }
-
-    #[test]
-    fn checkout_is_the_enclosing_git_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
-        std::fs::create_dir_all(root.join("repo/.git")).unwrap();
-        std::fs::create_dir_all(root.join("repo/src/deep")).unwrap();
-        std::fs::create_dir_all(root.join("loose")).unwrap();
-        let repo = root.join("repo").to_string_lossy().into_owned();
-        assert_eq!(checkout(&format!("{repo}/src/deep")).unwrap(), repo);
-        let loose = root.join("loose").to_string_lossy().into_owned();
-        assert_eq!(checkout(&loose).unwrap(), loose);
     }
 }

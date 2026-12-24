@@ -645,8 +645,10 @@ export class OctipusTuiApp {
     const rows = Array.isArray(data) ? data.filter(isHistoryRow) : [];
     this.messages.reset();
     this.subagents.reset();
-    for (const m of rows) this.messages.push(toChatMessage(m));
+    const messages = rows.map(toChatMessage);
+    for (const m of messages) this.messages.push(m);
     this.older.replayed(rows);
+    void this.older.loadImages(messages);
     this.messages.scrollToBottom();
     this.pushMessage('system', `Session ${this.sessionId.slice(0, 8)} · ${rows.length} message${rows.length === 1 ? '' : 's'} replayed.`);
   }
@@ -918,9 +920,8 @@ export class OctipusTuiApp {
     }
     if (this.sessionId !== from) return; // switched sessions while uploading
     this.sessionId = prepared.sessionId;
-    const content = [text, ...prepared.uploaded.map(file => `Attached file: ${file.path}`)].join('\n\n');
     const refs = prepared.uploaded.map(file => ({ path: file.path }));
-    if (this.adapter.sendChat(prepared.sessionId, content, this.projectPath, refs, mode, turnId)) return;
+    if (this.adapter.sendChat(prepared.sessionId, text, this.projectPath, refs, mode, turnId)) return;
     // The connection went while uploading: the turn never started here.
     if (this.turn?.turnId === turnId) { this.turn = null; this.showState(); }
     this.pushMessage('system', 'Not sent yet: the connection went while the image uploaded.');

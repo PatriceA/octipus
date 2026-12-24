@@ -1,11 +1,12 @@
 'use client';
 
-import { memo, useState, useSyncExternalStore } from 'react';
+import { memo, useRef, useState, useSyncExternalStore } from 'react';
 import { type CompanionAppearance, type CompanionState, DEFAULT_COMPANION_APPEARANCE, isCompanionAppearance } from '../../../src/shared/companion';
 import { companionArtwork } from '../../../src/shared/companion-artwork';
 import {
   characters, type CompanionCharacterPreference, useDesktopCompanion,
 } from './desktop-presence-store';
+import { BLINK_EVERY_MS, useBeat, useBlink, useLean, useOnScreen } from './companion-motion';
 import './companion-avatar.css';
 
 export type { CompanionState };
@@ -27,7 +28,7 @@ const motionFrame: Partial<Record<CompanionState, string>> = { working: 'working
 
 /** The account keeps its custom artwork. This device may show a selected Studio character for its own companion. */
 export const CompanionAvatar = memo(function CompanionAvatar({
-  state = 'idle', animated = false, size = 36, appearance, own = false, character,
+  state = 'idle', animated = false, size = 36, appearance, own = false, character, followPointer = false,
 }: {
   state?: CompanionState;
   animated?: boolean;
@@ -45,18 +46,26 @@ export const CompanionAvatar = memo(function CompanionAvatar({
   const preference = character ?? device;
   const mascot = preference !== 'account' && characters.includes(preference) ? preference
     : own && look.form === DEFAULT_COMPANION_APPEARANCE.form && look.color === DEFAULT_COMPANION_APPEARANCE.color ? 'pebble' : undefined;
-  const sequence = motionFrame[state];
-  const shouldMove = animated && permitsMotion && allowMotion;
+  const image = useRef<HTMLImageElement>(null);
+  const onScreen = useOnScreen(image, animated);
+  const shouldMove = animated && permitsMotion && allowMotion && onScreen;
+  const changed = useBeat(state);
+  const beat = shouldMove ? changed : undefined;
+  const blinking = useBlink(shouldMove && mascot ? BLINK_EVERY_MS[state] : undefined);
+  useLean(image, shouldMove && followPointer);
+  // The sparkle of `attention` is the celebration; a blink is the idle loop.
+  const sequence = beat === 'celebrate' ? 'attention' : motionFrame[state] ?? (blinking ? 'idle' : undefined);
   const portrait = companionArtwork(look);
   const artwork = mascot ? `/desktop-companion/${mascot}/${shouldMove && sequence ? `${sequence}.webp` : 'still.png'}` : portrait;
   const rendered = artwork === unavailable ? portrait : artwork;
   const studioArtwork = !!mascot && rendered === artwork;
   const animatePortrait = shouldMove && !studioArtwork && (state === 'working' || state === 'listening');
-  const moving = animatePortrait || (shouldMove && studioArtwork && !!sequence);
-  return <img src={rendered} width={size} height={size} alt="" aria-hidden="true"
+  const moving = animatePortrait || !!beat || (shouldMove && studioArtwork && !!sequence);
+  return <img ref={image} src={rendered} width={size} height={size} alt="" aria-hidden="true"
     className={`octi-companion natural-companion${studioArtwork ? ' studio-companion' : ''}${animatePortrait ? ' animated' : ''}`}
     data-state={state} data-form={look.form} data-color={look.color} data-motion={moving ? 'on' : 'off'}
     data-character={studioArtwork ? mascot : undefined}
+    data-beat={beat} data-follow={shouldMove && followPointer ? '' : undefined}
     onError={() => { if (rendered === artwork && artwork !== portrait) setUnavailable(artwork); }}
     draggable={false} />;
 });

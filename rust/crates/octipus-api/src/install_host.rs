@@ -38,7 +38,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::routes::voice::engines::LEVEL_LABELS;
+use crate::protection_policy::refusal;
 use crate::routes::voice::speech::is_private_endpoint;
 
 pub(crate) mod decision;
@@ -128,6 +128,24 @@ impl InstallHost {
 
     fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).filter(|v| !v.is_empty()).cloned()
+    }
+
+    pub(crate) fn db(&self) -> &PgPool {
+        &self.db
+    }
+
+    /// A text setting that is not empty.
+    pub(crate) fn setting(&self, key: &str) -> Option<String> {
+        self.service
+            .get(key)?
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// A whole-number setting.
+    pub(crate) fn number(&self, key: &str) -> Option<u64> {
+        self.service.get(key)?.as_u64()
     }
 
     /// `vault.getByName('system', name)`; a failure reads as no secret.
@@ -307,15 +325,6 @@ impl InstallHost {
             tracing::error!(%err, model = call.model_name, "Usage persistence failed");
         }
     }
-}
-
-/// `ProtectionRoutingError`'s message.
-pub(crate) fn refusal(level: i64, what: &str) -> String {
-    let label = LEVEL_LABELS[usize::try_from(level.clamp(1, 4) - 1).unwrap_or(0)];
-    format!(
-        "This conversation holds {} content (protection level {level}), which stays on local models, and {what}. Bind a local model (Models page) or start a new conversation for other work.",
-        label.to_lowercase()
-    )
 }
 
 impl KeyVault for InstallHost {
@@ -534,7 +543,7 @@ impl VisionHost for InstallHost {
         if self.runs_on_premises(row, None) {
             return Ok(None);
         }
-        let rows = if self
+        let mut rows = if self
             .registry
             .may_use_install_models(user_id)
             .await
@@ -547,6 +556,8 @@ impl VisionHost for InstallHost {
             Ok(Vec::new())
         }
         .map_err(|e| e.to_string())?;
+        crate::protection_policy::Policy::read(|key| self.service.get(key).cloned())
+            .sort(&mut rows);
         rows.into_iter()
             .filter(|r| {
                 r.is_enabled && r.supports_vision && !r.model_id.to_lowercase().contains("embed")
@@ -554,7 +565,7 @@ impl VisionHost for InstallHost {
             .map(model_row)
             .find(|r| self.runs_on_premises(r, None))
             .map(Some)
-            .ok_or_else(|| refusal(level, "no local model is bound"))
+            .ok_or_else(|| refusal(level, "no local model that reads images is set up"))
     }
     async fn assert_may_leave(
         &self,
@@ -675,21 +686,18 @@ impl VisionToolHost for InstallHost {
         path: &str,
         mime_type: &str,
         name: &str,
-        _ctx: &ToolContext,
+        ctx: &ToolContext,
     ) -> Result<String, String> {
-        // ponytail: plain text only; port the document processor's
-        // `extractText` (PDF, OCR, office formats) with documents ingest.
-        let text = mime_type.starts_with("text/")
-            || ["application/json", "application/xml"].contains(&mime_type);
-        if !text {
-            return Err(format!(
-                "Reading the text of {name} ({mime_type}) is not available on this backend yet."
-            ));
-        }
-        tokio::fs::read(path)
-            .await
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .map_err(|e| e.to_string())
+        let level = self.carried_level(Some(&ctx.session_id)).await;
+        crate::routes::documents_worker::text_for_turn(
+            self,
+            std::path::Path::new(path),
+            mime_type,
+            name,
+            &ctx.user_id,
+            level,
+        )
+        .await
     }
 }
 
@@ -746,13 +754,9 @@ mod tests {
 
     #[test]
     fn refusal_names_the_level_like_node() {
-        assert_eq!(
-            refusal(3, "m is not a local model"),
-            format!(
-                "This conversation holds {} content (protection level 3), which stays on local models, and m is not a local model. Bind a local model (Models page) or start a new conversation for other work.",
-                LEVEL_LABELS[2].to_lowercase()
-            )
-        );
+        assert!(refusal(3, "m is not a local model").starts_with(
+            "This conversation holds confidential content (protection level 3), which stays on local models, and m is not a local model. Set one up on the Models page"
+        ));
         assert_eq!(funding(Some("install")), Some(Funding::Install));
         assert_eq!(funding(Some("x")), None);
     }

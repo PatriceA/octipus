@@ -79,7 +79,8 @@ impl Fake {
                     async move {
                         rec.lock().unwrap().push(body.clone());
                         // The first entry whose `when` (if any) is in the
-                        // request's last message; `delay_ms` holds the reply.
+                        // request's last message; `delay_ms` holds the reply,
+                        // `status` is an error instead of one.
                         let last = body["messages"]
                             .as_array()
                             .and_then(|m| m.last())
@@ -99,6 +100,11 @@ impl Fake {
                         .unwrap_or_else(|| json!({"content": "done"}));
                         if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
                             tokio::time::sleep(Duration::from_millis(ms)).await;
+                        }
+                        if let Some(code) = msg.get("status").and_then(Value::as_u64) {
+                            let code = StatusCode::from_u16(code.try_into().unwrap()).unwrap();
+                            return (code, axum::Json(json!({"error": {"message": "scripted"}})))
+                                .into_response();
                         }
                         let mut calls = msg.get("tool_calls").cloned();
                         // `$CHILD`: the id in the spawn reply just received.
@@ -814,7 +820,11 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
         ("b", "browser__open"),
         ("d", "data__csv_query"),
     ] {
-        assert_eq!(results[id], format!("Tool not found: {name}"));
+        let text = &results[id];
+        assert!(
+            text.starts_with(&format!("Tool not found: {name}. ")),
+            "{text}"
+        );
     }
     assert!(results["bad"].contains("path"), "{}", results["bad"]);
     assert!(results["ok"].contains("tasks"), "{}", results["ok"]);
@@ -883,8 +893,13 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
     assert!(results["s"].contains("native-worker"), "{}", results["s"]);
     assert!(results["t"].contains("tasks"), "{}", results["t"]);
     assert!(!results["k"].contains(STUB), "{}", results["k"]);
-    assert_eq!(results["g"], "Tool not found: git__status");
-    assert_eq!(results["im"], "Tool not found: imagegen__generate_image");
+    for (id, name) in [("g", "git__status"), ("im", "imagegen__generate_image")] {
+        let text = &results[id];
+        assert!(
+            text.starts_with(&format!("Tool not found: {name}. ")),
+            "{text}"
+        );
+    }
     let embeds = fake.embeds.lock().unwrap().clone();
     assert_eq!(embeds.len(), 1, "{embeds:?}");
     assert_eq!(
@@ -1833,6 +1848,76 @@ async fn root_turn_pseudonymizes_at_provider_dispatch_issue67() {
     drop(pg);
 }
 
+/// Level 3 with `protection.remoteAtLevel3`: a local model names what
+/// identifies someone, the API model gets placeholders, the answer the real
+/// values. A local model that fails lets nothing out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn confidential_turn_is_anonymized_by_the_local_model_before_it_leaves() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    // The anonymizer's calls hold `<text>`; every one gets the same list.
+    let list = || json!({"when": "<text>", "content": "{\"values\":[{\"type\":\"PERSON\",\"text\":\"Xiomara\"},{\"type\":\"ORG\",\"text\":\"Zephyrwerk\"}]}"});
+    let mut script: Vec<Value> = std::iter::repeat_with(list).take(40).collect();
+    script.push(json!({"when": "ANON-RUN", "content": "[PERSON_1] works at [ORG_1]."}));
+    let fake = Fake::start(script).await;
+    seed(&pool, &fake, root.path()).await;
+    let modules = json!(["protection"]).to_string();
+    setting(&pool, "modules.enabled", &modules, "json").await;
+    setting(&pool, "protection.remoteAtLevel3", "true", "boolean").await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+               SELECT 'local-model', provider, 'local-model', endpoint,
+                      jsonb_set(metadata, '{{dataPolicy,hosting}}', '\"local\"'), true, true
+               FROM model_config WHERE name = 'chat-model';
+             UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "ANON-RUN what does Xiomara do at Zephyrwerk?").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = |model: &str| -> Vec<String> {
+        fake.chats
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c["model"] == model)
+            .map(|c| c["messages"].to_string())
+            .collect()
+    };
+    let (read, left) = (sent("local-model"), sent("chat-model"));
+    assert!(read.iter().any(|m| m.contains("Xiomara")), "{read:?}");
+    assert!(!left.is_empty(), "{body}");
+    for m in &left {
+        assert!(!m.contains("Xiomara") && !m.contains("Zephyrwerk"), "{m}");
+    }
+    assert!(left[0].contains("[PERSON_1]") && left[0].contains("[ORG_1]"));
+    assert!(
+        body.to_string().contains("Xiomara works at Zephyrwerk."),
+        "{body}"
+    );
+
+    // The local model does not answer: nothing leaves.
+    exec(
+        &pool,
+        "UPDATE model_config SET endpoint = 'http://127.0.0.1:9/v1' WHERE name = 'local-model'",
+    )
+    .await;
+    let (_, body) = chat(&app, "ANON-RUN and Theodora?").await;
+    assert_eq!(sent("chat-model").len(), left.len(), "{body}");
+    let said = body.to_string();
+    assert!(
+        said.contains("local-model") && said.contains("nothing was sent"),
+        "{body}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Review 553448b9 #2: a child that outlives its wall cap is stopped by the
 /// timeout: its agent leaves `running` and its attempt is recorded failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2548,6 +2633,13 @@ async fn a_secret_goes_from_its_card_into_the_vault_and_not_to_the_agent() {
     let path = format!("/api/chat/approvals/{id}/secret");
     let (status, _) = request(&app, "POST", &path, json!({ "value": " " })).await;
     assert_ne!(status, StatusCode::OK);
+    // A reference that leads nowhere is not taken, and the card stays.
+    let broken = json!({ "value": "op://Work/Weather/key" });
+    let (status, refused) = request(&app, "POST", &path, broken).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let why = refused["error"].as_str().unwrap();
+    assert!(why.contains("OP_SERVICE_ACCOUNT_TOKEN"), "{why}");
+    assert!(!answer.is_finished());
     let body = json!({ "value": VALUE, "connect": true });
     let (status, done) = request(&app, "POST", &path, body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{done}");

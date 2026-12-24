@@ -1181,6 +1181,11 @@ impl CliAgentRun {
                     merged
                 };
             }
+            let late = collected.iter().any(|r| r.status == ChildStatus::Timeout);
+            if self.host.detached_count() > 0 && !collected.is_empty() && !late {
+                // The merge turn started them.
+                return self.settle_detached(result, buffered).await;
+            }
             if self.host.detached_count() > 0 {
                 tracing::warn!(agent = %self.agent_id, "Cancelling detached children still pending at CLI completion");
                 self.host

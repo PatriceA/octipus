@@ -456,8 +456,19 @@ impl GitLanes {
         let p = path.to_string_lossy().into_owned();
         git(
             &self.repo,
-            &["worktree", "add", "-B", &Self::branch(item), &p, base],
+            &[
+                "worktree",
+                "add",
+                "--no-checkout",
+                "-B",
+                &Self::branch(item),
+                &p,
+                base,
+            ],
         )?;
+        // The files, by the settings that were judged.
+        git(&path, &crate::swarm::worktree::CHECKOUT_WORKTREE)
+            .inspect_err(|_| self.remove(item))?;
         Ok(path)
     }
 
