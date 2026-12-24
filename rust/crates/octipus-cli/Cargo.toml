@@ -35,6 +35,8 @@ yaml-rust2 = "0.13"
 octipus-db.workspace = true
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 uuid.workspace = true
+regex = "1"
+sha1.workspace = true
 
 [lints]
 workspace = true
