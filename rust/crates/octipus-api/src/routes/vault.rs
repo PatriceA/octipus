@@ -169,6 +169,14 @@ fn one_row(text: String) -> Result<Value, Failure> {
     Ok(rows(&[text])?.pop().unwrap_or(Value::Null))
 }
 
+/// A reference that cannot be read is not saved.
+fn bad_reference(why: &str) -> Reply {
+    Reply::status(
+        StatusCode::BAD_REQUEST,
+        json!({ "error": format!("This reference could not be read. {why}") }),
+    )
+}
+
 pub(crate) fn sealed(
     keys: &VaultKeys,
     row: VaultKeyRow<'_>,
@@ -290,8 +298,30 @@ pub(crate) async fn get_by_name(
     read_entry(db, keys, owner, row).await
 }
 
+/// [`get_by_name`], but a reference as it is stored, not what it leads to.
+pub(crate) async fn get_stored(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    let row = stored(
+        db,
+        "name = $1 AND user_id = $2 AND scope = $3::vault_scope AND is_active",
+        name,
+        owner,
+        None,
+    )
+    .await?;
+    match row {
+        Some(row) => read_text(db, keys, owner, &row, false).await,
+        None => Ok(None),
+    }
+}
+
 /// Diagnostic reads follow `getByName(owner, name, {workspaceId})`, including
 /// workspace precedence and the normal read audit, without tool ACL checks.
+/// The value is only good for hiding it: see [`Reading::Hiding`].
 pub(crate) async fn get_by_name_scoped(
     db: &PgPool,
     keys: &VaultKeys,
@@ -309,7 +339,7 @@ pub(crate) async fn get_by_name_scoped(
         workspace_id,
     )
     .await?;
-    read_entry(db, keys, owner, row).await
+    read_entry_of(db, keys, owner, row, Reading::Hiding).await
 }
 
 /// Who is consuming a named vault entry.
@@ -471,7 +501,7 @@ pub(crate) async fn get_login_authorized(
                 .as_ref()
                 .is_none_or(|l| l.is_empty() || agent_id.is_some_and(|a| l.iter().any(|x| x == a)))
     });
-    read_entry_of(db, keys, owner, row, true).await
+    read_entry_of(db, keys, owner, row, Reading::Login).await
 }
 
 /// `readEntry`: decrypt (re-encrypting a legacy row), count and audit the
@@ -482,20 +512,60 @@ async fn read_entry(
     owner: &str,
     row: Option<Stored>,
 ) -> Result<Option<String>, Failure> {
-    read_entry_of(db, keys, owner, row, false).await
+    read_entry_of(db, keys, owner, row, Reading::Value).await
 }
 
-/// [`read_entry`]; `login` reads a Login row (and only a Login row).
+/// What a read of an entry is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Reading {
+    /// To use the value; a reference is followed (`secret_refs`).
+    Value,
+    /// The value of a Login row, and only of one.
+    Login,
+    /// To hide the value in a text: a reference that leads nowhere is no error.
+    Hiding,
+}
+
+/// [`read_entry`] for the purpose `reading`.
 async fn read_entry_of(
     db: &PgPool,
     keys: &VaultKeys,
     owner: &str,
     row: Option<Stored>,
-    login: bool,
+    reading: Reading,
 ) -> Result<Option<String>, Failure> {
-    let Some(row) = row.filter(|r| (r.credential_type == "login") == login) else {
+    let Some(row) = row else {
         return Ok(None);
     };
+    let Some(text) = read_text(db, keys, owner, &row, reading == Reading::Login).await? else {
+        return Ok(None);
+    };
+    let entry = (&*row.user_id, &*row.id);
+    Ok(Some(match reading {
+        Reading::Login => text,
+        // Boxed: most entries are no reference, and every caller would carry
+        // the size of it.
+        Reading::Hiding => Box::pin(crate::secret_refs::hidden(db, keys, entry, &text))
+            .await
+            .unwrap_or(text),
+        Reading::Value => Box::pin(crate::secret_refs::resolve(db, keys, entry, &text))
+            .await
+            .map_err(Failure::internal)?,
+    }))
+}
+
+/// `readEntry` up to the decrypted text, a reference as it is; `login` reads a
+/// Login row (and only a Login row).
+async fn read_text(
+    db: &PgPool,
+    keys: &VaultKeys,
+    owner: &str,
+    row: &Stored,
+    login: bool,
+) -> Result<Option<String>, Failure> {
+    if (row.credential_type == "login") != login {
+        return Ok(None);
+    }
     if row.expired {
         return Ok(None);
     }
@@ -1344,7 +1414,10 @@ pub(crate) async fn create(
         return Ok(login_conflict());
     }
     let keys = native.vault_keys().await?;
-    if get_by_name(db, &keys, owner, name).await?.is_some() {
+    if let Some(why) = crate::secret_refs::refusal(db, &keys, owner, value).await {
+        return Ok(bad_reference(&why));
+    }
+    if get_stored(db, &keys, owner, name).await?.is_some() {
         let existing: Option<String> = sqlx::query_scalar(
             "SELECT id::text FROM vault WHERE user_id = $1 AND scope = $2::vault_scope AND is_active AND name = $3 LIMIT 1",
         )
@@ -1542,6 +1615,9 @@ pub(crate) async fn update(
                 user_id: user,
                 workspace_id: None,
             };
+            if let Some(why) = crate::secret_refs::refusal(db, &keys, user, v).await {
+                return Ok(bad_reference(&why));
+            }
             Some(sealed(&keys, row, v, true)?)
         }
         None => None,
@@ -1630,8 +1706,8 @@ pub(crate) async fn rotate(
         ));
     }
     // `credentialName(user, id)`: the caller's row, else (admin) a system row.
-    let secret_name: Option<String> = sqlx::query_scalar(
-        "SELECT name FROM vault WHERE id = $1::uuid AND is_active
+    let secret: Option<(String, String)> = sqlx::query_as(
+        "SELECT name, user_id FROM vault WHERE id = $1::uuid AND is_active
            AND ((user_id = $2 AND scope = $3::vault_scope) OR ($4 AND user_id = 'system' AND scope = 'system'))
          ORDER BY (user_id = $2) DESC LIMIT 1",
     )
@@ -1642,6 +1718,11 @@ pub(crate) async fn rotate(
     .fetch_optional(db)
     .await?;
     let keys = native.vault_keys().await?;
+    if let Some((_, owner)) = &secret
+        && let Some(why) = crate::secret_refs::refusal(db, &keys, owner, value).await
+    {
+        return Ok(bad_reference(&why));
+    }
     let owners: &[&str] = if admin { &[user, "system"] } else { &[user] };
     for (i, owner) in owners.iter().enumerate() {
         if type_of(db, owner, &id).await?.as_deref() == Some("login") {
@@ -1675,7 +1756,7 @@ pub(crate) async fn rotate(
         .await?
         .rows_affected();
         if hit > 0 {
-            if secret_name.as_deref().is_some_and(telephony) {
+            if secret.is_some_and(|(name, _)| telephony(&name)) {
                 voice::reset_telephony(Arc::clone(&state));
             }
             return Ok(Reply::ok(json!({ "success": true })));

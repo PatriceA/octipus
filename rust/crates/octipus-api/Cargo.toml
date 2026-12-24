@@ -54,6 +54,7 @@ serde_urlencoded.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 subtle.workspace = true
+tempfile.workspace = true
 # The web:read article extraction of the plugin host API (src/core/web-read).
 html5ever = "0.40"
 markup5ever_rcdom = "=0.40.1"
@@ -76,7 +77,6 @@ whoami = "2"
 yaml-rust2 = "0.13"
 
 [dev-dependencies]
-tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 tokio-tungstenite.workspace = true
 

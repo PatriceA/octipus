@@ -60,6 +60,38 @@ changes. Administrators can approve internal/LAN servers. This permission is
 recorded by the server and cannot be supplied in a setup request. Personal API
 connections cannot be used in shared-space sessions.
 
+## Keep the value in 1Password or Bitwarden
+
+A secret can hold a reference instead of a value. Octipus then reads the value
+when it is used, wherever it uses a secret: providers, channels, API connections
+and MCP servers.
+
+| Service | Enter as the value | Access token, saved as a secret named | Program on the server |
+|---|---|---|---|
+| 1Password | `op://vault/item/field` | `OP_SERVICE_ACCOUNT_TOKEN` | [`op`](https://developer.1password.com/docs/cli/get-started/) 2.18 or later |
+| Bitwarden Secrets Manager | `bws://secret-id`, for another server `bws://vault.bitwarden.eu/secret-id` | `BWS_ACCESS_TOKEN` | [`bws`](https://bitwarden.com/help/secrets-manager-cli/) |
+
+1. Install the program on the machine that runs Octipus. The Octipus image does
+   not contain it.
+2. Create a service account (1Password) or a machine account (Bitwarden) that can
+   read only what agents need, and save its token on the Secrets page.
+3. Save the reference as a secret. Octipus tries it at once and says what is
+   wrong if it cannot be read.
+
+The token always comes from the vault of the person who owns the entry; entries
+of the system use a system secret. A login of `op` or `bws` on the server is
+never used, because everybody with an account here could read through it.
+
+A value is kept in memory for 15 minutes, then read again. After a change in the
+password manager it takes that long until Octipus uses the new value. 1Password
+limits the reads of a service account per day (1,000 on personal and family
+accounts, and one value takes three), so agents cannot ask for every use. If the
+service does not answer after that time, the secret cannot be used until it does.
+
+Bitwarden means Secrets Manager, not the password vault, and its server must have
+a public address. Website Logins and the secrets of a shared space cannot be
+references.
+
 ## Advanced operator configuration (Git and MCP)
 
 Simple HTTP APIs can be configured in the UI above. Operator profiles remain
