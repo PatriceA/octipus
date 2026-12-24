@@ -212,8 +212,9 @@ async fn an_attached_document_arrives_as_its_text() {
     let report = upload(&f.files(), "report.pdf", &pdf(words));
     let scan = upload(&f.files(), "scan.pdf", &pdf(""));
     let broken = upload(&f.files(), "broken.docx", b"not a zip");
+    let damaged = upload(&f.files(), "damaged.pdf", b"not a pdf");
     let app = router(state(&pool));
-    ask(&app, "Summarise", &[&report, &scan, &broken]).await;
+    ask(&app, "Summarise", &[&report, &scan, &broken, &damaged]).await;
 
     let text = last(&fake)["messages"].to_string();
     assert!(text.contains(words), "{text}");
@@ -224,6 +225,9 @@ async fn an_attached_document_arrives_as_its_text() {
     );
     assert!(text.contains("broken.docx (path "), "{text}");
     assert!(text.contains("could not be read: "), "{text}");
+    // Not taken for a scan.
+    assert_eq!(text.matches("No text layer was found").count(), 1, "{text}");
+    assert_eq!(text.matches("could not be read: ").count(), 2, "{text}");
 
     let run = executor(&self::state(&pool), turn()).await.unwrap();
     let read = run("vision__read_document_text", json!({"path": report}))

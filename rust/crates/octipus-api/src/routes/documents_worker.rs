@@ -481,7 +481,7 @@ async fn process_doc(
             extract_structured(path, &doc.original_name, &doc.mime_type).await?
         }
         Strategy::Ocr if doc.mime_type == "application/pdf" => {
-            if let Some(text) = pdf_text(path).await {
+            if let Ok(Some(text)) = pdf_text(path).await {
                 text
             } else {
                 let host = InstallHost::load(state).await.map_err(Failed::from)?;
@@ -557,14 +557,14 @@ async fn process_doc(
 /// or an Office file's content. `None`: a PDF without one (a scan).
 ///
 /// # Errors
-/// An Office file that cannot be read.
+/// A file that cannot be read, or no `pdftotext` to read a PDF.
 pub(crate) async fn stored_text(
     path: &FsPath,
     mime: &str,
     name: &str,
 ) -> Result<Option<String>, String> {
     if mime == "application/pdf" {
-        return Ok(pdf_text(path).await);
+        return pdf_text(path).await;
     }
     extract_structured(path, name, mime)
         .await
@@ -591,8 +591,8 @@ pub(crate) async fn text_for_turn(
         Strategy::Structured => extract_structured(path, name, mime).await,
         Strategy::Text => read_plain(path, name).await,
         Strategy::Ocr if mime == "application/pdf" => match pdf_text(path).await {
-            Some(text) => Ok(text),
-            None => scanned_pdf(host, &gate().await?, path, user).await,
+            Ok(Some(text)) => Ok(text),
+            _ => scanned_pdf(host, &gate().await?, path, user).await,
         },
         Strategy::Ocr => process_image(host, &gate().await?, path, user).await,
     };
@@ -983,33 +983,48 @@ pub(crate) async fn pdf_pages(path: &FsPath) -> Option<u32> {
         .find_map(|l| l.strip_prefix("Pages:")?.trim().parse().ok())
 }
 
-/// `extractPdfText`: text layer, else OCR of the rendered pages.
 /// A PDF's text layer; `None` for a scan.
-async fn pdf_text(path: &FsPath) -> Option<String> {
+///
+/// # Errors
+/// `pdftotext` is missing or cannot read the file: that is not a scan.
+async fn pdf_text(path: &FsPath) -> Result<Option<String>, String> {
     let p = path.to_string_lossy();
     let last = PDF_MAX_PAGES.to_string();
-    if let Some(out) = run_tool(
+    let Some(out) = run_tool(
         "pdftotext",
         &["-layout", "-enc", "UTF-8", "-l", &last, &p, "-"],
         Duration::from_secs(30),
     )
     .await
-    {
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if text.chars().count() > 50 {
-            let pages = pdf_pages(path).await;
-            return Some(match pages {
-                Some(n) if n > PDF_MAX_PAGES => format!(
-                    "{text}\n\n[Truncated: pages {}–{n} of {n} were not extracted ({PDF_MAX_PAGES}-page limit).]",
-                    PDF_MAX_PAGES + 1
-                ),
-                _ => text,
-            });
-        }
-    } else {
-        tracing::warn!(file = %p, "pdftotext failed");
+    else {
+        tracing::warn!(file = %p, "pdftotext is not installed or did not finish");
+        return Err(
+            "pdftotext, which reads PDFs, is not installed on the server or did not finish (install poppler-utils)"
+                .into(),
+        );
+    };
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if text.chars().count() > 50 {
+        return Ok(Some(match pdf_pages(path).await {
+            Some(n) if n > PDF_MAX_PAGES => format!(
+                "{text}\n\n[Truncated: pages {}–{n} of {n} were not extracted ({PDF_MAX_PAGES}-page limit).]",
+                PDF_MAX_PAGES + 1
+            ),
+            _ => text,
+        }));
     }
-    None
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why
+            .lines()
+            .next()
+            .unwrap_or("unknown error")
+            .trim()
+            .to_owned();
+        tracing::warn!(file = %p, %why, "pdftotext failed");
+        return Err(why);
+    }
+    Ok(None)
 }
 
 /// A PDF without a text layer, read page by page through the OCR or Vision lane.

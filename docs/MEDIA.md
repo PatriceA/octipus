@@ -71,7 +71,8 @@ text. Follow-ups replay the PDF as they do images
 hold a PDF go to Google's native endpoint, the others to its compatible one.
 
 Otherwise a PDF, and always a Word, Excel or PowerPoint file, reaches the model
-as its text, at most 64 KB of it; `vision__read_document_text` reads the rest. The turn does
+as its text, at most 64 KB of it; `vision__read_document_text` reads the rest. Reading a PDF's text needs `pdftotext`
+(`poppler-utils`), which the Docker image has. The turn does
 not wait for OCR: a PDF without a text layer is reported as a scan, and the
 agent reads it with that tool when the question needs it. A file that cannot be
 read is named with the reason. Text files arrive as they are.

@@ -321,6 +321,9 @@ labels reflect blast radius, not contract guarantees.
 
 - A failed upload no longer loses your message and its files.
 
+- The Docker image can read the text of PDFs: it now has `pdftotext`. An install
+  without it says so, instead of calling every PDF a scan.
+
 - Web and desktop chat show monitor wake-ups as a single expandable line.
 
 - **A message no longer waits for a long command or for subagents.** Claude Code
