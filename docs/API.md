@@ -660,6 +660,8 @@ subscribers as before.
 | GET | `/api/onboarding` | What is already set up, for the setup guide (models, CLI tools, areas, mailbox, chats, heartbeat, permissions, role agents, templates, saved progress). Install-wide details for admins only |
 | PUT | `/api/onboarding/progress` | Save the guide's progress (`dismissed`, `useCases`, `answers` without secrets, `completed`) |
 | PUT | `/api/onboarding/standing-instructions` | Write (or append to) the pinned user-level `heartbeat` note (`{body}`) |
+| GET | `/api/onboarding/import` | Administrators: MCP servers and instructions of Claude Code, Codex and Cursor on this machine, without credentials. Creates nothing. See [MCP](MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor) |
+| POST | `/api/onboarding/import` | The same for a pasted configuration file (`{text}`, JSON or TOML, up to 1 MiB) |
 
 ## Heartbeat
 

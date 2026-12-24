@@ -1,3 +1,4 @@
+import { rememberProblem } from './problem-report';
 import { getDesktopApiUrl, getDesktopWsBase, isDesktop } from './tauri-backend';
 
 const API_PORT = process.env.NEXT_PUBLIC_API_PORT || '3005';
@@ -195,6 +196,7 @@ class ApiClient {
           await delay(RETRY_BACKOFF_MS[attempt]);
           continue;
         }
+        rememberProblem(`${method} ${path.split('?')[0]}: no answer from the server`);
         throw err instanceof Error ? err : new Error('Network request failed');
       }
 
@@ -235,6 +237,8 @@ class ApiClient {
           this.readPauseUntil = Math.max(this.readPauseUntil, Date.now() + retryAfterMs);
           if (method === 'GET' && readOptions.retryRateLimit !== false && rateRetries++ < 1 && this.readPauseUntil <= readDeadline) continue;
         }
+        // Signing in again and waiting out a limit are not problems to report.
+        if (response.status !== 401 && response.status !== 429) rememberProblem(`${method} ${path.split('?')[0]}: ${response.status} ${error.error || ''}`);
         throw new ApiError(error.error || `HTTP ${response.status}`, response.status, retryAfterMs, error);
       }
 

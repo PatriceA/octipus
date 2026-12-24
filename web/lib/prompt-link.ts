@@ -22,4 +22,5 @@ export function linkDraft(prompt: string | null, skill: string | null): LinkDraf
   return text ? { text, hidden, cut: all.length > MAX_PROMPT } : null;
 }
 
+export const promptHref = (prompt: string) => `/chat?${new URLSearchParams({ new: '1', prompt })}`;
 export const trySkillHref = (name: string) => `/chat?${new URLSearchParams({ new: '1', skill: name })}`;

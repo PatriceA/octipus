@@ -33,6 +33,7 @@ export interface UserProfile {
  */
 export interface HealthStatus {
   status: string;
+  version?: string;
   uptime?: number;
   agents?: { total: number; running: number };
   health: Record<string, { service: string; status: string; latency?: number; lastChecked?: string }>;

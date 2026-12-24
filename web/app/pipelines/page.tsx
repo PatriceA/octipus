@@ -24,6 +24,7 @@ import { Fragment, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PipelineGraph, validatePipelineStages } from '@/components/pipeline-graph';
 import { PageHeader } from '@/components/ui/page-header';
+import { WhichOne } from '@/components/ui/which-one';
 import { Portal } from '@/components/ui/portal';
 import { describePlanLoops, type PlanLoopInfo, reorderStages } from '../../../src/shared/pipeline-validation';
 import { api } from '@/lib/api';
@@ -142,6 +143,7 @@ function PipelineTemplates() {
           </button>
         }
       />
+      <WhichOne />
 
       {/* Template list */}
       {templates.length === 0 ? (

@@ -149,6 +149,33 @@ Change:
 3. Record the estimated saving in spend budgets; setting per session and
    global (OpenBot #10521, #9309 ask for a per-agent threshold).
 
+Status, 2026-12-23: step 1 is a query, not new logging. `cost_log` and `agents`
+already hold every turn's start, end and cache tokens, so
+`scripts/measure-cache-expiry.sql` reads up to 90 days back. Only CLI sessions
+can profit: Octipus compacts its own chats at 64k tokens at the latest
+(`COMPACTION_TRIGGER_MAX_TOKENS`), below the 100k threshold.
+
+Decide with the query's output. Compacting a context of `K` tokens before the
+cache expires costs one cached read and a summary, about `0.05 K + 5 S`, counted
+in input tokens. It saves `w (K - R)` if the chat is continued after the expiry,
+where `R` is what remains, and nothing if it is not. `w` is the cache write
+price: 2 for the 1 h cache, 1.25 for 5 min. Claude Code uses the 1 h cache on a
+subscription within its plan, and 5 min with an API key or on extra usage
+([Claude Code](https://code.claude.com/docs/en/prompt-caching),
+[prices](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+read 2026-12-23; a cached read costs 0.05 on Opus and Sonnet 5.5 and 5.6, 0.1 on
+most older models). With `S` = 3k and `R` = 10k:
+
+| Context | 1 h cache: pays if continued more often than | 5 min cache |
+|---|---|---|
+| 50k | 22 % | 35 % |
+| 100k | 11 % | 18 % |
+| 200k | 7 % | 11 % |
+
+Build step 2 only if chats writing 100k or more on return are frequent, and
+`percent_continued` is clearly above the limit: a compacted chat also loses
+detail, which the table does not count.
+
 Effort: low.
 
 ### A3. Cheap gates before scheduled AI runs
@@ -862,7 +889,7 @@ Effort: medium.
 ### G4. One map of the ways to get work done, and promote actions
 
 Change:
-1. A decision table in the docs and in the app's help:
+1. *Done.* A decision table in the docs and in the app's help:
 
    | You want | Use |
    |---|---|

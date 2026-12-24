@@ -61,6 +61,16 @@ labels reflect blast radius, not contract guarantees.
   the time, and you can cancel the wait. See
   [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
 
+- **Report a problem from the app.** The account menu drafts a GitHub issue with
+  the version, default model, recent errors and failed runs. Keys, addresses
+  and ids are removed, you read and edit the text, and you submit it on GitHub
+  yourself. Octipus sends nothing. See
+  [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
+
+- **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
+  the Pipelines and Goals pages and in
+  [Which way to get work done](docs/WAYS-TO-WORK.md).
+
 - **More control over scheduled agent runs.** A Watch list can hold a command
   that decides by its exit code whether a run is needed, with your shell
   permissions. A run can end without a message when there is nothing new, and a
@@ -69,6 +79,11 @@ labels reflect blast radius, not contract guarantees.
   failure a recurring agent schedule pauses for 15 minutes, growing to 4 hours
   while it keeps failing. See [Hooks](docs/HOOKS.md#watch).
 
+- **The setup guide ends with a first real task.** It offers up to four requests
+  that fit what is set up, such as a briefing on today or explaining one of your
+  projects. Each opens a chat with the text filled in. See
+  [The setup guide](docs/ONBOARDING.md#what-it-asks).
+
 - **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
   turn's root agent on the named model, or answers 400 `model_unavailable`
   before a session is created. `toolsUsed` and `routedRoles` are answered again,
@@ -76,6 +91,13 @@ labels reflect blast radius, not contract guarantees.
   included. `octipus eval --integration --model X` therefore tests X; before, it
   ran the default model whatever X was. The row of a failed tool call carries
   `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
+
+- **Import from Claude Code, Codex and Cursor.** The MCP servers page and the
+  setup guide show an administrator which MCP servers and instructions these
+  programs have on the Octipus machine, or in a pasted configuration, and take
+  over the ones ticked. Keys and passwords are not copied, and imported servers
+  stay switched off until you review them. See
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
 
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,
@@ -93,6 +115,12 @@ labels reflect blast radius, not contract guarantees.
   retention time and a size limit per workspace. An admin impersonating the
   owner cannot opt in for them, and deleting the session or workspace deletes
   its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
+
+- **The agent can offer a schedule.** When a conversation shows recurring work,
+  or something you owe later, a card asks "Schedule this job?" with the time,
+  the task and what it may do. Nothing runs before you press **Schedule**. Turn
+  offers off by denying the `propose` action of the Scheduling tool. See
+  [Hooks](docs/HOOKS.md#proposed-schedules).
 
 - **Evals that judge the work, not the answer** (`octipus eval`). A test can
   name a fixture repository; with `--integration --workspace-dir <folder>` each
@@ -113,6 +141,11 @@ labels reflect blast radius, not contract guarantees.
   trainer) and `rollout` (prompt, completion and the checks' result). New filters:
   `--verified`, `--model` and `--dir`. A `--to` date now includes that whole day.
   See [Observability](docs/OBSERVABILITY.md#trajectory-export).
+
+- **Turn a chat into a to-do, a goal or a pipeline.** **Session tools → Turn
+  into…** fills in your request. A to-do keeps the last answer and a link to
+  the chat in its notes, a goal takes the chat over as its work, and a pipeline
+  starts in the same chat. See [Chat commands](docs/CHAT-COMMANDS.md#turn-a-chat-into-other-work-web).
 
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and

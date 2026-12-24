@@ -11,8 +11,8 @@ It also opens on its own page at `/onboarding`, for setting up more later.
 
 After installation, sign in at `http://localhost:3007` with the account you
 created in the terminal. Choose **Start with the basics** in the setup guide.
-It asks only about the AI model, checks the connection, and offers **Try your
-first chat**. If the terminal already configured the model, keep it: the guide
+It asks only about the AI model, checks the connection, and offers a
+[first task](#what-it-asks). If the terminal already configured the model, keep it: the guide
 checks the existing connection without changing its topic assignments.
 
 You do not need a mailbox, an embedding model, a project folder, a second AI
@@ -81,6 +81,19 @@ mailbox counts.
   you type in, or something on another page. You can skip it.
 - The last screen lists what was done, what failed and what was left for later.
 
+**5. Your first task.** Below that list are up to four requests that this
+installation can do now. Each opens a chat with the text filled in; you can
+change it, and nothing runs until you send it.
+
+| Request | Offered when |
+|---|---|
+| Brief me on today | your mailbox is connected |
+| Explain one of my projects | a workspace folder is set (admins) |
+| Fix one open issue | a workspace folder is set and you picked **Build software** |
+| Research a question | you picked **Research and knowledge** |
+| Turn an idea into a spec | you picked **Product management** |
+| Plan my week, See what you can do here | always, once a chat model works |
+
 Run the guide again at any time: what is already in place is listed as done
 and left alone. **Finish the rest** plans again from the same answers; what the
 last run did counts as done.
@@ -90,7 +103,8 @@ last run did counts as done.
 - **Questions and plan** live in `src/shared/onboarding/`:
   - `use-cases.ts` holds the use cases, sections and questions;
   - `plan.ts` holds `buildPlan`, a pure function from answers and the current
-    state to steps.
+    state to steps;
+  - `first-tasks.ts` holds the requests offered at the end.
 
   The web guide and the tests use the same code.
 - **The steps** run through the ordinary API routes, with your own session.

@@ -45,6 +45,20 @@ root agent itself is set with `/persona use`, not `/persona arm`.
 
 Full spec in [`docs/plans/ux-personality-revamp.md`](plans/ux-personality-revamp.md).
 
+### Turn a chat into other work (web)
+
+Open **Session tools → Turn into…** to carry a conversation on as something
+else. Your first message is filled in as the request; edit it if the work has
+changed since.
+
+| Turn into | What happens |
+|---|---|
+| To-do | A to-do with the request, the chat's last answer (shortened to fit) and a link to the chat in its notes. In a space, its members can read those notes. |
+| Goal | A [Companion goal](COMPANION-SUPERVISION.md) with your outcome and the points that show it is done. The chat is linked as the goal's work. |
+| Pipeline | A message in the same chat asks Octipus to start the template you pick. The usual permission questions follow. |
+
+Goals and pipelines are offered in your personal workspace only.
+
 ### TUI / Gateway Commands (Additional)
 
 These commands are available in the TUI and gateway clients (not web/channel clients).

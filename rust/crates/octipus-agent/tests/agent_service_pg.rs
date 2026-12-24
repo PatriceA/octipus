@@ -228,6 +228,27 @@ fn python_only_skill_scripts(messages: &mut [Value]) {
     less(&mut tool["tokens"], 6);
 }
 
+/// Differs from Node on purpose: the `propose_schedule` tool, and the 84
+/// characters (21 tokens) of the general prompt that say when to use it.
+fn offers_schedules(messages: &mut [Value]) {
+    let composition = messages
+        .iter_mut()
+        .find_map(|m| m.pointer_mut("/metadata/promptComposition"))
+        .unwrap();
+    let more = |v: &mut Value, n: i64| *v = json!(v.as_i64().unwrap() + n);
+    more(&mut composition["registeredToolCount"], 1);
+    more(&mut composition["totals"]["tokens"], 21);
+    more(&mut composition["totals"]["prefixTokens"], 21);
+    let prompt = composition["sections"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|s| s["label"] == "general role prompt (lite)")
+        .unwrap();
+    more(&mut prompt["chars"], 84);
+    more(&mut prompt["tokens"], 21);
+}
+
 #[tokio::test]
 async fn a_chat_send_turn_writes_nodes_rows() {
     let fx: Value = serde_json::from_str(
@@ -347,6 +368,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     .await;
     let mut want = node("messages");
     python_only_skill_scripts(&mut want);
+    offers_schedules(&mut want);
     for t in [&mut got, &mut want] {
         for r in t.iter_mut() {
             r["id"] = json!("<uuid>");
