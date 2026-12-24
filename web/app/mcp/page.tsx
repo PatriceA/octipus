@@ -31,6 +31,7 @@ import { DESCRIPTION_HELP, ServerDescriptionControl } from '@/components/mcp/ser
 import { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure } from '../../../src/shared/mcp-exposure';
 
 import type { MCPServerSummary as MCPServer } from '../../../src/shared/mcp-config';
+import { McpSignIn } from '@/components/mcp/sign-in';
 import { ServerEditor } from '@/components/mcp/server-editor';
 import { ImportSetup } from '@/components/mcp/import-setup';
 
@@ -651,6 +652,7 @@ export default function MCPPage() {
                     ) : (
                       <>
                         <button onClick={() => setEditing(server.id)} title={`Edit ${server.name}`} className="p-1.5 rounded-lg hover:bg-surface-container"><Pencil className="w-4 h-4" /></button>
+                        <McpSignIn server={server} onChanged={() => void queryClient.invalidateQueries({ queryKey: ['mcp-servers'] })} />
                         {/* Enable/disable */}
                         <button
                           onClick={() => handleToggle(server.id, server.isEnabled)}

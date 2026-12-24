@@ -28,12 +28,21 @@ interface ModelRow {
   provider?: string;
   modelId?: string;
   isEnabled?: boolean;
-  metadata?: { cliAgent?: { inheritApiKeys?: boolean } } | null;
+  metadata?: { cliAgent?: { inheritApiKeys?: boolean; signIn?: string } } | null;
 }
 
-/** The login an install CLI model runs on, or null for an API model and a CLI that gets the server's API keys. */
+/** How an Antigravity model signs in, as its form offers it. */
+export type AntigravitySignIn = 'google-account' | 'api-key' | 'google-cloud';
+
+export function antigravitySignIn(cliAgent: { inheritApiKeys?: boolean; signIn?: string }): AntigravitySignIn {
+  if (cliAgent.signIn === 'google-cloud') return 'google-cloud';
+  return cliAgent.inheritApiKeys === true ? 'api-key' : 'google-account';
+}
+
+/** The login an install CLI model runs on, or null for an API model and a CLI that runs on API keys or cloud credentials. */
 export function subscriptionLogin(model: ModelRow | undefined): SubscriptionLogin | null {
-  if (model?.provider !== 'cli' || model.metadata?.cliAgent?.inheritApiKeys === true) return null;
+  const cliAgent = model?.metadata?.cliAgent;
+  if (model?.provider !== 'cli' || cliAgent?.inheritApiKeys === true || cliAgent?.signIn === 'google-cloud') return null;
   return LOGINS.find((login) => login.modelIds.includes(model.modelId ?? '')) ?? null;
 }
 

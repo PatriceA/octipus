@@ -1,0 +1,262 @@
+{
+  "steps": [
+    {
+      "result": {
+        "embeddings": "empty",
+        "memories": "empty"
+      },
+      "changes": {
+        "indexes": {
+          "added": [],
+          "removed": []
+        },
+        "valid": {
+          "added": [],
+          "removed": []
+        },
+        "dims": {
+          "added": [],
+          "removed": []
+        },
+        "views": {
+          "added": [],
+          "removed": []
+        }
+      }
+    },
+    {
+      "result": {
+        "embeddings": "created",
+        "memories": "drift"
+      },
+      "changes": {
+        "indexes": {
+          "added": [
+            [
+              "embeddings_vector_idx",
+              "CREATE INDEX embeddings_vector_idx ON public.embeddings USING hnsw (embedding vector_cosine_ops)"
+            ]
+          ],
+          "removed": []
+        },
+        "valid": {
+          "added": [
+            [
+              "embeddings_vector_idx",
+              true
+            ]
+          ],
+          "removed": []
+        },
+        "dims": {
+          "added": [
+            [
+              "embeddings",
+              3
+            ]
+          ],
+          "removed": [
+            [
+              "embeddings",
+              -1
+            ]
+          ]
+        },
+        "views": {
+          "added": [],
+          "removed": []
+        }
+      }
+    },
+    {
+      "result": {
+        "embeddings": "exists",
+        "memories": "drift"
+      },
+      "changes": {
+        "indexes": {
+          "added": [],
+          "removed": []
+        },
+        "valid": {
+          "added": [],
+          "removed": []
+        },
+        "dims": {
+          "added": [],
+          "removed": []
+        },
+        "views": {
+          "added": [],
+          "removed": []
+        }
+      }
+    },
+    {
+      "result": {
+        "embeddings": "exists",
+        "memories": "created"
+      },
+      "changes": {
+        "indexes": {
+          "added": [
+            [
+              "memories_embedding_idx",
+              "CREATE INDEX memories_embedding_idx ON public.memories USING hnsw (embedding vector_cosine_ops)"
+            ]
+          ],
+          "removed": []
+        },
+        "valid": {
+          "added": [
+            [
+              "memories_embedding_idx",
+              true
+            ]
+          ],
+          "removed": []
+        },
+        "dims": {
+          "added": [
+            [
+              "memories",
+              3
+            ]
+          ],
+          "removed": [
+            [
+              "memories",
+              -1
+            ]
+          ]
+        },
+        "views": {
+          "added": [],
+          "removed": []
+        }
+      }
+    }
+  ],
+  "one dimension": {
+    "result": {
+      "embeddings": "created",
+      "memories": "empty"
+    },
+    "changes": {
+      "indexes": {
+        "added": [
+          [
+            "embeddings_vector_idx",
+            "CREATE INDEX embeddings_vector_idx ON public.embeddings USING hnsw (embedding vector_cosine_ops)"
+          ]
+        ],
+        "removed": []
+      },
+      "valid": {
+        "added": [
+          [
+            "embeddings_vector_idx",
+            true
+          ]
+        ],
+        "removed": []
+      },
+      "dims": {
+        "added": [
+          [
+            "embeddings",
+            1
+          ]
+        ],
+        "removed": [
+          [
+            "embeddings",
+            -1
+          ]
+        ]
+      },
+      "views": {
+        "added": [],
+        "removed": []
+      }
+    }
+  },
+  "pinned and empty": {
+    "result": {
+      "embeddings": "created",
+      "memories": "empty"
+    },
+    "changes": {
+      "indexes": {
+        "added": [
+          [
+            "embeddings_vector_idx",
+            "CREATE INDEX embeddings_vector_idx ON public.embeddings USING hnsw (embedding vector_cosine_ops)"
+          ]
+        ],
+        "removed": []
+      },
+      "valid": {
+        "added": [
+          [
+            "embeddings_vector_idx",
+            true
+          ]
+        ],
+        "removed": []
+      },
+      "dims": {
+        "added": [],
+        "removed": []
+      },
+      "views": {
+        "added": [],
+        "removed": []
+      }
+    }
+  },
+  "2000 dimensions": {
+    "result": {
+      "embeddings": "created",
+      "memories": "empty"
+    },
+    "changes": {
+      "indexes": {
+        "added": [
+          [
+            "embeddings_vector_idx",
+            "CREATE INDEX embeddings_vector_idx ON public.embeddings USING hnsw (embedding vector_cosine_ops)"
+          ]
+        ],
+        "removed": []
+      },
+      "valid": {
+        "added": [
+          [
+            "embeddings_vector_idx",
+            true
+          ]
+        ],
+        "removed": []
+      },
+      "dims": {
+        "added": [
+          [
+            "embeddings",
+            2000
+          ]
+        ],
+        "removed": [
+          [
+            "embeddings",
+            -1
+          ]
+        ]
+      },
+      "views": {
+        "added": [],
+        "removed": []
+      }
+    }
+  }
+}

@@ -224,6 +224,21 @@ fn launch_with(
     adapter: &str,
     var: &dyn Fn(&str) -> Option<String>,
 ) -> (BuiltCommand, String) {
+    let settings = CliSettings {
+        extra_args: (adapter == "Codex CLI")
+            .then(|| vec!["--strict-config".into(), "--color=never".into()]),
+        ..CliSettings::default()
+    };
+    let (built, command) = launch(root, adapter, &settings, var);
+    (built.unwrap(), command)
+}
+
+fn launch(
+    root: &std::path::Path,
+    adapter: &str,
+    settings: &CliSettings,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> (Result<BuiltCommand, String>, String) {
     let command = root.join("native bridge/octipus-mcp").display().to_string();
     let env = BuildEnv {
         tmp_dir: root.join("tmp"),
@@ -250,11 +265,7 @@ fn launch_with(
         BuildRequest {
             tool_name: adapter,
             prompt: "QA launch config".into(),
-            settings: &CliSettings {
-                extra_args: (adapter == "Codex CLI")
-                    .then(|| vec!["--strict-config".into(), "--color=never".into()]),
-                ..CliSettings::default()
-            },
+            settings,
             system_messages: &[],
             system_prompt: None,
             agent_id: Some("qa-native"),
@@ -262,9 +273,77 @@ fn launch_with(
             max_token_budget: None,
             resume: None,
         },
-    )
-    .unwrap();
+    );
     (built, command)
+}
+
+/// Antigravity's three sign-ins, over both transports: its own login, a Gemini
+/// API key, and Google Cloud credentials, which the private HOME would hide.
+#[test]
+fn antigravity_starts_with_the_chosen_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let gcloud = root.path().join("home/.config/gcloud");
+    std::fs::create_dir_all(&gcloud).unwrap();
+    let file = gcloud.join("application_default_credentials.json");
+    let get =
+        |b: &BuiltCommand, k: &str| b.env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let provider = |b: &BuiltCommand| {
+        let raw = std::fs::read(b.cleanup_paths[0].join("settings.json")).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&raw).unwrap()["modelProvider"].clone()
+    };
+    let settings = |key: bool, cloud: bool| CliSettings {
+        inherit_api_keys: Some(key),
+        sign_in: cloud.then(|| "google-cloud".to_owned()),
+        ..CliSettings::default()
+    };
+    for transport in ["", "acp"] {
+        let run = |s: &CliSettings, project: Option<&str>| {
+            let var = |k: &str| match k {
+                "OCTIPUS_ANTIGRAVITY_TRANSPORT" => Some(transport.to_owned()),
+                "GOOGLE_CLOUD_PROJECT" => project.map(str::to_owned),
+                "GOOGLE_CLOUD_LOCATION" => Some("eu".to_owned()),
+                _ => None,
+            };
+            launch(root.path(), "Antigravity", s, &var).0
+        };
+        let method = |b: &BuiltCommand| b.acp.as_ref().and_then(|a| a.auth_method);
+
+        std::fs::write(&file, r#"{"type":"authorized_user"}"#).unwrap();
+        let login = run(&settings(false, false), Some("p")).unwrap();
+        assert_eq!((provider(&login), method(&login)), ("".into(), None));
+        assert_eq!(get(&login, "AGY_ADC_AUTH"), None);
+
+        let key = run(&settings(true, false), Some("p")).unwrap();
+        assert_eq!(provider(&key), "gemini");
+        assert_eq!(
+            method(&key),
+            (transport == "acp").then_some("gemini-api-key")
+        );
+
+        // Cloud credentials win over the older API key switch.
+        let cloud = run(&settings(true, true), Some("p")).unwrap();
+        assert_eq!((provider(&cloud), method(&cloud)), ("".into(), None));
+        for (k, v) in [
+            ("AGY_ADC_AUTH", "true"),
+            ("GOOGLE_APPLICATION_CREDENTIALS", file.to_str().unwrap()),
+            ("GOOGLE_CLOUD_QUOTA_PROJECT", "p"),
+            ("GOOGLE_CLOUD_LOCATION", "eu"),
+        ] {
+            assert_eq!(get(&cloud, k).as_deref(), Some(v), "{k}");
+        }
+
+        // Without a project the CLI would use the service for personal accounts.
+        let Err(e) = run(&settings(false, true), None) else {
+            panic!("started without a project");
+        };
+        assert!(e.contains("GOOGLE_CLOUD_PROJECT"), "{e}");
+        std::fs::write(&file, r#"{"quota_project_id":"own"}"#).unwrap();
+        assert!(run(&settings(false, true), None).is_ok());
+        // On a Google Cloud machine there is no file: the metadata server answers.
+        std::fs::remove_file(&file).unwrap();
+        let vm = run(&settings(false, true), None).unwrap();
+        assert_eq!(get(&vm, "GOOGLE_APPLICATION_CREDENTIALS"), None);
+    }
 }
 
 #[test]

@@ -1,0 +1,322 @@
+{
+  "table": [
+    {
+      "reason": "quota_exhausted",
+      "recovery": "fallback_provider",
+      "message": "You've hit your usage limit for today",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "provider_down",
+      "recovery": "retry_backoff",
+      "message": "Selected model is at capacity",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "provider_down",
+      "recovery": "retry_backoff",
+      "message": "Reconnecting...",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "quota_exhausted",
+      "recovery": "fallback_provider",
+      "message": "429 You exceeded your current quota",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "quota_exhausted",
+      "recovery": "fallback_provider",
+      "message": "billing",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "rate_limit",
+      "recovery": "retry_backoff",
+      "message": "429 scripted error",
+      "retryAfterMs": 7000
+    },
+    {
+      "reason": "rate_limit",
+      "recovery": "retry_backoff",
+      "message": "slow down",
+      "retryAfterMs": 1500
+    },
+    {
+      "reason": "rate_limit",
+      "recovery": "retry_backoff",
+      "message": "Too Many Requests",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "rate_limit",
+      "recovery": "retry_backoff",
+      "message": "TPM exceeded for org",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "auth_failed",
+      "recovery": "rotate_credential",
+      "message": "401 scripted error",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "auth_failed",
+      "recovery": "rotate_credential",
+      "message": "403 nope",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "auth_failed",
+      "recovery": "rotate_credential",
+      "message": "bad key",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "auth_failed",
+      "recovery": "rotate_credential",
+      "message": "Incorrect API key provided: sk-...; api key is invalid",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "context_too_big",
+      "recovery": "compress_context",
+      "message": "This model's maximum context length is 8192 tokens",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "context_too_big",
+      "recovery": "compress_context",
+      "message": "too long",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "context_too_big",
+      "recovery": "compress_context",
+      "message": "prompt is too long: 210000 tokens > 200000 maximum",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "quota_exhausted",
+      "recovery": "fallback_provider",
+      "message": "402 payment required",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "quota_exhausted",
+      "recovery": "fallback_provider",
+      "message": "RESOURCE_EXHAUSTED",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "quota_exhausted",
+      "recovery": "fallback_provider",
+      "message": "Insufficient credits remaining: credit exhausted",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "tool_call_invalid",
+      "recovery": "retry_now",
+      "message": "Tool call arguments are malformed",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "tool_call_invalid",
+      "recovery": "retry_now",
+      "message": "x",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "tool_call_invalid",
+      "recovery": "retry_now",
+      "message": "Value looks like object, but can't find closing '}' symbol",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "tool_call_invalid",
+      "recovery": "retry_now",
+      "message": "XML syntax error on line 1: element <x> closed by </y>",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "unknown",
+      "recovery": "abort",
+      "message": "value looks like object",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "cascaded_cancellation",
+      "recovery": "abort",
+      "message": "The operation was aborted",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "cascaded_cancellation",
+      "recovery": "abort",
+      "message": "x",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "child_timeout",
+      "recovery": "retry_backoff",
+      "message": "child agent timed out after 600s",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "endpoint_unreachable",
+      "recovery": "user_prompt",
+      "message": "Model endpoint unreachable (connection refused, ECONNREFUSED): connect ECONNREFUSED 127.0.0.1:11434. Check that the model server is running and that the model's endpoint URL is correct.",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "endpoint_unreachable",
+      "recovery": "user_prompt",
+      "message": "Model endpoint unreachable (host not found): getaddrinfo ENOTFOUND ollama. Check that the model server is running and that the model's endpoint URL is correct.",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "endpoint_unreachable",
+      "recovery": "user_prompt",
+      "message": "Model endpoint unreachable (host not found, ENOTFOUND): Connection error.. Check that the model server is running and that the model's endpoint URL is correct.",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "endpoint_unreachable",
+      "recovery": "user_prompt",
+      "message": "Model endpoint unreachable (connection refused, ECONNREFUSED): no response. Check that the model server is running and that the model's endpoint URL is correct.",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "network_timeout",
+      "recovery": "retry_backoff",
+      "message": "getaddrinfo EAI_AGAIN ollama ENOTFOUND",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "network_timeout",
+      "recovery": "retry_backoff",
+      "message": "socket hang up",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "network_timeout",
+      "recovery": "retry_backoff",
+      "message": "Request timed out.",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "network_timeout",
+      "recovery": "retry_backoff",
+      "message": "fetch failed",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "provider_down",
+      "recovery": "fallback_provider",
+      "message": "500 scripted error",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "provider_down",
+      "recovery": "fallback_provider",
+      "message": "503",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "abort_fatal",
+      "recovery": "abort",
+      "message": "Upstream error: bad request",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "provider_down",
+      "recovery": "fallback_provider",
+      "message": "Upstream error from provider",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "provider_down",
+      "recovery": "fallback_provider",
+      "message": "Overloaded",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "permission_denied",
+      "recovery": "user_prompt",
+      "message": "Output blocked by content filter",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "permission_denied",
+      "recovery": "user_prompt",
+      "message": "x",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "budget_exceeded",
+      "recovery": "abort",
+      "message": "Budget exceeded for run",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "duplicate_spawn",
+      "recovery": "none",
+      "message": "duplicate spawn of agent",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "concurrency_limit",
+      "recovery": "retry_backoff",
+      "message": "semaphore full",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "cache_hit",
+      "recovery": "none",
+      "message": "cache hit",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "invalid_response",
+      "recovery": "retry_now",
+      "message": "Provider returned empty response (no choices) for model m",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "invalid_response",
+      "recovery": "retry_now",
+      "message": "Unexpected end of JSON input",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "invalid_response",
+      "recovery": "retry_now",
+      "message": "Unexpected token '<', \"<html>\" is not valid JSON",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "abort_fatal",
+      "recovery": "abort",
+      "message": "400 scripted error",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "abort_fatal",
+      "recovery": "abort",
+      "message": "404 model not found",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "unknown",
+      "recovery": "abort",
+      "message": "something odd",
+      "retryAfterMs": null
+    },
+    {
+      "reason": "unknown",
+      "recovery": "abort",
+      "message": "Unclassified error",
+      "retryAfterMs": null
+    }
+  ]
+}

@@ -24,6 +24,8 @@ export type MCPServerConfigView = Omit<MCPServer, 'env' | 'headers'> & {
 export type MCPServerSummary = Omit<MCPServer, 'env' | 'headers'> & {
   status: 'connecting' | 'connected' | 'disconnected' | 'error';
   error?: string;
+  /** OAuth sign-in of a remote server; absent where there is none. */
+  signIn?: 'active' | 'more' | 'ended' | 'none';
   toolCount: number;
   resourceCount: number;
   promptCount: number;

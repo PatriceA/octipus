@@ -294,43 +294,46 @@ async fn transient_errors_are_retried_and_fatal_ones_surface() {
 
 #[tokio::test]
 async fn steering_reaches_the_next_call_and_grants_an_iteration() {
-    let fake = start(json!([
-        { "match": { "lastUser": "^also check Paris$", "afterTool": false },
-          "reply": { "text": "Berlin is sunny; Paris is rainy." } },
-        { "match": { "lastUser": "^weather$" },
-          "reply": { "toolCalls": [{ "name": "get_weather", "arguments": { "city": "Berlin" } }] } },
-    ]))
-    .await;
-    let steer_slot: Arc<Mutex<Option<octipus_agent::Steering>>> = Arc::default();
-    let slot = steer_slot.clone();
-    let tool = Tool::new(spec("get_weather"), move |_| {
-        // The person sends guidance while the tool runs.
-        if let Some(s) = slot.lock().unwrap().as_ref() {
-            let _ = s.steer(Message::user("also check Paris"));
-        }
-        async { Ok("sunny".to_owned()) }
-    });
     // One iteration only: the steer's grant is what lets the answer happen.
-    let mut agent = Agent::new(fake.provider(), config(1), "sys", vec![tool]);
-    *steer_slot.lock().unwrap() = Some(agent.steering());
-    let out = agent.run("weather").await.unwrap();
-    assert_eq!(
-        (out.text.as_str(), out.end, out.iterations),
-        ("Berlin is sunny; Paris is rainy.", RunEnd::Answered, 2)
-    );
-    let tail: Vec<(Role, &str)> = agent.messages()[3..]
-        .iter()
-        .map(|m| (m.role, m.content.as_str()))
-        .collect();
-    assert_eq!(
-        tail,
-        [
-            (Role::Tool, "sunny"),
-            (Role::User, "also check Paris"),
-            (Role::Assistant, "Berlin is sunny; Paris is rainy.")
-        ]
-    );
-    fake.finish();
+    // No limit (the default): the grant must not wrap it to 0.
+    for limit in [1, usize::MAX] {
+        let fake = start(json!([
+            { "match": { "lastUser": "^also check Paris$", "afterTool": false },
+              "reply": { "text": "Berlin is sunny; Paris is rainy." } },
+            { "match": { "lastUser": "^weather$" },
+              "reply": { "toolCalls": [{ "name": "get_weather", "arguments": { "city": "Berlin" } }] } },
+        ]))
+        .await;
+        let steer_slot: Arc<Mutex<Option<octipus_agent::Steering>>> = Arc::default();
+        let slot = steer_slot.clone();
+        let tool = Tool::new(spec("get_weather"), move |_| {
+            // The person sends guidance while the tool runs.
+            if let Some(s) = slot.lock().unwrap().as_ref() {
+                let _ = s.steer(Message::user("also check Paris"));
+            }
+            async { Ok("sunny".to_owned()) }
+        });
+        let mut agent = Agent::new(fake.provider(), config(limit), "sys", vec![tool]);
+        *steer_slot.lock().unwrap() = Some(agent.steering());
+        let out = agent.run("weather").await.unwrap();
+        assert_eq!(
+            (out.text.as_str(), out.end, out.iterations),
+            ("Berlin is sunny; Paris is rainy.", RunEnd::Answered, 2)
+        );
+        let tail: Vec<(Role, &str)> = agent.messages()[3..]
+            .iter()
+            .map(|m| (m.role, m.content.as_str()))
+            .collect();
+        assert_eq!(
+            tail,
+            [
+                (Role::Tool, "sunny"),
+                (Role::User, "also check Paris"),
+                (Role::Assistant, "Berlin is sunny; Paris is rainy.")
+            ]
+        );
+        fake.finish();
+    }
 }
 
 #[tokio::test]

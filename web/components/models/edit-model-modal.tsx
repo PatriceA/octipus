@@ -2,11 +2,13 @@
 
 import { CliModelPicker } from './cli-model-picker';
 import { ProviderSettingsFields } from './provider-settings-fields';
+import { AntigravitySignInPicker } from './antigravity-sign-in';
 import { Terminal, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { validateScopedExtraArgs } from '../../../src/shared/cli-capabilities';
 import { isPrivateEndpoint, LOCAL_DATA_POLICY } from '../../../src/shared/local-hosting';
 import { api } from '@/lib/api';
+import { antigravitySignIn } from '@/lib/subscription-login';
 import { Portal } from '@/components/ui/portal';
 import type { CLITool, Model } from '@/lib/types/models';
 
@@ -101,6 +103,7 @@ export function EditModelModal({ model, onClose, onSave, loading }: EditModelMod
     // CLI agent settings
     cliPermissionMode: normalizePermissionMode(cliAgent.permissionMode, fallbackCliKind(model.modelId)),
     cliInheritApiKeys: cliAgent.inheritApiKeys === true,
+    antigravitySignIn: antigravitySignIn(cliAgent),
     cliAllowedTools: (cliAgent.allowedTools || []).join(', '),
     cliMaxBudgetUsd: cliAgent.maxBudgetUsd ?? '',
     cliExtraArgs: (cliAgent.extraArgs || []).join(' '),
@@ -224,6 +227,11 @@ export function EditModelModal({ model, onClose, onSave, loading }: EditModelMod
         if (supportsApiKeyInheritance) {
           delete cliAgentConfig.inheritApiKeys;
           cliAgentConfig.inheritApiKeys = formData.cliInheritApiKeys;
+        }
+        if (cliKind === 'antigravity') {
+          delete cliAgentConfig.signIn;
+          cliAgentConfig.inheritApiKeys = formData.antigravitySignIn === 'api-key';
+          if (formData.antigravitySignIn === 'google-cloud') cliAgentConfig.signIn = 'google-cloud';
         }
         if (formData.cliPermissionMode && supportsPermissionMode) cliAgentConfig.permissionMode = formData.cliPermissionMode;
         if (supportsModelOverride) {
@@ -644,7 +652,12 @@ export function EditModelModal({ model, onClose, onSave, loading }: EditModelMod
                 </p>
               )}
 
-              {supportsApiKeyInheritance ? (
+              {cliKind === 'antigravity' ? (
+                <AntigravitySignInPicker
+                  value={formData.antigravitySignIn}
+                  onChange={(signIn) => setFormData({ ...formData, antigravitySignIn: signIn })}
+                />
+              ) : supportsApiKeyInheritance ? (
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input
                     type="checkbox"

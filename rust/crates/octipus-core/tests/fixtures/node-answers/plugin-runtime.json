@@ -1,0 +1,395 @@
+{
+  "several problems": [
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received boolean"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Too big: expected string to have <=300 characters"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received boolean"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Too big: expected string to have <=300 characters"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received boolean"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Too big: expected string to have <=300 characters"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received boolean"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Too big: expected string to have <=300 characters"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received boolean"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Too big: expected string to have <=300 characters"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Invalid input: expected string, received boolean"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\"",
+      "Too big: expected string to have <=300 characters"
+    ]
+  ],
+  "paths": [
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "Too big: expected string to have <=300 characters",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "Too big: expected string to have <=300 characters",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [],
+    [],
+    [],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "Too big: expected string to have <=300 characters",
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ]
+  ],
+  "runtimes": [
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [
+      "server: a wasm plugin is started by the runtime, not a command; remove server"
+    ],
+    [
+      "entry: required for runtime \"wasm\" (the .wasm component)"
+    ],
+    [
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "tools: required (declare at least one tool)"
+    ],
+    [
+      "entry: required for runtime \"wasm\" (the .wasm component)",
+      "tools: required (declare at least one tool)"
+    ],
+    [
+      "entry: for runtime \"wasm\" a .wasm component",
+      "server: a wasm plugin is started by the runtime, not a command; remove server",
+      "tools: required (declare at least one tool)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: no . or .. segments"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [],
+    [
+      "Too big: expected string to have <=300 characters"
+    ],
+    [
+      "Too big: expected string to have <=300 characters",
+      "server: a wasm plugin is started by the runtime, not a command; remove server"
+    ],
+    [
+      "entry: a relative path inside the package to the bundled ES module (.mjs or .js), such as dist/plugin.mjs, or for runtime \"wasm\" to the component (.wasm)",
+      "entry: for runtime \"wasm\" a .wasm component"
+    ],
+    [
+      "Invalid input: expected string, received null"
+    ],
+    [
+      "Invalid input: expected string, received number"
+    ],
+    [
+      "Invalid input: expected string, received array"
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\""
+    ],
+    [
+      "entry: for runtime \"in-process\" the bundled ES module (.mjs or .js)"
+    ],
+    [
+      "entry: only for runtime \"in-process\" or \"wasm\""
+    ],
+    [
+      "Invalid option: expected one of \"package\"|\"in-process\"|\"wasm\""
+    ]
+  ]
+}

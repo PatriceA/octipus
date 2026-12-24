@@ -36,7 +36,7 @@ interface ModelOption {
   isEnabled: boolean;
   provider?: string;
   modelId?: string;
-  metadata?: { cliAgent?: { inheritApiKeys?: boolean } } | null;
+  metadata?: { cliAgent?: { inheritApiKeys?: boolean; signIn?: string } } | null;
 }
 
 const KIND_LABELS: Record<TopicRow['kind'], string> = {
