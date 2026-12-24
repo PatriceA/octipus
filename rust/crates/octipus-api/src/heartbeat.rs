@@ -2188,7 +2188,7 @@ async fn spawn_agent(
         .and_then(Value::as_str)
         .filter(|t| !t.is_empty())
         .map(str::to_owned);
-    Box::pin(run_worker(
+    run_worker(
         state,
         db,
         &role,
@@ -2198,7 +2198,7 @@ async fn spawn_agent(
         &task,
         topic,
         cancel,
-    ))
+    )
     .await
 }
 
@@ -2271,11 +2271,29 @@ async fn create_session(
     .map_err(|e| e.to_string())
 }
 
+/// [`worker_run`], boxed: its future is too large to hold in its callers.
+#[allow(clippy::too_many_arguments)] // the run's own
+fn run_worker<'a>(
+    state: &'a Arc<AppState>,
+    db: &'a PgPool,
+    role: &'a str,
+    session: &'a str,
+    user: &'a str,
+    workspace: Option<String>,
+    task: &'a str,
+    topic: Option<String>,
+    cancel: CancellationToken,
+) -> BoxFut<'a, ActionResult> {
+    Box::pin(worker_run(
+        state, db, role, session, user, workspace, task, topic, cancel,
+    ))
+}
+
 /// `runRoleHeartbeat` / `spawnWorker(role, ...)` with `extraToolIds: ['tasks']`,
 /// unattended, on the agent host: the role's registered tools plus `tasks`
 /// and the worker globals, the role's prompt, its topic's model.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-async fn run_worker(
+async fn worker_run(
     state: &Arc<AppState>,
     db: &PgPool,
     role: &str,
@@ -2664,7 +2682,7 @@ async fn run_task(
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-                let r = Box::pin(run_worker(state, db, role, &session, user, workspace, &message, None, lost.clone())).await;
+                let r = run_worker(state, db, role, &session, user, workspace, &message, None, lost.clone()).await;
                 let response = r
                     .data
                     .as_ref()

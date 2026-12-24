@@ -212,13 +212,10 @@ fn previews_are_small_pdfs_are_shown_and_any_file_downloads() {
             .decode(url.split_once(',').unwrap().1)
             .unwrap()
     };
+    let byte = |n: u32| u8::try_from(n % 256).unwrap();
     let mut png = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(2600, 100, |x, y| {
-        image::Rgb([
-            (x * 7 % 256) as u8,
-            (y * 13 % 256) as u8,
-            (x * y % 256) as u8,
-        ])
+        image::Rgb([byte(x * 7), byte(y * 13), byte(x * y)])
     }))
     .write_to(&mut png, image::ImageFormat::Png)
     .unwrap();

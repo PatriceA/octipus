@@ -31,12 +31,12 @@ fn pdf(text: &str) -> Vec<u8> {
     let mut offsets = Vec::new();
     for (i, object) in objects.iter().enumerate() {
         offsets.push(out.len());
-        write!(out, "{} 0 obj{object}endobj\n", i + 1).unwrap();
+        writeln!(out, "{} 0 obj{object}endobj", i + 1).unwrap();
     }
     let start = out.len();
     out += "xref\n0 6\n0000000000 65535 f \n";
     for offset in offsets {
-        write!(out, "{offset:010} 00000 n \n").unwrap();
+        writeln!(out, "{offset:010} 00000 n ").unwrap();
     }
     write!(
         out,
