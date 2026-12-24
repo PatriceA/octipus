@@ -26,6 +26,14 @@ labels reflect blast radius, not contract guarantees.
   The Changes and diff views also read only a repository that lies in the chat's
   folders. Update installs with several users.
 
+- The git tool now checks the whole repository it works on, not only the folder
+  a call names: the work tree, the git directory, linked and borrowed object
+  stores and submodules must lie in the allowed folders. The same goes for a
+  clone source and for every remote on this machine that a pull or push reaches.
+  A worktree that its main repository lists keeps working when that repository
+  is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
+  push no longer enter submodules. Update installs with several users.
+
 ### Changed
 
 - **A chat works in its project folder without an execution environment.** File
@@ -46,7 +54,8 @@ labels reflect blast radius, not contract guarantees.
   environment it starts in the chat's project, or in the workspace files, and
   refuses a repository, clone source or clone destination outside them. Before,
   relative paths started in the server's own directory and any path was
-  accepted. Add repositories kept elsewhere to `workspace.additionalPaths`.
+  accepted. Add repositories kept elsewhere, and local remotes, to
+  `workspace.additionalPaths`.
 
 - Models, Users and Topic assignments now say when other accounts can run on a
   CLI's subscription login, what the provider's terms say about it, and when a

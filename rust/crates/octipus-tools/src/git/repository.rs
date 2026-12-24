@@ -5,6 +5,7 @@
 //! files, and a submodule is a repository of its own.
 
 use std::collections::HashSet;
+use std::io::Read as _;
 use std::path::Path;
 
 use octipus_agent::repo_git::{hardened, nested_repositories, output};
@@ -170,4 +171,86 @@ fn alternates(fs: &WorkspaceFs, objects: &str, seen: &mut HashSet<String>) -> Re
         }
     }
     Ok(())
+}
+
+/// The local repository (or bundle) git opens for `spec`, a path relative to
+/// `base` or a `file:` URL: its canonical path, all of it where `fs` allows.
+/// git also tries the name with `.git` added.
+///
+/// # Errors
+/// It is not there, is no repository, or uses something outside.
+pub fn local_source(fs: &WorkspaceFs, base: &str, spec: &str) -> Result<String, String> {
+    let path = match super::scheme_before(spec, "://") {
+        Some(_) => file_url_path(spec)?,
+        None if spec.starts_with('~') => {
+            return Err(format!("{spec} names a home folder; use an absolute path"));
+        }
+        None => spec.to_owned(),
+    };
+    // Joined, not normalised: the system follows a link before `..`.
+    let path = Path::new(base).join(path).to_string_lossy().into_owned();
+    let path = path.trim_end_matches('/');
+    for candidate in [path.to_owned(), format!("{path}.git")] {
+        let Ok(real) = std::fs::canonicalize(&candidate) else {
+            continue;
+        };
+        let real = real.to_string_lossy().into_owned();
+        fs.resolve(&real).map_err(|_| {
+            format!("The repository {spec} is outside the folders this chat may use")
+        })?;
+        if Path::new(&real).is_dir() {
+            let marked = |name| Path::new(&real).join(name).symlink_metadata().is_ok();
+            if !marked(".git") && !marked("HEAD") {
+                continue;
+            }
+            let found = contained(fs, &real)?.filter(|r| {
+                r.git_dir == real
+                    || r.top.as_deref() == Some(&real)
+                    || r.git_dir == resolve(&[&real, ".git"])
+            });
+            return found
+                .map(|_| real)
+                .ok_or_else(|| format!("{spec} is not a git repository"));
+        }
+        // A bundle; any other file could name a repository elsewhere.
+        let mut magic = [0; 3];
+        let bundle = std::fs::File::open(&real).and_then(|mut f| f.read_exact(&mut magic));
+        if bundle.is_ok() && magic == *b"# v" {
+            return Ok(real);
+        }
+        return Err(format!("{spec} is not a git repository"));
+    }
+    Err(format!("There is no git repository at {spec}"))
+}
+
+/// The path a `file:` URL names on this machine, read as git reads it: no
+/// host, and no query or fragment, which git takes for part of the path.
+pub(super) fn file_url_path(url: &str) -> Result<String, String> {
+    let bad = |why: &str| format!("Invalid file URL {url}: {why}");
+    let path = super::scheme_before(url, "://")
+        .map(|scheme| &url[scheme.len() + 3..])
+        .filter(|p| p.starts_with('/'))
+        .ok_or_else(|| bad("it needs an absolute path and no host"))?;
+    if path.contains(['?', '#', '\\']) {
+        return Err(bad("a query, fragment or backslash is not supported"));
+    }
+    let mut out = Vec::with_capacity(path.len());
+    let mut rest = path.as_bytes();
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte != b'%' {
+            out.push(byte);
+            continue;
+        }
+        let code = rest
+            .get(..2)
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .filter(|b| *b != 0)
+            .ok_or_else(|| bad("an escape is not valid"))?;
+        out.push(code);
+        rest = &rest[2..];
+    }
+    String::from_utf8(out).map_err(|_| bad("the path is not UTF-8"))
 }

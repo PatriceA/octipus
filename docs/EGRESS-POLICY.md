@@ -251,8 +251,8 @@ the proxy, so a policy is applied before git starts:
     `GIT_CONFIG_COUNT`. Global and system configuration stays the
     operator's and is honoured.
 
-Not judged: what git does after it starts (an HTTP redirect it follows,
-submodules, LFS endpoints); git is not routed through the proxy. gh's own
+Not judged: what git does after it starts (an HTTP redirect it follows, LFS
+endpoints; pull and push do not enter submodules); git is not routed through the proxy. gh's own
 git runs in the server's working directory for some actions and only the
 switch-off settings apply there, not the repository-scope refusal.
 Private hosts are not refused for git (an internal server worked before and
@@ -275,7 +275,7 @@ What the policy does not do, in one place:
   in play, a name no rule lists is resolved before it can be refused.
 - **Browser:** its own DNS prefetch is not proxied. WebRTC is limited to
   proxied UDP and HTTP/3 is off for all agent browsing, policy or not.
-- **git:** redirects, submodules and LFS are not judged, git is not routed
+- **git:** redirects and LFS are not judged, git is not routed
   through the proxy, and private hosts are allowed for git when a rule allows
   them. `gh repo view` → `gh repo clone` is check-then-use.
 - **Unjudged tools** (Docker, `test_container`, the browser extension,
