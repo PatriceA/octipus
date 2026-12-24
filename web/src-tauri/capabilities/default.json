@@ -10,6 +10,7 @@
     "allow-get-backend-url",
     "allow-set-backend-url",
     "allow-companion-update",
-    "allow-companion-notify"
+    "allow-companion-notify",
+    "allow-companion-requests"
   ]
 }

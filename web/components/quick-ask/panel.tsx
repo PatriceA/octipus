@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { CompanionAppearance, CompanionState } from '../../../src/shared/companion';
 import { CompanionAvatar } from '@/components/companion/companion-avatar';
@@ -9,6 +9,7 @@ import { useCompanionChat } from '@/hooks/useCompanionChat';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { usePermissions } from '@/lib/permission-context';
+import { type Waiting, waitingApproval, waitingPermission } from '@/lib/pending-requests';
 import { useWorkspace } from '@/lib/workspace-context';
 import { focusQuickAsk, hideQuickAsk, onShortcut, openFromQuickAsk, quickAskHeld } from '@/lib/tauri-quick-ask';
 import type { TranscribeAnswer, VoiceStatus } from '@/lib/types/voice';
@@ -99,9 +100,44 @@ function Frame({ state, children, onHover }: { state: CompanionState; children: 
   );
 }
 
+/** One waiting request, approvable here only when all of it is on screen. */
+function Request({ request, onApprove, onDeny, onOpen, onLater }: {
+  request: Waiting; onApprove: () => void; onDeny: () => void; onOpen: () => void; onLater: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState(true);
+  // Measured, since how much fits depends on the font and the characters.
+  useLayoutEffect(() => {
+    const [outer, inner] = [box.current!, text.current!];
+    const watch = new ResizeObserver(() => setCut(inner.offsetHeight > outer.clientHeight));
+    watch.observe(inner);
+    return () => watch.disconnect();
+  }, []);
+  const approvable = request.canApprove && !cut;
+  return (
+    <div role="group" aria-label="Waiting for you" className="flex w-full min-w-0 flex-col gap-1">
+      <div ref={box} className="max-h-28 overflow-hidden">
+        <div ref={text} className="flex flex-col gap-1 [overflow-wrap:anywhere]">
+          <p className="font-medium">{request.title}</p>
+          {request.detail.map((line, i) => <p key={i} className="whitespace-pre-wrap font-mono text-xs text-on-surface-variant">{line}</p>)}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 pt-1">
+        {approvable && <button type="button" className="rounded-lg bg-primary px-3 py-1 text-on-primary" onClick={onApprove}>Approve</button>}
+        {request.canDeny && <button type="button" className="rounded-lg border border-error/50 px-3 py-1 text-error" onClick={onDeny}>Deny</button>}
+        <button type="button" className="underline" onClick={onOpen}>{approvable ? 'Open chat' : 'Open to review'}</button>
+        <button type="button" className="text-on-surface-variant underline" onClick={onLater}>Later</button>
+      </div>
+    </div>
+  );
+}
+
 function Ask({ session }: { session: string }) {
   const queries = useQueryClient();
-  const { permissions, approvals } = usePermissions();
+  const { permissions, approvals, approvePermission, denyPermission, approveApproval, denyApproval, approvalNotice, dismissApprovalNotice } = usePermissions();
+  /** Requests put aside here; they stay waiting everywhere else. */
+  const [later, setLater] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ name: 'idle' });
   const [text, setText] = useState('');
   const [slow, setSlow] = useState(false);
@@ -110,7 +146,13 @@ function Ask({ session }: { session: string }) {
   const [shown, setShown] = useState(0);
   const busy = useRef(false);
   const release = useRef<() => void>(() => {});
-  const needsYou = phase.name === 'thinking' && [...permissions, ...approvals].some(request => request.sessionId === session);
+  const pending = [...permissions.map(waitingPermission), ...approvals.map(waitingApproval)]
+    .filter(request => !later.includes(request.id));
+  // While a turn runs only its own request interrupts; otherwise any one, the
+  // oldest first, but never over something half typed.
+  const request = phase.name === 'thinking' ? pending.find(entry => entry.sessionId === session)
+    : phase.name === 'idle' || (phase.name === 'typing' && !text) ? pending[0] : undefined;
+  const needsYou = !!request;
 
   const type = useCallback((note?: string) => {
     setPhase({ name: 'typing', note });
@@ -201,7 +243,12 @@ function Ask({ session }: { session: string }) {
   const open = () => void openFromQuickAsk(session);
   return (
     <Frame state={needsYou ? 'waiting' : AVATAR[phase.name]} onHover={setHovered}>
-      {needsYou ? <button type="button" className="text-left underline" onClick={open}>Needs you · Open chat</button>
+      {approvalNotice ? <button type="button" className="line-clamp-4 text-left text-error" title="Dismiss" onClick={dismissApprovalNotice}>{approvalNotice}</button>
+        : request ? <Request key={request.id} request={request}
+          onApprove={() => request.kind === 'permission' ? approvePermission(request.id) : approveApproval(request.id)}
+          onDeny={() => request.kind === 'permission' ? denyPermission(request.id) : denyApproval(request.id)}
+          onOpen={() => void openFromQuickAsk(request.sessionId ?? session)}
+          onLater={() => setLater(ids => [...ids, request.id])} />
         : phase.name === 'thinking' && slow ? <button type="button" className="text-left underline" onClick={open}>Still working · Open chat</button>
           : phase.name === 'reply' ? <button type="button" className="line-clamp-6 text-left" title="Open chat" onClick={open}>{phase.text}</button>
             : phase.name === 'failed' ? <><p className="line-clamp-4 text-error">{phase.text}</p><button type="button" className="text-left underline" onClick={open}>Open chat</button></>

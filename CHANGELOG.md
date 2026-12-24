@@ -217,6 +217,11 @@ labels reflect blast radius, not contract guarantees.
   sends the request shown, or drops it for good. It is off by default. See
   [docs/COMPANION-SUPERVISION.md](docs/COMPANION-SUPERVISION.md#look-around-suggestions).
 
+- **Answer approvals without opening the window.** The desktop tray menu lists
+  what is waiting for you, and the quick-ask panel shows one request, with
+  Approve and Deny. Approve is offered only where the whole request is on
+  screen; anything longer opens in the app. See
+  [docs/DESKTOP.md](docs/DESKTOP.md).
 - **The companion moves with what it is doing.** It hops when work is done,
   shakes when something was interrupted, tilts when it needs you and bobs while
   it works. It leans toward the pointer in the appearance preview and the setup

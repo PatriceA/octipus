@@ -1,6 +1,7 @@
 /**
  * The desktop app's companion surfaces (`web/src-tauri/src/companion.rs`):
- * the animated tray icon with its status line, and native notifications.
+ * the animated tray icon with its status line and waiting requests, and
+ * native notifications.
  * Desktop only; the Tauri API is imported on demand so it never lands in the
  * web bundle's hot path.
  */
@@ -28,4 +29,16 @@ export async function updateTray(update: TrayUpdate): Promise<void> {
 export async function notifyDesktop(title: string, body: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
   await invoke('companion_notify', { title, body });
+}
+
+/** What the tray menu lists as waiting; `total` counts those not listed too. */
+export async function updateTrayRequests(requests: import('./pending-requests').Waiting[], total: number): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('companion_requests', { requests, total });
+}
+
+/** `approve`, `deny` or `open`, picked in the tray menu. Resolves with the way to stop. */
+export async function onTrayAnswer(answer: (id: string, action: string) => void): Promise<() => void> {
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<{ id: string; action: string }>('tray:answer', (event) => answer(event.payload.id, event.payload.action));
 }

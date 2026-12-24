@@ -148,7 +148,8 @@ is doing across all of your conversations:
 | Slumped and grey | A turn failed, or the connection to the server was lost |
 | Eyes closed, `z` | Nothing has happened for twenty minutes |
 
-**Menu.** The first line repeats the status. Below it: *Open Octipus*; the
+**Menu.** The first line repeats the status. Below it: *Open Octipus*;
+*Waiting for you* (below); the
 server line (*running on port 3005*, *not running*, or for a remote backend
 *connected* / *not reachable*), checked every ten seconds; *Start local
 server*, enabled when the configured backend is on this machine and down — it
@@ -156,6 +157,16 @@ runs `octi start` (found next to the app, in `~/.octipus/app`, `OCTIPUS_HOME`
 or `PATH`, through a login shell on macOS/Linux);
 *Notifications*; *Start at login*; *Keep running when the window closes*;
 *Quick ask* (below); and *Quit Octipus* (the server keeps running — stop it with `octi stop`).
+
+**Waiting for you.** Permission requests, approvals, questions and Companion
+goals that need a decision are listed here (the oldest eight, the rest
+counted). Each opens to what is asked, with *Approve*, *Deny* and *Open*.
+*Approve* is there only when the entry shows the whole request: at most three
+lines of 80 characters, with no hidden characters. A question, a choice, a key,
+a recovery check or a goal's decision is answered in the app. An answer the
+server refuses, for a request already answered elsewhere, comes back as a
+notification. The list was tried on Linux under a virtual X display, not yet
+on a real desktop, Windows or macOS.
 
 **Clicks.** On Windows a left click opens the window and a right click the
 menu. On macOS a click opens the menu, and the Dock icon reopens a hidden
@@ -197,9 +208,13 @@ bottom of the display your pointer is on, over whatever you are doing.
 What you ask goes into your companion conversation, so it needs a companion in
 your personal workspace. The panel shows the reply as plain text and hides it
 after 12 seconds unless the pointer is on it. Click the reply to open the
-conversation. It says *Needs you* when an approval or a question is waiting,
-and *Still working* after two minutes. The × closes it, and Escape does while
+conversation. It says *Still working* after two minutes. The × closes it, and Escape does while
 you are typing. Untick *Quick ask* in the tray menu to give the shortcut back.
+
+When something is waiting, the panel shows the oldest one with *Approve*,
+*Deny*, *Open* and *Later* (which only puts it aside here). While your own
+question runs, only its request is shown; a half-typed question is not
+replaced. *Approve* appears only when all of the request fits on screen.
 
 Limits:
 
