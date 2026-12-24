@@ -2725,6 +2725,7 @@ pub(crate) mod idempotent {
     use crate::pipeline::{Failure, Reply};
 
     const IN_PROGRESS_TTL: i64 = 600;
+    const RENEW: Duration = Duration::from_secs(150);
     const DONE_TTL: i64 = 86_400;
     const JOIN_WAIT: Duration = Duration::from_secs(20);
     const MAX_KEY: usize = 255;
@@ -2749,6 +2750,23 @@ pub(crate) mod idempotent {
         body.as_object().is_some_and(|o| {
             o.contains_key("error") || o.get("success") == Some(&Value::Bool(false))
         })
+    }
+
+    /// `work`, with its claim on `key` kept alive however long it takes.
+    async fn held<T>(db: &PgPool, key: &str, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        let mut renew = tokio::time::interval(RENEW);
+        renew.tick().await;
+        loop {
+            tokio::select! {
+                out = &mut work => return out,
+                _ = renew.tick() => {
+                    if let Err(err) = octipus_db::kv::expire(db, key, IN_PROGRESS_TTL).await {
+                        tracing::warn!(%err, "A running request's idempotency claim was not renewed");
+                    }
+                }
+            }
+        }
     }
 
     /// Run `handler` once per (user, scope, key); a retry replays its result.
@@ -2790,7 +2808,13 @@ pub(crate) mod idempotent {
             let claim =
                 json!({ "s": "p", "t": uuid::Uuid::new_v4().to_string(), "f": print }).to_string();
             if octipus_db::kv::set_if_absent(db, &k, &claim, IN_PROGRESS_TTL).await? {
-                let res = handler().await?.into_response();
+                let res = match held(db, &k, handler()).await {
+                    Ok(reply) => reply.into_response(),
+                    Err(failure) => {
+                        octipus_db::kv::delete(db, &k).await?;
+                        return Err(failure);
+                    }
+                };
                 let (status, body) = capture(res).await;
                 if status.as_u16() < 400 && !fails(&body) {
                     let done = json!({ "s": "d", "f": print, "v": { "status": status.as_u16(), "body": body } });

@@ -290,6 +290,18 @@ stays on its bound model. After the turn the session is compacted to fit the mod
 one turn on a model with a small context window can summarize a long
 conversation for good. Compare models in fresh sessions (no `sessionId`).
 
+A turn that did not succeed is also answered with `200`: `response` says why, and
+`outcome` is `failed` or `cancelled`. `notStarted: true` says that nothing of it ran.
+A success has neither field. When the model ran, the answer is in the conversation;
+some refusals, such as a used-up session budget, leave nothing there.
+
+Send an `Idempotency-Key` header to retry safely after a lost connection. The turn
+goes on without its client, runs once, and the same key gets its answer for a day
+(`Idempotent-Replayed: true`), also when it failed: to run it again, use a new key.
+While it still runs, the retry waits up to 20 seconds and then gets
+`409 { code: "idempotency_in_progress" }`. A request answered with an error status
+leaves its key free.
+
 Three booleans add facts about the finished turn, its child agents included
 (`octipus eval` reads them). Without them a turn runs no extra query.
 
