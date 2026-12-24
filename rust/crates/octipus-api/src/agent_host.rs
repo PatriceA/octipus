@@ -502,6 +502,16 @@ impl KeyedProvider {
 
 impl ChatModel for KeyedProvider {
     async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
+        // Type-erased: every agent run holds this call, and with the HTTP
+        // clients' types in it the runs' futures are too large, and too deep
+        // for the compiler to prove `Send`.
+        let call: crate::gateway::BoxFut<'_, _> = Box::pin(self.dispatch(req));
+        call.await
+    }
+}
+
+impl KeyedProvider {
+    async fn dispatch(&self, req: &Request) -> Result<Completion, ClassifiedError> {
         let fatal =
             |m: String| ClassifiedError::new(FailoverReason::AbortFatal, RecoveryAction::Abort, m);
         let state = self

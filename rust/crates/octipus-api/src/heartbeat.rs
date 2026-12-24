@@ -2271,29 +2271,11 @@ async fn create_session(
     .map_err(|e| e.to_string())
 }
 
-/// [`worker_run`], boxed: its future is too large to hold in its callers.
-#[allow(clippy::too_many_arguments)] // the run's own
-fn run_worker<'a>(
-    state: &'a Arc<AppState>,
-    db: &'a PgPool,
-    role: &'a str,
-    session: &'a str,
-    user: &'a str,
-    workspace: Option<String>,
-    task: &'a str,
-    topic: Option<String>,
-    cancel: CancellationToken,
-) -> BoxFut<'a, ActionResult> {
-    Box::pin(worker_run(
-        state, db, role, session, user, workspace, task, topic, cancel,
-    ))
-}
-
 /// `runRoleHeartbeat` / `spawnWorker(role, ...)` with `extraToolIds: ['tasks']`,
 /// unattended, on the agent host: the role's registered tools plus `tasks`
 /// and the worker globals, the role's prompt, its topic's model.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-async fn worker_run(
+async fn run_worker(
     state: &Arc<AppState>,
     db: &PgPool,
     role: &str,
