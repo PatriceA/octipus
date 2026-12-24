@@ -1804,7 +1804,11 @@ mod tests {
             .into_iter()
             .map(|t| t.name)
             .collect();
-        assert_eq!(shown.len(), 15, "{shown:?}");
+        // Without a skill bundle the two bundle tools stay hidden.
+        assert_eq!(shown.len(), 13, "{shown:?}");
+        assert!(!shown.contains(&"read_skill_resource".to_owned()));
+        let bundles = advertised_root_tools(&registered_root_tools(true, &[]), &["skill_bundles"]);
+        assert_eq!(bundles.len(), 15);
         assert!(
             shown.contains(&"codemode".to_owned()) && !shown.contains(&"remember_this".to_owned())
         );
