@@ -857,6 +857,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/companion/suggestions",
+      "group": "companion"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/companion/suggestions",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/suggestions/{id}",
+      "group": "companion"
+    },
+    {
+      "method": "GET",
       "path": "/api/companion/goals",
       "group": "companion"
     },

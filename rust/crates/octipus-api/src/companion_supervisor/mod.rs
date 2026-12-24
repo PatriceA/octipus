@@ -8,6 +8,7 @@ pub(crate) mod activation;
 pub(crate) mod briefing;
 pub(crate) mod decisions;
 pub(crate) mod feedback;
+pub(crate) mod lookaround;
 pub(crate) mod maintenance;
 pub(crate) mod maintenance_evidence;
 pub(crate) mod observation;

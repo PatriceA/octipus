@@ -663,11 +663,23 @@ async fn notify(db: &PgPool, scope: &Scope, report: &Posting) {
     {
         tracing::error!(%err, report = %report.id, "Companion notice could not be stored");
     }
-    let (db, user, content) = (
+    deliver_to(
         db.clone(),
         scope.user_id.clone(),
+        targets,
         format!("Companion\n{}", report.message),
     );
+}
+
+/// `content` to the owner's linked private chats, if they have any.
+pub(super) async fn send_to_chats(db: &PgPool, user: &str, content: &str) {
+    match chat_targets(db, user).await {
+        Ok(targets) => deliver_to(db.clone(), user.to_owned(), targets, content.to_owned()),
+        Err(err) => tracing::error!(%err, "Companion chat targets could not be read"),
+    }
+}
+
+fn deliver_to(db: PgPool, user: String, targets: Vec<(String, String)>, content: String) {
     tokio::spawn(async move {
         for (kind, id) in targets {
             let (result, _) = delivery::deliver_durably(

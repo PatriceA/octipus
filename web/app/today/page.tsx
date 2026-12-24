@@ -5,6 +5,7 @@ import { AlarmClock, CalendarDays, ChevronRight, CircleCheck, CornerDownLeft, Lo
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TodaySuggestions } from '@/components/companion/look-around';
 import { blockedText, subtaskProgress } from '@/components/tasks/task-board';
 import { calendarEventsKey, colorOf, eventKey, fetchCalendarEvents, timeLabel } from '@/components/calendar/model';
 import { CaptureBar } from '@/components/todos/capture-bar';
@@ -105,6 +106,7 @@ function Today() {
           </div>}
           <div className="today-grid" data-view={canSwitch ? (dailyNote ? 'note' : 'agenda') : undefined}>
             <div className="today-col">
+              {activeWorkspace?.kind === 'personal' && <TodaySuggestions workspaceId={activeWorkspace.id} />}
               {pageOn('/tasks') && <TodayTodos todos={todos} now={now} day={day} canWrite={canWrite} isSpace={isSpace} selectedId={selectedId} onOpen={open} />}
               {pageOn('/calendar') && <TodayEvents day={day} now={now} personal={!isSpace} />}
             </div>
