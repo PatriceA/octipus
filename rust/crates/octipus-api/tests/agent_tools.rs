@@ -2548,6 +2548,13 @@ async fn a_secret_goes_from_its_card_into_the_vault_and_not_to_the_agent() {
     let path = format!("/api/chat/approvals/{id}/secret");
     let (status, _) = request(&app, "POST", &path, json!({ "value": " " })).await;
     assert_ne!(status, StatusCode::OK);
+    // A reference that leads nowhere is not taken, and the card stays.
+    let broken = json!({ "value": "op://Work/Weather/key" });
+    let (status, refused) = request(&app, "POST", &path, broken).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let why = refused["error"].as_str().unwrap();
+    assert!(why.contains("OP_SERVICE_ACCOUNT_TOKEN"), "{why}");
+    assert!(!answer.is_finished());
     let body = json!({ "value": VALUE, "connect": true });
     let (status, done) = request(&app, "POST", &path, body.clone()).await;
     assert_eq!(status, StatusCode::OK, "{done}");

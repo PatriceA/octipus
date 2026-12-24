@@ -63,13 +63,9 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
   };
 
   const handleRotate = async (id: string, newValue: string) => {
-    try {
-      await api.post(`/vault/${id}/rotate`, { value: newValue });
-      setRotateId(null);
-      onRefresh();
-    } catch (error) {
-      console.error('Failed to rotate credential:', error);
-    }
+    await api.post(`/vault/${id}/rotate`, { value: newValue });
+    setRotateId(null);
+    onRefresh();
   };
 
   const handleAdd = async (data: NewSecret) => {
@@ -229,7 +225,7 @@ export function VaultTable({ credentials, onRefresh, workspaceId, workspaceName 
       <Modal open={!!rotateId} onClose={() => setRotateId(null)} title="Rotate Secret" maxWidth="sm">
         <RotateForm
           onCancel={() => setRotateId(null)}
-          onRotate={(value) => rotateId && handleRotate(rotateId, value)}
+          onRotate={async (value) => { if (rotateId) await handleRotate(rotateId, value); }}
         />
       </Modal>
 
@@ -318,8 +314,12 @@ function AddSecretForm({
           type="password"
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          aria-describedby="vault-secret-value-hint"
           className="w-full bg-surface-container-high border border-outline-variant rounded-md py-3 px-4 text-on-surface text-sm focus:ring-1 focus:ring-primary"
         />
+        <p id="vault-secret-value-hint" className="mt-1 text-xs text-on-surface-variant">
+          Or a reference to keep the value in 1Password (<code>op://vault/item/field</code>) or Bitwarden (<code>bws://secret-id</code>).
+        </p>
       </div>}
       <div>
         <label htmlFor="vault-secret-type" className="text-xs font-bold text-on-surface-variant uppercase mb-2 block">Type</label>
@@ -406,21 +406,36 @@ function RotateForm({
   onRotate,
 }: {
   onCancel: () => void;
-  onRotate: (value: string) => void;
+  onRotate: (value: string) => Promise<void>;
 }) {
   const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const rotate = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await onRotate(value);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the new value');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
       <div>
-        <label className="text-xs font-bold text-on-surface-variant uppercase mb-2 block">New Value</label>
+        <label htmlFor="vault-rotate-value" className="text-xs font-bold text-on-surface-variant uppercase mb-2 block">New Value</label>
         <input
+          id="vault-rotate-value"
           type="password"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           className="w-full bg-surface-container-high border border-outline-variant rounded-md py-3 px-4 text-on-surface text-sm focus:ring-1 focus:ring-primary"
         />
       </div>
+      {error && <p role="alert" className="text-sm text-error">{error}</p>}
       <div className="flex justify-end gap-3">
         <button
           onClick={onCancel}
@@ -429,8 +444,8 @@ function RotateForm({
           Cancel
         </button>
         <button
-          onClick={() => onRotate(value)}
-          disabled={!value}
+          onClick={() => void rotate()}
+          disabled={!value || busy}
           className="px-4 py-2 text-sm bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
         >
           Rotate

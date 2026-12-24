@@ -63,6 +63,7 @@ pub mod schedule_actions;
 pub mod schedule_fire;
 mod schedule_guard;
 mod schedule_watch;
+mod secret_refs;
 mod secret_requests;
 mod settings_registry;
 mod skill_script;

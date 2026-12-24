@@ -165,6 +165,10 @@ labels reflect blast radius, not contract guarantees.
   the time, and you can cancel the wait. See
   [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
 
+- **Keep secrets in 1Password or Bitwarden.** A secret can be a reference
+  (`op://vault/item/field` or `bws://secret-id`); Octipus reads the value when it
+  is used, with an access token from the owner's vault. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden).
 - **Report a problem from the app.** The account menu drafts a GitHub issue with
   the version, default model, recent errors and failed runs. Keys, addresses
   and ids are removed, you read and edit the text, and you submit it on GitHub

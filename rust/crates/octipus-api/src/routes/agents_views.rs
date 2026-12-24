@@ -1555,6 +1555,7 @@ type VaultRow = (
     i32,
     String,
     bool,
+    String,
 );
 
 /// The vault values to mask (`redactAgentDiagnostics` then
@@ -1611,7 +1612,7 @@ async fn read_vault_values(
     for owner in [user, "system"] {
         let found: Vec<VaultRow> = sqlx::query_as(
             "SELECT scope::text, workspace_id::text, credential_type::text, encrypted_value, encryption_iv,
-                    encryption_auth_tag, key_version, name, is_active
+                    encryption_auth_tag, key_version, name, is_active, id::text
              FROM vault WHERE user_id = $1
                AND (scope = $2::vault_scope OR ($3::uuid IS NOT NULL AND scope = 'workspace' AND workspace_id = $3::uuid))
                AND CASE WHEN credential_type::text = 'login' THEN $4 ELSE is_active END",
@@ -1637,6 +1638,7 @@ async fn read_vault_values(
             key_version,
             name,
             active,
+            id,
         ) in found
         {
             if audited
@@ -1676,6 +1678,12 @@ async fn read_vault_values(
                         base64::engine::general_purpose::STANDARD.encode(format!("{name}:{pass}"));
                     values.extend([name, pass, pair]);
                 }
+            }
+            if kind != "login"
+                && let Some(value) =
+                    crate::secret_refs::hidden(&native.db, &keys, (owner, &id), &plain).await
+            {
+                values.push(value);
             }
             values.push(plain);
         }
