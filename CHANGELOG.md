@@ -97,6 +97,9 @@ labels reflect blast radius, not contract guarantees.
   Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
   agent and checks existing Windows bridges in WSL2. Docker users can share
   a socket through an optional Compose overlay.
+  For local launches, startup can also switch from an empty systemd agent or
+  Herdr relay to a desktop agent with identities. Empty-agent warnings include
+  the selected socket path.
 
 - Chat now shows when monitors are waiting to wake the session, when the
   next check is due and when a wake-up is queued. Click the indicator to
