@@ -1467,7 +1467,10 @@ impl<F: RootAgentFactory> AgentService<F> {
             // `loadHistory` read (snapshot plus unseen rows, or checkpoint
             // summary plus rows), then this turn.
             let mut messages = loaded.messages;
-            messages.push(json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id}));
+            let mut asked = json!({"role": "user", "content": c.user_content(message), "timestamp": at(user_at), "sourceMessageId": user_cursor.id});
+            let images = crate::session_compaction::stored_images(Some(&json!(built.attachments)));
+            crate::session_compaction::refer_to_media(&mut asked, &images);
+            messages.push(asked);
             let now = at(chrono::Utc::now());
             messages.extend(ran.transcript.iter().map(|m| {
                 let mut v =
@@ -1483,6 +1486,7 @@ impl<F: RootAgentFactory> AgentService<F> {
                 if let Some(id) = &m.tool_call_id {
                     v["toolCallId"] = json!(id);
                 }
+                crate::session_compaction::refer_to_media(&mut v, &m.media);
                 v
             }));
             messages.push(json!({"role": "assistant", "content": ran.response, "timestamp": at(chrono::Utc::now())}));

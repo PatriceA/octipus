@@ -186,6 +186,11 @@ async fn view_image_shows_the_model_the_picture() {
     let shown = messages.last().unwrap()["content"].to_string();
     assert!(shown.contains("you asked to see"), "{shown}");
     assert!(shown.contains("- chart.jpg"), "{shown}");
+
+    // The next turn still has it.
+    ask(&app, "And the axis?", &[]).await;
+    let replayed = images_sent(&last(&fake));
+    assert_eq!(replayed.concat().len(), 1, "{replayed:?}");
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -271,17 +276,11 @@ async fn a_cli_root_is_given_the_attached_image() {
     );
     let app = router(state);
     ask(&app, "What is this?", &[&path]).await;
-    let given: Value = serde_json::from_str(claude.input().lines().last().unwrap()).unwrap();
-    let block = given["message"]["content"]
-        .as_array()
-        .and_then(|c| c.iter().find(|b| b["type"] == "image"))
-        .cloned()
-        .unwrap_or_else(|| panic!("no image: {given}"));
-    assert_eq!(block["source"]["media_type"], "image/png");
-    assert_eq!(
-        block["source"]["data"],
-        base64::engine::general_purpose::STANDARD.encode(&picture)
-    );
+    // The fake's `echo` breaks the line at the JSON's `\n`: look for the block.
+    let given = claude.input();
+    let data = base64::engine::general_purpose::STANDARD.encode(&picture);
+    assert!(given.contains(&format!("\"data\":\"{data}\"")), "{given}");
+    assert!(given.contains("\"media_type\":\"image/png\""), "{given}");
     drop(fake);
     pool.close().await;
     drop(pg);

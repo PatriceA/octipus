@@ -298,6 +298,7 @@ impl Reader<'_> {
             data: None,
         };
         let unseen = |reason: &str| {
+            let reason = reason.trim_end();
             format!(
                 "{header}\nThis image has not been seen: {reason} Say so; do not guess what it shows."
             )

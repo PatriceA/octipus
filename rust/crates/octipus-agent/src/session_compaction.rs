@@ -367,7 +367,7 @@ fn to_context_message(row: &HistoryRow) -> Message {
 
 /// The images the person attached to a stored message
 /// (`metadata.attachments`), as references: the request reads the files.
-fn stored_images(attachments: Option<&Value>) -> Vec<Media> {
+pub(crate) fn stored_images(attachments: Option<&Value>) -> Vec<Media> {
     attachments
         .and_then(Value::as_array)
         .into_iter()
@@ -397,14 +397,21 @@ fn context_json(row: &HistoryRow) -> Value {
         "content": message.content,
         "timestamp": row.created_at,
     });
-    if !message.media.is_empty() {
-        out["media"] = message
-            .media
-            .iter()
-            .map(|m| json!({ "kind": "image", "path": m.path, "mimeType": m.mime_type, "source": "user" }))
-            .collect();
-    }
+    refer_to_media(&mut out, &message.media);
     out
+}
+
+/// The files `media` names, on the stored `message`: a later request reads
+/// them again. Never their bytes.
+pub(crate) fn refer_to_media(message: &mut Value, media: &[Media]) {
+    let files: Vec<Value> = media
+        .iter()
+        .filter(|m| m.kind == MediaKind::Image && m.path.is_some())
+        .map(|m| json!({ "kind": "image", "path": m.path, "mimeType": m.mime_type }))
+        .collect();
+    if !files.is_empty() {
+        message["media"] = files.into();
+    }
 }
 
 /// What `loadHistory` read: the conversation and the checkpoint it continues.

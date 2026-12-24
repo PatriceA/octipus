@@ -1089,7 +1089,10 @@ async fn attached_files_reach_the_model() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let calls = fake.calls();
     let text = sent_text(calls.last().unwrap());
-    assert!(text.contains("--- notes.txt (version "), "{text}");
+    assert!(
+        text.contains("--- notes.txt (path notes.txt; version "),
+        "{text}"
+    );
     assert!(text.contains("attached-content-5521"), "{text}");
 
     setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
