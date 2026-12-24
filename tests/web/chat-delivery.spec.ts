@@ -278,3 +278,62 @@ test('monitor wake details are collapsed in chat history', async ({ authenticate
   await page.keyboard.press('Enter');
   await expect(observation).toBeHidden();
 });
+
+for (const hasLiveRow of [false, true]) test(`monitor wake stays collapsed in an open chat ${hasLiveRow ? 'with a gateway row' : 'on completion alone'}`, async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  const createdAt = new Date().toISOString();
+  const wakeBody = [
+    'Monitor wake-up (13fce5d0-dfd4-4542-b92e-17702615cd4b).',
+    'Saved continuation: Check the pilot status.',
+    '',
+    '<untrusted_tool_result source="monitor observation">',
+    'Raw live monitor observation',
+    '</untrusted_tool_result>',
+  ].join('\n');
+  let monitorFinished = false;
+  let preWakeHistory: Route | undefined;
+  await page.route('**/api/sessions/sess-1/messages**', route => {
+    if (!monitorFinished) {
+      preWakeHistory = route;
+      return;
+    }
+    return json(route, 200, { messages: [
+      { id: 'wake-row', role: 'user', content: wakeBody, createdAt, metadata: { trigger: 'monitor' } },
+      { id: 'reply-row', role: 'assistant', content: 'Pilot status checked.', createdAt },
+    ] });
+  });
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+  await expect.poll(() => gateway.subscribed()).toBe(1);
+
+  const timeline = page.getByTestId('chat-timeline');
+  const summary = timeline.locator('summary').filter({ hasText: 'Monitor woke this session' });
+  const observation = timeline.getByText('Raw live monitor observation', { exact: false });
+  await expect.poll(() => preWakeHistory !== undefined).toBe(true);
+  if (hasLiveRow) {
+    gateway.event('chat.message', { role: 'user', content: wakeBody }, 'sess-1');
+    await expect(summary).toHaveCount(1);
+    await expect(observation).toBeHidden();
+  } else {
+    await expect(summary).toHaveCount(0);
+  }
+
+  monitorFinished = true;
+  gateway.event('chat.response', { monitorWake: true, response: { response: 'Pilot status checked.' } }, 'sess-1');
+  await expect(timeline.getByText('Pilot status checked.', { exact: true })).toHaveCount(1);
+  if (hasLiveRow) {
+    await json(preWakeHistory!, 200, { messages: [] });
+  } else {
+    await preWakeHistory!.fulfill({
+      status: 429,
+      contentType: 'application/json',
+      headers: { 'Retry-After': '1' },
+      body: JSON.stringify({ error: 'Too many requests.' }),
+    });
+    await expect(page.getByTestId('chat-sync-status')).toContainText('short pause');
+  }
+  await expect(timeline.locator('[data-message-id="wake-row"]')).toHaveCount(1);
+  await expect(summary).toHaveCount(1);
+  await expect(observation).toBeHidden();
+  await expect(timeline.getByText('Pilot status checked.', { exact: true })).toHaveCount(1);
+});
