@@ -613,7 +613,7 @@ mod tests {
             "[credential]\n\thelper = \"!echo username=u; echo password=own #\"\n",
         )
         .unwrap();
-        let run = |args: &[String]| {
+        let run = |args: &[String], request: &[u8]| {
             let mut child = Command::new("git")
                 .args(args)
                 .current_dir(&repo)
@@ -623,14 +623,15 @@ mod tests {
                 .spawn()
                 .unwrap();
             let mut input = child.stdin.take().unwrap();
-            std::io::Write::write_all(&mut input, b"protocol=https\nhost=h\n\n").unwrap();
+            std::io::Write::write_all(&mut input, request).unwrap();
             drop(input);
             let out = child.wait_with_output().unwrap();
             Ok::<_, String>(String::from_utf8(out.stdout).unwrap())
         };
-        let mut args = hardened(judge(&read_config(|a| run(a)).unwrap(), true).unwrap());
+        // `git config` reads no request and may have ended before it is written.
+        let mut args = hardened(judge(&read_config(|a| run(a, b"")).unwrap(), true).unwrap());
         args.extend(["credential", "fill"].map(String::from));
-        let answer = run(&args).unwrap();
+        let answer = run(&args, b"protocol=https\nhost=h\n\n").unwrap();
         assert!(answer.contains("password=own"), "{answer}");
     }
 }
