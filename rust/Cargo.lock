@@ -2866,6 +2866,7 @@ version = "0.1.0"
 dependencies = [
  "regex",
  "serde_json",
+ "sha1",
  "tempfile",
  "thiserror",
 ]
@@ -2875,8 +2876,10 @@ name = "octipus-db"
 version = "0.1.0"
 dependencies = [
  "octipus-core",
+ "regex",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "tempfile",
@@ -3017,6 +3020,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "tempfile",
