@@ -993,6 +993,54 @@ fn a_host_environment_checks_what_git_works_with() {
     assert!(marker.exists(), "git itself runs it");
 }
 
+/// Refuses every host but `git.example`.
+struct OneHost;
+
+impl octipus_tools::git::EgressJudge for OneHost {
+    fn refuses(
+        &self,
+        _ctx: &ToolContext,
+        target: &EgressTarget,
+    ) -> Option<octipus_tools::git::Denial> {
+        (target.host != "git.example").then(|| octipus_tools::git::Denial {
+            host: target.host.clone(),
+            rule: "test".into(),
+        })
+    }
+}
+
+/// The URL that is judged is the one git connects to, whatever the project
+/// the clone is asked for in says about URLs.
+#[test]
+fn a_clone_is_judged_by_the_url_it_connects_to() {
+    let mut t = Bounds::new();
+    let config = WorkspaceConfig {
+        root_path: t.base.join("root").to_string_lossy().into_owned(),
+        additional_paths: Vec::new(),
+        session_folders: false,
+    };
+    t.group = Git::with_egress(std::sync::Arc::new(OneHost)).in_workspace(config);
+    let project = t.files.join("project");
+    commit(&project, "one");
+    real_git(
+        &project,
+        &[
+            "config",
+            "url.https://git.example/.insteadOf",
+            "http://127.0.0.1:1/",
+        ],
+    );
+    t.ctx.project_path = Some(project.to_string_lossy().into_owned());
+    let said = t.run(
+        "clone",
+        &json!({"url": "http://127.0.0.1:1/r.git", "path": "copy"}),
+    );
+    assert!(
+        matches!(&said, Err(ToolError::Failed(m)) if m.contains("denied by the operator's egress policy")),
+        "{said:?}"
+    );
+}
+
 /// git's answers about a repository are read to their end, also in an
 /// environment whose output is cut for the model.
 #[test]

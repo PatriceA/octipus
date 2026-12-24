@@ -958,7 +958,7 @@ impl ToolGroup for Git {
             None => None,
             Some(fs) => {
                 let dir = match &cwd {
-                    // It reads no repository's configuration but the new one's.
+                    // [`Call::place`]
                     _ if name == "clone" => "/",
                     Some(dir) if !std::path::Path::new(dir).exists() => {
                         return Err(ToolError::Failed("spawn git ENOENT".into()));
@@ -978,6 +978,7 @@ impl ToolGroup for Git {
         let call = Call {
             args,
             ctx,
+            clones: name == "clone",
             files,
             guard,
             data_root: self.workspace.as_ref().map(|w| w.root_path.clone()),
@@ -1010,6 +1011,8 @@ struct Call<'a> {
     /// The repository git found from `cwd`, checked against `files`; `None`
     /// behind an execution environment's own boundary.
     guard: Option<Guard>,
+    /// The call is a clone.
+    clones: bool,
     /// The folder that holds the workspaces.
     data_root: Option<String>,
     egress: Option<&'a dyn EgressJudge>,
@@ -1314,8 +1317,12 @@ impl Call<'_> {
         }
     }
 
-    /// Where git runs on this machine.
+    /// Where git runs on this machine: a clone in `/`, so that it reads no
+    /// repository's configuration but the new one's, like the `Guard` of it.
     fn place(&self) -> &str {
+        if self.clones {
+            return "/";
+        }
         self.cwd.unwrap_or(".")
     }
 
