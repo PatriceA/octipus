@@ -375,16 +375,21 @@ struct Gate {
 
 impl Gate {
     async fn load(state: &AppState, db: &PgPool, level: i32) -> Self {
-        let on = match state.native.as_ref() {
-            Some(n) => n.settings().current().await.is_some_and(|s| {
-                crate::routes::tool_registry::modules_on(&s.modules_enabled).contains("protection")
-            }),
-            None => false,
+        let settings = match state.native.as_ref() {
+            Some(n) => n.settings().current().await,
+            None => None,
         };
-        let rows = ModelRegistry::new(db.clone())
+        let on = settings.as_ref().is_some_and(|s| {
+            crate::routes::tool_registry::modules_on(&s.modules_enabled).contains("protection")
+        });
+        let mut rows = ModelRegistry::new(db.clone())
             .get_all_models()
             .await
             .unwrap_or_default();
+        if let Some(s) = &settings {
+            crate::protection_policy::Policy::read(|key| s.service.get(key).cloned())
+                .sort(&mut rows);
+        }
         Self {
             local_only: on && level >= 2,
             rows,
@@ -965,6 +970,19 @@ async fn run_tool(cmd: &str, args: &[&str], timeout: Duration) -> Option<std::pr
     tokio::time::timeout(timeout, child).await.ok()?.ok()
 }
 
+/// How many pages the PDF at `path` has; `None` when it cannot be read.
+pub(crate) async fn pdf_pages(path: &FsPath) -> Option<u32> {
+    let out = run_tool(
+        "pdfinfo",
+        &[&path.to_string_lossy()],
+        Duration::from_secs(10),
+    )
+    .await?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("Pages:")?.trim().parse().ok())
+}
+
 /// `extractPdfText`: text layer, else OCR of the rendered pages.
 /// A PDF's text layer; `None` for a scan.
 async fn pdf_text(path: &FsPath) -> Option<String> {
@@ -979,14 +997,7 @@ async fn pdf_text(path: &FsPath) -> Option<String> {
     {
         let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         if text.chars().count() > 50 {
-            let pages = run_tool("pdfinfo", &[&p], Duration::from_secs(10))
-                .await
-                .and_then(|o| {
-                    String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
-                        l.strip_prefix("Pages:")
-                            .and_then(|n| n.trim().parse::<u32>().ok())
-                    })
-                });
+            let pages = pdf_pages(path).await;
             return Some(match pages {
                 Some(n) if n > PDF_MAX_PAGES => format!(
                     "{text}\n\n[Truncated: pages {}–{n} of {n} were not extracted ({PDF_MAX_PAGES}-page limit).]",

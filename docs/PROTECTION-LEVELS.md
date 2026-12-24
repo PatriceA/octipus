@@ -64,7 +64,9 @@ documents and mail tools (as the effective level, 1-4).
 A session carries the highest level of anything it has read, and that level
 never goes down within the session. While the `protection` module is on:
 
-- **Level 3-4:** the session's model calls go to local models only.
+- **Level 4:** the session's model calls go to local models only.
+- **Level 3:** the same, unless the owner lets a local model anonymize the
+  content for an external one ([below](#level-3-a-local-model-anonymizes-c6c)).
 - **Level 1-2:** the bound model, which may be Claude in the EU.
 
 A model counts as local when its data policy says `hosting: local`, as
@@ -80,7 +82,25 @@ model itself, not when it forwards to a cloud service. A CLI agent runs on its
 vendor's servers and never counts as local, and neither does a LiteLLM proxy
 row or a fallback to the LiteLLM proxy.
 
+### What it needs to be on
+
+Protection needs a local model that can call tools: without one, everything
+at level 3-4 could only be refused. So the module cannot be turned on while
+there is none (Settings → Modules says why and links to Models; the API
+answers 409, and the onboarding leaves the module off and says so). Set one up
+on **Models**: an Ollama model on this network, or a custom endpoint with
+**Runs on this machine / network** switched on. It can always be turned off,
+and when the last local model goes while it is on, the same place says that
+confidential content is refused until there is one again.
+
+**Which local model.** Settings → Modules → Protection levels → *Local model
+for protected content* (`protection.localModel`). *Automatic*, or a model
+that is no longer usable, means: the default model when it is local, else the
+first local model by priority and name. A user who may not use the install's
+models gets their own local ones only.
+
 ### What raises the level
+
 
 | Source | Level |
 |---|---|
@@ -100,20 +120,23 @@ workspace viewer. The server validates `fileRefs[].protectionLevel` on REST and
 gateway turns. While protection is on, a missing choice stops processing before
 reading the file or raising the conversation level; it does not label the file
 strictly confidential. Existing conversations retain their highest recorded
-level. With protection off, unclassified files that are processed still count
+level. The composer says what each choice means here: which model answers, or
+that a level cannot be picked because there is no local model. A file marked 3
+or 4 that no local model of the user could read is refused before it is read
+and before the conversation's level rises, so the conversation can go on
+without it. With protection off the composer does not ask.
+The terminal app has no such choice yet: while protection is on, attach files in
+the web chat. Unclassified files that are processed then count
 as 4 if protection is enabled later.
 
 ### What happens at 3-4
 
-- **Choosing the model.** The root agent and every child are switched to a
-  local model when the bound one is not: the default model first if it is
-  local, else the first local model that can call tools.
+- **Choosing the model.** The root agent and every child are switched to the
+  [local model](#what-it-needs-to-be-on) when the bound one may not answer.
 - **Mid-turn.** A tool result that raises the level switches the agent to a
   local model before its next call, compaction included.
 - **No local model.** The turn stops and says so, rather than sending the
-  data out: "This conversation holds strictly confidential content
-  (protection level 4), which stays on local models, and no local model is
-  bound."
+  data out, and names where to set one up and which one would be used.
 - **CLI agents** are not started for such a session. One already running when
   the level rises gets its further tool results withheld.
 - **The turn's helpers** (session compaction, memory extraction) follow the
@@ -145,16 +168,18 @@ before anyone sees it: its text, a streamed answer (a placeholder split
 across two chunks included), and the arguments of the tool calls it makes, so
 a tool gets the real e-mail address, not `[EMAIL_1]`.
 
-- **Level 3** goes to a remote model the same way only where the owner
-  allows it: `protection.remoteAtLevel3` (default off). Off, level 3 stays on
-  local models like level 4. Level 4 never leaves the house.
+- **Level 3** goes to a remote model only where the owner allows it, and only
+  after a local model read it (next section). Level 4 never leaves the house.
 - **What is pseudonymized:** completions and streams, the conversation's
   messages and tool results included. A provider's raw copy of an earlier
   answer (Gemini's parts, Anthropic's content blocks, sent back as they are) is
   left out of such a request, and the provider rebuilds that message from its
   pseudonymized text, as for a conversation restored from the database.
   Embeddings, image descriptions, OCR and CLI agents carry the data as it is,
-  so for them level 3 always stays local. Decision models do not get
+  so for them level 3 always stays local: a chat bound to a CLI agent is
+  answered by the local model from level 3 on, whatever the setting. From
+  level 2 on a PDF or a recording attached in the chat reaches a remote model
+  as its text only ([MEDIA.md](MEDIA.md)). Decision models do not get
   placeholders: their privacy gate redacts personal data instead (one way),
   or refuses.
 - **The mapping** belongs to the session and lives in memory: a value keeps
@@ -172,8 +197,34 @@ a tool gets the real e-mail address, not `[EMAIL_1]`.
   behind their label (Kundennummer, Vers.-Nr., Patienten-ID, Az.) and
   Krankenversichertennummern. It errs on the side of replacing: a word taken
   for a surname costs some answer quality, a name missed leaves the house.
-- A name with no first name from the list and no title is not found. The
-  evaluation against real-shaped samples is plan point C7.
+- A name with no first name from the list and no title is not found by these
+  patterns. The evaluation against real-shaped samples is plan point C7.
+
+### Level 3: a local model anonymizes (C6c)
+
+A small local model may be too weak to do the work and still good enough to
+find names. Settings → Modules → Protection levels → *Confidential content* →
+**Anonymize, then use the external model** (`protection.remoteAtLevel3`,
+default off):
+
+1. Before a level 3 request leaves, the local model reads its texts and lists
+   what identifies a person or an organisation: names in any language,
+   companies (`[ORG_1]`), places, unusual identifiers (`[OTHER_1]`). The
+   patterns above apply as well.
+2. The chat's API model gets the placeholders and answers.
+3. The real values are put back into the answer and the tool calls.
+
+- **Fail closed.** No local model, no answer from it, or an answer that is not
+  the list asked for: nothing is sent, and the turn says why.
+- **It takes time.** The local model reads every paragraph once per
+  conversation, about 6 000 characters per call; the first turn also covers
+  the agent's instructions. What was read is kept in memory, so a restart
+  reads it again.
+- **It is not a guarantee.** A model can miss a value, and a text written to
+  trick it can make it miss more. A description can identify someone without
+  a name ("the mayor's only daughter"). Content where that matters belongs at
+  level 4.
+- **Pictures are not covered.** Images stay on local models at level 3.
 
 ## Plugin calls (C6d)
 
@@ -221,10 +272,10 @@ Older unclassified uploads may already have raised a conversation to level 4.
 That label records what the conversation has held; changing a document's label
 or a later attachment choice does not lower it. There is currently no supported
 control to lower an existing session's recorded level. To continue in that same
-session, configure a local model on Models. A vendor CLI is not a local model.
+session, set up a local model ([what it needs](#what-it-needs-to-be-on)). A vendor CLI is not a local model.
 Alternatively, start a new conversation and classify the screenshots as Public
 or Internal before sending, after checking they contain no sensitive information.
 Do not edit the database label: running processes and previous CLI contexts may
 still retain content from the original conversation.
 
-**Last updated 2026-12-21.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+**Last updated 2026-12-24.** Checked against the Rust source. Examples were reviewed in code without running a live instance.

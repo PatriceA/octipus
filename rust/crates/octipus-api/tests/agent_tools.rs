@@ -1833,6 +1833,76 @@ async fn root_turn_pseudonymizes_at_provider_dispatch_issue67() {
     drop(pg);
 }
 
+/// Level 3 with `protection.remoteAtLevel3`: a local model names what
+/// identifies someone, the API model gets placeholders, the answer the real
+/// values. A local model that fails lets nothing out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn confidential_turn_is_anonymized_by_the_local_model_before_it_leaves() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    // The anonymizer's calls hold `<text>`; every one gets the same list.
+    let list = || json!({"when": "<text>", "content": "{\"values\":[{\"type\":\"PERSON\",\"text\":\"Xiomara\"},{\"type\":\"ORG\",\"text\":\"Zephyrwerk\"}]}"});
+    let mut script: Vec<Value> = std::iter::repeat_with(list).take(40).collect();
+    script.push(json!({"when": "ANON-RUN", "content": "[PERSON_1] works at [ORG_1]."}));
+    let fake = Fake::start(script).await;
+    seed(&pool, &fake, root.path()).await;
+    let modules = json!(["protection"]).to_string();
+    setting(&pool, "modules.enabled", &modules, "json").await;
+    setting(&pool, "protection.remoteAtLevel3", "true", "boolean").await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools)
+               SELECT 'local-model', provider, 'local-model', endpoint,
+                      jsonb_set(metadata, '{{dataPolicy,hosting}}', '\"local\"'), true, true
+               FROM model_config WHERE name = 'chat-model';
+             UPDATE sessions SET protection_level = 3 WHERE id = '{CHAT}'"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+
+    let (status, body) = chat(&app, "ANON-RUN what does Xiomara do at Zephyrwerk?").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sent = |model: &str| -> Vec<String> {
+        fake.chats
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c["model"] == model)
+            .map(|c| c["messages"].to_string())
+            .collect()
+    };
+    let (read, left) = (sent("local-model"), sent("chat-model"));
+    assert!(read.iter().any(|m| m.contains("Xiomara")), "{read:?}");
+    assert!(!left.is_empty(), "{body}");
+    for m in &left {
+        assert!(!m.contains("Xiomara") && !m.contains("Zephyrwerk"), "{m}");
+    }
+    assert!(left[0].contains("[PERSON_1]") && left[0].contains("[ORG_1]"));
+    assert!(
+        body.to_string().contains("Xiomara works at Zephyrwerk."),
+        "{body}"
+    );
+
+    // The local model does not answer: nothing leaves.
+    exec(
+        &pool,
+        "UPDATE model_config SET endpoint = 'http://127.0.0.1:9/v1' WHERE name = 'local-model'",
+    )
+    .await;
+    let (_, body) = chat(&app, "ANON-RUN and Theodora?").await;
+    assert_eq!(sent("chat-model").len(), left.len(), "{body}");
+    let said = body.to_string();
+    assert!(
+        said.contains("local-model") && said.contains("nothing was sent"),
+        "{body}"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// Review 553448b9 #2: a child that outlives its wall cap is stopped by the
 /// timeout: its agent leaves `running` and its attempt is recorded failed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -16,6 +16,7 @@
 //! (`DATABASE_URL` unset) they are proxied like everything else.
 
 mod agent_host;
+mod anonymize;
 mod approvals;
 pub mod boot_workers;
 mod chat_media;
@@ -51,6 +52,7 @@ mod pipeline_tools;
 mod plugin_runtime;
 pub mod plugin_ticks;
 mod project_folder;
+mod protection_policy;
 pub mod reminders;
 pub mod repo_graph;
 mod root_tools;

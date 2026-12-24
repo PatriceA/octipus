@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { type ModulesResponse, type ModuleView, modulesKey, useModules } from '@/lib/modules';
 import { cn } from '@/lib/utils';
+import { ProtectionSettings } from './protection-settings';
 
 /**
  * Settings → Modules (docs/MODULES.md): the parts of Octipus that are not
@@ -63,7 +64,7 @@ export function ModulesTab() {
                   type="checkbox"
                   className="mt-0.5 accent-primary"
                   checked={m.on}
-                  disabled={!user?.isAdmin || busy !== null || (m.on && blockers.length > 0)}
+                  disabled={!user?.isAdmin || busy !== null || (m.on && blockers.length > 0) || (!m.on && m.blocked !== undefined)}
                   onChange={() => void toggle(m)}
                   aria-label={`${m.title}: ${m.on ? 'on' : 'off'}`}
                 />
@@ -78,6 +79,9 @@ export function ModulesTab() {
               </label>
               {adds.length > 0 && <p className="text-[11px] text-on-surface-variant pl-6">adds {adds.join(' · ')}</p>}
               {m.dependsOn.length > 0 && <p className="text-[11px] text-on-surface-variant pl-6">needs {m.dependsOn.map((id) => titles.get(id) ?? id).join(', ')}</p>}
+              {m.id === 'protection' && list.data?.protection
+                ? <ProtectionSettings status={list.data.protection} on={m.on} />
+                : m.blocked && <p className="text-[11px] text-error pl-6">{m.blocked}</p>}
               {blockers.length > 0 && <p className="text-[11px] text-on-surface-variant pl-6">needed by {blockers.map((id) => titles.get(id) ?? id).join(', ')}: turn that off first</p>}
             </li>
           );

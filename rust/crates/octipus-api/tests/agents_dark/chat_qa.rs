@@ -1057,6 +1057,7 @@ async fn seeded_transcript_survives_successive_turns() {
 /// Review finding 4: validated `fileRefs` reach the model as the attached
 /// files block; unclassified ones are refused while protection is on.
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn attached_files_reach_the_model() {
     let (pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
@@ -1119,6 +1120,31 @@ async fn attached_files_reach_the_model() {
             .unwrap();
     assert_eq!(level, 1, "refused attachments must not raise protection");
 
+    // Confidential, and no local model could read it: the conversation is not
+    // raised to a level nothing here can answer at.
+    let (_, body) = send(
+        &app,
+        "POST",
+        "/api/chat",
+        "alice",
+        json!({"message": "again", "sessionId": CHAT,
+               "fileRefs": [{"path": "notes.txt", "protectionLevel": 3}]}),
+    )
+    .await;
+    assert_eq!(fake.calls().len(), before, "{body}");
+    let said = body.to_string();
+    assert!(
+        said.contains("no local model is set up") && said.contains("Models page"),
+        "{body}"
+    );
+    let level: i16 =
+        sqlx::query_scalar("SELECT protection_level FROM sessions WHERE id = $1::uuid")
+            .bind(CHAT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(level, 1, "the conversation goes on without the file");
+
     model_row(&pool, &fake, "local-model", "local", false).await;
     let (status, body) = send(
         &app,
@@ -1143,6 +1169,53 @@ async fn attached_files_reach_the_model() {
     assert_eq!(
         level, 4,
         "attachment classification must precede model selection"
+    );
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// `protection.localModel` names the local model that steps in.
+#[tokio::test]
+async fn the_chosen_local_model_answers_for_protected_content() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "remote-model", "cloud", true).await;
+    model_row(&pool, &fake, "a-local", "local", false).await;
+    model_row(&pool, &fake, "b-local", "local", false).await;
+    setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    setting(&pool, "protection.localModel", "b-local", "string").await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level = 4 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let app = app(&pool, &["agents", "chat"]);
+    let ask = || {
+        send(
+            &app,
+            "POST",
+            "/api/chat",
+            "alice",
+            json!({"message": "hello there", "sessionId": CHAT}),
+        )
+    };
+    let (status, body) = ask().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ran = models_from(&fake, 0);
+    assert!(
+        !ran.is_empty() && ran.iter().all(|m| m == "b-local"),
+        "{ran:?}"
+    );
+
+    // Gone: the next local one, never the remote.
+    exec(&pool, "DELETE FROM model_config WHERE name = 'b-local'").await;
+    let (_, body) = ask().await;
+    let later = models_from(&fake, ran.len());
+    assert!(
+        !later.is_empty() && later.iter().all(|m| m == "a-local"),
+        "{later:?} {body}"
     );
     drop(fake);
     pool.close().await;

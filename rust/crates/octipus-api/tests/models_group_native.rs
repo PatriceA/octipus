@@ -287,6 +287,74 @@ async fn chunk_b_groups_answer_without_node() {
             .unwrap();
     assert_eq!(audits, 2);
 
+    // Protection levels need a local model that can run a chat.
+    let protect = |on: bool| {
+        call(
+            &app,
+            Method::PUT,
+            "/api/modules/protection",
+            A,
+            Some(json!({ "on": on })),
+        )
+    };
+    let refused = |(s, b): (StatusCode, Value), why: &str| {
+        assert_eq!(s, StatusCode::CONFLICT, "{b}");
+        let error = b["error"].as_str().unwrap();
+        assert!(error.contains(why) && error.contains("Models page"), "{b}");
+    };
+    refused(protect(true).await, "no local model is set up");
+    let (s, b) = call(
+        &app,
+        Method::POST,
+        "/api/modules/enable",
+        A,
+        Some(json!({"ids": ["protection"]})),
+    )
+    .await;
+    refused((s, b), "no local model is set up");
+    let (_, b) = g("/api/modules", A).await;
+    let blocked = |b: &Value| {
+        b["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "protection")
+            .unwrap()
+            .get("blocked")
+            .is_some()
+    };
+    assert!(
+        blocked(&b) && b["protection"]["localModel"].is_null(),
+        "{b}"
+    );
+
+    let local = |name: &'static str, tools: bool| {
+        sqlx::query("INSERT INTO model_config (name, provider, model_id, endpoint, metadata, is_enabled, supports_tools) VALUES ($1, 'custom-openai', $1, 'http://127.0.0.1:9/v1', '{\"dataPolicy\": {\"hosting\": \"local\"}}'::jsonb, true, $2)")
+            .bind(name)
+            .bind(tools)
+            .execute(&pool)
+    };
+    local("reader", false).await.unwrap();
+    refused(protect(true).await, "no local model can call tools");
+    local("b-agent", true).await.unwrap();
+    local("a-agent", true).await.unwrap();
+    let (s, b) = protect(true).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(!blocked(&b), "{b}");
+    assert_eq!(
+        b["protection"],
+        json!({"localModel": "a-agent", "localModels": ["a-agent", "b-agent"], "preferred": null,
+               "externalConfidential": false, "missing": null})
+    );
+    // Without one it can still be turned off, and says what is wrong until then.
+    sqlx::query("DELETE FROM model_config WHERE name IN ('reader', 'a-agent', 'b-agent')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_, b) = g("/api/modules", A).await;
+    assert!(blocked(&b), "{b}");
+    assert_eq!(protect(false).await.0, StatusCode::OK);
+
     // ── onboarding ──
     assert_eq!(
         g("/api/onboarding/progress", M).await,

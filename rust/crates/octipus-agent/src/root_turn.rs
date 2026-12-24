@@ -248,6 +248,11 @@ pub struct TurnExtras {
     pub companion_briefing: bool,
 }
 
+/// How the message starts when a local model could not anonymize what an
+/// external one was to get. It names the model and what to do.
+pub const NOT_ANONYMIZED: &str =
+    "This conversation holds confidential content, which the local model";
+
 /// `humanizeProviderError` (`src/core/errors/humanize.ts`): a provider
 /// failure as the user reads it.
 #[must_use]
@@ -281,6 +286,10 @@ pub fn humanize_provider_error(raw: &str) -> String {
     let msg = crate::text::js_trim(raw);
     if msg.is_empty() {
         return "unknown error".into();
+    }
+    // It quotes the local model's failure, which would read as the chat model's.
+    if msg.contains(NOT_ANONYMIZED) {
+        return msg.to_owned();
     }
     if MALFORMED.test(msg) {
         return "The model produced malformed tool-call output (Ollama could not parse the response). This usually means the active model is too small for the requested task — try a larger model or simplify the prompt.".into();

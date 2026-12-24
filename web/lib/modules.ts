@@ -4,7 +4,7 @@ import type { ModulesResponse, ModuleView } from '../../src/shared/modules';
 import { type CapabilityView, capabilityOfPage } from '../../src/shared/capabilities';
 import { api } from './api';
 
-export type { ModuleView, ModulesResponse } from '../../src/shared/modules';
+export type { ModuleView, ModulesResponse, ProtectionStatus } from '../../src/shared/modules';
 
 export const modulesKey = ['modules'] as const;
 

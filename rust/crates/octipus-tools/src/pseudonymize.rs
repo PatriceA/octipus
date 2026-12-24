@@ -25,9 +25,31 @@ pub enum Kind {
     Place,
     Date,
     Id,
+    /// An organisation, as a model found it: no pattern knows one.
+    Org,
+    /// Anything else a model found that identifies someone.
+    Other,
 }
 
 impl Kind {
+    /// The kind a placeholder's name stands for; anything unknown is
+    /// [`Kind::Other`].
+    #[must_use]
+    pub fn named(name: &str) -> Self {
+        match name.trim().to_ascii_uppercase().as_str() {
+            "PERSON" => Self::Person,
+            "EMAIL" => Self::Email,
+            "PHONE" => Self::Phone,
+            "IBAN" => Self::Iban,
+            "ADDRESS" => Self::Address,
+            "PLACE" => Self::Place,
+            "DATE" => Self::Date,
+            "ID" => Self::Id,
+            "ORG" => Self::Org,
+            _ => Self::Other,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Person => "PERSON",
@@ -38,6 +60,8 @@ impl Kind {
             Self::Place => "PLACE",
             Self::Date => "DATE",
             Self::Id => "ID",
+            Self::Org => "ORG",
+            Self::Other => "OTHER",
         }
     }
 }
@@ -385,7 +409,7 @@ pub fn detect(text: &str) -> Vec<Span> {
 }
 
 static TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[(PERSON|EMAIL|PHONE|IBAN|ADDRESS|PLACE|DATE|ID)_([0-9]+)\]")
+    Regex::new(r"\[(PERSON|EMAIL|PHONE|IBAN|ADDRESS|PLACE|DATE|ID|ORG|OTHER)_([0-9]+)\]")
         .unwrap_or_else(|e| unreachable!("token pattern: {e}"))
 });
 
@@ -395,9 +419,32 @@ pub struct Pseudonyms {
     by_value: HashMap<String, String>,
     by_token: HashMap<String, String>,
     counts: HashMap<Kind, usize>,
+    /// The texts a local model has read for values the patterns miss, by
+    /// their hash.
+    read: HashSet<[u8; 32]>,
 }
 
 impl Pseudonyms {
+    /// Whether a local model has read `text` already ([`Self::learn`]).
+    #[must_use]
+    pub fn has_read(&self, text: &str) -> bool {
+        self.read.contains(&text_hash(text))
+    }
+
+    /// What a local model found in `texts`: each value that stands in one of
+    /// them gets a placeholder from now on. Returns how many were new.
+    pub fn learn(&mut self, texts: &[String], found: &[(Kind, String)]) -> usize {
+        let before = self.by_value.len();
+        for (kind, value) in found {
+            let value = value.trim();
+            if identifies(value) && texts.iter().any(|t| t.contains(value)) {
+                self.register(*kind, value);
+            }
+        }
+        self.read.extend(texts.iter().map(|t| text_hash(t)));
+        self.by_value.len() - before
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.by_value.len()
@@ -513,6 +560,23 @@ impl Pseudonyms {
     }
 }
 
+fn text_hash(text: &str) -> [u8; 32] {
+    use sha2::{Digest as _, Sha256};
+    Sha256::digest(text.as_bytes()).into()
+}
+
+/// Whether a value a model names can stand for someone: not a placeholder,
+/// and not a plain lower-case word, whose replacement everywhere would cost
+/// the answer its sense.
+fn identifies(value: &str) -> bool {
+    value.chars().count() > 1
+        && !TOKEN_RE.is_match(value).unwrap_or(true)
+        && (value.contains(char::is_whitespace)
+            || value
+                .chars()
+                .any(|c| !c.is_ascii_lowercase() && !c.is_ascii_punctuation()))
+}
+
 const MAX_SESSIONS: usize = 2_000;
 
 type Sessions = (HashMap<String, Arc<Mutex<Pseudonyms>>>, VecDeque<String>);
@@ -593,6 +657,28 @@ mod tests {
         assert!(
             kinds("12345 Euro, Am Montag 3, DE00 0000 0000 0000 0000 00, 1 000 000 000").is_empty()
         );
+    }
+
+    /// What a local model finds is replaced like what the patterns find, and
+    /// comes back; what it makes up or a plain word is not.
+    #[test]
+    fn values_a_model_found_are_replaced_and_restored() {
+        let mut p = Pseudonyms::default();
+        let text = "Oluwaseun Adeyemi of Brightwater Ltd pays the invoice.";
+        assert!(!p.has_read(text));
+        let found = [
+            (Kind::named("person"), "Oluwaseun Adeyemi".to_owned()),
+            (Kind::named("ORG"), "Brightwater Ltd".to_owned()),
+            (Kind::named("PERSON"), "Nobody Here".to_owned()),
+            (Kind::named("weird"), "invoice".to_owned()),
+            (Kind::Id, "[ID_1]".to_owned()),
+        ];
+        // The full name, the surname alone and the organisation.
+        assert_eq!(p.learn(&[text.to_owned()], &found), 3);
+        assert!(p.has_read(text));
+        let out = p.pseudonymize(text);
+        assert_eq!(out, "[PERSON_1] of [ORG_1] pays the invoice.");
+        assert_eq!(p.restore(&out), text);
     }
 
     #[test]

@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **A CLI agent no longer gets level 3 content.** With
+  `protection.remoteAtLevel3` on, a conversation bound to a vendor CLI passed
+  confidential content to it as it was, although the docs said it stays local. A
+  local model answers now. Update installs that use this setting.
+
 - A chat's stored context no longer decides which files its file view reaches.
   The attachments of a Companion goal come from the goal itself, for the session
   that goal created and those files only. Stored CLI conversation ids that read
@@ -53,6 +58,23 @@ labels reflect blast radius, not contract guarantees.
   users.
 
 ### Changed
+
+- **Protection levels need a local model, and use it better.** The module can only
+  be turned on when a local model that calls tools is set up; Settings → Modules
+  says what is missing and where to add it, and lets you choose the local model
+  (`protection.localModel`). Confidential content can go to an external API model
+  after the local model replaced names and other identifying details; the answer
+  gets the real ones back. **If you already use `protection.remoteAtLevel3`:** it
+  relied on patterns alone and now needs a local model, otherwise level 3 is
+  refused. A file marked confidential that no local model can read is refused
+  before it is read, so the conversation is not blocked. The composer asks for the
+  sensitivity only while protection is on, and says which model will read the files.
+- **Claude and Gemini read attached PDFs themselves**, with tables and pictures, up
+  to 100 pages. `media.audioInput = native` now sends MP3 and WAV recordings to a
+  model that hears audio. All files of a message share one text budget that
+  follows the model's context window.
+- **The terminal app shows attachments with the message**: their names, and previews
+  of the newest images where the terminal draws images, instead of file paths.
 
 - **A vendor CLI works in the project of its execution environment.** With a host
   or sandbox environment selected, it started in the workspace files, as did the

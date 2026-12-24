@@ -26,6 +26,7 @@ use super::settings::ctx;
 use super::voice::speech::{Dir, Speech};
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::protection_policy as policy;
 use crate::{AppState, NativeRoute};
 
 pub(crate) const MODULES_SETTING: &str = "modules.enabled";
@@ -309,22 +310,59 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     ]
 }
 
-fn module_views(on: &HashSet<&str>) -> Vec<Value> {
+fn module_views(on: &HashSet<&str>, protection: &Value) -> Vec<Value> {
     modules()
         .iter()
         .map(|m| {
-            json!({
+            let mut view = json!({
                 "id": m.id, "title": m.title, "description": m.description,
                 "profiles": m.profiles, "dependsOn": m.depends_on,
                 "requiredBy": dependents(&m.id), "pages": m.pages, "routes": m.routes,
                 "tools": m.tools, "jobs": m.jobs, "on": on.contains(m.id.as_str()),
-            })
+            });
+            // Why it cannot be turned on, or does not work while it is.
+            if m.id == policy::MODULE && protection["missing"].is_string() {
+                view["blocked"] = protection["missing"].clone();
+            }
+            view
         })
         .collect()
 }
 
+/// What protection levels need and have, for `user`.
+pub(crate) async fn protection_status(state: &AppState, db: &PgPool, user: &str) -> Value {
+    let user = Some(user).filter(|u| !u.is_empty());
+    match policy::status(state, &ModelRegistry::new(db.clone()), user).await {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::error!(%err, "The local models for protection levels could not be read");
+            json!({ "localModel": null, "localModels": [], "preferred": null, "externalConfidential": false,
+                    "missing": format!("The local models could not be checked: {err}") })
+        }
+    }
+}
+
+/// Why `ids` cannot be turned on: protection without a local
+/// model would block every conversation that holds confidential content.
+async fn turn_on_refusal(
+    state: &AppState,
+    user: &str,
+    ids: &[String],
+) -> Result<Option<String>, Failure> {
+    let asked = ids
+        .iter()
+        .any(|id| with_dependencies(id).iter().any(|d| d == policy::MODULE));
+    if !asked || listed(state).await?.iter().any(|id| id == policy::MODULE) {
+        return Ok(None);
+    }
+    let status = protection_status(state, state.db()?, user).await;
+    Ok(status["missing"]
+        .as_str()
+        .map(|why| format!("Protection levels cannot be turned on. {why}")))
+}
+
 /// `modulesResponse()` under `listed` (the setting's value).
-async fn response(state: &AppState, db: &PgPool, listed: &[String]) -> Value {
+async fn response(state: &AppState, db: &PgPool, listed: &[String], user: &str) -> Value {
     let known: Vec<String> = listed
         .iter()
         .filter(|id| module_by_id(id).is_some())
@@ -338,9 +376,11 @@ async fn response(state: &AppState, db: &PgPool, listed: &[String]) -> Value {
             enabled.push(id);
         }
     }
+    let protection = protection_status(state, db, user).await;
     json!({
-        "modules": module_views(&on),
+        "modules": module_views(&on, &protection),
         "enabled": enabled,
+        "protection": protection,
         "capabilities": capability_views(state, db).await,
     })
 }
@@ -359,14 +399,16 @@ pub(crate) async fn list(
     State(state): State<Arc<AppState>>,
     Extension(p): Extension<Principal>,
 ) -> Result<Reply, Failure> {
-    if p.user.is_none() {
+    let Some(user) = p.user.as_ref() else {
         return Ok(Reply::status(
             StatusCode::UNAUTHORIZED,
             json!({ "error": "Not authenticated" }),
         ));
-    }
+    };
     let listed = listed(&state).await?;
-    Ok(Reply::ok(response(&state, state.db()?, &listed).await))
+    Ok(Reply::ok(
+        response(&state, state.db()?, &listed, &user.id).await,
+    ))
 }
 
 /// `body: { ids: t.Array(t.String({ maxLength: 64 }), { maxItems: 64 }) }`.
@@ -399,7 +441,7 @@ async fn write(
     c.audit_as(user, "setting", MODULES_SETTING, &details(&value))
         .await?;
     c.settle().await;
-    Ok(Ok(response(state, c.db, &strings(&value)).await))
+    Ok(Ok(response(state, c.db, &strings(&value), user).await))
 }
 
 /// `POST /api/modules/enable`.
@@ -424,6 +466,9 @@ pub(crate) async fn enable(
         ));
     }
     let user = p.user.as_ref().map(|u| u.id.clone()).unwrap_or_default();
+    if let Some(why) = turn_on_refusal(&state, &user, &ids).await? {
+        return Ok(Reply::status(StatusCode::CONFLICT, json!({ "error": why })));
+    }
     let turned_on = ids.clone();
     let r = write(
         &state,
@@ -466,6 +511,9 @@ pub(crate) async fn set(
         ));
     }
     let user = p.user.as_ref().map(|u| u.id.clone()).unwrap_or_default();
+    if on && let Some(why) = turn_on_refusal(&state, &user, std::slice::from_ref(&id)).await? {
+        return Ok(Reply::status(StatusCode::CONFLICT, json!({ "error": why })));
+    }
     let module = id.clone();
     let r = write(
         &state,

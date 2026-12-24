@@ -575,7 +575,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
  * guide never switches a module off; Settings → Modules does.
  */
 function ModulePicker({ modules, enabled, required, picked, onPick }: {
-  modules: Array<{ id: string; title: string; description: string }>;
+  modules: Array<{ id: string; title: string; description: string; blocked?: string }>;
   enabled: string[];
   /** Needed by the answers (a chat to talk from, the inbox watch): ticked, not to be unticked. */
   required: string[];
@@ -590,14 +590,15 @@ function ModulePicker({ modules, enabled, required, picked, onPick }: {
         {modules.map((m) => {
           const on = enabled.includes(m.id);
           const needed = !on && required.includes(m.id);
+          const blocked = !on && m.blocked !== undefined;
           return (
             <li key={m.id}>
-              <label className={on || needed ? 'flex gap-2 text-on-surface-variant' : 'flex gap-2 cursor-pointer'} title={m.description}>
+              <label className={on || needed || blocked ? 'flex gap-2 text-on-surface-variant' : 'flex gap-2 cursor-pointer'} title={m.description}>
                 <input
                   type="checkbox"
                   className="mt-0.5 accent-primary"
-                  checked={on || needed || picked.includes(m.id)}
-                  disabled={on || needed}
+                  checked={on || needed || (!blocked && picked.includes(m.id))}
+                  disabled={on || needed || blocked}
                   onChange={(e) => onPick(m.id, e.target.checked)}
                   aria-label={m.title}
                 />
@@ -605,6 +606,7 @@ function ModulePicker({ modules, enabled, required, picked, onPick }: {
                   {m.title}
                   {on && <span className="ml-1 text-xs">(already on)</span>}
                   {needed && <span className="ml-1 text-xs">(needed for your answers)</span>}
+                  {blocked && <span className="block text-xs">{m.blocked}</span>}
                 </span>
               </label>
             </li>

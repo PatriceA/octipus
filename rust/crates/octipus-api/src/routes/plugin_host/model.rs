@@ -12,7 +12,7 @@
 //! An approved CLI lane (`allowCliTools`) runs the CLI's one-shot completion
 //! ([`octipus_tools::cli_agent::complete`]) and the answer says `cliTools`. A remote
 //! lane at level 2 (3 with `protection.remoteAtLevel3`) is served
-//! pseudonymized (C6c, [`octipus_tools::pseudonymize`]) with the session's
+//! pseudonymized (C6c, [`crate::agent_host::Cover`]) with the session's
 //! mapping, and the answer is translated back.
 
 use axum::body::Bytes;
@@ -75,18 +75,6 @@ async fn setting(h: &Host, key: &str) -> Option<f64> {
         .service
         .get(key)
         .and_then(Value::as_f64)
-}
-
-/// A boolean from the front's settings.
-async fn flag(h: &Host, key: &str) -> bool {
-    let Some(native) = h.state.native.as_ref() else {
-        return false;
-    };
-    native
-        .settings()
-        .current()
-        .await
-        .is_some_and(|s| s.service.get(key) == Some(&Value::Bool(true)))
 }
 
 async fn protection_on(h: &Host) -> bool {
@@ -390,24 +378,35 @@ async fn complete(
         let level = g
             .read_level()
             .max(super::session_level_of(&auth.db, g.session_id.as_deref()).await);
-        let remote_at_3 = flag(host, "protection.remoteAtLevel3").await;
-        if level >= if remote_at_3 { 4 } else { 3 } {
-            let what = format!("{} is not a local model", row.model_id);
-            let mut out = Out::refuse(
-                StatusCode::CONFLICT,
-                crate::install_host::refusal(i64::from(level), &what),
-                "protection_level",
-            );
-            // `details.model` was set before the call: it comes first.
-            let code = out.details.remove("code");
-            out = out.detail("model", row.name.clone());
-            out.details.extend(code.map(|c| ("code".to_owned(), c)));
-            return Ok(out);
-        }
-        if level >= 2 {
-            pseudonyms = Some(octipus_tools::pseudonymize::pseudonyms_of(
-                g.session_id.as_deref(),
-            ));
+        let cover = crate::agent_host::Cover::at(
+            &host.state,
+            &auth.db,
+            &row,
+            i64::from(level),
+            g.session_id.as_deref(),
+            Some(&g.user_id),
+        )
+        .await;
+        let cover = match cover {
+            Ok(Some(cover)) => {
+                let texts: Vec<&str> = system.into_iter().chain([prompt]).collect();
+                cover
+                    .read(&host.state, &texts)
+                    .await
+                    .map(|()| Some(cover.names))
+            }
+            other => other.map(|_| None),
+        };
+        match cover {
+            Ok(names) => pseudonyms = names,
+            Err(why) => {
+                let mut out = Out::refuse(StatusCode::CONFLICT, why, "protection_level");
+                // `details.model` was set before the call: it comes first.
+                let code = out.details.remove("code");
+                out = out.detail("model", row.name.clone());
+                out.details.extend(code.map(|c| ("code".to_owned(), c)));
+                return Ok(out);
+            }
         }
     }
     let out = |t: &str| {

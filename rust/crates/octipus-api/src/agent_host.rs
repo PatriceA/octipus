@@ -44,6 +44,7 @@ use sqlx::PgPool;
 
 use crate::AppState;
 use crate::gateway::handlers::compaction::local_row_instead;
+use crate::protection_policy::{CONFIDENTIAL, Policy, SET_UP};
 use crate::routes::voice::reply::provider_for;
 use crate::routes::voice::speech::{Dir, Speech};
 
@@ -330,7 +331,7 @@ pub(crate) async fn workspace_root(
 }
 
 /// The chat provider of a row (the voice reply's wiring).
-async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, String> {
+pub(crate) async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, String> {
     let sp = Speech::new(state).map_err(|e| e.to_string())?;
     provider_for(&sp, row).await
 }
@@ -520,7 +521,10 @@ impl KeyedProvider {
             .ok_or_else(|| fatal("front shut down".into()))?;
         let session = req.session_id.as_deref().or(self.session.as_deref());
         // Refused before any provider is built (instrumented.ts `prepare`).
-        let pseudonyms = egress(&state, &self.row, session).await.map_err(fatal)?;
+        let user = req.user_id.as_deref();
+        let cover = egress(&state, &self.row, session, user)
+            .await
+            .map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
         if self.row.provider == "cli" {
             return crate::cli_host::complete(
@@ -559,9 +563,14 @@ impl KeyedProvider {
         } else {
             req
         };
-        let Some(p) = pseudonyms else {
+        let Some(cover) = cover else {
             return client.complete(req).await;
         };
+        cover
+            .read(&state, &crate::anonymize::texts(req))
+            .await
+            .map_err(fatal)?;
+        let p = cover.names;
         let out = pseudonymize_request(req, &mut lock_pseudonyms(&p));
         let done = client.complete(&out).await?;
         Ok(restore_completion(done, &lock_pseudonyms(&p)))
@@ -569,6 +578,61 @@ impl KeyedProvider {
 }
 
 type SharedPseudonyms = Arc<Mutex<octipus_tools::pseudonymize::Pseudonyms>>;
+
+/// How protected content leaves for a remote model: as placeholders.
+pub(crate) struct Cover {
+    /// The conversation's placeholders.
+    pub(crate) names: SharedPseudonyms,
+    /// From level 3 on: the local model that reads each text first.
+    pub(crate) local: Option<ModelConfigRow>,
+}
+
+impl Cover {
+    /// What content at `level` needs before `row`, a remote model, sees it.
+    ///
+    /// # Errors
+    /// The refusal: it stays on local models, or none can anonymize it.
+    pub(crate) async fn at(
+        state: &AppState,
+        db: &PgPool,
+        row: &ModelConfigRow,
+        level: i64,
+        session: Option<&str>,
+        user: Option<&str>,
+    ) -> Result<Option<Self>, String> {
+        use crate::protection_policy as policy;
+        let rules = policy::Policy::load(state).await?;
+        if level >= rules.local_from(row) {
+            return Err(policy::refusal(
+                level,
+                &format!("{} is not a local model", row.name),
+            ));
+        }
+        let local = if level >= policy::CONFIDENTIAL {
+            let rows = policy::local_rows(&ModelRegistry::new(db.clone()), user).await?;
+            Some(rules.choose(&rows, false).cloned().ok_or_else(|| {
+                policy::refusal(level, "no local model is set up to anonymize it")
+            })?)
+        } else {
+            None
+        };
+        Ok((level >= 2).then(|| Self {
+            names: octipus_tools::pseudonymize::pseudonyms_of(session),
+            local,
+        }))
+    }
+
+    /// Finds what identifies someone in `texts`, before they are replaced.
+    ///
+    /// # Errors
+    /// The local model could not read them: nothing may leave.
+    pub(crate) async fn read(&self, state: &AppState, texts: &[&str]) -> Result<(), String> {
+        match &self.local {
+            Some(local) => crate::anonymize::read(state, local, &self.names, texts).await,
+            None => Ok(()),
+        }
+    }
+}
 
 fn lock_pseudonyms(
     p: &SharedPseudonyms,
@@ -578,8 +642,9 @@ fn lock_pseudonyms(
 
 /// `assertMayLeave` + `pseudonymsFor` (core/protection/routing.ts) at
 /// provider dispatch: with the protection module on, a remote row is refused
-/// at the local-only level (3, or 4 with `protection.remoteAtLevel3`) and
-/// gets the session's pseudonym mapping at level 2 and up. `None`: the call
+/// at the local-only level (3, or 4 with `protection.remoteAtLevel3`; a
+/// vendor CLI always at 3) and gets the session's pseudonym mapping at level
+/// 2 and up. `None`: the call
 /// goes out as it is.
 ///
 /// # Errors
@@ -588,7 +653,8 @@ async fn egress(
     state: &AppState,
     row: &ModelConfigRow,
     session: Option<&str>,
-) -> Result<Option<SharedPseudonyms>, String> {
+    user: Option<&str>,
+) -> Result<Option<Cover>, String> {
     if crate::routes::voice::speech::runs_locally(row) {
         return Ok(None);
     }
@@ -607,14 +673,7 @@ async fn egress(
     let level = session
         .and_then(octipus_tools::session_level::raised_level)
         .map_or(stored, |raised| raised.max(stored));
-    let remote_at_3 = settings.service.get("protection.remoteAtLevel3") == Some(&Value::Bool(true));
-    if level >= if remote_at_3 { 4 } else { 3 } {
-        return Err(crate::install_host::refusal(
-            level,
-            &format!("{} is not a local model", row.model_id),
-        ));
-    }
-    Ok((level >= 2).then(|| octipus_tools::pseudonymize::pseudonyms_of(session)))
+    Cover::at(state, &native.db, row, level, session, user).await
 }
 
 /// `pseudonymizeMessages`: content, tool-call arguments and reasoning as
@@ -653,7 +712,8 @@ fn restore_completion(
 }
 
 /// `prepareAttachmentProtection` (src/core/protection/attachments.ts):
-/// unclassified attachments are refused while protection is on; otherwise
+/// unclassified attachments are refused while protection is on, and so are
+/// confidential ones when `no_local` says why no local model can take them; otherwise
 /// the session's level rises to the highest attached level, protection on or
 /// off, before the turn reads them.
 ///
@@ -665,6 +725,7 @@ async fn prepare_attachments(
     session_id: &str,
     files: &[Value],
     protection_on: bool,
+    no_local: Option<&str>,
 ) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
@@ -686,6 +747,13 @@ async fn prepare_attachments(
         .map(|f| level_of(f).unwrap_or(4))
         .max()
         .unwrap_or(4);
+    // Raising the level first would block the conversation for good.
+    if let Some(why) = no_local.filter(|_| protection_on && i64::from(highest) >= CONFIDENTIAL) {
+        return Err(format!(
+            "These attachments are marked {}, which needs a local model, and {why}. {SET_UP} The files have not been read, and this conversation can go on without them.",
+            crate::protection_policy::label(i64::from(highest))
+        ));
+    }
     if !octipus_tools::session_level::is_uuid(session_id) {
         return Ok(());
     }
@@ -962,13 +1030,16 @@ async fn root_setup(
     .await?;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
-    prepare_attachments(
-        &db,
-        &session_id,
-        &files,
-        s.modules_on.iter().any(|m| m == "protection"),
-    )
-    .await?;
+    let protection_on = s.modules_on.iter().any(|m| m == "protection");
+    let no_local = if protection_on && !files.is_empty() {
+        let rows =
+            crate::protection_policy::local_rows(&ModelRegistry::new(db.clone()), Some(&user))
+                .await?;
+        crate::protection_policy::missing(&Policy::load(&state).await?, &rows)
+    } else {
+        None
+    };
+    prepare_attachments(&db, &session_id, &files, protection_on, no_local.as_deref()).await?;
     // Context hooks before the model too: what they show raises the
     // session's level first. Not in a group thread (others read the reply).
     let hooks = if group {
@@ -1069,14 +1140,21 @@ async fn root_setup(
         // names, whose answer would be taken for that model's.
         if asked.is_some() && row.id != bound {
             return Err(format!(
-                "Model `{name}` cannot run this conversation: its protected content stays on local models"
+                "Model `{name}` cannot run this conversation: its protected content stays on local models. Ask without a model, or for the local model `{}`.",
+                row.name
             ));
         }
         if fixed && row.id != bound {
             return Err(if companion.maintenance {
-                "Maintenance requires a scoped API or local worker; the bound model cannot handle this protection level".into()
+                format!(
+                    "Maintenance requires a scoped API or local worker; the bound model `{name}` cannot handle this protection level, the local model `{}` can",
+                    row.name
+                )
             } else {
-                "The bound Companion model cannot handle this protection level. Bind an eligible local model before continuing.".into()
+                format!(
+                    "The Companion's model `{name}` cannot handle this protection level. Choose a local model for the Companion, such as `{}`.",
+                    row.name
+                )
             });
         }
         row
@@ -2220,7 +2298,7 @@ mod tests {
         // Non-UUID session avoids persistence: this probes classification only.
         for level in [1.0, 2.0, 3.0, 4.0] {
             let files = [json!({"path":"file.txt", "protectionLevel":level})];
-            prepare_attachments(&db, "classification-only", &files, true).await?;
+            prepare_attachments(&db, "classification-only", &files, true, None).await?;
         }
         db.close().await;
         Ok(())

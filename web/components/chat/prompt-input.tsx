@@ -15,10 +15,12 @@ import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useRef, u
 import type { RealtimeState } from '@/hooks/useVoiceRealtime';
 import { randomId } from '@/lib/random-id';
 import { api } from '@/lib/api';
+import { useModules } from '@/lib/modules';
 import type { TranscribeAnswer } from '@/lib/types/voice';
 import { cn } from '@/lib/utils';
 import { audioFormatOf, blobToBase64, microphoneError, startClipRecorder } from '@/lib/voice-audio';
-import { PROTECTION_LEVELS, PROTECTION_LEVEL_LABELS, type ProtectionLevel } from '../../../src/shared/protection';
+import type { ProtectionLevel } from '../../../src/shared/protection';
+import { AttachmentSensitivity } from './attachment-sensitivity';
 import { AudioWaveform } from './audio-waveform';
 import type { LinkDraft } from '@/lib/prompt-link';
 import { useChatMemory, useSessionValue } from './use-session-value';
@@ -195,7 +197,9 @@ export default function PromptInput({
   const [filesRefused, setFilesRefused] = useState<string | null>(null);
   const hasFiles = attachments.length > 0 || hasAttachedFiles;
   const [previousSession, setPreviousSession] = useState(sessionId);
-  const sensitivityId = useId();
+  // Only while protection levels are on does the level decide anything.
+  const modules = useModules();
+  const needsSensitivity = hasFiles && (modules.data?.enabled.includes('protection') ?? false);
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -291,7 +295,7 @@ export default function PromptInput({
   const handleSend = useCallback(() => {
     const trimmed = text.trim();
     if (!trimmed && !hasFiles) return;
-    if (disabled || sendBlocked || hasFiles && attachmentProtectionLevel === '') return;
+    if (disabled || sendBlocked || needsSensitivity && attachmentProtectionLevel === '') return;
 
     if (trimmed) {
       setHistory((prev) => {
@@ -304,7 +308,7 @@ export default function PromptInput({
 
     onSend(trimmed, attachments.length > 0 ? attachments : undefined, {
       ...(inlineUiSource ? { inlineUiProvenance: inlineUiSource.inlineUiId } : {}),
-      ...(hasFiles && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
+      ...(needsSensitivity && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
       onUnsent: () => queueMicrotask(() => {
         setText(current => trimmed && current ? `${trimmed}\n\n${current}` : trimmed || current);
         setAttachments(current => [...attachments.map(attachment => {
@@ -335,7 +339,7 @@ export default function PromptInput({
         textareaRef.current.focus();
       }
     }, 0);
-  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource, setLinkNote]);
+  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, needsSensitivity, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource, setLinkNote]);
 
   useImperativeHandle(composerRef, () => ({
     insertDraft: (inserted, source) => {
@@ -579,7 +583,7 @@ export default function PromptInput({
     };
   }, []);
 
-  const canSend = (text.trim().length > 0 || hasFiles) && !disabled && !sendBlocked && (!hasFiles || attachmentProtectionLevel !== '');
+  const canSend = (text.trim().length > 0 || hasFiles) && !disabled && !sendBlocked && (!needsSensitivity || attachmentProtectionLevel !== '');
 
   return (
     <div
@@ -682,17 +686,9 @@ export default function PromptInput({
         </div>
       )}
 
-      {hasFiles && (
-        <div className="mb-3 space-y-1 text-xs">
-          <label htmlFor={sensitivityId} className="block font-medium text-on-surface">Attachment sensitivity</label>
-          <select id={sensitivityId} value={attachmentProtectionLevel}
-            onChange={event => setAttachmentProtectionLevel(event.target.value ? Number(event.target.value) as ProtectionLevel : '')}
-            disabled={disabled} className="w-full rounded-lg border border-outline-variant/40 bg-surface-container-high px-3 py-2 text-on-surface">
-            <option value="">Choose sensitivity before sending</option>
-            {PROTECTION_LEVELS.map(level => <option key={level} value={level}>{PROTECTION_LEVEL_LABELS[level]}</option>)}
-          </select>
-          <p className="text-on-surface-variant">Applies to all attached files. Choose the most sensitive content: Public, Internal, Confidential (personal data), or Strictly confidential (health, HR, legal, bank data). Strictly confidential files require a local model. Earlier protected content in this conversation still applies.</p>
-        </div>
+      {needsSensitivity && (
+        <AttachmentSensitivity level={attachmentProtectionLevel} onChange={setAttachmentProtectionLevel}
+          status={modules.data?.protection} disabled={disabled} />
       )}
 
       {/* Input row */}

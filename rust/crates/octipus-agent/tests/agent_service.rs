@@ -33,7 +33,9 @@ use octipus_agent::agent_manager::{
 };
 use octipus_agent::hub::{GatewayEvent, Hub};
 use octipus_agent::narration::{NarrationPersona, NarrationSource, install_narration_bridge};
-use octipus_agent::root_turn::{RootTurnRunner, bridge_agent_events, humanize_provider_error};
+use octipus_agent::root_turn::{
+    NOT_ANONYMIZED, RootTurnRunner, bridge_agent_events, humanize_provider_error,
+};
 use octipus_agent::service::{
     AgentService, ChatConnection, ChatSend, ChatStore, ComposingFactory, InternalTurn,
     MessageCursor, MessageOptions, ModelSideQuestion, NewMessage, RootAgent, RootAgentFactory,
@@ -1076,6 +1078,9 @@ async fn refusals_budgets_guards_and_fallbacks_answer_like_node() {
         "Model \"llama9\" is not available on the configured provider. Pull or assign it before retrying."
     );
     assert_eq!(humanize_provider_error("  "), "unknown error");
+    // A failed anonymization keeps its words: it is not the chat model that failed.
+    let ours = format!("{NOT_ANONYMIZED} m anonymizes. That failed (ECONNREFUSED).");
+    assert_eq!(humanize_provider_error(&ours), ours);
     // Not Node's: a broken tool call is no rate limit, whatever it quotes.
     for raw in [
         "500 Failed to parse tool call arguments as JSON: parse error at line 1, column 429; last read: '\"from ratelimit import'",
