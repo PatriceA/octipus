@@ -91,3 +91,109 @@ fn multipart_keeps_binary_bytes_and_rejects_missing_or_incomplete_framing() {
     );
     assert!(multipart(&headers, body).is_none());
 }
+
+/// `git` as a user runs it, for setting a repository up.
+fn setup_git(dir: &FsPath, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "protocol.file.allow=always"])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn committed(dir: &FsPath, text: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    setup_git(dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+    std::fs::write(dir.join("a.txt"), text).unwrap();
+    setup_git(dir, &["add", "-A"]);
+    setup_git(dir, &["commit", "-qm", "one"]);
+}
+
+#[tokio::test]
+async fn changes_and_diff_run_nothing_the_repository_configures() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let (repo, inner, ran) = (base.join("repo"), base.join("inner"), base.join("ran"));
+    committed(&repo, "1\n");
+    committed(&inner, "1\n");
+    setup_git(&repo, &["submodule", "--quiet", "add", "../inner", "sub"]);
+    setup_git(&repo, &["commit", "-qm", "two"]);
+    let program = format!("touch '{}'; cat", ran.display());
+    for at in [repo.clone(), repo.join("sub")] {
+        for key in [
+            "core.fsmonitor",
+            "filter.own.clean",
+            "filter.own.smudge",
+            "filter.own.process",
+        ] {
+            setup_git(&at, &["config", key, &program]);
+        }
+        std::fs::write(at.join("a.txt"), "2\n").unwrap();
+    }
+    assert!(!ran.exists(), "setup must not run the programs itself");
+
+    let fs = WorkspaceFs::with_root(repo.to_str().unwrap(), &[]);
+    let changes = workspace_changes(&fs).await;
+    assert_eq!(changes["branch"], "main", "{changes}");
+    assert!(
+        changes["changes"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "path": "a.txt", "status": "modified" })),
+        "{changes}"
+    );
+    let diff = workspace_change_diff(&fs, repo.join("a.txt").to_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        (&diff["original"], &diff["modified"]),
+        (&json!("1\n"), &json!("2\n"))
+    );
+    assert!(!ran.exists(), "a file view started a program");
+}
+
+#[tokio::test]
+async fn changes_come_only_from_a_repository_inside_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    committed(&base.join("other"), "private\n");
+    let own = |name: &str| {
+        let at = base.join("files").join(name);
+        committed(&at, "mine\n");
+        at
+    };
+    let plain = own("plain");
+    let pointed = base.join("files/pointed");
+    std::fs::create_dir_all(&pointed).unwrap();
+    let other = base.join("other/.git");
+    std::fs::write(
+        pointed.join(".git"),
+        format!("gitdir: {}\n", other.display()),
+    )
+    .unwrap();
+    let borrowed = own("borrowed");
+    std::fs::create_dir_all(borrowed.join(".git/objects/info")).unwrap();
+    std::fs::write(
+        borrowed.join(".git/objects/info/alternates"),
+        format!("{}\n", other.join("objects").display()),
+    )
+    .unwrap();
+    for (folder, seen) in [(plain, true), (pointed, false), (borrowed, false)] {
+        let fs = WorkspaceFs::with_root(folder.to_str().unwrap(), &[]);
+        let changes = workspace_changes(&fs).await;
+        assert_eq!(changes["isGitRepo"], seen, "{}", folder.display());
+        let file = folder.join("a.txt");
+        let diff = workspace_change_diff(&fs, file.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(diff["original"] != "", seen, "{diff}");
+    }
+}

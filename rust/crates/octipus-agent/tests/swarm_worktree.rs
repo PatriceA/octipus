@@ -591,6 +591,27 @@ fn cwd_override_accepts_only_direct_children_of_root() {
     );
 }
 
+/// Whether this process runs test `name` with a git configuration of its own.
+/// Only the operator's filters run in a worktree, never the repository's, so
+/// a test that needs one starts itself again with that file in place.
+fn with_operator_config(name: &str) -> bool {
+    const SET: &str = "OCTIPUS_TEST_OPERATOR_CONFIG";
+    if std::env::var_os(SET).is_some() {
+        return true;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("gitconfig");
+    std::fs::write(&config, "").unwrap();
+    let run = Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture"])
+        .env("GIT_CONFIG_GLOBAL", &config)
+        .env(SET, "1")
+        .status()
+        .unwrap();
+    assert!(run.success(), "{name} failed");
+    false
+}
+
 /// Commit `gate.txt` under a smudge filter that holds every checkout of it:
 /// the filter writes to the `started` FIFO, then blocks until a line is
 /// written to `release`. A `git worktree add` (its forked `reset --hard`)
@@ -612,7 +633,7 @@ fn gate_checkout(repo: &Path) -> (PathBuf, PathBuf) {
         started.display(),
         release.display()
     );
-    git(repo, &["config", "filter.gate.smudge", &smudge]);
+    git(repo, &["config", "--global", "filter.gate.smudge", &smudge]);
     (started, release)
 }
 
@@ -680,6 +701,9 @@ async fn cancel_mid_checkout(
 
 #[tokio::test]
 async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
+    if !with_operator_config("cancelled_create_releases_ownership_and_tree_is_recoverable") {
+        return;
+    }
     let (_t, repo, root) = setup();
     let gate = gate_checkout(&repo);
     let clean = cancel_mid_checkout(&repo, &root, "cancel1", &gate, true).await;
@@ -703,6 +727,9 @@ async fn cancelled_create_releases_ownership_and_tree_is_recoverable() {
 
 #[tokio::test]
 async fn cancelled_create_preserves_uncommitted_child_work() {
+    if !with_operator_config("cancelled_create_preserves_uncommitted_child_work") {
+        return;
+    }
     let (_t, repo, root) = setup();
     let gate = gate_checkout(&repo);
     let path = cancel_mid_checkout(&repo, &root, "cancel-dirty", &gate, true).await;
@@ -728,7 +755,10 @@ async fn cancelled_create_preserves_uncommitted_child_work() {
 
     // Save the abandoned work, then prove the ordinary finish/merge path can
     // recover it and remove the temporary worktree without a stale lock.
-    git(&repo, &["config", "--unset", "filter.gate.smudge"]);
+    git(
+        &repo,
+        &["config", "--global", "--unset", "filter.gate.smudge"],
+    );
     let h = octipus_agent::swarm::WorktreeHandle {
         id: "cancel-dirty".into(),
         repo_root: repo.clone(),
@@ -758,14 +788,28 @@ async fn cancelled_create_preserves_uncommitted_child_work() {
 
 #[tokio::test]
 async fn cancelled_create_releases_owner_when_checkout_fails() {
+    if !with_operator_config("cancelled_create_releases_owner_when_checkout_fails") {
+        return;
+    }
     let (_t, repo, root) = setup();
     let gate = gate_checkout(&repo);
-    let smudge = git(&repo, &["config", "--get", "filter.gate.smudge"]);
+    let smudge = git(
+        &repo,
+        &["config", "--global", "--get", "filter.gate.smudge"],
+    );
     git(
         &repo,
-        &["config", "filter.gate.smudge", &format!("{smudge}; exit 1")],
+        &[
+            "config",
+            "--global",
+            "filter.gate.smudge",
+            &format!("{smudge}; exit 1"),
+        ],
     );
-    git(&repo, &["config", "filter.gate.required", "true"]);
+    git(
+        &repo,
+        &["config", "--global", "filter.gate.required", "true"],
+    );
     let path = cancel_mid_checkout(&repo, &root, "cancel-failed", &gate, true).await;
     // Git rolls back the failed checkout itself but retains the new branch.
     // The detached task must still await that rollback before releasing its
@@ -789,8 +833,14 @@ async fn cancelled_create_releases_owner_when_checkout_fails() {
     // Remove only the unchanged test branch, fix the filter, and reuse the
     // same id to prove cancellation left neither an owner nor a Git lock.
     git(&repo, &["branch", "-d", "octipus/cancel-failed"]);
-    git(&repo, &["config", "--unset", "filter.gate.smudge"]);
-    git(&repo, &["config", "--unset", "filter.gate.required"]);
+    git(
+        &repo,
+        &["config", "--global", "--unset", "filter.gate.smudge"],
+    );
+    git(
+        &repo,
+        &["config", "--global", "--unset", "filter.gate.required"],
+    );
     let h = create_worktree(&repo, "cancel-failed", Some(&root), false, None)
         .await
         .unwrap();
@@ -817,14 +867,21 @@ fn exited(pid: &str) -> bool {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn timed_out_create_releases_ownership_only_after_checkout_dies() {
+    if !with_operator_config("timed_out_create_releases_ownership_only_after_checkout_dies") {
+        return;
+    }
     let (_t, repo, root) = setup();
     let (started, release) = gate_checkout(&repo);
     let pids = repo.parent().unwrap().join("pids");
-    let smudge = git(&repo, &["config", "--get", "filter.gate.smudge"]);
+    let smudge = git(
+        &repo,
+        &["config", "--global", "--get", "filter.gate.smudge"],
+    );
     git(
         &repo,
         &[
             "config",
+            "--global",
             "filter.gate.smudge",
             &format!("echo \"$$ $PPID\" > '{}'; {smudge}", pids.display()),
         ],
@@ -873,4 +930,33 @@ async fn timed_out_create_releases_ownership_only_after_checkout_dies() {
     let out = reap_stale_worktrees(&root, Duration::ZERO, None).await;
     assert!(out.pruned.is_empty() && out.reported.is_empty(), "{out:?}");
     assert!(branch_exists(&repo, "octipus/timeout1"));
+}
+
+/// A repository names programs in its own configuration; a worktree's whole
+/// life runs none of them, and still merges the child's work.
+#[tokio::test]
+async fn a_repositorys_own_programs_never_run() {
+    let (_t, repo, root) = setup();
+    let ran = repo.parent().unwrap().join("ran");
+    let program = format!("touch '{}'; cat", ran.display());
+    std::fs::write(repo.join(".gitattributes"), "*.txt filter=own merge=own\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "attributes"]);
+    for key in ["filter.own.clean", "filter.own.smudge", "merge.own.driver"] {
+        git(&repo, &["config", key, &program]);
+    }
+    git(&repo, &["config", "core.fsmonitor", &program]);
+    let h = create_worktree(&repo, "own", Some(&root), false, None)
+        .await
+        .unwrap();
+    std::fs::write(h.path.join("a.txt"), "two\n").unwrap();
+    let report = finish_worktree(&h, true, None, None).await.unwrap();
+    assert_eq!(report.merge, MergeOutcome::Merged);
+    let removed = remove_worktree(&h.id, &h.repo_root, &h.path, &h.branch, true).await;
+    assert!(removed.removed, "{removed:?}");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "two\n"
+    );
+    assert!(!ran.exists());
 }

@@ -98,27 +98,8 @@ fn repo_candidate(fs: &WorkspaceFs, file: &str) -> Option<String> {
 }
 
 async fn checked_repo(fs: &WorkspaceFs, candidate: &str) -> Option<String> {
-    let repo = repo_root(candidate).await?;
-    if fs.resolve(&repo).ok()? != repo {
-        return None;
-    }
-    let (ok, metadata) = git(
-        &repo,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-dir",
-            "--git-common-dir",
-        ],
-    )
-    .await;
-    let metadata = std::str::from_utf8(&metadata).ok()?;
-    let dirs = metadata.lines().collect::<Vec<_>>();
-    (ok && dirs.len() == 2
-        && dirs
-            .iter()
-            .all(|dir| FsPath::new(dir).is_absolute() && fs.resolve(dir).is_ok()))
-    .then_some(repo)
+    let repo = repo_root(fs, candidate).await?;
+    (fs.resolve(&repo).ok()? == repo).then_some(repo)
 }
 
 fn label(fs: &WorkspaceFs, repo: &str) -> String {

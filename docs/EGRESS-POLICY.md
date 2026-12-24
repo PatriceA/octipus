@@ -242,6 +242,11 @@ the proxy, so a policy is applied before git starts:
     receive-pack with the same switch-offs and its own settings neutralised
     (a filter would run when `receive.denyCurrentBranch=updateInstead`
     checks files out); a refused key there refuses the push.
+  - git reads a submodule's settings while it works on the repository around
+    it, so they count in the same way.
+  - The server's own runs in a checkout an agent writes (Changes and diff
+    views, `/diff`, child worktrees, pipeline lanes, stage evidence) follow
+    the same rules.
   - The git that `gh` starts gets the switch-offs through
     `GIT_CONFIG_COUNT`. Global and system configuration stays the
     operator's and is honoured.

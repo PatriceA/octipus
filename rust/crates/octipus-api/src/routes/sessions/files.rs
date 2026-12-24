@@ -589,11 +589,31 @@ pub(crate) async fn write_file(
     respond(r)
 }
 
-/// `runGit(cwd, args)`: `(ok, stdout)`; a missing git is `(false, "")`.
-async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
+/// `runGit(cwd, args)`: `(ok, stdout)`; a missing git is `(false, "")`. The
+/// session's agent writes the repository, so nothing its configuration names
+/// runs here, and a read changes nothing in it.
+pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
+    let dir = std::path::PathBuf::from(cwd);
+    let trusted =
+        tokio::task::spawn_blocking(move || octipus_agent::repo_git::trusted_args(&dir)).await;
+    let trusted = match trusted {
+        Ok(Ok(trusted)) => trusted,
+        Ok(Err(why)) => {
+            tracing::warn!(%why, "git was not run for a file view");
+            return (false, vec![]);
+        }
+        Err(err) => {
+            tracing::error!(%err, "git was not run for a file view");
+            return (false, vec![]);
+        }
+    };
     let run = tokio::process::Command::new("git")
+        .args(trusted)
         .args(args)
         .current_dir(cwd)
+        .env_clear()
+        .envs(octipus_tools::git::child_env())
+        .envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -603,19 +623,24 @@ async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
     }
 }
 
-/// `repoRootFor(root)`: the root only when it is the repository's top level.
-async fn repo_root(root: &str) -> Option<String> {
+/// `repoRootFor(root)`: the root only when it is the repository's top level,
+/// and all of that repository lies where `fs` allows.
+async fn repo_root(fs: &WorkspaceFs, root: &str) -> Option<String> {
     if !FsPath::new(root).exists() {
         return None;
     }
-    let (ok, out) = git(root, &["rev-parse", "--show-toplevel"]).await;
-    let top = String::from_utf8_lossy(&out).trim().to_owned();
-    if !ok || top.is_empty() {
-        return None;
-    }
+    let (fs, dir) = (fs.clone(), root.to_owned());
+    let found =
+        tokio::task::spawn_blocking(move || octipus_tools::git::repository::contained(&fs, &dir))
+            .await
+            .map_err(|e| e.to_string())
+            .flatten()
+            .inspect_err(|why| tracing::warn!(%why, "No changes are read from this repository"))
+            .ok()??;
     let real_root = std::fs::canonicalize(root).ok()?;
-    let real_top = std::fs::canonicalize(&top).ok()?;
-    (real_root == real_top).then(|| real_top.to_string_lossy().into_owned())
+    found
+        .top
+        .filter(|top| real_root == FsPath::new(top.as_str()))
 }
 
 fn porcelain_status(xy: &str) -> &'static str {
@@ -645,9 +670,9 @@ async fn changes_root(state: &AppState, p: &Principal, id: &str) -> Out<(Session
     Ok((s, fs))
 }
 
-/// `getWorkspaceChanges(root)`.
-async fn workspace_changes(root: &str) -> Value {
-    let Some(repo) = repo_root(root).await else {
+/// `getWorkspaceChanges(root)` for the root of `fs`.
+async fn workspace_changes(fs: &WorkspaceFs) -> Value {
+    let Some(repo) = repo_root(fs, &fs.root).await else {
         return json!({ "isGitRepo": false, "changes": [] });
     };
     let (ok, out) = git(&repo, &["status", "--porcelain", "-z", "--no-renames"]).await;
@@ -690,7 +715,7 @@ pub(crate) async fn changes(
                 return Ok(Reply::ok(products::list(&state, &fs, &id, &q, true).await?));
             }
             let (_, fs) = changes_root(&state, &p, &id).await?;
-            Ok(Reply::ok(workspace_changes(&fs.root).await))
+            Ok(Reply::ok(workspace_changes(&fs).await))
         }
         .await,
     )
@@ -709,9 +734,9 @@ fn cap(text: &str) -> (&str, bool) {
 }
 
 /// `getWorkspaceChangeDiff(root, absPath)`.
-async fn workspace_change_diff(root: &str, abs: &str) -> Result<Value, Failure> {
-    let repo = repo_root(root).await;
-    let rel = relative(repo.as_deref().unwrap_or(root), abs);
+async fn workspace_change_diff(fs: &WorkspaceFs, abs: &str) -> Result<Value, Failure> {
+    let repo = repo_root(fs, &fs.root).await;
+    let rel = relative(repo.as_deref().unwrap_or(&fs.root), abs);
     let on_disk = FsPath::new(abs).exists();
     let modified = if on_disk {
         match std::fs::read(abs) {
@@ -787,7 +812,7 @@ pub(crate) async fn change_diff(
                     json!({ "error": fs.refusal_message(path) }),
                 )
             })?;
-            Ok(Reply::ok(workspace_change_diff(&fs.root, &abs).await?))
+            Ok(Reply::ok(workspace_change_diff(&fs, &abs).await?))
         }
         .await,
     )
@@ -877,7 +902,7 @@ pub(crate) async fn changes_command(
         let Ok(abs) = fs.resolve(path) else {
             return Ok(format!("Invalid path: {}", fs.refusal_message(path)));
         };
-        let diff = workspace_change_diff(&fs.root, &abs).await.map_err(e)?;
+        let diff = workspace_change_diff(&fs, &abs).await.map_err(e)?;
         let s = |k: &str| diff[k].as_str().unwrap_or_default();
         let d = octipus_tools::diff::compute_line_diff(s("original"), s("modified"));
         if crate::pipeline::js_trim(&d.patch).is_empty() {
@@ -896,7 +921,7 @@ pub(crate) async fn changes_command(
             d.patch
         ));
     }
-    let result = workspace_changes(&fs.root).await;
+    let result = workspace_changes(&fs).await;
     if result["isGitRepo"] != true {
         return Ok("Not a git repository — no changes to show.".into());
     }

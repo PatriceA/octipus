@@ -403,9 +403,13 @@ static GIT: Mutex<()> = Mutex::new(());
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let _serial = GIT.lock().unwrap_or_else(PoisonError::into_inner);
+    // Lanes write this repository, so nothing it configures may run here.
+    let trusted =
+        crate::repo_git::trusted_args(dir).map_err(|e| format!("git {}: {e}", args.join(" ")))?;
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
+        .args(trusted)
         .args([
             "-c",
             "user.name=octipus",

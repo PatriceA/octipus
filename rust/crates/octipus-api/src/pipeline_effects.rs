@@ -1334,27 +1334,19 @@ impl PipelineEffects for NativeEffects {
     /// known to this call.
     async fn workspace_head(&self, cwd: Option<&str>) -> Option<String> {
         let cwd = cwd?;
-        let git = |args: &'static [&'static str]| {
-            tokio::process::Command::new("git")
-                .args(args)
-                .current_dir(cwd)
-                .output()
-        };
-        let head = git(&["rev-parse", "--short", "HEAD"]).await.ok()?;
-        let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+        // The run's agents write this checkout.
+        let git = crate::routes::sessions::files::git;
+        let (_, head) = git(cwd, &["rev-parse", "--short", "HEAD"]).await;
+        let head = String::from_utf8_lossy(&head).trim().to_owned();
         if head.is_empty() {
             return None;
         }
-        let status = git(&["status", "--porcelain", "--untracked-files=no"])
-            .await
-            .ok()?;
-        Some(
-            if status.status.success() && !status.stdout.trim_ascii().is_empty() {
-                format!("{head} plus uncommitted changes")
-            } else {
-                head
-            },
-        )
+        let (ok, status) = git(cwd, &["status", "--porcelain", "--untracked-files=no"]).await;
+        Some(if ok && !status.trim_ascii().is_empty() {
+            format!("{head} plus uncommitted changes")
+        } else {
+            head
+        })
     }
 
     // ponytail: needs a cwd like workspace_head, so only lanes measure late
@@ -1366,18 +1358,20 @@ impl PipelineEffects for NativeEffects {
         since: Option<&str>,
     ) -> Option<u64> {
         let since = since?.split_whitespace().next()?;
-        let out = tokio::process::Command::new("git")
-            .args(["diff", "--shortstat", since])
-            .current_dir(cwd?)
-            .output()
-            .await
-            .ok()?;
-        if !out.status.success() {
+        let args = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--shortstat",
+            since,
+        ];
+        let (ok, out) = crate::routes::sessions::files::git(cwd?, &args).await;
+        if !ok {
             return None;
         }
         // " 3 files changed, 120 insertions(+), 8 deletions(-)"
         Some(
-            String::from_utf8_lossy(&out.stdout)
+            String::from_utf8_lossy(&out)
                 .split(',')
                 .filter(|part| part.contains("insertion") || part.contains("deletion"))
                 .filter_map(|part| part.split_whitespace().next()?.parse::<u64>().ok())

@@ -10,7 +10,8 @@
 //!   caller-supplied value reaching a path or ref is the id, validated to
 //!   `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`.
 //! - Every call runs with hooks disabled, fsmonitor off and signing off
-//!   ([`SERVER_GIT_CONFIG`]).
+//!   ([`SERVER_GIT_CONFIG`]), and starts no program the repository's own
+//!   configuration names ([`crate::repo_git`]).
 //! - Tree-mutating commands get a long timeout; a failed merge is aborted.
 //! - A merge is attempted only when the project is on a branch, clean, not
 //!   mid-merge and still contains the base commit. A conflict is aborted and
@@ -125,7 +126,11 @@ async fn run_git(cwd: &Path, args: &[String], timeout: Duration) -> GitOut {
 }
 
 async fn git(cwd: &Path, args: &[&str], mode: Mode) -> Result<GitOut, String> {
-    let mut full: Vec<String> = SERVER_GIT_CONFIG.iter().map(|s| (*s).to_owned()).collect();
+    let dir = cwd.to_owned();
+    let mut full = tokio::task::spawn_blocking(move || crate::repo_git::trusted_args(&dir))
+        .await
+        .map_err(|e| e.to_string())??;
+    full.extend(SERVER_GIT_CONFIG.map(str::to_owned));
     if mode == Mode::Mutate
         && matches!(args.first(), Some(&("commit" | "merge")))
         && !args.contains(&"--abort")

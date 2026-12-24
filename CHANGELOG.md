@@ -15,6 +15,17 @@ labels reflect blast radius, not contract guarantees.
   as command options are ignored, and a child's worktree is only made of a
   project inside its execution environment. Update installs with several users.
 
+- The server no longer starts programs that a repository names in its own git
+  configuration. The Changes and diff views, `/diff`, child worktrees, pipeline
+  lanes and stage evidence now switch off its hooks, filters, merge drivers and
+  similar settings, as the git tool does, also those of its submodules. Your own
+  global git configuration still applies: to use Git LFS or another filter in
+  worktrees, set it up there (`git lfs install`), not per repository. Hooks no
+  longer run on the commits and merges of pipeline lanes. A repository that sets
+  what git cannot switch off, such as `remote.<name>.uploadpack`, is refused.
+  The Changes and diff views also read only a repository that lies in the chat's
+  folders. Update installs with several users.
+
 ### Changed
 
 - **A chat works in its project folder without an execution environment.** File

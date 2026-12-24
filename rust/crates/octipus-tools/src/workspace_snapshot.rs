@@ -236,6 +236,14 @@ pub fn count_changed_files(
     u64::try_from(changed).ok()
 }
 
+/// The options that keep git from starting what the repository at `root`
+/// configures: an agent writes it.
+fn trusted_args(root: &str) -> Option<Vec<String>> {
+    octipus_agent::repo_git::trusted_args(Path::new(root))
+        .inspect_err(|why| tracing::warn!(%why, "The workspace is not read with git"))
+        .ok()
+}
+
 /// The key under which [`git_snapshot`] records `HEAD`.
 const HEAD_KEY: &str = "\0HEAD";
 
@@ -248,10 +256,12 @@ const HEAD_KEY: &str = "\0HEAD";
 #[must_use]
 pub fn git_snapshot(root: &str) -> Option<WorkspaceSnapshot> {
     use std::hash::{Hash, Hasher};
+    let trusted = trusted_args(root)?;
     let git = |args: &[&str]| -> Option<Vec<u8>> {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(root)
+            .args(&trusted)
             .args(args)
             .output()
             .ok()?;
@@ -302,6 +312,7 @@ pub fn item_commit(root: &str, item_id: &str) -> Option<String> {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(root)
+        .args(trusted_args(root)?)
         .args(["log", "-n", "1", "--format=%H", "--fixed-strings"])
         .arg(format!("--grep={short}"))
         .output()

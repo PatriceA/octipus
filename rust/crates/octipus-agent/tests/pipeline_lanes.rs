@@ -2984,6 +2984,35 @@ fn deps_items() -> Vec<Item> {
     ]
 }
 
+/// A lane writes the repository it works in: neither the filters nor the
+/// hooks it leaves there run when the server commits and merges.
+#[test]
+fn a_repositorys_own_programs_never_run() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (dir, git) = repo();
+    let ran = dir.path().join("ran");
+    let program = format!("touch '{}'; cat", ran.display());
+    std::fs::write(git.repo.join(".gitattributes"), "*.txt filter=own\n").unwrap();
+    sh(&git.repo, &["add", "-A"]);
+    sh(&git.repo, &["commit", "-q", "-m", "attributes"]);
+    for key in ["filter.own.clean", "filter.own.smudge", "core.fsmonitor"] {
+        sh(&git.repo, &["config", key, &program]);
+    }
+    for name in ["pre-commit", "post-checkout", "post-merge"] {
+        let hook = git.repo.join(".git/hooks").join(name);
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let lane = git.add("test-lane", &git.head().unwrap()).unwrap();
+    std::fs::write(lane.join("shared.txt"), "lane\n").unwrap();
+    git.merge("test-lane", "lane work", &[]).unwrap();
+    git.remove("test-lane");
+    let merged = std::fs::read_to_string(git.repo.join("shared.txt")).unwrap();
+    assert_eq!(merged, "lane\n");
+    assert!(!ran.exists());
+}
+
 #[test]
 fn lane_merge_preserves_shared_dependencies_when_a_stage_commits_the_link() {
     let (_dir, git) = repo_with_installed_deps("/deps/\n");

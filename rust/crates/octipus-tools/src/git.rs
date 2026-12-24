@@ -25,6 +25,10 @@ use std::cell::RefCell;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
+pub use octipus_agent::repo_git::{
+    ConfigEntry, neutralizing_args, parse_config_listing, refused_keys, rerouting_repo_config,
+};
+use octipus_agent::repo_git::{hardened, nested_repositories};
 use octipus_models::js;
 use regress::Regex;
 use serde_json::{Map, Value, json};
@@ -35,6 +39,8 @@ use crate::shell::policy::tokenize_safe;
 use crate::shell::tool::resolve_shell_cwd;
 use crate::workspace_fs::{WorkspaceConfig, WorkspaceFs};
 use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy};
+
+pub mod repository;
 
 const ID: &str = "git";
 
@@ -59,23 +65,6 @@ const PERMISSIONS: &[Permission] = &[
     },
 ];
 
-/// `HARDENED_GIT_ARGS`: leading options on every git run of the tool.
-const HARDENED_GIT: [&str; 13] = [
-    "--no-pager",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.pager=cat",
-    "-c",
-    "core.editor=true",
-    "-c",
-    "sequence.editor=true",
-    "-c",
-    "protocol.ext.allow=never",
-];
-
 const ADD_FLAGS: [&str; 4] = ["-A", "--all", "-u", "--update"];
 
 fn re(pattern: &str, flags: &str) -> Regex {
@@ -84,13 +73,7 @@ fn re(pattern: &str, flags: &str) -> Regex {
 
 struct Patterns {
     status_branch: Regex,
-    refused_key: Regex,
-    rerouting_key: Regex,
-    credential_helper: Regex,
-    filter_part: Regex,
-    interactive: Regex,
     push_instead_of: Regex,
-    single: Vec<(Regex, &'static str)>,
 }
 
 static RE: LazyLock<Patterns> = LazyLock::new(|| Patterns {
@@ -98,184 +81,11 @@ static RE: LazyLock<Patterns> = LazyLock::new(|| Patterns {
         r"## ([^\s.]+)(?:\.\.\.(\S+?)(?:\s+\[ahead (\d+)(?:, behind (\d+))?\])?)?\s*$",
         "",
     ),
-    refused_key: re(
-        r"^(?:core\.(?:gitproxy|alternaterefscommand)|remote\..+\.(?:vcs|uploadpack|receivepack)|gpg\.ssh\.defaultkeycommand|hook\..+\.(?:command|event))$",
-        "",
-    ),
-    rerouting_key: re(
-        r"^(?:https?\.proxy|http\..+\.proxy|http\.(?:.+\.)?curloptresolve|remote\..+\.(?:proxy|proxyauthmethod|vcs)|core\.gitproxy|protocol\..+|ssh\.variant|fetch\.recursesubmodules|rebase\..+|push\.gpgsign)$",
-        "",
-    ),
-    credential_helper: re(r"^credential(?:\..+)?\.helper$", ""),
-    filter_part: re(r"^filter\.(.+)\.(clean|smudge|process|required)$", ""),
-    interactive: re(r"^i(?:nteractive)?$", "i"),
     push_instead_of: re(r"^url\.(.+)\.pushinsteadof\s+(.*)$", "i"),
-    single: [
-        (r"^core\.sshcommand$", "ssh"),
-        (r"^core\.askpass$", ""),
-        (r"^gpg\.program$", "gpg"),
-        (r"^gpg\.openpgp\.program$", "gpg"),
-        (r"^gpg\.x509\.program$", "gpgsm"),
-        (r"^gpg\.ssh\.program$", "ssh-keygen"),
-        (r"^submodule\..+\.update$", "checkout"),
-        (r"^submodule\.recurse$", "false"),
-        (r"^merge\..+\.driver$", ""),
-        (r"^interactive\.difffilter$", ""),
-    ]
-    .into_iter()
-    .map(|(p, d)| (re(p, ""), d))
-    .collect(),
 });
-
-fn matches(re: &Regex, text: &str) -> bool {
-    re.find(text).is_some()
-}
 
 fn not_executed(msg: impl Into<String>) -> ToolError {
     ToolError::NotExecuted(msg.into())
-}
-
-// ─── Repository configuration (repo-config.ts) ──────────────────────────────
-
-/// One line of `git config --list --show-scope`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ConfigEntry {
-    pub scope: String,
-    pub key: String,
-    pub value: String,
-}
-
-/// `git config --list --show-scope -z` as entries: records are
-/// `scope NUL key LF value NUL` (a bare key has no LF). Keys lower-cased as git
-/// normalises them (section and variable; a subsection kept as written).
-///
-/// `-z` is required: in the line-based listing a value containing a newline
-/// (`"x\nglobal\tcredential.helper=…"` in `.git/config`) forges a whole
-/// operator-scope line, which `neutralizing_args` then puts back as the
-/// operator's own program. Node's line parser has the same flaw.
-#[must_use]
-pub fn parse_config_listing(listing: &str) -> Vec<ConfigEntry> {
-    let mut parts = listing.split('\0');
-    let mut out = Vec::new();
-    while let (Some(scope), Some(kv)) = (parts.next(), parts.next()) {
-        let (key, value) = kv.split_once('\n').unwrap_or((kv, ""));
-        if scope.is_empty() || key.is_empty() {
-            continue;
-        }
-        out.push(ConfigEntry {
-            scope: scope.to_owned(),
-            key: lower_key(key),
-            value: value.to_owned(),
-        });
-    }
-    out
-}
-
-fn lower_key(key: &str) -> String {
-    match (key.find('.'), key.rfind('.')) {
-        (Some(first), Some(last)) if first != last => format!(
-            "{}{}{}",
-            key[..first].to_lowercase(),
-            &key[first..last],
-            key[last..].to_lowercase()
-        ),
-        _ => key.to_lowercase(),
-    }
-}
-
-fn repo_scope(e: &ConfigEntry) -> bool {
-    e.scope == "local" || e.scope == "worktree"
-}
-
-fn unique_keys<'a>(entries: impl Iterator<Item = &'a ConfigEntry>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for e in entries {
-        if !out.contains(&e.key) {
-            out.push(e.key.clone());
-        }
-    }
-    out
-}
-
-/// `refusedKeys`: repository-scope keys that run a program and that no `-c`
-/// switches off (`uploadpack`/`receivepack` take the FIRST value).
-#[must_use]
-pub fn refused_keys(entries: &[ConfigEntry]) -> Vec<String> {
-    unique_keys(
-        entries
-            .iter()
-            .filter(|e| repo_scope(e) && matches(&RE.refused_key, &e.key)),
-    )
-}
-
-/// `reroutingRepoConfig`: repository-scope keys that can reroute a network
-/// run around the egress policy.
-#[must_use]
-pub fn rerouting_repo_config(entries: &[ConfigEntry]) -> Vec<String> {
-    unique_keys(
-        entries
-            .iter()
-            .filter(|e| repo_scope(e) && matches(&RE.rerouting_key, &e.key)),
-    )
-}
-
-/// `neutralizingArgs`: the `-c` options that neutralise the repository's
-/// program-running settings, the operator's own values put back.
-#[must_use]
-pub fn neutralizing_args(entries: &[ConfigEntry]) -> Vec<String> {
-    let operator = |key: &str| -> Vec<&str> {
-        entries
-            .iter()
-            .filter(|e| (e.scope == "system" || e.scope == "global") && e.key == key)
-            .map(|e| e.value.as_str())
-            .collect()
-    };
-    let mut args = Vec::new();
-    let mut c = |key: &str, value: &str| {
-        args.push("-c".to_owned());
-        args.push(format!("{key}={value}"));
-    };
-    let mut done: Vec<&str> = Vec::new();
-    for e in entries.iter().filter(|e| repo_scope(e)) {
-        let key = e.key.as_str();
-        if done.contains(&key) {
-            continue;
-        }
-        // A list: an empty value resets it, the operator's helpers follow.
-        if matches(&RE.credential_helper, key) {
-            done.push(key);
-            c(key, "");
-            for value in operator(key) {
-                c(key, value);
-            }
-            continue;
-        }
-        // A filter part the repository sets is emptied (a `required` one made
-        // not required), so its filter is absent; the operator's value wins.
-        if let Some(m) = RE.filter_part.find(key) {
-            done.push(key);
-            let part = m.group(2).map_or("", |r| &key[r]);
-            let fallback = if part == "required" { "false" } else { "" };
-            c(key, operator(key).last().copied().unwrap_or(fallback));
-            continue;
-        }
-        if key == "pull.rebase" {
-            done.push(key);
-            let interactive = entries
-                .iter()
-                .filter(|x| repo_scope(x))
-                .any(|x| x.key == key && matches(&RE.interactive, js::trim(&x.value)));
-            if interactive {
-                c(key, operator(key).last().copied().unwrap_or("false"));
-            }
-            continue;
-        }
-        if let Some((_, default)) = RE.single.iter().find(|(p, _)| matches(p, key)) {
-            done.push(key);
-            c(key, operator(key).last().copied().unwrap_or(default));
-        }
-    }
-    args
 }
 
 /// `shellQuote`: one argument for `sh -c`.
@@ -1305,14 +1115,6 @@ fn run_git(args: &[String], cwd: Option<&str>) -> Result<String, ToolError> {
     }))
 }
 
-fn hardened(rest: impl IntoIterator<Item = String>) -> Vec<String> {
-    HARDENED_GIT
-        .iter()
-        .map(|s| (*s).to_owned())
-        .chain(rest)
-        .collect()
-}
-
 /// The configuration git reads in `cwd`, with scopes; empty where it cannot
 /// be listed.
 // ponytail: needs git ≥ 2.26 (`--show-scope`); Node's per-file fallback for
@@ -1328,10 +1130,22 @@ fn repo_config(cwd: Option<&str>) -> Vec<ConfigEntry> {
     }
 }
 
+/// [`repo_config`] with that of the submodules git enters. In an execution
+/// environment git runs behind that environment's own boundary.
+fn config_with_nested(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> {
+    let mut entries = repo_config(cwd);
+    if CALLER.with(|c| c.borrow().is_none()) {
+        for nested in nested_repositories(cwd.unwrap_or(".")).map_err(not_executed)? {
+            entries.extend(repo_config(Some(&nested)));
+        }
+    }
+    Ok(entries)
+}
+
 /// Every git run of the tool: refused for unswitchable repository programs,
 /// the rest neutralised.
 fn git(args: &[&str], cwd: Option<&str>) -> Result<String, ToolError> {
-    let entries = repo_config(cwd);
+    let entries = config_with_nested(cwd)?;
     let refused = refused_keys(&entries);
     if !refused.is_empty() {
         return Err(not_executed(format!(
@@ -1668,7 +1482,7 @@ impl Call<'_> {
                 // the process directory is what git itself uses then.
                 crate::paths::resolve(&[self.cwd.unwrap_or(""), url])
             };
-            let entries = repo_config(Some(&path));
+            let entries = config_with_nested(Some(&path))?;
             let refused = refused_keys(&entries);
             if !refused.is_empty() {
                 return Err(not_executed(format!(
