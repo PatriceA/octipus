@@ -223,8 +223,10 @@ the proxy, so a policy is applied before git starts:
   - **git works with the configuration that was judged.** The server copies a
     repository's configuration to a private directory, judges the copy, and
     starts git with it (`GIT_COMMON_DIR`); objects, refs and the index stay in
-    the repository. A change to `.git/config` during an action counts from the
-    next one. The same holds for submodules and for the other end of a pull or
+    the repository. A change to `.git/config` while an action runs counts from
+    the next action for every command that may start a program or connect to a
+    remote. Commands that only name branches, refs and worktrees read the file
+    as it is. The same holds for submodules and for the other end of a pull or
     push on this machine. What git itself sets, such as a branch's upstream, is
     written back. The private directory lies in the system's temporary folder,
     or in `~/.octipus` when that folder is mounted `noexec`.
