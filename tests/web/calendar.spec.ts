@@ -51,6 +51,9 @@ async function stubCalendar(page: Page, options: {
   details?: Record<string, Partial<CalendarEventDetails>>;
   freebusy?: FreeBusyResponse;
 } = {}) {
+  // The grid opens two hours before now, at most at 07:00. In the small hours the
+  // times these tests click would be below the visible part.
+  await page.clock.setFixedTime(new Date(`${TODAY}T12:00:00`));
   await stubAllDefaults(page);
   const writes: Write[] = [];
   let reads = 0;
