@@ -246,6 +246,24 @@ fn sources(t: &World) {
     );
     t.run(&Git::new(), "status", &json!({"path": "part"}))
         .unwrap();
+    // No option names this remote, so nothing is fetched from it.
+    let part = t.root.join("part");
+    git(&part, &["remote", "rename", "origin", "a=b"]);
+    git(&part, &["config", "extensions.partialClone", "a=b"]);
+    t.run(&Git::new(), "diff", &diff).unwrap_err();
+    git(&part, &["remote", "rename", "a=b", "origin"]);
+    git(&part, &["config", "extensions.partialClone", "gone"]);
+    // A pull from another repository does not need one that is gone.
+    let pull = json!({"path": "part", "remote": "../work", "branch": "main"});
+    git(&part, &["config", "remote.origin.promisor", "false"]);
+    git(
+        &part,
+        &["config", "--unset", "remote.origin.partialCloneFilter"],
+    );
+    let said = t.run(&Git::new(), "pull", &pull);
+    assert!(!matches!(&said, Err(ToolError::NotExecuted(_))), "{said:?}");
+    git(&part, &["config", "remote.origin.promisor", "true"]);
+    git(&part, &["config", "extensions.partialClone", "origin"]);
     std::fs::write(&other, config).unwrap();
     t.run(&Git::new(), "diff", &diff).unwrap();
 

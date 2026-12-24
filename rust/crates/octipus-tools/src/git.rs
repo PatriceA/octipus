@@ -1275,6 +1275,27 @@ fn promisor(entry: &ConfigEntry) -> Option<&str> {
         .or_else(|| key.strip_suffix(".promisor").filter(|_| !off))
 }
 
+/// Whether a remote that promised objects is gone: git takes its name for a
+/// path then.
+fn gone(remote: &str, urls: &[String]) -> bool {
+    !remote.contains(['/', ':']) && urls == [remote]
+}
+
+/// A group (`remotes.<name>`) stands for several remotes, which are not
+/// checked one by one.
+fn no_group<'a>(
+    mut entries: impl Iterator<Item = &'a ConfigEntry>,
+    remote: &str,
+) -> Result<(), ToolError> {
+    let group = format!("remotes.{remote}");
+    if entries.any(|e| e.key.eq_ignore_ascii_case(&group)) {
+        return Err(not_executed(format!(
+            "{remote} is a group of remotes; name one of them"
+        )));
+    }
+    Ok(())
+}
+
 fn promisor_names(entries: &[ConfigEntry]) -> BTreeSet<&str> {
     entries.iter().filter_map(promisor).collect()
 }
@@ -1403,13 +1424,15 @@ impl Call<'_> {
         if network && !self.clones {
             for remote in promisor_names(&entries) {
                 let urls = lines(&self.told(&["ls-remote", "--get-url", "--", remote])?);
+                // No option can be set for a name with "=" in it.
+                let must = remote.contains('=') || (reach == Reach::Remote && !gone(remote, &urls));
                 match self.environment_service("upload-pack", &urls) {
                     Ok(None) => {}
                     Ok(Some(service)) => {
                         let option = service.for_remote(remote)?.option;
                         lazy.extend(["-c".to_owned(), option]);
                     }
-                    Err(e) if reach == Reach::Remote => return Err(e),
+                    Err(e) if must => return Err(e),
                     // It is said when git needs something from there.
                     Err(e) => {
                         let why = format!("echo {} >&2; exit 128 #", shell_quote(e.message()));
@@ -1791,7 +1814,9 @@ impl Call<'_> {
             }
             None if self.clones => {}
             None => {
-                for name in promisor_names(&environment_config(self.cwd)?) {
+                let entries = environment_config(self.cwd)?;
+                no_group(entries.iter(), remote)?;
+                for name in promisor_names(&entries) {
                     let ask = ["ls-remote", "--get-url", "--", name];
                     urls.extend(lines(&self.told(&ask)?));
                 }
@@ -1812,13 +1837,7 @@ impl Call<'_> {
             // git says so itself.
             return Ok(None);
         };
-        // A group (`remotes.<name>`) stands for several remotes.
-        let group = format!("remotes.{remote}");
-        if guard.entries().any(|e| e.key.eq_ignore_ascii_case(&group)) {
-            return Err(not_executed(format!(
-                "{remote} is a group of remotes; name one of them"
-            )));
-        }
+        no_group(guard.entries(), remote)?;
         // git goes to the top of the work tree before it reads a path, and
         // stays where it is in a bare repository.
         let base = repo.top.as_deref().unwrap_or_else(|| self.place());
@@ -1965,8 +1984,7 @@ fn promisors(fs: &WorkspaceFs, guard: &Guard, place: &str) -> Result<Vec<Service
     // The options count in submodules too, so one name stands for all.
     let mut named: BTreeMap<String, Vec<(String, Source)>> = BTreeMap::new();
     for (dir, remote, urls) in promised(guard, place)? {
-        // A remote that is gone: git takes its name for a path.
-        let gone = !remote.contains(['/', ':']) && urls == [remote.as_str()];
+        let gone = gone(&remote, &urls);
         let found = match local_sources(fs, &dir, urls, false) {
             Err(_) if gone => continue,
             found => found?,
