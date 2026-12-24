@@ -16,12 +16,12 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::{OpenOptionsExt as _, symlink};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{FlockOperation, Mode, OFlags};
 use tempfile::TempDir;
 
 use super::policy::ConfigEntry;
@@ -220,7 +220,98 @@ pub struct Guard {
     checked: Vec<Checked>,
     /// The configuration outside a repository: the operator's.
     operator: Vec<ConfigEntry>,
-    private: TempDir,
+    private: Held,
+}
+
+/// A private directory of this process: removed when this is dropped, and
+/// by [`sweep`] when the process ended before that.
+#[derive(Debug)]
+pub struct Held {
+    dir: TempDir,
+    /// Locked for as long as the directory is in use.
+    _lock: File,
+}
+
+const LOCK: &str = "lock";
+
+/// The start of the names of the directories a [`Guard`] works with.
+const PREFIX: &str = "octipus-git-";
+
+impl Held {
+    /// One in `base` whose name starts with `prefix`.
+    ///
+    /// # Errors
+    /// It cannot be written.
+    pub fn new(base: &Path, prefix: &str) -> std::io::Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .permissions(PermissionsExt::from_mode(0o700))
+            .tempdir_in(base)?;
+        // It gets its name once it is locked, so [`sweep`] never finds one of
+        // a running process unlocked.
+        let new = dir.path().join("unlocked");
+        let lock = File::create_new(&new)?;
+        rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive)?;
+        std::fs::rename(new, dir.path().join(LOCK))?;
+        Ok(Self { dir, _lock: lock })
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+/// Removes the [`Held`] directories in `base` that a server left behind when
+/// it was killed. Those of a process that still runs are locked.
+pub fn sweep(base: &Path, prefix: &str) {
+    let stale = |dir: &Path| -> std::io::Result<Option<File>> {
+        let meta = dir.symlink_metadata()?;
+        let mine = meta.uid() == rustix::process::geteuid().as_raw();
+        let private = meta.mode() & 0o777 == 0o700;
+        if !(meta.is_dir() && mine && private) {
+            return Ok(None);
+        }
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let lock = File::from(rustix::fs::open(dir.join(LOCK), flags, Mode::empty())?);
+        match rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(lock)),
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    };
+    let entries = match std::fs::read_dir(base) {
+        Ok(entries) => entries,
+        Err(e) => {
+            let base = base.display();
+            tracing::warn!("{base} is not checked for left-over folders: {e}");
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        let dir = entry.path();
+        let done = stale(&dir).and_then(|lock| match lock {
+            Some(_held) => std::fs::remove_dir_all(&dir),
+            None => Ok(()),
+        });
+        if let Err(e) = done
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("The left-over folder {} stays: {e}", dir.display());
+        }
+    }
+}
+
+/// [`sweep`] for the directories of git runs.
+pub fn sweep_private() {
+    match private_base() {
+        Ok(base) => sweep(&base, PREFIX),
+        Err(why) => tracing::warn!("{why}"),
+    }
 }
 
 /// Where git keeps the programs it starts by name.
@@ -465,10 +556,7 @@ impl Guard {
         allowed: Allowed<'_>,
         ask: Ask<'_>,
     ) -> Result<Self, String> {
-        let private = tempfile::Builder::new()
-            .prefix("octipus-git-")
-            .tempdir_in(private_base()?)
-            .map_err(private_failed)?;
+        let private = Held::new(&private_base()?, PREFIX).map_err(private_failed)?;
         // Paths are compared as git and the shell report them.
         let root = std::fs::canonicalize(private.path()).map_err(private_failed)?;
         std::fs::create_dir(root.join("nested")).map_err(private_failed)?;

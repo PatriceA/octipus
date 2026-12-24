@@ -46,6 +46,8 @@ use crate::{Handler, ToolContext, ToolError, ToolGroup, parameter_schema, truthy
 pub mod repository;
 pub(crate) mod staged;
 
+pub use staged::sweep_clones;
+
 const ID: &str = "git";
 
 const PERMISSIONS: &[Permission] = &[

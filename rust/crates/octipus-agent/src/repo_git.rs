@@ -772,6 +772,30 @@ mod tests {
         assert_eq!(kept, "[user]\n\tname = t\n");
     }
 
+    /// Only the folders of a process that ended are removed.
+    #[test]
+    fn left_over_folders_are_swept() {
+        use guard::{Held, sweep};
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let running = Held::new(base, "own-").unwrap();
+        // As a server that is killed leaves it.
+        let killed = Held::new(base, "own-").unwrap();
+        let (left, away) = (killed.path().to_owned(), base.join("away"));
+        std::fs::rename(&left, &away).unwrap();
+        drop(killed);
+        std::fs::rename(&away, &left).unwrap();
+        let other = Held::new(base, "other-").unwrap();
+        let plain = base.join("own-plain");
+        std::fs::create_dir(&plain).unwrap();
+        std::os::unix::fs::symlink(&plain, base.join("own-link")).unwrap();
+        sweep(base, "own-");
+        assert!(!left.exists());
+        for kept in [running.path(), other.path(), &plain] {
+            assert!(kept.exists(), "{}", kept.display());
+        }
+    }
+
     #[test]
     fn comparing_branches_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();

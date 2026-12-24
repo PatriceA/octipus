@@ -10,7 +10,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use octipus_agent::repo_git::guard::{Allowed, Ask, open_dir};
+use octipus_agent::repo_git::guard::{Allowed, Ask, Held, open_dir, sweep};
 use octipus_agent::repo_git::{Guard, child_env};
 
 use crate::workspace_fs::WorkspaceFs;
@@ -18,9 +18,20 @@ use crate::workspace_fs::WorkspaceFs;
 /// A clone that is not in its folder yet; what is left of it is removed when
 /// this is dropped.
 pub(crate) struct Staged {
-    dir: tempfile::TempDir,
+    dir: Held,
     /// The canonical path it is meant for.
     target: String,
+}
+
+const PREFIX: &str = ".clone-";
+
+/// Removes what a server that was killed left of its clones.
+pub fn sweep_clones(data_root: &Path) {
+    for place in [data_root, &std::env::temp_dir()] {
+        if place.is_dir() {
+            sweep(place, PREFIX);
+        }
+    }
 }
 
 fn device(path: &Path) -> Option<u64> {
@@ -39,7 +50,7 @@ fn places(fs: &WorkspaceFs, data_root: Option<&str>, target: &str) -> Vec<PathBu
         .into_iter()
         .chain([std::env::temp_dir()])
         .filter(|p| p.is_dir())
-        .filter(|p| everything || fs.resolve(&p.join(".clone-").to_string_lossy()).is_err())
+        .filter(|p| everything || fs.resolve(&p.join(PREFIX).to_string_lossy()).is_err())
         .collect();
     out.sort_by_key(|p| device(p) != wanted);
     out
@@ -66,10 +77,7 @@ impl Staged {
         }
         let mut failed = "every folder the server may write is open to this chat".to_owned();
         for place in places(fs, data_root, target) {
-            match tempfile::Builder::new()
-                .prefix(".clone-")
-                .tempdir_in(&place)
-            {
+            match Held::new(&place, PREFIX) {
                 Ok(dir) => {
                     return Ok(Self {
                         dir,

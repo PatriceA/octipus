@@ -57,7 +57,9 @@ labels reflect blast radius, not contract guarantees.
   the git tool, the Changes and diff views, child worktrees, pipeline lanes and
   stage evidence, and for submodules too. A clone is made in a private folder and
   then moved to its destination. The server needs a temporary folder or a
-  `~/.octipus` that is not mounted `noexec`. Update installs with several users.
+  `~/.octipus` that is not mounted `noexec`. Private folders that a killed server
+  leaves behind are removed when it starts again. Update installs with several
+  users.
 
 - In a host execution environment, the git tool now makes the same checks as
   without one, with the folders of that environment: the whole repository,
