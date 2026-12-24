@@ -132,7 +132,8 @@ fn composing(url: &str) -> ComposingFactory<Provider> {
             })
         },
         move |_| root.clone(),
-        Vec::new(),
+        // Node advertised the skill-bundle tools unconditionally.
+        vec!["skill_bundles".into()],
         Vec::new(),
     )
 }

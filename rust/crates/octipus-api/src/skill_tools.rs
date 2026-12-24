@@ -233,6 +233,20 @@ pub(crate) fn resolve_in_bundle(root: &Path, resource: &str) -> Result<PathBuf, 
         .ok_or_else(|| "Path is outside the skill bundle.".into())
 }
 
+/// The ids of skills shipped as a directory bundle (a `SKILL.md` source).
+pub(crate) fn bundled(snap: &skill_registry::Snapshot) -> impl Iterator<Item = &str> {
+    snap.skills
+        .iter()
+        .filter(|s| s.sources.first().is_some_and(|s| is_skill_md(&s.path)))
+        .map(|s| s.id.as_str())
+}
+
+fn is_skill_md(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("skill.md"))
+}
+
 /// `skillResourceRoot`: the directory of a registered, user-visible skill
 /// that has a `SKILL.md`, never a caller-supplied root.
 pub(crate) async fn bundle_root(
@@ -241,18 +255,34 @@ pub(crate) async fn bundle_root(
     skill_id: &str,
 ) -> Result<PathBuf, String> {
     let snap = skills::snapshot(state).await.map_err(|e| e.to_string())?;
-    let skill = skills::registry_get(state, &snap, skill_id, Some(user))
+    let Some(skill) = skills::registry_get(state, &snap, skill_id, Some(user))
         .await
         .map_err(|e| e.to_string())?
-        .ok_or("Skill is not available to this user.")?;
+    else {
+        // A guessed id gets the valid ones, so a small model has a next step.
+        let hidden = skills::hidden_ids(state, Some(user))
+            .await
+            .unwrap_or_default();
+        let ids: Vec<&str> = bundled(&snap)
+            .filter(|id| !hidden.contains(*id))
+            .take(12)
+            .collect();
+        return Err(if ids.is_empty() {
+            format!(
+                "Unknown skill '{skill_id}'. No skill here has supporting files, so read_skill_resource cannot help; read files of the task with the file tools instead."
+            )
+        } else {
+            format!(
+                "Unknown skill '{skill_id}'. Skills with supporting files: {}. For files of the task, use the file tools instead.",
+                ids.join(", ")
+            )
+        });
+    };
     let source = snap
         .get(skill["id"].as_str().unwrap_or_default())
         .and_then(|s| s.sources.first())
         .map(|s| PathBuf::from(&s.path))
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("skill.md"))
-        })
+        .filter(|p| p.to_str().is_some_and(is_skill_md))
         .ok_or("This skill has no directory bundle of supporting files.")?;
     source
         .parent()

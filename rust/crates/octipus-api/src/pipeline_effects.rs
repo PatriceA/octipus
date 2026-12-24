@@ -745,6 +745,18 @@ impl NativeEffects {
         }
         let tokens = i64::try_from(handle.billable_tokens()).unwrap_or(i64::MAX);
         let raw = match outcome {
+            // Answered after its tools kept failing: the stage did not happen.
+            Ok(out) if out.end == octipus_agent::RunEnd::GaveUp => {
+                handle.complete(&out.text);
+                return StageResult::Failed {
+                    message: format!(
+                        "The stage gave up after repeated tool failures: {}",
+                        octipus_agent::text::js_slice(out.text.trim(), 0, 500)
+                    ),
+                    tokens,
+                    kind: FailureKind::Other,
+                };
+            }
             Ok(out) => {
                 handle.complete(&out.text);
                 out.text

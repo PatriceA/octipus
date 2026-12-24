@@ -269,6 +269,15 @@ pub(crate) async fn capabilities(state: &AppState, db: &PgPool) -> Vec<String> {
             }
         }
     }
+    // The skill-bundle tools only where a bundle exists: offered with none,
+    // a small model invents an id and loops on it.
+    // ponytail: install-wide, not per user; per user when bundles are.
+    if crate::routes::skills::snapshot(state)
+        .await
+        .is_ok_and(|snap| crate::skill_tools::bundled(&snap).next().is_some())
+    {
+        on.push("skill_bundles".into());
+    }
     on
 }
 
@@ -2123,7 +2132,8 @@ impl AgentHost {
             let (response, outcome) = match agent.run(&task).await {
                 Ok(out) => {
                     handle.complete(&out.text);
-                    (Some(out.text), "success")
+                    let gave_up = out.end == octipus_agent::RunEnd::GaveUp;
+                    (Some(out.text), if gave_up { "error" } else { "success" })
                 }
                 Err(AgentError::Stopped) => (None, "error"),
                 Err(e) => {

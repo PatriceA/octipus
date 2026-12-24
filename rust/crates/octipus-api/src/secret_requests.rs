@@ -205,6 +205,13 @@ pub(crate) async fn provide(
     let Some(secret) = state.approvals.secret(&id, &user.id) else {
         return Ok(error(StatusCode::NOT_FOUND, NOT_FOUND));
     };
+    if let Some(native) = &state.native {
+        let keys = native.vault_keys().await?;
+        let why = crate::secret_refs::refusal(&native.db, &keys, &user.id, value).await;
+        if let Some(why) = why {
+            return Ok(vault::bad_reference(&why));
+        }
+    }
     let name = secret["name"].as_str().unwrap_or_default();
     let Some(row) = store(&state, &user.id, name, value).await? else {
         return Ok(error(
