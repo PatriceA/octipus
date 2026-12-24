@@ -16,11 +16,13 @@ use std::ffi::{OsStr, OsString};
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+pub mod guard;
 pub mod policy;
 
+pub use guard::{Guard, Repository};
 pub use policy::{ConfigEntry, judge, operator_filter, parse_config_listing, refusal};
 
 /// `HARDENED_GIT_ARGS`: leading options on every git run in a repository
@@ -136,13 +138,10 @@ pub fn hardened(rest: impl IntoIterator<Item = String>) -> Vec<String> {
         .collect()
 }
 
-/// Whether `args` can bring files of another commit into the index: a
-/// repository that lies untracked in the work tree can become a submodule
-/// then, and git looks into it before the run ends.
-#[must_use]
-pub fn changes_index(args: &[&str]) -> bool {
+/// The git command among `args`, after git's own options.
+fn subcommand<'a>(args: &[&'a str]) -> Option<&'a str> {
     let mut args = args.iter();
-    let subcommand = loop {
+    loop {
         match args.next() {
             Some(&("-c" | "-C")) => {
                 args.next();
@@ -150,9 +149,16 @@ pub fn changes_index(args: &[&str]) -> bool {
             Some(option) if option.starts_with('-') => {}
             other => break other.copied(),
         }
-    };
+    }
+}
+
+/// Whether `args` can bring files of another commit into the index: a
+/// repository that lies untracked in the work tree can become a submodule
+/// then, and git looks into it before the run ends.
+#[must_use]
+pub fn changes_index(args: &[&str]) -> bool {
     !matches!(
-        subcommand,
+        subcommand(args),
         Some(
             "add"
                 | "branch"
@@ -180,42 +186,17 @@ pub fn changes_index(args: &[&str]) -> bool {
 /// Repositories nested deeper than this are refused, not followed.
 const MAX_NESTING: usize = 8;
 
-/// The repositories git enters from the one at `top` (none outside a
-/// repository): those checked out where its index records a submodule,
-/// theirs included. With `untracked`, every other repository in the work
-/// tree as well ([`changes_index`]).
-///
-/// # Errors
-/// An index cannot be read, or nesting beyond [`MAX_NESTING`].
-pub fn nested_repositories(top: &str, untracked: bool) -> Result<Vec<String>, String> {
-    let mut found = Vec::new();
-    // Outside a repository there is no index to list.
-    let asked = ["rev-parse", "--is-inside-work-tree"].map(String::from);
-    let Ok(answer) = output(&hardened(asked), top) else {
-        return Ok(found);
-    };
-    // A bare one has no files.
-    let untracked = untracked && answer.trim() == "true";
-    let mut level = vec![top.to_owned()];
-    for _ in 0..=MAX_NESTING {
-        let mut next = Vec::new();
-        for dir in &level {
-            next.extend(entered(dir, untracked)?);
-        }
-        if next.is_empty() {
-            return Ok(found);
-        }
-        found.extend(next.iter().cloned());
-        level = next;
-    }
-    Err(format!("The repository {top} nests submodules too deeply"))
-}
+/// Asks git in one folder.
+type List<'a> = &'a dyn Fn(&[String]) -> Result<Vec<u8>, String>;
 
-/// The repositories directly nested in the one at `dir`.
-fn entered(dir: &str, untracked: bool) -> Result<Vec<String>, String> {
+/// The repositories directly nested in the one at `dir`, as git lists them
+/// when it is asked: those checked out where its index records a submodule.
+/// With `untracked`, every other repository in the work tree as well
+/// ([`changes_index`]).
+fn entered(dir: &str, untracked: bool, ask: List<'_>) -> Result<Vec<String>, String> {
     let list = |what: &str| {
         let args = ["ls-files", what, "-z", "--", ":/"].map(String::from);
-        output_bytes(&hardened(args), dir)
+        ask(&hardened(args))
     };
     let path = |bytes: &[u8]| PathBuf::from(OsStr::from_bytes(bytes));
     let mut found = BTreeSet::new();
@@ -290,73 +271,66 @@ pub fn read_config(
     Ok(entries)
 }
 
-/// The configuration of the repository at `dir`. A `core.worktree` as git
-/// writes it for a submodule, whose work tree points back, is left out.
-///
-/// # Errors
-/// As [`read_config`].
-pub fn config_of(dir: &str) -> Result<Vec<ConfigEntry>, String> {
-    let mut entries = read_config(|args| output(args, dir))?;
-    let placed = |e: &ConfigEntry| e.in_repository() && e.key == "core.worktree";
-    if entries.iter().any(placed) && owns_work_tree(dir)? {
-        entries.retain(|e| !placed(e));
-    }
-    Ok(entries)
+/// A git run, ready to start, with the copy of the configuration it works
+/// with: keep it until the run has ended.
+#[derive(Debug)]
+pub struct Run {
+    pub command: Command,
+    pub guard: Guard,
 }
 
-/// Whether the work tree git uses from `dir` is the repository's own: its
-/// `.git` is the repository, or names it.
-fn owns_work_tree(dir: &str) -> Result<bool, String> {
-    let ask = |what: &str| {
-        let args = ["rev-parse", "--path-format=absolute", what].map(String::from);
-        output(&hardened(args), dir)
-    };
-    let git_dir = ask("--absolute-git-dir")?;
-    let Ok(top) = ask("--show-toplevel") else {
-        return Ok(false);
-    };
-    let real = |p: &Path| std::fs::canonicalize(p).ok();
-    let top = Path::new(top.trim_end_matches('\n'));
-    let marker = top.join(".git");
-    let named = std::fs::read_to_string(&marker)
-        .ok()
-        .and_then(|t| Some(top.join(t.strip_prefix("gitdir: ")?.trim_end_matches('\n'))));
-    let git_dir = real(Path::new(git_dir.trim_end_matches('\n')));
-    Ok(git_dir.is_some() && real(named.as_deref().unwrap_or(&marker)) == git_dir)
-}
-
-/// The options that go before `args` of a git run in `dir`.
-///
-/// # Errors
-/// The configuration cannot be read, or holds what is not accepted.
-pub fn trusted_args(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
-    let dir = dir
-        .to_str()
-        .ok_or_else(|| format!("path is not UTF-8: {}", dir.display()))?;
-    let mut entries = config_of(dir)?;
-    let changes = changes_index(args);
-    for nested in nested_repositories(dir, changes)? {
-        entries.extend(config_of(&nested)?);
+impl Run {
+    /// Runs it to its end.
+    ///
+    /// # Errors
+    /// It does not start, or what it configured cannot be kept.
+    pub fn output(&mut self) -> std::io::Result<Output> {
+        let mut out = self.command.output()?;
+        if !out.status.success() {
+            let said = String::from_utf8_lossy(&out.stderr);
+            out.stderr = self.guard.shown(&said).into_bytes();
+        }
+        self.guard.settle().map_err(std::io::Error::other)?;
+        Ok(out)
     }
-    judge(&entries, changes && operator_filter(&entries))
-        .map(hardened)
-        .map_err(|keys| refusal(&keys))
 }
 
 /// `git <args>` in `dir`, ready to start: nothing the repository configures
-/// counts but listed settings, and it does not connect to a remote.
+/// counts but listed settings, as they were when they were judged, and it
+/// does not connect to a remote.
 ///
 /// # Errors
-/// As [`trusted_args`].
-pub fn command(dir: &Path, args: &[&str]) -> Result<Command, String> {
-    let trusted = trusted_args(dir, args)?;
-    let mut cmd = Command::new("git");
-    cmd.args(trusted)
-        .args(args)
+/// The configuration cannot be read, or holds what is not accepted.
+pub fn command(dir: &Path, args: &[&str]) -> Result<Run, String> {
+    let guard = open(dir, changes_index(args))?;
+    let (full, vars) = guard.run(0, args, false)?;
+    let mut command = Command::new("git");
+    command
+        .args(full)
         .current_dir(dir)
         .env_clear()
-        .envs(environment(false));
-    Ok(cmd)
+        .envs(environment(false))
+        .envs(vars);
+    Ok(Run { command, guard })
+}
+
+/// The repository of `dir`, judged for runs of this server's own.
+///
+/// # Errors
+/// As [`Guard::open`].
+pub fn open(dir: &Path, untracked: bool) -> Result<Guard, String> {
+    let dir = dir
+        .to_str()
+        .ok_or_else(|| format!("path is not UTF-8: {}", dir.display()))?;
+    Guard::open(dir, untracked, &|_| Ok(()), &ask)
+}
+
+/// Asks git on this machine ([`guard::Ask`]).
+///
+/// # Errors
+/// git's own message, or that it did not answer in time.
+pub fn ask(dir: &str, args: &[String], vars: &[(String, String)]) -> Result<Vec<u8>, String> {
+    output_bytes(args, dir, vars)
 }
 
 /// How long a git run that only reads may take: a repository can hold a
@@ -368,15 +342,16 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// # Errors
 /// git's own message, or that it did not answer in time.
 pub fn output(args: &[String], dir: &str) -> Result<String, String> {
-    output_bytes(args, dir).map(|out| String::from_utf8_lossy(&out).into_owned())
+    output_bytes(args, dir, &[]).map(|out| String::from_utf8_lossy(&out).into_owned())
 }
 
-fn output_bytes(args: &[String], dir: &str) -> Result<Vec<u8>, String> {
+fn output_bytes(args: &[String], dir: &str, vars: &[(String, String)]) -> Result<Vec<u8>, String> {
     let mut child = Command::new("git")
         .args(args)
         .current_dir(dir)
         .env_clear()
         .envs(environment(false))
+        .envs(vars.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -632,5 +607,164 @@ mod tests {
         args.extend(["credential", "fill"].map(String::from));
         let answer = run(&args).unwrap();
         assert!(answer.contains("password=own"), "{answer}");
+    }
+
+    fn text(out: &std::process::Output) -> String {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+
+    /// The configuration changes after it was judged and before git starts,
+    /// in the repository and in its submodule.
+    #[test]
+    fn git_works_with_the_configuration_that_was_judged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (inner, outer) = (dir.path().join("inner"), dir.path().join("outer"));
+        planted(&inner, "");
+        planted(&outer, "");
+        git(&outer, &["submodule", "--quiet", "add", "../inner", "sub"]);
+        git(&outer, &["commit", "-qam", "two"]);
+        let (marker, sub) = (dir.path().join("ran"), outer.join("sub"));
+        let program = format!("touch '{}'; cat", marker.display());
+        let swap = |at: &Path| {
+            std::fs::write(at.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+            std::fs::write(at.join("a.txt"), "3\n").unwrap();
+            git(at, &["config", "filter.f.clean", &program]);
+            // A second file git would read as well.
+            git(at, &["config", "extensions.worktreeConfig", "true"]);
+            git(at, &["config", "--worktree", "filter.f.smudge", &program]);
+        };
+        for args in [
+            &["status", "--porcelain"][..],
+            &["diff", "--no-ext-diff", "--no-textconv"],
+            &["add", "-A"],
+            &["stash", "push"],
+        ] {
+            for at in [&outer, &sub] {
+                let mut run = command(&outer, args).unwrap();
+                swap(at);
+                let out = run.output().unwrap();
+                assert!(out.status.success(), "{args:?} {}", text(&out));
+                assert!(!marker.exists(), "{args:?} in {}", at.display());
+                for at in [&outer, &sub] {
+                    let _ = std::fs::remove_file(marker.as_path());
+                    git(at, &["config", "extensions.worktreeConfig", "false"]);
+                    let file = at.join(".git/config");
+                    if file.exists() {
+                        let text = std::fs::read_to_string(&file).unwrap();
+                        let kept = text.split("[filter \"f\"]").next().unwrap();
+                        std::fs::write(file, kept).unwrap();
+                    }
+                    git(at, &["reset", "-q", "--hard"]);
+                }
+            }
+        }
+        swap(&outer);
+        git(&outer, &["status"]);
+        assert!(marker.exists(), "git itself runs it");
+    }
+
+    /// A repository that appears where none was judged is not entered.
+    #[test]
+    fn git_does_not_enter_a_repository_that_was_not_judged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (inner, outer) = (dir.path().join("inner"), dir.path().join("outer"));
+        planted(&inner, "");
+        planted(&outer, "");
+        git(&outer, &["submodule", "--quiet", "add", "../inner", "sub"]);
+        git(&outer, &["commit", "-qam", "two"]);
+        let (marker, sub) = (dir.path().join("ran"), outer.join("sub"));
+        std::fs::rename(&sub, dir.path().join("away")).unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        let mut run = command(&outer, &["status", "--porcelain"]).unwrap();
+        std::fs::remove_dir(&sub).unwrap();
+        planted(&sub, "");
+        let clean = format!("touch '{}'; cat", marker.display());
+        git(&sub, &["config", "filter.x=y.clean", &clean]);
+        std::fs::write(sub.join("a.txt"), "3\n").unwrap();
+        let out = run.output().unwrap();
+        assert!(!marker.exists());
+        assert!(text(&out).contains("was not checked"), "{}", text(&out));
+    }
+
+    /// What git writes to its configuration and what it creates on first use
+    /// ends up in the repository.
+    #[test]
+    fn a_run_leaves_the_repository_as_git_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let (source, copy) = (dir.path().join("source"), dir.path().join("copy"));
+        planted(&source, "");
+        git(&source, &["branch", "topic"]);
+        git(dir.path(), &["clone", "-q", "source", "copy"]);
+        std::fs::remove_dir_all(copy.join(".git/logs")).unwrap();
+        let run = |at: &Path, args: &[&str]| {
+            let args = [&["-c", "user.name=t", "-c", "user.email=t@h"], args].concat();
+            let out = command(at, &args).unwrap().output().unwrap();
+            assert!(out.status.success(), "{args:?} {}", text(&out));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        // Follows the remote branch, which git records.
+        run(&copy, &["checkout", "-q", "topic"]);
+        let upstream = ["rev-parse", "--abbrev-ref", "topic@{upstream}"];
+        assert_eq!(run(&copy, &upstream), "origin/topic");
+        std::fs::write(copy.join("b"), "").unwrap();
+        run(&copy, &["add", "-A"]);
+        run(&copy, &["commit", "-qm", "two"]);
+        assert!(copy.join(".git/logs/refs/heads/topic").exists());
+        git(&copy, &["pack-refs", "--all"]);
+        assert_eq!(run(&copy, &["log", "-1", "--format=%s"]), "two");
+        // A linked work tree, whose repository's branches stay its own.
+        let linked = dir.path().join("linked");
+        let path = linked.to_str().unwrap();
+        run(
+            &copy,
+            &["worktree", "add", "--no-checkout", "-b", "side", path],
+        );
+        run(&linked, &["reset", "-q", "--hard"]);
+        assert!(linked.join("b").exists());
+        std::fs::write(linked.join("c"), "").unwrap();
+        run(&linked, &["add", "-A"]);
+        run(&linked, &["commit", "-qm", "three"]);
+        run(&copy, &["merge", "-q", "--no-edit", "side"]);
+        run(&linked, &["stash", "list"]);
+        assert!(copy.join("c").exists());
+        run(&copy, &["worktree", "remove", "--force", path]);
+        run(&copy, &["branch", "-d", "side"]);
+        git(&copy, &["fsck", "--strict"]);
+        let config = std::fs::read_to_string(copy.join(".git/config")).unwrap();
+        assert!(!config.contains("side"), "{config}");
+        assert!(
+            !copy
+                .join(".git/packed-refs")
+                .symlink_metadata()
+                .unwrap()
+                .is_symlink()
+        );
+    }
+
+    /// Settings a work tree has for itself count like the repository's.
+    #[test]
+    fn a_work_trees_own_settings_are_judged_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        planted(&repo, "[extensions]\n\tworktreeConfig = true\n");
+        git(&repo, &["config", "--worktree", "user.name", "own"]);
+        let guard = open(&repo, false).unwrap();
+        assert!(
+            guard
+                .entries()
+                .any(|e| e.key == "user.name" && e.value == "own")
+        );
+        git(&repo, &["config", "--worktree", "made.up", "1"]);
+        let refused = command(&repo, &["status"]).unwrap_err();
+        assert!(refused.contains("made.up"), "{refused}");
+        // An end that would swallow what follows it.
+        let own = repo.join(".git/config.worktree");
+        std::fs::write(own, "[user]\n\tname = a\\").unwrap();
+        let refused = command(&repo, &["status"]).unwrap_err();
+        assert!(refused.contains("does not end properly"), "{refused}");
     }
 }

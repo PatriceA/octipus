@@ -220,6 +220,16 @@ the proxy, so a policy is applied before git starts:
   nothing, `protocol.ext.allow=never`, no automatic housekeeping
   (`gc.auto=0`, `maintenance.auto=false`) and `diff.submodule=short`; diff also gets `--no-ext-diff
   --no-textconv`.
+  - **git works with the configuration that was judged.** The server copies a
+    repository's configuration to a private directory, judges the copy, and
+    starts git with it (`GIT_COMMON_DIR`); objects, refs and the index stay in
+    the repository. A change to `.git/config` during an action counts from the
+    next one. The same holds for submodules and for the other end of a pull or
+    push on this machine. What git itself sets, such as a branch's upstream, is
+    written back. The private directory lies in the system's temporary folder,
+    or in `~/.octipus` when that folder is mounted `noexec`.
+  - **A clone** is made in a private folder and moved to its destination, then
+    its files are checked out.
   - **Accepted**: the settings listed in `repo_git/policy.rs`
     (`octipus-agent`). They describe the repository (`core.*` file
     handling, `extensions.*`), its remotes' URLs and refspecs, branches,
@@ -290,13 +300,6 @@ What the policy does not do, in one place:
   end to end here (bwrap was).
 - **Roles:** a role chain is as strong as the spawn paths that carry it (the
   swarm spawner and worker-spawner); a scheduled artifact refresh has no role.
-- **git configuration is read, then git runs:** a `.git/config` changed in
-  between (by a concurrent sandboxed command) is not seen. `core.worktree`
-  and a `.git` file pointing elsewhere make git read another directory's
-  configuration — which is then the configuration listed and judged, but the
-  files git touches are that directory's. git before 2.26 has no
-  `--show-scope`: the repository's own file and its worktree file are read
-  instead.
 - **github:** `get_file` no longer follows the `download_url` GitHub returns
   (gh would contact whatever host it names): large files come from the same
   relative contents endpoint as raw. In an SSH execution environment gh runs

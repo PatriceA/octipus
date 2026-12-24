@@ -26,7 +26,7 @@ mod receipt;
 mod routing;
 mod scorers;
 mod store;
-mod worktree;
+pub(crate) mod worktree;
 
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};

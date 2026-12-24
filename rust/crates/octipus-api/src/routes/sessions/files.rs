@@ -589,8 +589,8 @@ pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
         octipus_agent::repo_git::command(&dir, &run)
     })
     .await;
-    let command = match command {
-        Ok(Ok(command)) => command,
+    let run = match command {
+        Ok(Ok(run)) => run,
         Ok(Err(why)) => {
             tracing::warn!(%why, "git was not run for a file view");
             return (false, vec![]);
@@ -600,15 +600,19 @@ pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
             return (false, vec![]);
         }
     };
+    // What git works with lasts until it ended.
+    let octipus_agent::repo_git::Run { command, guard } = run;
     let run = tokio::process::Command::from(command)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
+    let out = match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
         Ok(Ok(out)) => (out.status.success(), out.stdout),
         _ => (false, vec![]),
-    }
+    };
+    drop(guard);
+    out
 }
 
 /// `repoRootFor(root)`: the root only when it is the repository's top level,

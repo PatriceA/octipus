@@ -31,7 +31,8 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
 # A timed-out git is killed with its whole process group (checkout children).
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["fs", "process"] }
+tempfile.workspace = true
 uuid.workspace = true
 tracing.workspace = true
 # describeUserRequest names a URL argument by origin and path only (WHATWG URL).
@@ -42,7 +43,6 @@ url = "2"
 axum.workspace = true
 sha1.workspace = true
 insta = "1"
-tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 
 [lints]

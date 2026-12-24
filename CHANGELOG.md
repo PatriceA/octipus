@@ -52,6 +52,13 @@ labels reflect blast radius, not contract guarantees.
   that was checked, not from one put in its place. Update installs with several
   users.
 
+- git now works with exactly the repository configuration the server checked. A
+  change to `.git/config` while an action runs counts from the next action, for
+  the git tool, the Changes and diff views, child worktrees, pipeline lanes and
+  stage evidence, and for submodules too. A clone is made in a private folder and
+  then moved to its destination. The server needs a temporary folder or a
+  `~/.octipus` that is not mounted `noexec`. Update installs with several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host

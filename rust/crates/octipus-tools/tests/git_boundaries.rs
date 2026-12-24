@@ -838,3 +838,84 @@ fn an_ordinary_repository_works_through_every_command() {
         .unwrap();
     assert!(p.t.files.join("again/theirs").exists());
 }
+
+/// Whoever can write the folder of a clone has no say in how it is made.
+#[test]
+fn a_clone_takes_no_settings_from_its_folder_while_it_is_made() {
+    let t = Bounds::new();
+    let source = t.files.join("source");
+    commit(&source, "one");
+    std::fs::write(source.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    commit(&source, "two");
+    let head = real_git(&source, &["rev-parse", "HEAD"]);
+    real_git(&source, &["pack-refs", "--all"]);
+    // git waits at this file, while the clone's own configuration exists.
+    let gate = source.join(".git/refs/heads/main");
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    let (marker, config) = (t.base.join("ran"), t.files.join("copy/.git/config"));
+    let planted = format!(
+        "[filter \"f\"]\n\tsmudge = \"touch '{}'; cat\"\n",
+        marker.display()
+    );
+    std::thread::spawn(move || {
+        loop {
+            let mut open = std::fs::OpenOptions::new().write(true).open(&gate).unwrap();
+            if let Ok(text) = std::fs::read_to_string(&config)
+                && !text.contains("smudge")
+            {
+                let _ = std::fs::write(&config, text + &planted);
+            }
+            let _ = std::io::Write::write_all(&mut open, format!("{head}\n").as_bytes());
+            drop(open);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let url = format!("file://{}", source.display());
+    t.run("clone", &json!({"url": url, "path": "copy"}))
+        .unwrap();
+    let copy = t.files.join("copy");
+    assert_eq!(std::fs::read_to_string(copy.join("a.txt")).unwrap(), "two");
+    assert!(!marker.exists());
+    assert_eq!(real_git(&copy, &["status", "--porcelain"]), "");
+    assert_eq!(
+        real_git(&copy, &["rev-parse", "--abbrev-ref", "main@{upstream}"]),
+        "origin/main"
+    );
+    // Nothing is left of the place it was made in.
+    let left = std::fs::read_dir(t.base.join("root")).unwrap();
+    assert!(left.flatten().all(|e| e.file_name() == "users"));
+}
+
+/// An empty repository, and a folder that is taken.
+#[test]
+fn a_clone_ends_as_git_ends_it() {
+    let t = Bounds::new();
+    real_git(
+        &t.files,
+        &["init", "-q", "--bare", "-b", "trunk", "empty.git"],
+    );
+    t.run("clone", &json!({"url": "./empty.git", "path": "a/b"}))
+        .unwrap();
+    let copy = t.files.join("a/b");
+    assert_eq!(
+        real_git(&copy, &["symbolic-ref", "HEAD"]),
+        "refs/heads/trunk"
+    );
+    let again = t.run("clone", &json!({"url": "./empty.git", "path": "a/b"}));
+    let Err(ToolError::Failed(said)) = again else {
+        panic!("{again:?}");
+    };
+    assert!(said.contains("already exists and is not an empty directory"));
+    // An upstream git records with the first push.
+    commit(&copy, "one");
+    t.run(
+        "push",
+        &json!({"path": "a/b", "branch": "trunk", "setUpstream": true}),
+    )
+    .unwrap();
+    assert_eq!(
+        real_git(&copy, &["rev-parse", "--abbrev-ref", "trunk@{upstream}"]),
+        "origin/trunk"
+    );
+}

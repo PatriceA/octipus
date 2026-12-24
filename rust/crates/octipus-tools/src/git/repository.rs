@@ -8,68 +8,18 @@ use std::collections::HashSet;
 use std::io::Read as _;
 use std::path::Path;
 
-use octipus_agent::repo_git::{hardened, nested_repositories, output};
+use octipus_agent::repo_git::guard::Ask;
+use octipus_agent::repo_git::{Guard, ask};
 
 use crate::paths::resolve;
 use crate::workspace_fs::WorkspaceFs;
 
-/// A repository as git finds it, every path canonical.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Repository {
-    /// The top of the work tree; `None` for a bare repository.
-    pub top: Option<String>,
-    pub git_dir: String,
-    pub common_dir: String,
-}
-
-/// The repository git finds from `dir`; `None` where it finds none.
-fn locate(dir: &str) -> Result<Option<Repository>, String> {
-    let ask = |what: &str| -> Result<Option<String>, String> {
-        let args = hardened(["rev-parse", "--path-format=absolute", what].map(String::from));
-        let Ok(out) = output(&args, dir) else {
-            return Ok(None);
-        };
-        let path = out.strip_suffix('\n').unwrap_or(&out);
-        if path.is_empty() {
-            return Ok(None);
-        }
-        std::fs::canonicalize(path)
-            .map(|p| Some(p.to_string_lossy().into_owned()))
-            .map_err(|e| format!("The repository path {path} cannot be read: {e}"))
-    };
-    let Some(git_dir) = ask("--absolute-git-dir")? else {
-        return Ok(None);
-    };
-    let common_dir = ask("--git-common-dir")?
-        .ok_or_else(|| format!("git does not name the common directory of {git_dir}"))?;
-    Ok(Some(Repository {
-        top: ask("--show-toplevel")?,
-        git_dir,
-        common_dir,
-    }))
-}
-
-impl Repository {
-    /// The repository `common_dir` itself lists this work tree, as `git
-    /// worktree add` records it: a folder cannot claim that on its own.
-    fn is_registered_worktree(&self) -> bool {
-        let git_dir = Path::new(&self.git_dir);
-        let Some(top) = &self.top else {
-            return false;
-        };
-        if git_dir.parent() != Some(&Path::new(&self.common_dir).join("worktrees")) {
-            return false;
-        }
-        let recorded = std::fs::read_to_string(git_dir.join("gitdir")).unwrap_or_default();
-        let recorded = git_dir.join(recorded.trim_end_matches('\n'));
-        std::fs::canonicalize(recorded).is_ok_and(|p| p == Path::new(top).join(".git"))
-    }
-}
+pub use octipus_agent::repo_git::Repository;
 
 /// The repository git works on from `dir`, once every part of it lies where
 /// `fs` allows; `None` where git finds none. A work tree registered by its
 /// main repository may have that one elsewhere. `untracked` as in
-/// [`nested_repositories`].
+/// [`octipus_agent::repo_git::changes_index`].
 ///
 /// # Errors
 /// What lies outside, or cannot be checked.
@@ -78,19 +28,19 @@ pub fn contained(
     dir: &str,
     untracked: bool,
 ) -> Result<Option<Repository>, String> {
-    let Some(repo) = locate(dir)? else {
-        return Ok(None);
-    };
+    let guard = Guard::open(dir, untracked, &|repo| allowed(fs, repo), &ask)?;
+    Ok(guard.repository().ok().cloned())
+}
+
+/// Every part of `repo` lies where `fs` allows.
+///
+/// # Errors
+/// What lies outside, or cannot be checked.
+pub fn allowed(fs: &WorkspaceFs, repo: &Repository) -> Result<(), String> {
     if fs.resolve("/").is_ok() {
-        return Ok(Some(repo));
+        return Ok(());
     }
-    check(fs, &repo)?;
-    for nested in nested_repositories(dir, untracked)? {
-        let inner = locate(&nested)?
-            .ok_or_else(|| format!("The submodule at {nested} is not a git repository"))?;
-        check(fs, &inner)?;
-    }
-    Ok(Some(repo))
+    check(fs, repo)
 }
 
 fn outside(what: &str) -> String {
@@ -178,13 +128,28 @@ fn alternates(fs: &WorkspaceFs, objects: &str, seen: &mut HashSet<String>) -> Re
     Ok(())
 }
 
+/// A repository on this machine that git connects to.
+#[derive(Debug)]
+pub(super) struct Source {
+    pub path: String,
+    /// `None` for a bundle, which configures nothing.
+    pub guard: Option<Guard>,
+}
+
 /// The local repository (or bundle) git opens for `spec`, a path relative to
-/// `base` or a `file:` URL: its canonical path, all of it where `fs` allows.
-/// git also tries the name with `.git` added.
+/// `base` or a `file:` URL, all of it where `fs` allows.
+/// git also tries the name with `.git` added. `untracked` as in
+/// [`contained`].
 ///
 /// # Errors
 /// It is not there, is no repository, or uses something outside.
-pub fn local_source(fs: &WorkspaceFs, base: &str, spec: &str) -> Result<String, String> {
+pub(super) fn local_source(
+    fs: &WorkspaceFs,
+    base: &str,
+    spec: &str,
+    untracked: bool,
+    ask: Ask<'_>,
+) -> Result<Source, String> {
     let path = match super::scheme_before(spec, "://") {
         Some(_) => file_url_path(spec)?,
         None if spec.starts_with('~') => {
@@ -208,20 +173,28 @@ pub fn local_source(fs: &WorkspaceFs, base: &str, spec: &str) -> Result<String, 
             if !marked(".git") && !marked("HEAD") {
                 continue;
             }
-            let found = contained(fs, &real, false)?.filter(|r| {
+            let guard = Guard::open(&real, untracked, &|repo| allowed(fs, repo), ask)?;
+            let itself = guard.repository().is_ok_and(|r| {
                 r.git_dir == real
                     || r.top.as_deref() == Some(&real)
                     || r.git_dir == resolve(&[&real, ".git"])
             });
-            return found
-                .map(|_| real)
-                .ok_or_else(|| format!("{spec} is not a git repository"));
+            if !itself {
+                return Err(format!("{spec} is not a git repository"));
+            }
+            return Ok(Source {
+                path: real,
+                guard: Some(guard),
+            });
         }
         // A bundle; any other file could name a repository elsewhere.
         let mut magic = [0; 3];
         let bundle = std::fs::File::open(&real).and_then(|mut f| f.read_exact(&mut magic));
         if bundle.is_ok() && magic == *b"# v" {
-            return Ok(real);
+            return Ok(Source {
+                path: real,
+                guard: None,
+            });
         }
         return Err(format!("{spec} is not a git repository"));
     }

@@ -1,0 +1,169 @@
+//! A clone is made where only the server writes, then moved to its folder.
+//!
+//! git reads the new repository's configuration several times while it
+//! clones. In the folder the clone is meant for, the folder's user could
+//! write that file in between. So the git directory is made beside the
+//! workspaces first, moved when it is complete, and the files are checked
+//! out like any other run in the repository ([`octipus_agent::repo_git`]).
+
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use octipus_agent::repo_git::guard::{Allowed, Ask, open_dir};
+use octipus_agent::repo_git::{Guard, child_env};
+
+use crate::workspace_fs::WorkspaceFs;
+
+/// A clone that is not in its folder yet; what is left of it is removed when
+/// this is dropped.
+pub(crate) struct Staged {
+    dir: tempfile::TempDir,
+    /// The canonical path it is meant for.
+    target: String,
+}
+
+fn device(path: &Path) -> Option<u64> {
+    path.ancestors()
+        .find_map(|p| std::fs::metadata(p).ok())
+        .map(|m| m.dev())
+}
+
+/// Folders `fs` does not reach, one on the file system of `target` first:
+/// moving within one is immediate.
+fn places(fs: &WorkspaceFs, data_root: Option<&str>, target: &str) -> Vec<PathBuf> {
+    let everything = fs.resolve("/").is_ok();
+    let wanted = device(Path::new(target));
+    let mut out: Vec<PathBuf> = data_root
+        .map(PathBuf::from)
+        .into_iter()
+        .chain([std::env::temp_dir()])
+        .filter(|p| p.is_dir())
+        .filter(|p| everything || fs.resolve(&p.join(".clone-").to_string_lossy()).is_err())
+        .collect();
+    out.sort_by_key(|p| device(p) != wanted);
+    out
+}
+
+impl Staged {
+    /// A place for a clone meant for `target`, which `fs` allows.
+    ///
+    /// # Errors
+    /// There is something at `target`, or no place for the clone.
+    pub(crate) fn new(
+        fs: &WorkspaceFs,
+        data_root: Option<&str>,
+        target: &str,
+    ) -> Result<Self, String> {
+        let taken = match std::fs::read_dir(target) {
+            Ok(mut entries) => entries.next().is_some(),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        if taken {
+            return Err(format!(
+                "fatal: destination path '{target}' already exists and is not an empty directory."
+            ));
+        }
+        let mut failed = "every folder the server may write is open to this chat".to_owned();
+        for place in places(fs, data_root, target) {
+            match tempfile::Builder::new()
+                .prefix(".clone-")
+                .tempdir_in(&place)
+            {
+                Ok(dir) => {
+                    return Ok(Self {
+                        dir,
+                        target: target.to_owned(),
+                    });
+                }
+                Err(e) => failed = format!("{}: {e}", place.display()),
+            }
+        }
+        Err(format!("There is no place to make the clone: {failed}"))
+    }
+
+    /// Where the repository is made.
+    pub(crate) fn path(&self) -> String {
+        self.dir.path().join("repo").to_string_lossy().into_owned()
+    }
+
+    /// `text` of git, which names the place instead of the folder.
+    pub(crate) fn shown(&self, text: &str) -> String {
+        text.replace(&self.path(), &self.target)
+    }
+
+    /// Moves the git directory to its folder.
+    ///
+    /// # Errors
+    /// The folder changed, or cannot be written.
+    pub(crate) fn settle(self, fs: &WorkspaceFs) -> Result<String, String> {
+        let target = self.target.clone();
+        let failed = |e: String| format!("The clone cannot be put at {target}: {e}");
+        std::fs::create_dir_all(&target).map_err(|e| failed(e.to_string()))?;
+        // The folders above it are the ones that were checked.
+        if fs.resolve(&target).ok().as_deref() != Some(&target) {
+            return Err(failed("the folder changed meanwhile".into()));
+        }
+        let folder = open_dir(Path::new(&target)).map_err(failed)?;
+        let made =
+            open_dir(&std::fs::canonicalize(self.path()).map_err(|e| failed(e.to_string()))?)
+                .map_err(failed)?;
+        match rustix::fs::renameat(&made, ".git", &folder, ".git") {
+            Ok(()) => {}
+            Err(rustix::io::Errno::XDEV) => self.copy(&folder, &target).map_err(failed)?,
+            Err(e) => return Err(failed(e.to_string())),
+        }
+        Ok(target)
+    }
+
+    /// For another file system: the system's own copy, in the folder that
+    /// was opened, whatever its path leads to by now.
+    fn copy(&self, folder: &std::os::fd::OwnedFd, target: &str) -> Result<(), String> {
+        use std::os::fd::AsRawFd as _;
+        let here = if cfg!(target_os = "linux") {
+            format!("/proc/self/fd/{}", folder.as_raw_fd())
+        } else {
+            target.to_owned()
+        };
+        rustix::fs::mkdirat(folder, ".git", rustix::fs::Mode::from_raw_mode(0o777))
+            .map_err(|e| e.to_string())?;
+        let out = Command::new("cp")
+            .arg("-R")
+            .arg(format!("{}/.git/.", self.path()))
+            .arg(".git")
+            .current_dir(here)
+            .env_clear()
+            .envs(child_env())
+            .output()
+            .map_err(|e| format!("cp: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+        }
+    }
+}
+
+/// Runs git in the repository it is given.
+type Run<'a> = &'a dyn Fn(&Guard, &[&str]) -> Result<String, String>;
+
+/// Fills the work tree of the repository moved to `target`, as `git clone`
+/// does at its end; `run` runs git in the `Guard` it is given.
+///
+/// # Errors
+/// The files cannot be written.
+pub(crate) fn check_out(
+    target: &str,
+    allowed: Allowed<'_>,
+    ask: Ask<'_>,
+    run: Run<'_>,
+) -> Result<(), String> {
+    let guard = Guard::open(target, true, allowed, ask)?;
+    // A repository without commits has no files.
+    if run(&guard, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
+        return Ok(());
+    }
+    run(&guard, &["read-tree", "-m", "-u", "HEAD"])
+        .map(drop)
+        .map_err(|e| format!("The clone succeeded, but its files could not be written: {e}"))
+}
