@@ -168,6 +168,10 @@ labels reflect blast radius, not contract guarantees.
   yourself. Octipus sends nothing. See
   [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
 
+- **An agent can ask for a key.** `request_secret` shows a card in the web app:
+  you enter the key, it goes straight into your vault, and the agent only learns
+  that it is there. The card can also allow the API the key is for. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
 - **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
   the Pipelines and Goals pages and in
   [Which way to get work done](docs/WAYS-TO-WORK.md).

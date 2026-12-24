@@ -46,6 +46,7 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | C2 catalog of hosted MCP servers | Built | `src/shared/mcp-catalog.json` (42 entries), `web/components/mcp/catalog.tsx`, weekly probe in `.github/workflows/mcp-catalog.yml`. It ships with Octipus instead of the marketplace repository: it runs no code, so it needs no signature and no release with the marketplace key, and it works offline |
 | C3–C5, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
+| C5 request card | Card done | `request_secret` (`octipus-api/src/secret_requests.rs`, `web/components/secret-request-form.tsx`; [AUTHENTICATED-CONNECTIONS.md](../AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key)). Open: 1Password and Bitwarden references |
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
 | E1, E2, E3, E5 | Not started | |

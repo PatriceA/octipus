@@ -18,6 +18,9 @@ const ORPHANED: &str = "This approval request has expired: the server restarted 
 const TIMED_OUT: &str = "This approval request has expired: nobody answered in time, so the agent carried on without it.";
 const INTERRUPTED: &str = "Pipeline interrupted; resume to issue a fresh approval.";
 
+const ENTER_SECRET: &str =
+    "This request needs a secret. Enter it in the Octipus web app, not here. You can also decline.";
+
 pub(crate) const NOT_FOUND: &str = "Approval request not found or already resolved";
 
 pub(crate) struct Ask<'a> {
@@ -39,6 +42,8 @@ pub(crate) struct Prompt {
     question: String,
     options: Option<Vec<String>>,
     kind: &'static str,
+    /// What a `secret` prompt asks for (`secret_requests`), for its card.
+    secret: Option<Box<Value>>,
     created: DateTime<Utc>,
 }
 
@@ -53,7 +58,7 @@ impl Prompt {
         }
         if audience == Audience::Rest
             || audience == Audience::Event
-            || (audience == Audience::Snapshot && self.kind == "question")
+            || (audience == Audience::Snapshot && self.kind != "gate")
         {
             v["kind"] = json!(self.kind);
         }
@@ -61,6 +66,9 @@ impl Prompt {
         v["question"] = json!(self.question);
         if let Some(options) = &self.options {
             v["options"] = json!(options);
+        }
+        if let Some(secret) = &self.secret {
+            v["secret"] = (**secret).clone();
         }
         // Known issue #11 (accepted deviation, Node has no such field): a
         // question always takes a typed answer as well as its options, and
@@ -125,7 +133,9 @@ pub(crate) enum Decision {
     Resolved(Prompt),
     Missing,
     Settled,
-    Expired(String),
+    /// Not settled by this answer, and why: the request has expired, or it
+    /// asks for a secret.
+    Refused(String),
 }
 
 struct Wait {
@@ -195,6 +205,43 @@ impl Manager {
         cancel: CancellationToken,
         asked: Option<oneshot::Sender<String>>,
     ) -> Result<Value, Failure> {
+        self.wait(state, input, None, timeout, cancel, asked).await
+    }
+
+    /// [`Self::ask`] for the secret that `secret` describes. Only
+    /// [`Self::provided`] approves it.
+    pub(crate) async fn ask_secret(
+        &self,
+        state: &Arc<AppState>,
+        input: Ask<'_>,
+        secret: Value,
+        timeout: Duration,
+        cancel: CancellationToken,
+    ) -> Result<Value, Failure> {
+        self.wait(state, input, Some(secret), timeout, cancel, None)
+            .await
+    }
+
+    /// What the open secret request `id` of `user` asks for.
+    pub(crate) fn secret(&self, id: &str, user: &str) -> Option<Value> {
+        let active = self.active();
+        let prompt = &active.get(id)?.prompt;
+        prompt
+            .secret
+            .as_deref()
+            .filter(|_| prompt.user == user)
+            .cloned()
+    }
+
+    async fn wait(
+        &self,
+        state: &Arc<AppState>,
+        input: Ask<'_>,
+        secret: Option<Value>,
+        timeout: Duration,
+        cancel: CancellationToken,
+        asked: Option<oneshot::Sender<String>>,
+    ) -> Result<Value, Failure> {
         let prompt = Prompt {
             id: uuid::Uuid::new_v4().to_string(),
             user: input.user.to_owned(),
@@ -203,6 +250,7 @@ impl Manager {
             question: input.question.to_owned(),
             options: input.options,
             kind: input.kind,
+            secret: secret.map(Box::new),
             created: Utc::now(),
         };
         let db = state.db()?;
@@ -375,6 +423,36 @@ impl Manager {
         approved: bool,
         response: Option<&str>,
     ) -> Result<Decision, Failure> {
+        let secret = |w: &Wait| {
+            w.prompt.secret.is_some()
+                && !matches!(responder, Responder::Owner(user) if user != w.prompt.user)
+        };
+        if approved && self.active().get(id).is_some_and(secret) {
+            return Ok(Decision::Refused(ENTER_SECRET.into()));
+        }
+        self.settle(state, id, responder, approved, response).await
+    }
+
+    /// The secret that request `id` of `user` asks for is in the vault.
+    pub(crate) async fn provided(
+        &self,
+        state: &AppState,
+        id: &str,
+        user: &str,
+        how: &str,
+    ) -> Result<Decision, Failure> {
+        self.settle(state, id, Responder::Owner(user), true, Some(how))
+            .await
+    }
+
+    async fn settle(
+        &self,
+        state: &AppState,
+        id: &str,
+        responder: Responder<'_>,
+        approved: bool,
+        response: Option<&str>,
+    ) -> Result<Decision, Failure> {
         if !is_uuid(id) {
             return Ok(Decision::Missing);
         }
@@ -491,7 +569,7 @@ async fn lookup(db: &PgPool, id: &str, owner: Option<&str>) -> Result<Decision, 
         Some((status, Some(reason)))
             if status == "expired" && [ORPHANED, TIMED_OUT].contains(&reason.as_str()) =>
         {
-            Decision::Expired(reason)
+            Decision::Refused(reason)
         }
         Some(_) => Decision::Settled,
     })
@@ -564,6 +642,7 @@ mod numbered_tests {
             question: "Pick".into(),
             options: Some(vec!["Left".into(), "Right".into()]),
             kind,
+            secret: None,
             created: Utc::now(),
         }
     }
