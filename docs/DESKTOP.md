@@ -154,8 +154,8 @@ server line (*running on port 3005*, *not running*, or for a remote backend
 server*, enabled when the configured backend is on this machine and down — it
 runs `octi start` (found next to the app, in `~/.octipus/app`, `OCTIPUS_HOME`
 or `PATH`, through a login shell on macOS/Linux);
-*Notifications*; *Start at login*; *Keep running when the window closes*; and
-*Quit Octipus* (the server keeps running — stop it with `octi stop`).
+*Notifications*; *Start at login*; *Keep running when the window closes*;
+*Quick ask* (below); and *Quit Octipus* (the server keeps running — stop it with `octi stop`).
 
 **Clicks.** On Windows a left click opens the window and a right click the
 menu. On macOS a click opens the menu, and the Dock icon reopens a hidden
@@ -181,6 +181,36 @@ How it fits together: the webview follows every conversation over the gateway
 appearance (`src/shared/companion-frames.ts`) and hands them to
 `companion_update`; a thread in `web/src-tauri/src/companion.rs` flips through
 them, so the icon keeps moving while the window is hidden.
+
+---
+
+## Quick ask
+
+**Alt+Shift+Space** (Option+Shift+Space on a Mac) opens a small panel at the
+bottom of the display your pointer is on, over whatever you are doing.
+
+- **Hold** the keys and talk; release to send. This needs speech recognition on
+  the server (**Settings → Voice**).
+- **Tap** them to type instead. The panel also asks for typing when the server
+  cannot hear or the microphone cannot be opened.
+
+What you ask goes into your companion conversation, so it needs a companion in
+your personal workspace. The panel shows the reply as plain text and hides it
+after 12 seconds unless the pointer is on it. Click the reply to open the
+conversation. It says *Needs you* when an approval or a question is waiting,
+and *Still working* after two minutes. The × closes it, and Escape does while
+you are typing. Untick *Quick ask* in the tray menu to give the shortcut back.
+
+Limits:
+
+- The shortcut is fixed. When another program holds it, the menu entry stays
+  unticked; ticking it says why.
+- If the companion is busy, the message waits for the current turn.
+- Replies are shown, not spoken. The main window's notifications still arrive.
+- **Linux:** global shortcuts need X11, so there is none on Wayland. The
+  app's webview does not offer the microphone as far as we know: type instead.
+- The native side was run on Linux under a virtual X display. Windows and macOS
+  are compiled and tested in CI, but the panel has not been tried there.
 
 ---
 

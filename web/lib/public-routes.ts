@@ -4,9 +4,10 @@
  * in yet", not an expired session to bounce to the sign-in page from.
  *
  * `/join/:token` previews an invite before sign-in and offers sign-in itself;
- * `/forms/:token` is a public form (docs/RECORDS.md → Forms).
+ * `/forms/:token` is a public form (docs/RECORDS.md → Forms). `/quick-ask` is
+ * the desktop's small window, which says itself that a sign-in is needed.
  */
-const PUBLIC_ROUTES = ['/login', '/register', '/forgot-password', '/setup', '/join/', '/forms/'];
+const PUBLIC_ROUTES = ['/login', '/register', '/forgot-password', '/setup', '/join/', '/forms/', '/quick-ask'];
 
 export function isPublicPath(pathname: string): boolean {
   return PUBLIC_ROUTES.some((route) => pathname.startsWith(route));

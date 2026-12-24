@@ -160,6 +160,11 @@ labels reflect blast radius, not contract guarantees.
   off screen holds still, as do all of them in a hidden tab or with reduced
   motion.
 
+- Desktop app: **quick ask**. Alt+Shift+Space opens a small panel over whatever
+  you are doing: hold the keys to talk to your companion, or tap them to type.
+  It shows the reply and opens the conversation on a click. The tray menu turns
+  it off. See [docs/DESKTOP.md](docs/DESKTOP.md#quick-ask).
+
 - **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
   vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
   what each vendor asks for. See

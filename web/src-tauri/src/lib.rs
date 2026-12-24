@@ -4,6 +4,8 @@ use tauri::Manager as _;
 
 #[cfg(desktop)]
 mod companion;
+#[cfg(desktop)]
+mod quick_ask;
 
 /// Persisted-settings file (tauri-plugin-store) and the key holding the base
 /// URL of the backend the desktop client talks to. The desktop app does NOT
@@ -51,6 +53,9 @@ fn set_backend_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     store
         .save()
         .map_err(|e| format!("failed to persist settings: {e}"))?;
+    // The panel read the old address when it loaded.
+    #[cfg(desktop)]
+    quick_ask::discard(&app);
     Ok(())
 }
 
@@ -63,6 +68,8 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| companion::show_main(app)))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(quick_ask::Held::default())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![STARTED_AT_LOGIN_ARG]),
@@ -70,9 +77,14 @@ pub fn run() {
         .on_window_event(|window, event| {
             // Closing the window keeps the companion in the tray, still notifying.
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && companion::close_to_tray(window.app_handle()) {
+                if window.label() != companion::MAIN_WINDOW {
+                    return;
+                }
+                if companion::close_to_tray(window.app_handle()) {
                     api.prevent_close();
                     companion::hide_main(window.app_handle());
+                } else {
+                    quick_ask::discard(window.app_handle());
                 }
             }
         })
@@ -80,7 +92,11 @@ pub fn run() {
             get_backend_url,
             set_backend_url,
             companion::companion_update,
-            companion::companion_notify
+            companion::companion_notify,
+            quick_ask::quick_ask_held,
+            quick_ask::quick_ask_hide,
+            quick_ask::quick_ask_focus,
+            quick_ask::quick_ask_open
         ]);
     #[cfg(mobile)]
     let builder = builder.invoke_handler(tauri::generate_handler![get_backend_url, set_backend_url]);

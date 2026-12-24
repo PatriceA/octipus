@@ -13,6 +13,7 @@ import { Header } from './header';
 import './desktop/workspace.css';
 import { ImpersonationBanner } from './impersonation-banner';
 import { ModuleGate } from './module-gate';
+import { QuickAskOpener } from './quick-ask/opener';
 import { SpendBudgetBanner } from './spend-budget-banner';
 import { WorkspaceBanner } from './workspace-banner';
 import { QuickAddTodo } from './todos/quick-add-dialog';
@@ -106,6 +107,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Q opens quick capture from any page. */}
       <QuickAddTodo />
       <TimezoneSync />
+      <QuickAskOpener />
     </div>
   );
   return <ChatMemoryProvider key={user?.id}>
