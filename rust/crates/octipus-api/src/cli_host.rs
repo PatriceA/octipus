@@ -444,6 +444,9 @@ pub(crate) async fn provider_env(
     if tool.adapter == "Claude Code" && tool.name != "Claude Code" {
         return crate::routes::models::cli::provider_env(state, tool, settings).await;
     }
+    if tool.adapter == "Antigravity" && settings.gemini_api_key() {
+        return crate::routes::models::cli::gemini_env(state).await;
+    }
     Ok(Vec::new())
 }
 
@@ -629,19 +632,27 @@ async fn agent_run(
         .pop_if(|m| m.role == "user")
         .map(|m| m.content);
     // Guidance sent while the vendor CLI runs reaches it as live input
-    // (`CliAgentRun.steer`): the root loop only drains its queue between calls.
-    let steering = root_agent(state, &host.session_id, &host.user)
-        .filter(|_| root)
-        .and_then(|a| state.agents.get()?.service.runner.steering(&a.id()));
-    let watcher = steering.map(|queue| {
+    // (`CliAgentRun.steer`): the agent's loop, a root's or a child's, only
+    // drains its queue between calls.
+    if let Some(h) = state.agents.get() {
+        h.swarm.cli_started(&agent_id, &run);
+    }
+    let mut live = LiveRun {
+        state,
+        agent_id: &agent_id,
+        watcher: None,
+    };
+    live.watcher = crate::swarm_host::steering_of(state, &agent_id).map(|queue| {
         let run = Arc::downgrade(&run);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                queue.arrived().await;
                 let Some(run) = run.upgrade() else { break };
                 // A buffered CLI (or a finished run) reads guidance later: leave
                 // it queued for the loop between calls.
                 if !run.accepts_mid_turn_steering() {
+                    drop(run);
+                    tokio::time::sleep(Duration::from_millis(500)).await;
                     continue;
                 }
                 let mut left = queue.drain().into_iter();
@@ -662,11 +673,12 @@ async fn agent_run(
         })
     });
     let text = run.run(last).await;
-    if let Some(w) = watcher {
+    if let Some(w) = live.watcher.take() {
         w.abort();
         // Guidance in its hands is back in the queue before the loop looks.
         let _ = w.await;
     }
+    drop(live);
     let text = match text {
         Ok(text) => text,
         Err(e) => {
@@ -771,6 +783,25 @@ fn root_agent(
                 && !c.companion_briefing
                 && a.status() == AgentStatus::Running
         })
+}
+
+/// A vendor CLI run that takes its agent's guidance, until it is dropped (its
+/// end, or a turn that was cancelled).
+struct LiveRun<'a> {
+    state: &'a AppState,
+    agent_id: &'a str,
+    watcher: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for LiveRun<'_> {
+    fn drop(&mut self) {
+        if let Some(w) = &self.watcher {
+            w.abort();
+        }
+        if let Some(h) = self.state.agents.get() {
+            h.swarm.cli_ended(self.agent_id);
+        }
+    }
 }
 
 /// The services one CLI run reaches.
@@ -1686,7 +1717,13 @@ impl RunHost for Host {
     fn redeliver_last(&self) -> usize {
         0
     }
-    fn interrupt_waits(&self) {}
+    fn interrupt_waits(&self) {
+        if let Some(state) = self.state.upgrade()
+            && let Some(host) = state.agents.get()
+        {
+            host.swarm.interrupt_waits(&self.agent_id);
+        }
+    }
     fn mark_collected(&self, _node_id: String) -> BoxFuture<'_, Result<(), String>> {
         ok(Ok(()))
     }
@@ -1706,6 +1743,10 @@ impl RunHost for Host {
         ok(Ok(()))
     }
 }
+
+#[cfg(test)]
+#[path = "cli_host_sign_in_tests.rs"]
+mod sign_in_tests;
 
 #[cfg(test)]
 mod tests {

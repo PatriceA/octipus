@@ -2,8 +2,9 @@
 
 Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`,
 `octipus-agent` and `octipus-api` (2026-12-23), `octipus-models`, `octipus-memory`,
-`octipus-rag`, `octipus-db`, `octipus-core` and `octipus-plugins` (2026-12-24). The
-other crates, 5 test files, and step 4 are not started.
+`octipus-rag`, `octipus-db`, `octipus-core`, `octipus-plugins`, `octipus-artifacts`,
+`octipus-collab`, `octipus-cli` and the `octipus` binary (2026-12-24), so step 3 is
+complete. Step 4 is not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -16,18 +17,18 @@ with Node tools and are not the backend.
 
 Before step 1, about 320 of 3,600 Rust tests, in 101 test binaries, called Node.
 After step 2 about 222 did (groups B1 and B2, one test from D, one from E), and
-about 135 did after the tools tests of step 3. The agent and API tests no longer do.
+about 135 did after the tools tests of step 3. Since step 3 was finished none do.
 The numbers come from tracing each test's code. For `octipus-agent` it was checked against a real
 run without Node: no test was missed, and up to 9 of 49 were false alarms.
 
 | Group | Tests | What replaces Node |
 |---|---|---|
 | A. Live copy of a test that already checks saved answers | 40, now 0 | Nothing: delete the live copy |
-| B1. Live comparison, in a file that can already record answers | 141 before step 3 | Save the answers, check against them |
-| B2. Live comparison, no recorder yet | 79 before step 3 | Add a recorder, then as B1 |
+| B1. Live comparison, in a file that can already record answers | 141, now 0 | Save the answers, check against them |
+| B2. Live comparison, no recorder yet | 79, now 0 | Add a recorder, then as B1 |
 | C. Uses the TypeScript fake model server | 26, now 0 | A fake model server in Rust |
-| D. Runs Node beside Rust on one database | 19, now 1 | Mostly keep the Rust half (see step 1) |
-| E. Loads sample plugins from the old source tree | 15, now 1 | Copy the samples into `rust/`, servers rewritten (see step 2) |
+| D. Runs Node beside Rust on one database | 19, now 0 | Mostly keep the Rust half (see step 1) |
+| E. Loads sample plugins from the old source tree | 15, now 0 | Copy the samples into `rust/`, servers rewritten (see step 2) |
 
 Outside the Rust tests:
 
@@ -234,14 +235,40 @@ No whole test is gone. These parts are:
 | Node runs on Rust's indexes in `vector_indexes_pg` | Only checked Node |
 | The recorder in `manifest_parity` | Its answers were already saved |
 
-**Still to do:** `octipus-artifacts` (2 files), `octipus-collab`, `octipus-cli` and the
-`octipus` binary.
+#### `octipus-artifacts`, `octipus-collab`, `octipus-cli` and the `octipus` binary
+
+**Done** (2026-12-24). The last five test files, and `cases/edge_cases.rs`, which used
+Node through its parent file, now compare with saved answers. Nothing in `rust/` starts
+Node in a test any more, so `node_reference.rs` and `node_command` are deleted.
+
+- **Artifact bundles** are run, not compared as text: QuickJS runs each of the 27, with a
+  memory and time limit, and must do what esbuild's bundle did in Node.
+- **Shared documents:** Rust must read what Node wrote, and write the exact bytes Node
+  read back. A newly seeded document is compared with the saved one, except for its
+  random client id.
+- **Vault keys:** the rows Node encrypted are saved and must still open, so a database
+  Node left stays readable.
+- **`octipus` commands** (`status`, `stop`, `logs`, `doctor`, `setup`…): ports, home folder
+  and process ids are masked. The tests run in their own project folder.
+
+These parts are gone:
+
+| Part | Why |
+|---|---|
+| `rust_artifacts_like_node`, `rust_toolbox_like_node` | Their answers were already saved, and a second test compares Rust with them |
+| `worker_scripts_are_nodes` in `octipus-api` | Compared the voice scripts with Node's copies; passed silently without them |
+| Node half of `documented_prototype_lookup_deviation_is_explicit` | Only described Node |
+| Node reading the rows Rust re-encrypted | Checked live one last time; Rust reads its own and Node's rows |
+| Node's refusal of equal keys and its rerun in `maintenance_parity` | Only checked Node |
 
 ### Step 4. Remove the reference
 
 - Move the few files Rust tests still read (seven `conformance/baseline/`
   recordings and `scenarios/default.json`) into `rust/`.
-- Delete `conformance/`, the Node test scripts, `node_reference.rs`, the CI steps
+- Delete the five leftover recorder programs nothing starts: `root-tools-peer.ts` and
+  `swarm-tools-peer.ts` in `octipus-agent/tests`, `tool-registry-peer.ts`,
+  `voice_telephony_record.ts` and `voice_body_limit_record.ts` in `octipus-api/tests`.
+- Delete `conformance/`, the Node test scripts, the CI steps
   "Setup Node" and "Prepare the frozen Node reference", and the full-history
   checkout. Install Chromium without `npx`.
 - Replace the two upgrade scripts with a test that upgrades a saved database from

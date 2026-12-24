@@ -34,6 +34,7 @@ mod install_host;
 pub(crate) mod learning;
 mod limit_wait;
 pub mod listen_tick;
+mod mcp_oauth;
 pub(crate) mod meta_tools;
 mod monitor_delivery;
 mod monitor_events;
@@ -63,6 +64,8 @@ pub mod schedule_actions;
 pub mod schedule_fire;
 mod schedule_guard;
 mod schedule_watch;
+mod secret_refs;
+mod secret_requests;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
@@ -1033,6 +1036,10 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::oauth_rest::callback),
         ),
         (
+            route("GET", "/api/auth/oauth/{provider}/client.json", auth),
+            get(routes::oauth_rest::client_document),
+        ),
+        (
             route("GET", "/api/auth/oauth/{provider}/accounts", auth),
             get(routes::oauth_rest::accounts_list),
         ),
@@ -1151,6 +1158,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/mcp/servers/{id}/disconnect", Some("mcp")),
             post(routes::mcp::disconnect),
+        ),
+        (
+            route("POST", "/api/mcp/servers/{id}/oauth", Some("mcp")),
+            post(routes::mcp::sign_in),
+        ),
+        (
+            route("DELETE", "/api/mcp/servers/{id}/oauth", Some("mcp")),
+            delete(routes::mcp::sign_out),
         ),
         (
             route("PUT", "/api/mcp/servers/{id}/exposure", Some("mcp")),
@@ -2357,6 +2372,7 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/chat/commands", "chat"),
     ("POST", "/api/chat/approve", "chat"),
     ("GET", "/api/chat/approvals/pending", "chat"),
+    ("POST", "/api/chat/approvals/{id}/secret", "chat"),
     ("GET", "/api/swarm/nodes", "swarm"),
     ("GET", "/api/swarm/nodes/{id}", "swarm"),
     ("POST", "/api/swarm/nodes/{id}/cancel", "swarm"),
@@ -2660,6 +2676,10 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
             ("/api/chat/commands", get(c::commands)),
             ("/api/chat/approve", post(c::approve)),
             ("/api/chat/approvals/pending", get(c::pending)),
+            (
+                "/api/chat/approvals/{id}/secret",
+                post(secret_requests::provide),
+            ),
         ]);
     }
     if state.native.is_some() && state.is_dark("swarm") {

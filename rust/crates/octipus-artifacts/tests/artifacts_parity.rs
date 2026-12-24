@@ -1,17 +1,17 @@
-//! Artifacts library parity: the same ops over two identically seeded
-//! databases (and bundle directories), one run by Node's src/core/artifacts
-//! (tests/artifacts-peer.ts), one by this crate. Every op result and the
-//! tables afterwards must be equal once generated ids and times are
-//! normalised: rendered pages, extracted scripts, CSPs, slug suggestions and
+//! Artifacts library parity: ops over a seeded database (and bundle
+//! directory). Every op result and the tables afterwards must equal the
+//! answers of Node's src/core/artifacts in `fixtures/artifacts.json` once
+//! generated ids and times are normalised: rendered pages, extracted scripts, CSPs, slug suggestions and
 //! conflicts, written and restored versions (rows, current pointer, bundle
 //! carried forward), share-link verification and viewer-token authorization.
-//! `fixtures/artifacts.json` is Node's answer, recorded with
-//! `RECORD_ARTIFACTS_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Needs Docker and, for the live comparison, the repository's `node_modules`.
+//! They are now Octipus' own expected answers: where Rust changes on
+//! purpose, edit the entry. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 #[path = "cases/edge_cases.rs"]
 mod edge_cases;
@@ -19,7 +19,7 @@ mod edge_cases;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_artifacts::csp::{
     CspInput, Network, build_embed_csp, embed_csp_header, is_embed_origin,
 };
@@ -552,7 +552,7 @@ async fn rust(
     }
 }
 
-/// The tables after the ops (same statements as the peer).
+/// The tables after the ops (the statements Node's side ran).
 async fn state(db: &PgPool) -> Value {
     let rows = |sql: &'static str| async move {
         let text: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -572,24 +572,6 @@ async fn state(db: &PgPool) -> Value {
         "links": rows("SELECT artifact_id::text AS \"artifactId\", scope_json AS \"scopeJson\", created_by_user_id::text AS \"createdByUserId\", \
             revoked_at IS NOT NULL AS revoked FROM artifact_share_links ORDER BY created_at, id").await,
     })
-}
-
-fn node(pg: &Pg, root: &Path, ops: &[Value]) -> Value {
-    let out = node_command(
-        &pg.url,
-        &repo_root().join("rust/crates/octipus-artifacts/tests/artifacts-peer.ts"),
-    )
-    .env("ARTIFACT_BUNDLES_DIR", root)
-    .arg(Value::Array(ops.to_vec()).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "artifacts peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
 /// Keys sorted, numbers as f64, generated uuids numbered in order of first
@@ -687,8 +669,7 @@ async fn rust_answer(ops: &[Value]) -> Value {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/artifacts.json (record with RECORD_ARTIFACTS_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/artifacts.json");
     serde_json::from_str(&text).unwrap()
 }
 
@@ -708,30 +689,7 @@ fn assert_same(got: &Value, want: &Value, what: &str) {
     );
 }
 
-/// Node and Rust on twin databases: equal results and tables; Node's answer
-/// is still the recorded fixture.
-#[tokio::test]
-async fn rust_artifacts_like_node() {
-    let ops = ops();
-    let from_node = {
-        let (pg, _db, bundles) = seeded().await;
-        normalise(&node(&pg, bundles.path(), &ops))
-    };
-    let got = rust_answer(&ops).await;
-    assert_same(&got, &from_node, "Node");
-    if std::env::var_os("RECORD_ARTIFACTS_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        recorded(),
-        "Node's answer moved away from the recorded fixture"
-    );
-}
-
-/// Rust alone against the recorded Node answer (survives the removal of src/).
+/// Rust gives Node's recorded answers.
 #[tokio::test]
 async fn rust_artifacts_like_the_recorded_fixture() {
     assert_same(

@@ -733,7 +733,7 @@ async fn approval_respond(state: &AppState, gw: &Gateway, id: &str, user: &str, 
         .await;
     let (code, message) = match answer {
         Ok(Decision::Resolved(_)) => return,
-        Ok(Decision::Expired(reason)) => ("APPROVAL_EXPIRED", reason),
+        Ok(Decision::Refused(reason)) => ("APPROVAL_EXPIRED", reason),
         Ok(Decision::Missing | Decision::Settled) => ("APPROVAL_NOT_FOUND", NOT_FOUND.into()),
         Err(err) => {
             tracing::warn!(%err, "Could not settle approval");

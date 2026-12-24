@@ -196,7 +196,11 @@ async fn post_recorded(
 }
 
 fn details(d: &Value) -> String {
-    let mut lines = vec!["⏳ **Approval Required**".to_owned()];
+    let mut lines = vec![if d["kind"] == "secret" {
+        "🔑 **Secret needed**".to_owned()
+    } else {
+        "⏳ **Approval Required**".to_owned()
+    }];
     if let Some(s) = d["summary"].as_str().filter(|s| !s.is_empty()) {
         lines.push(s.to_owned());
     }
@@ -224,7 +228,9 @@ fn options_of(d: &Value) -> Option<Vec<String>> {
 }
 
 fn reply_how(d: &Value) -> &'static str {
-    if options_of(d).is_some_and(|o| !o.is_empty()) {
+    if d["kind"] == "secret" {
+        "Reply **no** to decline."
+    } else if options_of(d).is_some_and(|o| !o.is_empty()) {
         "Reply with one of the options, **yes** to continue, or **no** to cancel."
     } else {
         "Reply **yes** to continue, or **no** to cancel."
@@ -673,6 +679,15 @@ impl Shown {
     }
 }
 
+/// What else waits in the chat, after an answer.
+fn more(waiting: usize) -> String {
+    match waiting {
+        0 => String::new(),
+        1 => " (1 more approval waiting here.)".into(),
+        n => format!(" ({n} more approvals waiting here.)"),
+    }
+}
+
 /// `tryResolveApprovalFromChannel`: answer the approval `shown` (from
 /// [`newest_shown`]) posted in this chat (and thread) for this user, if the
 /// message is an answer. Without one, only a closed approval recorded by
@@ -732,6 +747,9 @@ pub(crate) async fn try_resolve(
         )
         .await
         .map_err(|f| format!("{f:?}"))?;
+    // A "yes" does not answer a request for a secret; a "no" after it still can.
+    let open = matches!(outcome, Decision::Refused(_))
+        && state.approvals.secret(&entry.request_id, r.user).is_some();
     // One late notice per chat for approvals already posted when the reply arrived.
     let waiting = {
         let mut book = POSTED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -740,12 +758,15 @@ pub(crate) async fn try_resolve(
             .into_iter()
             .flatten()
             .filter(|p| {
-                p.request_id != entry.request_id
+                (open || p.request_id != entry.request_id)
                     && (entry.closed_at.is_none() || p.closed_at.is_none() || p.seq > seen)
             })
             .cloned()
             .collect();
-        let waiting = rest.iter().filter(|p| p.closed_at.is_none()).count();
+        let waiting = rest
+            .iter()
+            .filter(|p| p.closed_at.is_none() && p.request_id != entry.request_id)
+            .count();
         if rest.is_empty() {
             book.remove(&key);
         } else {
@@ -753,17 +774,12 @@ pub(crate) async fn try_resolve(
         }
         waiting
     };
-    let more = match waiting {
-        0 => String::new(),
-        1 => " (1 more approval waiting here.)".into(),
-        n => format!(" ({n} more approvals waiting here.)"),
-    };
     let content = match (outcome, approved, option) {
         (Decision::Resolved(_), true, Some(o)) => format!("Chose \"{o}\". Continuing..."),
         (Decision::Resolved(_), true, None) => "Approved. Continuing...".into(),
         (Decision::Resolved(_), false, Some(o)) => format!("Chose \"{o}\": the step will not run."),
         (Decision::Resolved(_), false, None) => "Declined.".into(),
-        (Decision::Expired(why), ..) => why,
+        (Decision::Refused(why), ..) => why,
         (Decision::Missing | Decision::Settled, ..) => {
             "That approval was already answered elsewhere or has expired; nothing was changed."
                 .into()
@@ -776,7 +792,7 @@ pub(crate) async fn try_resolve(
         &entry.channel_id
     };
     let msg = Outbound {
-        content: content + &more,
+        content: content + &more(waiting),
         thread_id: entry.thread.clone(),
         reply_to: None,
         attachments: Vec::new(),

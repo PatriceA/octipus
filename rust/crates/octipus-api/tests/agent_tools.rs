@@ -13,6 +13,8 @@ mod common;
 mod full_traces;
 #[path = "agent_tools/project_folder.rs"]
 mod project_folder;
+#[path = "agent_tools/steering.rs"]
+mod steering;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -98,7 +100,13 @@ impl Fake {
                         if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
                             tokio::time::sleep(Duration::from_millis(ms)).await;
                         }
-                        let calls = msg.get("tool_calls").cloned();
+                        let mut calls = msg.get("tool_calls").cloned();
+                        // `$CHILD`: the id in the spawn reply just received.
+                        if let Some(c) = &mut calls
+                            && let Some(id) = last.split(r#"dispatchId=\""#).nth(1).and_then(|s| s.get(..36))
+                        {
+                            *c = serde_json::from_str(&c.to_string().replace("$CHILD", id)).unwrap();
+                        }
                         let finish = if calls.is_some() { "tool_calls" } else { "stop" };
                         let usage =
                             json!({"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12});
@@ -2490,5 +2498,119 @@ async fn companion_dispatch_runs_delegated_turns_and_keeps_its_journal() {
     assert_eq!(trigger, "monitor");
     drop(fake);
     pool.close().await;
+    drop(pg);
+}
+
+/// The open approval request, once it is there.
+async fn pending_approval(app: &axum::Router) -> Value {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (_, data) = request(app, "GET", "/api/chat/approvals/pending", Value::Null).await;
+            if data["approvals"][0].is_object() {
+                break data["approvals"][0].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_secret_goes_from_its_card_into_the_vault_and_not_to_the_agent() {
+    const VALUE: &str = "wk-3f9a77c1d2e8";
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    let state = state(&pool);
+    let app = router(Arc::clone(&state));
+    let tool = executor(&state, turn()).await.unwrap();
+    let ask = |args: Value| tokio::spawn(tool("request_secret", args).expect("tool installed"));
+    let args = json!({ "name": "weather-key", "reason": "For the forecast", "connection": {
+        "id": "weather", "origin": "https://1.1.1.1", "pathPrefix": "/v1",
+        "auth": { "type": "bearer" }, "methods": ["GET"] } });
+
+    let answer = ask(args.clone());
+    let card = pending_approval(&app).await;
+    assert_eq!(card["kind"], "secret");
+    assert_eq!(card["secret"]["name"], "weather-key");
+    assert_eq!(card["secret"]["connection"]["origin"], "https://1.1.1.1");
+    let id = card["requestId"].as_str().unwrap().to_owned();
+    // A plain "yes", as another client or a chat sends it, does not settle it.
+    let yes = json!({ "requestId": id, "approved": true, "response": "yes" });
+    let (_, refused) = request(&app, "POST", "/api/chat/approve", yes).await;
+    assert!(
+        refused["error"].as_str().unwrap().contains("web app"),
+        "{refused}"
+    );
+    assert!(!answer.is_finished());
+    let path = format!("/api/chat/approvals/{id}/secret");
+    let (status, _) = request(&app, "POST", &path, json!({ "value": " " })).await;
+    assert_ne!(status, StatusCode::OK);
+    // A reference that leads nowhere is not taken, and the card stays.
+    let broken = json!({ "value": "op://Work/Weather/key" });
+    let (status, refused) = request(&app, "POST", &path, broken).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let why = refused["error"].as_str().unwrap();
+    assert!(why.contains("OP_SERVICE_ACCOUNT_TOKEN"), "{why}");
+    assert!(!answer.is_finished());
+    let body = json!({ "value": VALUE, "connect": true });
+    let (status, done) = request(&app, "POST", &path, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    let told = answer.await.unwrap().unwrap();
+    assert!(
+        told.contains("connections__request") && told.contains("weather"),
+        "{told}"
+    );
+    assert!(!told.contains(VALUE), "{told}");
+    // The value is sealed in the vault and nowhere else.
+    let (sealed, connection): (String, String) = sqlx::query_as(
+        "SELECT to_jsonb(v)::text, metadata #>> '{apiConnection,id}' FROM vault v WHERE name = 'weather-key' AND is_active",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!sealed.contains(VALUE));
+    assert_eq!(connection, "weather");
+    for table in ["agent_approvals", "notifications", "audit_log"] {
+        let rows: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT string_agg(to_jsonb(t)::text, ' ') FROM {table} t"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!rows.unwrap_or_default().contains(VALUE), "{table}");
+    }
+    // It is answered once.
+    let (status, _) = request(&app, "POST", &path, body).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The entry exists: asking again needs `replace`, which keeps the row.
+    let again = ask(args).await.unwrap().unwrap_err();
+    assert!(again.contains("already"), "{again}");
+    let entry =
+        "SELECT string_agg(id::text, ',') FROM vault WHERE name = 'weather-key' AND is_active";
+    let before: String = sqlx::query_scalar(entry).fetch_one(&pool).await.unwrap();
+    let replace = json!({ "name": "weather-key", "reason": "It was refused", "replace": true });
+    let answer = ask(replace.clone());
+    let card = pending_approval(&app).await;
+    assert_eq!(card["secret"]["replaces"], true);
+    let path = format!(
+        "/api/chat/approvals/{}/secret",
+        card["requestId"].as_str().unwrap()
+    );
+    let (status, _) = request(&app, "POST", &path, json!({ "value": "wk-new-4b1" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(answer.await.unwrap().unwrap().contains("\"stored\":true"));
+    let after: String = sqlx::query_scalar(entry).fetch_one(&pool).await.unwrap();
+    assert_eq!(before, after);
+
+    // Declining is an answer too.
+    let answer = ask(replace);
+    let card = pending_approval(&app).await;
+    let no = json!({ "requestId": card["requestId"], "approved": false, "response": "denied" });
+    request(&app, "POST", "/api/chat/approve", no).await;
+    assert!(answer.await.unwrap().unwrap().contains("\"stored\":false"));
     drop(pg);
 }

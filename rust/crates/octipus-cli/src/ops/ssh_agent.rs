@@ -134,10 +134,29 @@ impl Host {
 pub(super) async fn configure(child: &mut Command, host: Host) {
     let inherited = std::env::var_os("SSH_AUTH_SOCK").map(PathBuf::from);
     if let Some(path) = &inherited {
-        // Respect an explicitly chosen or forwarded agent, even if locked.
-        // On minimal systems without ssh-add, keep a reachable socket.
         match probe(path).await {
-            Agent::Loaded | Agent::Empty => return,
+            Agent::Loaded => return,
+            Agent::Empty => {
+                // In an SSH login an empty relay can be the intentionally
+                // forwarded agent. Preserve it and report which socket to load.
+                let ssh_login = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
+                    .iter()
+                    .any(|name| std::env::var_os(name).is_some());
+                let managed = path
+                    .file_name()
+                    .is_some_and(|name| name == "herdr.sock.agent")
+                    || std::env::var_os("XDG_RUNTIME_DIR")
+                        .is_some_and(|dir| Path::new(&dir).join("ssh-agent.socket") == *path);
+                if !ssh_login
+                    && managed
+                    && let Some((loaded, Agent::Loaded)) = choose(host.candidates().await).await
+                {
+                    use_agent(child, &loaded);
+                    return;
+                }
+                warn_empty(path);
+                return;
+            }
             Agent::Unverified
                 if matches!(
                     timeout(LIMIT, tokio::net::UnixStream::connect(path)).await,
@@ -153,20 +172,27 @@ pub(super) async fn configure(child: &mut Command, host: Host) {
             .env_remove("SSH_AGENT_PID");
     }
     if let Some((path, state)) = choose(host.candidates().await).await {
-        child
-            .env("SSH_AUTH_SOCK", &path)
-            .env_remove("SSH_AGENT_PID");
-        super::info(&format!("Using SSH agent at {}", path.display()));
+        use_agent(child, &path);
         if state == Agent::Empty {
-            super::warn(
-                "SSH agent has no identities. Load a key into this agent before using SSH.",
-            );
+            warn_empty(&path);
         }
     } else if inherited.is_some() {
         super::warn(
             "SSH_AUTH_SOCK is unreachable and no usable desktop SSH agent was found. Starting without an SSH agent.",
         );
     }
+}
+
+fn use_agent(child: &mut Command, path: &Path) {
+    child.env("SSH_AUTH_SOCK", path).env_remove("SSH_AGENT_PID");
+    super::info(&format!("Using SSH agent at {}", path.display()));
+}
+
+fn warn_empty(path: &Path) {
+    super::warn(&format!(
+        "SSH agent at {} has no identities. Load your deployment key into this socket with ssh-add before using SSH.",
+        path.display()
+    ));
 }
 
 async fn choose(paths: Vec<PathBuf>) -> Option<(PathBuf, Agent)> {
@@ -236,28 +262,33 @@ mod tests {
             [ "$1" = -l ] || exit 2
             case "$SSH_AUTH_SOCK" in
                 */bad-relay) exit 1 ;;
-                */ssh-agent.socket) [ "$TEST_LEGACY" = yes ] || exit 0; echo 'The agent has no identities.'; exit 1 ;;
-                */empty) echo 'The agent has no identities.'; exit 1 ;;
+                */ssh-agent.socket) [ "$TEST_EMPTY_SYSTEMD" = yes ] || exit 0; echo 'The agent has no identities.'; exit 1 ;;
+                */empty|*/herdr.sock.agent) echo 'The agent has no identities.'; exit 1 ;;
                 *) exit 0 ;;
             esac"#,
         );
         let _listeners = ["forwarded", "bad-relay", "empty", "ssh-agent.socket"]
             .map(|name| UnixListener::bind(dir.join(name)).unwrap());
-        symlink("herdr.sock.unavailable", dir.join("herdr.sock.agent")).unwrap();
+        symlink("herdr.sock.unavailable", dir.join("stale-herdr.sock.agent")).unwrap();
         std::fs::create_dir(dir.join(".ssh")).unwrap();
         let _home_bridge = UnixListener::bind(dir.join(".ssh/wsl2-ssh-agent.sock")).unwrap();
         let _runtime_bridge = UnixListener::bind(dir.join("wsl2-ssh-agent.sock")).unwrap();
         let _custom = UnixListener::bind(dir.join("custom agent.sock")).unwrap();
+        let _herdr = UnixListener::bind(dir.join("herdr.sock.agent")).unwrap();
         for (host, inherited, desktop, selected) in [
             ("linux", "forwarded", "empty", "forwarded"),
             ("linux", "empty", "forwarded", "empty"),
+            ("linux", "empty", "empty", "empty"),
+            ("linux", "ssh-agent.socket", "forwarded", "forwarded"),
             ("linux", "herdr.sock.agent", "forwarded", "forwarded"),
-            ("linux", "herdr.sock.agent", "empty", "empty"),
+            ("linux", "herdr.sock.agent", "forwarded", "herdr.sock.agent"),
+            ("linux", "herdr.sock.agent", "empty", "herdr.sock.agent"),
+            ("linux", "stale-herdr.sock.agent", "empty", "empty"),
             ("linux", "bad-relay", "empty", "ssh-agent.socket"),
             ("linux", "", "missing", "ssh-agent.socket"),
             (
                 "mac",
-                "herdr.sock.agent",
+                "stale-herdr.sock.agent",
                 "custom agent.sock",
                 "custom agent.sock",
             ),
@@ -267,47 +298,67 @@ mod tests {
             ("wsl", "custom agent.sock", "empty", "custom agent.sock"),
             ("wsl", "", "missing", ".ssh/wsl2-ssh-agent.sock"),
         ] {
-            let mut test = Command::new(std::env::current_exe().unwrap());
-            test.args([
-                "--exact",
-                "ops::ssh_agent::tests::startup_socket",
-                "--nocapture",
-            ])
-            .env_clear()
-            .env("PATH", dir)
-            .env("HOME", dir)
-            .env("TEST_HOST", host)
-            .env("XDG_RUNTIME_DIR", dir)
-            .env("TEST_DESKTOP", dir.join(desktop))
-            .env("SSH_AGENT_PID", "123")
-            .env(
-                "TEST_OCTIPUS_EXPECT_SOCKET",
-                format!(
-                    "{}|{}",
-                    if selected.is_empty() {
-                        PathBuf::new()
-                    } else {
-                        dir.join(selected)
-                    }
-                    .display(),
-                    if selected == inherited { "123" } else { "" }
-                ),
-            );
-            if selected.starts_with(".ssh/") {
-                test.env_remove("XDG_RUNTIME_DIR");
-            }
-            if host == "linux" && inherited == "herdr.sock.agent" && desktop == "empty" {
-                test.env("TEST_LEGACY", "yes");
-            }
-            if !inherited.is_empty() {
-                test.env("SSH_AUTH_SOCK", dir.join(inherited));
-            }
-            let output = test.output().unwrap();
+            assert_selection(dir, host, inherited, desktop, selected);
+        }
+    }
+
+    fn assert_selection(dir: &Path, host: &str, inherited: &str, desktop: &str, selected: &str) {
+        let mut test = Command::new(std::env::current_exe().unwrap());
+        test.args([
+            "--exact",
+            "ops::ssh_agent::tests::startup_socket",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("PATH", dir)
+        .env("HOME", dir)
+        .env("TEST_HOST", host)
+        .env("XDG_RUNTIME_DIR", dir)
+        .env("TEST_DESKTOP", dir.join(desktop))
+        .env("SSH_AGENT_PID", "123")
+        .env(
+            "TEST_OCTIPUS_EXPECT_SOCKET",
+            format!(
+                "{}|{}",
+                if selected.is_empty() {
+                    PathBuf::new()
+                } else {
+                    dir.join(selected)
+                }
+                .display(),
+                if selected == inherited { "123" } else { "" }
+            ),
+        );
+        if selected.starts_with(".ssh/") {
+            test.env_remove("XDG_RUNTIME_DIR");
+        }
+        if host == "linux" && desktop == "empty" && inherited.ends_with("herdr.sock.agent") {
+            test.env("TEST_LEGACY", "yes")
+                .env("TEST_EMPTY_SYSTEMD", "yes");
+        }
+        if inherited == "herdr.sock.agent" && desktop == "forwarded" && selected == inherited {
+            test.env("SSH_CONNECTION", "forwarded fixture");
+        }
+        if inherited == "ssh-agent.socket" {
+            test.env("TEST_EMPTY_SYSTEMD", "yes");
+        }
+        if !inherited.is_empty() {
+            test.env("SSH_AUTH_SOCK", dir.join(inherited));
+        }
+        let output = test.output().unwrap();
+        if ["empty", "herdr.sock.agent"].contains(&selected) {
+            let output = String::from_utf8_lossy(&output.stdout);
             assert!(
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-                "inherited {inherited}: {output:?}"
+                output.contains(&format!(
+                    "SSH agent at {} has no identities",
+                    dir.join(selected).display()
+                )),
+                "{output}"
             );
         }
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "inherited {inherited}: {output:?}"
+        );
     }
 }

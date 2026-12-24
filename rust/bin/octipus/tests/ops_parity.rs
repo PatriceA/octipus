@@ -1,13 +1,10 @@
-//! Differential tests of `octipus start|stop|status|recovery|doctor|setup`
-//! against what they replace: `bin/octi` (bash) and `scripts/doctor.ts` /
-//! `scripts/setup-wizard.ts` (Node), run on the same temporary `HOME`,
-//! ports and fake backend, outputs compared.
+//! `octipus start|stop|status|recovery|doctor|setup` against the saved
+//! answers of what they replace: `bin/octi` (bash) and `scripts/doctor.ts` /
+//! `scripts/setup-wizard.ts` (Node), given the same `HOME`, ports and fake
+//! backend. Ports, `HOME` and process ids are masked.
 //!
-//! `pkill`, `lsof`, `ss` and `fuser` are shimmed on `PATH` for both sides,
-//! so `stop` can only reach the process the test tracks in `backend.pid`
-//! (`octi stop` also matches `cc.octipus.desktop` machine-wide).
-//!
-//! Needs bash and the frozen Node reference (conformance/scripts/node-reference.sh).
+//! `pkill`, `lsof`, `ss` and `fuser` are shimmed on `PATH`, so `stop` can
+//! only reach the process the test tracks in `backend.pid`.
 #![cfg(unix)]
 #![allow(
     clippy::unwrap_used,
@@ -16,9 +13,8 @@
     clippy::type_complexity
 )]
 
-#[path = "../../../crates/octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
+#[path = "../../../crates/octipus-tools/tests/common/saved.rs"]
+mod saved;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -27,14 +23,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output};
 use std::sync::{Arc, Mutex};
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
-        .canonicalize()
-        .unwrap()
-}
+use serde_json::{Value, json};
 
-/// A temporary `HOME` and a shim directory first on `PATH`.
+/// A temporary `HOME`, a project folder and a shim directory first on `PATH`.
 struct Sandbox {
     dir: tempfile::TempDir,
 }
@@ -45,9 +36,24 @@ impl Sandbox {
         let shims = dir.path().join("shims");
         std::fs::create_dir_all(dir.path().join("home/.octipus")).unwrap();
         std::fs::create_dir_all(&shims).unwrap();
-        for tool in ["pkill", "lsof", "ss", "fuser"] {
+        // Its own project folder: a developer's `.env` must not change answers.
+        let personas = dir.path().join("project/personas");
+        std::fs::create_dir_all(&personas).unwrap();
+        std::fs::write(
+            personas.join("octipus.yaml"),
+            "name: Octipus\nid: octipus\ntone: dry\n",
+        )
+        .unwrap();
+        // `doctor` says whether bwrap is installed: here it always is.
+        for (tool, code) in [
+            ("pkill", 1),
+            ("lsof", 1),
+            ("ss", 1),
+            ("fuser", 1),
+            ("bwrap", 0),
+        ] {
             let path = shims.join(tool);
-            std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\nexit {code}\n")).unwrap();
             Command::new("chmod").arg("+x").arg(&path).status().unwrap();
         }
         Self { dir }
@@ -73,19 +79,11 @@ impl Sandbox {
         cmd.env_clear()
             .env("PATH", self.path())
             .env("HOME", self.home())
-            .current_dir(repo());
+            .current_dir(self.dir.path().join("project"));
         for (k, v) in vars {
             cmd.env(k, v);
         }
         cmd
-    }
-
-    fn octi(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
-        // The frozen reference's launcher: this checkout's now hands these
-        // commands to `octipus` itself.
-        let mut cmd = Command::new("bash");
-        cmd.arg(node_reference().join("bin/octi")).args(args);
-        self.base(cmd, vars).output().unwrap()
     }
 
     fn rust(&self, args: &[&str], vars: &[(&str, &str)]) -> Output {
@@ -94,16 +92,21 @@ impl Sandbox {
         self.base(cmd, vars).output().unwrap()
     }
 
-    fn node(&self, script: &str, args: &[&str], vars: &[(&str, &str)]) -> Output {
-        let root = node_reference();
-        let mut cmd = Command::new(root.join("node_modules/.bin/tsx"));
-        cmd.arg("--import")
-            .arg(root.join("scripts/md-loader.mjs"))
-            .arg(root.join(script))
-            .args(args);
-        let mut cmd = self.base(cmd, vars);
-        cmd.env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"));
-        cmd.output().unwrap()
+    /// Exit code and output without what differs between two runs.
+    fn answer(&self, o: &Output, api: &str, web: &str) -> Value {
+        let text = out(o);
+        // Process ids first: a port's digits may be part of one.
+        let mut parts = text.split("PID ");
+        let mut masked = parts.next().unwrap().to_owned();
+        for part in parts {
+            masked.push_str("PID <pid>");
+            masked.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+        }
+        let masked = masked
+            .replace(self.home().to_str().unwrap(), "<home>")
+            .replace(api, "<api>")
+            .replace(web, "<web>");
+        json!({ "code": o.status.code(), "stdout": masked })
     }
 }
 
@@ -223,9 +226,12 @@ fn status_and_recovery_match_bin_octi() {
     let vars = [("API_PORT", api.as_str()), ("WEB_PORT", web.as_str())];
 
     // Nothing running.
-    let (a, b) = (sb.octi(&["status"], &vars), sb.rust(&["status"], &vars));
+    let b = sb.rust(&["status"], &vars);
     assert_eq!(b.status.code(), Some(0));
-    assert_eq!(out(&b), out(&a));
+    assert_eq!(
+        sb.answer(&b, &api, &web),
+        saved::saved("ops", "status, nothing running")
+    );
 
     // A live backend in recovery mode, a stale web UI PID file.
     let backend = Sleeper::start();
@@ -242,19 +248,20 @@ fn status_and_recovery_match_bin_octi() {
         .unwrap();
     };
     setup();
-    let a = sb.octi(&["status"], &vars);
-    assert!(!sb.state("web.pid").exists());
-    setup();
     let b = sb.rust(&["status"], &vars);
     assert!(!sb.state("web.pid").exists());
-    assert_eq!(out(&b), out(&a));
+    assert_eq!(
+        sb.answer(&b, &api, &web),
+        saved::saved("ops", "status, recovery mode")
+    );
     assert!(out(&b).contains("RECOVERY MODE"));
+    assert!(out(&b).contains(&format!("PID {}", backend.pid())));
 
     // recovery: token file, then the variable.
     std::fs::write(sb.state("recovery-token"), "tok-123\n").unwrap();
     assert_eq!(
-        out(&sb.rust(&["recovery"], &vars)),
-        out(&sb.octi(&["recovery"], &vars))
+        sb.answer(&sb.rust(&["recovery"], &vars), &api, &web),
+        saved::saved("ops", "recovery, token file")
     );
     let with = [
         ("API_PORT", api.as_str()),
@@ -262,7 +269,10 @@ fn status_and_recovery_match_bin_octi() {
         ("OCTIPUS_RECOVERY_TOKEN", "x"),
     ];
     let b = sb.rust(&["recovery"], &with);
-    assert_eq!(out(&b), out(&sb.octi(&["recovery"], &with)));
+    assert_eq!(
+        sb.answer(&b, &api, &web),
+        saved::saved("ops", "recovery, token variable")
+    );
     assert!(out(&b).contains("set by OCTIPUS_RECOVERY_TOKEN"));
 }
 
@@ -271,47 +281,27 @@ fn stop_matches_bin_octi() {
     let sb = Sandbox::new();
     let (api, web) = (closed_port(), closed_port());
     let vars = [("API_PORT", api.as_str()), ("WEB_PORT", web.as_str())];
-    let norm = |s: String| {
-        s.split("PID ")
-            .enumerate()
-            .map(|(i, part)| {
-                if i == 0 {
-                    part.to_owned()
-                } else {
-                    part.trim_start_matches(|c: char| c.is_ascii_digit())
-                        .to_owned()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("PID N")
-    };
-    let mut outputs = Vec::new();
-    for rust in [false, true] {
-        let backend = Sleeper::start();
+    let run = |stop: &dyn Fn() -> Output| {
+        let mut backend = Sleeper::start();
         std::fs::write(sb.state("backend.pid"), format!("{}\n", backend.pid())).unwrap();
         std::fs::write(sb.state("supervisor.json"), "{}").unwrap();
-        let o = if rust {
-            sb.rust(&["stop"], &vars)
-        } else {
-            sb.octi(&["stop"], &vars)
-        };
-        assert_eq!(o.status.code(), Some(0));
+        let o = stop();
         // The tracked group is gone and the state files with it.
-        let mut backend = backend;
         let status = backend.0.wait().unwrap();
         assert!(!status.success(), "the backend was not signalled");
         for f in ["backend.pid", "supervisor.json"] {
             assert!(!sb.state(f).exists(), "{f} left behind");
         }
-        outputs.push(norm(out(&o)));
-    }
-    assert_eq!(outputs[1], outputs[0]);
-    assert!(outputs[1].contains("Stopping backend (PID N)..."));
-
-    // Nothing to stop.
+        assert!(out(&o).contains(&format!("Stopping backend (PID {})...", backend.pid())));
+        sb.answer(&o, &api, &web)
+    };
     assert_eq!(
-        out(&sb.rust(&["stop"], &vars)),
-        out(&sb.octi(&["stop"], &vars))
+        run(&|| sb.rust(&["stop"], &vars)),
+        saved::saved("ops", "stop")
+    );
+    assert_eq!(
+        sb.answer(&sb.rust(&["stop"], &vars), &api, &web),
+        saved::saved("ops", "stop, nothing running")
     );
 }
 
@@ -320,9 +310,11 @@ fn start_reports_a_backend_that_dies_and_rejects_unknown_targets() {
     let sb = Sandbox::new();
     let (api, web) = (closed_port(), closed_port());
     let vars = [("API_PORT", api.as_str()), ("WEB_PORT", web.as_str())];
-    let a = sb.octi(&["start", "bogus"], &vars);
     let b = sb.rust(&["start", "bogus"], &vars);
-    assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
+    assert_eq!(
+        sb.answer(&b, &api, &web),
+        saved::saved("ops", "start bogus")
+    );
     // `serve` with an invalid setting exits at once: start says so.
     let b = sb.rust(&["start"], &[vars[0], vars[1], ("DB_POOL_SIZE", "0")]);
     assert_eq!(b.status.code(), Some(1));
@@ -359,85 +351,28 @@ fn doctor_json_matches_node() {
         ("LITELLM_URL", ollama.as_str()),
         ("DATABASE_URL", db.as_str()),
     ];
-    let parse = |o: &Output| -> serde_json::Value { serde_json::from_str(&out(o)).unwrap() };
-    // Node's fixed fetch deadlines otherwise turn host startup contention
-    // into different diagnostic answers. Give its formatter an in-memory
-    // transport with the same responses Rust reads from the real HTTP fixture.
-    // Unexpected hosts, methods, paths or query strings still use real fetch.
-    let hook = sb.dir.path().join("doctor-fetch.mjs");
-    let calls = sb.dir.path().join("doctor-fetch-calls");
-    let fixture = serde_json::json!({
-        "/api/health": [200, {}],
-        "/api/health/models": [401, {}],
-        "/api/capabilities": [200, [
-            {"toolId": "browser", "available": true},
-            {"toolId": "mcp", "available": false}
-        ]]
-    });
-    let loader = r"
-        import { appendFileSync } from 'node:fs';
-        const realFetch = globalThis.fetch;
-        const fixtures = __FIXTURES__;
-        globalThis.fetch = async (input, init) => {
-            const u = new URL(input instanceof Request ? input.url : input);
-            if (u.hostname === 'localhost' && u.port === '__PORT__' && !u.search
-                && (init?.method ?? 'GET') === 'GET'
-                && Object.hasOwn(fixtures, u.pathname)) {
-                appendFileSync(__CALLS__, u.pathname + '\n');
-                const [status, body] = fixtures[u.pathname];
-                return new Response(JSON.stringify(body), {
-                    status, headers: { 'content-type': 'application/json' }
-                });
-            }
-            return realFetch(input, init);
-        };
-    "
-    .replace("__FIXTURES__", &fixture.to_string())
-    .replace("__PORT__", &api)
-    .replace(
-        "__CALLS__",
-        &serde_json::to_string(&calls.to_str().unwrap()).unwrap(),
-    );
-    std::fs::write(&hook, loader).unwrap();
-    let options = format!("--import=\"{}\"", hook.display());
-    let mut node_vars = vars.to_vec();
-    node_vars.push(("NODE_OPTIONS", options.as_str()));
-    let a = sb.node("scripts/doctor.ts", &["--json"], &node_vars);
-    let observed = std::fs::read_to_string(calls).unwrap();
-    let mut observed: Vec<_> = observed.lines().collect();
-    observed.sort_unstable();
-    assert_eq!(
-        observed,
-        ["/api/capabilities", "/api/health", "/api/health/models"]
-    );
-    let b = sb.rust(&["doctor", "--json"], &vars);
-    assert_eq!(b.status.code(), a.status.code());
-    let (node, rust) = (parse(&a), parse(&b));
-    // Node-only checks (see doctor.rs); disk space changes between runs.
-    let skip = ["Node runtime", "MCP server", "Local embedding engine"];
-    let shared = |v: &serde_json::Value| -> Vec<serde_json::Value> {
-        v["checks"]
-            .as_array()
+    // The checks both have, without what differs between two runs.
+    let shared = |o: &Output| -> Value {
+        // Node-only checks (see doctor.rs); disk space changes between runs.
+        let skip = ["Node runtime", "MCP server", "Local embedding engine"];
+        let text = sb.answer(o, &api, &closed)["stdout"]
+            .as_str()
             .unwrap()
-            .iter()
-            .filter(|c| !skip.contains(&c["name"].as_str().unwrap()))
-            .map(|c| {
-                let mut c = c.clone();
-                if c["name"] == "Disk space" {
-                    c["detail"] = serde_json::Value::Null;
-                }
-                c
-            })
-            .collect()
+            .to_owned();
+        let mut report: Value = serde_json::from_str(&text).unwrap();
+        let checks = report["checks"].as_array_mut().unwrap();
+        checks.retain(|c| !skip.contains(&c["name"].as_str().unwrap()));
+        for c in checks {
+            if c["name"] == "Disk space" {
+                c["detail"] = Value::Null;
+            }
+        }
+        json!({ "code": o.status.code(), "ok": report["ok"], "checks": report["checks"] })
     };
-    assert_eq!(shared(&rust), shared(&node));
-    assert_eq!(rust["ok"], node["ok"]);
-    // Unknown positional argument: exit 2 on both.
+    let b = sb.rust(&["doctor", "--json"], &vars);
+    assert_eq!(shared(&b), saved::saved("ops", "doctor"));
+    // Unknown positional argument.
     assert_eq!(sb.rust(&["doctor", "x"], &vars).status.code(), Some(2));
-    assert_eq!(
-        sb.node("scripts/doctor.ts", &["x"], &vars).status.code(),
-        Some(2)
-    );
 }
 
 #[test]
@@ -463,8 +398,7 @@ fn remote_setup_sends_what_the_node_wizard_sends() {
         }
     };
     let sb = Sandbox::new();
-    let mut runs = Vec::new();
-    for rust in [false, true] {
+    let run = || {
         let (port, seen) = serve(answer);
         let url = format!("http://127.0.0.1:{port}");
         let vars = [
@@ -477,11 +411,7 @@ fn remote_setup_sends_what_the_node_wizard_sends() {
             ("OCTIPUS_SETUP_IMAGE_MODEL", "gpt-image-1"),
         ];
         let args = ["--remote", url.as_str(), "--non-interactive"];
-        let o = if rust {
-            sb.rust(&[&["setup"][..], &args].concat(), &vars)
-        } else {
-            sb.node("scripts/setup-wizard.ts", &args, &vars)
-        };
+        let o = sb.rust(&[&["setup"][..], &args].concat(), &vars);
         assert_eq!(
             o.status.code(),
             Some(0),
@@ -502,44 +432,22 @@ fn remote_setup_sends_what_the_node_wizard_sends() {
                 (m.clone(), p.clone(), body, c.clone())
             })
             .collect();
-        runs.push((out(&o).replace(&url, "URL"), requests));
-    }
-    assert_eq!(runs[1].1, runs[0].1);
-    assert_eq!(runs[1].0, runs[0].0);
+        json!({ "stdout": out(&o).replace(&url, "URL"), "requests": requests })
+    };
+    let got = run();
+    let want = saved::saved("ops", "remote setup");
+    assert_eq!(got["requests"], want["requests"]);
+    assert_eq!(got["stdout"], want["stdout"]);
     // The session cookie from registration goes along afterwards.
-    assert_eq!(runs[1].1.last().unwrap().3.as_deref(), Some("sid=abc"));
+    assert_eq!(
+        got["requests"].as_array().unwrap().last().unwrap()[3],
+        "sid=abc"
+    );
 }
 
 #[test]
 fn env_file_text_matches_build_env() {
-    let peer = r"
-        const { buildEnv } = await import('./scripts/setup-wizard.ts');
-        const s = { masterKey: 'M', jwtSecret: 'J', sessionSecret: 'S' };
-        for (const cfg of [
-          { storageMode: 'external', databaseUrl: 'postgres://x/y', dataDir: '/d', apiHost: '0.0.0.0', apiPort: '4000' },
-          { storageMode: 'embedded', databaseUrl: '', dataDir: '/home/u/.octipus/data', apiHost: '127.0.0.1', apiPort: '3005' },
-        ]) {
-          console.log(JSON.stringify(buildEnv({ ...cfg, bootstrapProvider: '', bootstrapModel: '', bootstrapApiKey: '', bootstrapBaseUrl: '' }, s)));
-        }
-        process.exit(0);
-    ";
-    let sb = Sandbox::new();
-    let file = sb.dir.path().join("peer.mts");
-    std::fs::write(
-        &file,
-        peer.replace(
-            "./scripts/",
-            &format!("{}/scripts/", node_reference().display()),
-        ),
-    )
-    .unwrap();
-    let o = sb.node(file.to_str().unwrap(), &[], &[]);
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let node: Vec<String> = out(&o)
-        .lines()
-        .filter(|l| l.starts_with('"'))
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
+    let node: Vec<String> = serde_json::from_value(saved::saved("ops", "env files")).unwrap();
     let secrets = octipus_cli::setup::Secrets {
         master_key: "M".into(),
         jwt_secret: "J".into(),
@@ -558,22 +466,15 @@ fn env_file_text_matches_build_env() {
             api_host: host.into(),
             api_port: port.into(),
         };
-        // The third line carries the time it was written.
-        let stamp = n
-            .lines()
-            .nth(2)
-            .unwrap()
-            .trim_start_matches("# Generated by `octi setup` on ")
-            .trim_end_matches('.');
-        assert_eq!(&octipus_cli::setup::build_env(&cfg, &secrets, stamp), n);
+        // The third line carries the time it was written, masked here.
+        assert_eq!(&octipus_cli::setup::build_env(&cfg, &secrets, "<time>"), n);
     }
 }
 
 #[test]
 fn remote_setup_refuses_non_admin_before_any_configuration_write() {
     let sb = Sandbox::new();
-    let mut runs = Vec::new();
-    for rust in [false, true] {
+    let run = || {
         let (port, seen) = serve(|method, path, _| match (method, path) {
             ("GET", "/api/settings/setup-status") => (200, "", r#"{"setupComplete":true}"#.into()),
             ("POST", "/api/auth/login") => (200, "", r#"{"user":{"isAdmin":false}}"#.into()),
@@ -585,11 +486,7 @@ fn remote_setup_refuses_non_admin_before_any_configuration_write() {
             ("OCTIPUS_SETUP_ADMIN_PASS", "fixture-password"),
         ];
         let args = ["--remote", url.as_str(), "--non-interactive"];
-        let o = if rust {
-            sb.rust(&[&["setup"][..], &args].concat(), &vars)
-        } else {
-            sb.node("scripts/setup-wizard.ts", &args, &vars)
-        };
+        let o = sb.rust(&[&["setup"][..], &args].concat(), &vars);
         assert_eq!(o.status.code(), Some(1));
         assert!(
             String::from_utf8_lossy(&o.stderr).contains("Setup requires an administrator account.")
@@ -600,9 +497,9 @@ fn remote_setup_refuses_non_admin_before_any_configuration_write() {
         assert_eq!(requests[0].1, "/api/settings/setup-status");
         assert_eq!(requests[1].0, "POST");
         assert_eq!(requests[1].1, "/api/auth/login");
-        runs.push(requests);
-    }
-    assert_eq!(runs[1], runs[0]);
+        json!(requests)
+    };
+    assert_eq!(run(), saved::saved("ops", "remote setup, not an admin"));
 }
 
 #[test]
@@ -623,9 +520,11 @@ fn restart_rejects_unknown_target_before_stopping_tracked_backend() {
     let mut backend = Sleeper::start();
     let pid = backend.pid();
     std::fs::write(sb.state("backend.pid"), &pid).unwrap();
-    let a = sb.octi(&["restart", "bogus"], &[]);
     let b = sb.rust(&["restart", "bogus"], &[]);
-    assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
+    assert_eq!(
+        sb.answer(&b, "<api>", "<web>"),
+        saved::saved("ops", "restart bogus")
+    );
     assert_eq!(b.status.code(), Some(1));
     assert!(backend.0.try_wait().unwrap().is_none());
     assert_eq!(
@@ -641,14 +540,18 @@ fn logs_select_backend_or_web_and_match_missing_file_messages() {
     let sb = Sandbox::new();
     let vars = [("LOG_FORMAT", "json")];
     for args in [vec!["logs"], vec!["logs", "--web"], vec!["logs", "-w"]] {
-        let a = sb.octi(&args, &vars);
+        let key = format!("{}, no file", args.join(" "));
         let b = sb.rust(&args, &vars);
-        assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
+        assert_eq!(
+            sb.answer(&b, "<api>", "<web>"),
+            saved::saved("ops", &key),
+            "{key}"
+        );
         assert_eq!(b.status.code(), Some(0));
         assert!(out(&b).contains("No log file found"));
     }
     // Emit one finite snapshot instead of leaving a tail follower running.
-    // Real log-file selection and both CLI wrappers remain under test.
+    // Real log-file selection remains under test.
     let tail = sb.dir.path().join("shims/tail");
     std::fs::write(
         &tail,
@@ -663,9 +566,7 @@ fn logs_select_backend_or_web_and_match_missing_file_messages() {
         (vec!["logs", "--web"], "web-fixture\n"),
         (vec!["logs", "-w"], "web-fixture\n"),
     ] {
-        let a = sb.octi(&args, &vars);
         let b = sb.rust(&args, &vars);
-        assert_eq!((b.status.code(), out(&b)), (a.status.code(), out(&a)));
         assert_eq!((b.status.code(), out(&b)), (Some(0), expected.into()));
     }
 }

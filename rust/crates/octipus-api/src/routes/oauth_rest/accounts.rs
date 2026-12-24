@@ -743,7 +743,7 @@ impl From<Failure> for StoreError {
 }
 
 /// `sameBrowser`: equal non-empty hex, compared in constant time.
-fn same_browser(expected: &str, actual: Option<&str>) -> bool {
+pub(crate) fn same_browser(expected: &str, actual: Option<&str>) -> bool {
     let hex = |s: &str| -> Vec<u8> {
         // Buffer.from(s, 'hex') stops at the first bad pair.
         s.as_bytes()
@@ -757,7 +757,7 @@ fn same_browser(expected: &str, actual: Option<&str>) -> bool {
 }
 
 /// `vault.delete`: deactivate and audit.
-async fn deactivate(db: &PgPool, user: &str, id: &str) -> Result<(), Failure> {
+pub(crate) async fn deactivate(db: &PgPool, user: &str, id: &str) -> Result<(), Failure> {
     let hit = sqlx::query(AssertSqlSafe(format!(
         "UPDATE vault SET is_active = false, updated_at = {NOW_MS}
          WHERE id = $1::uuid AND user_id = $2 AND scope = $3::vault_scope"

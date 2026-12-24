@@ -147,6 +147,9 @@ labels reflect blast radius, not contract guarantees.
   Herdr relays on Linux, macOS and Windows via WSL2. It preserves a working
   agent and checks existing Windows bridges in WSL2. Docker users can share
   a socket through an optional Compose overlay.
+  For local launches, startup can also switch from an empty systemd agent or
+  Herdr relay to a desktop agent with identities. Empty-agent warnings include
+  the selected socket path.
 
 - Chat now shows when monitors are waiting to wake the session, when the
   next check is due and when a wake-up is queued. Click the indicator to
@@ -178,6 +181,22 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
+  vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
+  what each vendor asks for. See
+  [Hosted servers](docs/MCP-INTEGRATION.md#hosted-servers).
+
+- **Sign in to remote MCP servers.** Hosted MCP servers that use OAuth now get a
+  **Sign in** button on the MCP page. Octipus finds the sign-in service,
+  registers itself, stores the tokens encrypted and renews them. If a service
+  does not register clients, enter a client ID. See
+  [Sign in to a remote server](docs/MCP-INTEGRATION.md#sign-in-to-a-remote-server).
+
+- **Choose how Antigravity signs in.** Models → Edit offers the Google account, a
+  Gemini API key and Google Cloud (Gemini Enterprise, formerly Vertex AI). The API
+  key saved on the Secrets page now works too, not only `GEMINI_API_KEY`. See
+  [CLI agents](docs/CLI-AGENTS.md#antigravity-sign-in).
+
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
   Off by default: Antigravity ends tool calls after 3 minutes in this mode, which
@@ -196,12 +215,20 @@ labels reflect blast radius, not contract guarantees.
   the time, and you can cancel the wait. See
   [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
 
+- **Keep secrets in 1Password or Bitwarden.** A secret can be a reference
+  (`op://vault/item/field` or `bws://secret-id`); Octipus reads the value when it
+  is used, with an access token from the owner's vault. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden).
 - **Report a problem from the app.** The account menu drafts a GitHub issue with
   the version, default model, recent errors and failed runs. Keys, addresses
   and ids are removed, you read and edit the text, and you submit it on GitHub
   yourself. Octipus sends nothing. See
   [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
 
+- **An agent can ask for a key.** `request_secret` shows a card in the web app:
+  you enter the key, it goes straight into your vault, and the agent only learns
+  that it is there. The card can also allow the API the key is for. See
+  [Authenticated connections](docs/AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key).
 - **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
   the Pipelines and Goals pages and in
   [Which way to get work done](docs/WAYS-TO-WORK.md).
@@ -296,6 +323,21 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- Web and desktop chat show monitor wake-ups as a single expandable line.
+
+- **A message no longer waits for a long command or for subagents.** Claude Code
+  (2.1.286 or later) now reads your message within a few seconds, also during a
+  long shell command, which continues in the background. An agent that waits for
+  its subagents is woken by your message, on every model, and its subagents keep
+  running. A message an agent sends to its subagent reaches a subagent on a vendor
+  CLI during its run, not after it. See
+  [CLI agents](docs/CLI-AGENTS.md).
+
+- A message to a running agent no longer ends its work when no turn limit is set
+  (`agent.maxIterations` 0, the default). It turned the missing limit into a limit
+  of zero: a vendor CLI was stopped with "CLI agent exceeded its turn limit", and
+  a turn on an API model hung.
 
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.

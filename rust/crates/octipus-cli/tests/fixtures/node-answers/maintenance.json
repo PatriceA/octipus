@@ -1,0 +1,79 @@
+{
+  "after rotate-vault-keys": {
+    "00000000-0000-4000-8000-00000000000a": [
+      2,
+      "alpha"
+    ],
+    "00000000-0000-4000-8000-00000000000b": [
+      2,
+      "beta"
+    ],
+    "00000000-0000-4000-8000-00000000000c": [
+      2,
+      "gamma"
+    ],
+    "00000000-0000-4000-8000-00000000000d": [
+      2,
+      null
+    ],
+    "00000000-0000-4000-8000-00000000000e": [
+      2,
+      "delta"
+    ],
+    "00000000-0000-4000-8000-00000000000f": [
+      2,
+      null
+    ]
+  },
+  "after rotate-master-key": {
+    "00000000-0000-4000-8000-00000000000a": [
+      2,
+      "alpha"
+    ],
+    "00000000-0000-4000-8000-00000000000b": [
+      2,
+      "beta"
+    ],
+    "00000000-0000-4000-8000-00000000000c": [
+      2,
+      "gamma"
+    ],
+    "00000000-0000-4000-8000-00000000000d": [
+      2,
+      null
+    ],
+    "00000000-0000-4000-8000-00000000000e": [
+      2,
+      null
+    ],
+    "00000000-0000-4000-8000-00000000000f": [
+      2,
+      "eps"
+    ]
+  },
+  "backfill-topic-roles": {
+    "report": "  m1: {} → {\"chat\":\"primary\"}\n  m2: {\"chat\":\"primary\"} → {}\n  m3: {\"coding\":\"backup\"} → {\"coding\":\"primary\",\"research\":\"primary\"}\n\nBackfill complete: 3 updated, 1 unchanged.",
+    "roles": [
+      [
+        "M0",
+        "{\"vision\": \"primary\"}"
+      ],
+      [
+        "m1",
+        "{\"chat\": \"primary\"}"
+      ],
+      [
+        "m2",
+        "{}"
+      ],
+      [
+        "m3",
+        "{\"coding\": \"primary\", \"research\": \"primary\"}"
+      ]
+    ]
+  },
+  "check-embedding-drift": {
+    "code": 1,
+    "stdout": "[embeddings] empty — nothing to check.\n[memories] DRIFT — 2 distinct embedding_version values:\n  - a/2  2 rows\n  - b/2  1 rows\n[memories] Remediation: pick the canonical version, delete the rest, and re-index the affected source rows. Different vector spaces don't cross-compare.\n"
+  }
+}

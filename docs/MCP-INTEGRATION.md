@@ -213,6 +213,59 @@ not the internal behavior or isolation of an external MCP server.
 Go to **Settings → MCP** to add, enable/disable, connect, and disconnect MCP servers.
 Expand a connected server to set its exposure, and the exposure of each tool.
 
+### Hosted servers
+
+**Browse** on the MCP servers page lists servers that vendors run themselves,
+such as Notion, Linear, Sentry or GitHub. **Add** adds one; then choose
+**Sign in** on its card. Each entry names what the vendor asks for, for example
+a client ID that you create there, and links its documentation. Agents send
+their requests to the vendor, under the vendor's terms. A connected server from
+the list shows example questions when you expand it.
+
+The list is [`src/shared/mcp-catalog.json`](../src/shared/mcp-catalog.json). It
+comes from the vendors' public documentation and ships with Octipus. A weekly
+job (`.github/workflows/mcp-catalog.yml`) asks every server for its public
+sign-in metadata with the code that also signs in, and registers nothing.
+
+To add an entry, use the address in the vendor's own documentation. `signIn` is
+`oauth`, `client` (needs an own client ID), `token` (a fixed token), `optional`
+or `none`.
+
+### Sign in to a remote server
+
+Many hosted MCP servers have no token to copy; you sign in to them in the
+browser. Add the server with its URL and without an Authorization header, then
+choose **Sign in** on its card. Octipus finds the sign-in service of the server,
+registers itself there and opens the sign-in in a window. The tokens are stored
+encrypted and renewed while the server is in use.
+
+- The sign-in belongs to the server, so everyone who may use the server acts
+  with the account that signed in. For separate accounts, add the server more
+  than once.
+- **Sign in again** appears when the service no longer renews the sign-in, or
+  when a tool needs more permissions. The error names them, and the next sign-in
+  asks for them.
+- **Sign out** (the door icon) disconnects the server, asks the service to
+  revoke the tokens and deletes them. Deleting the server does the same.
+- Some servers also work without a sign-in, with less access. **Sign in** then
+  appears after you disconnect the server.
+- The tokens go only to the address you signed in for. If you change the URL,
+  sign in again.
+
+| Message | What to do |
+|---|---|
+| The service does not register Octipus by itself, or refused to | Create a client (often called "OAuth app") at the vendor, allow the redirect address that the dialog shows, and enter its client ID and secret |
+| The sign-in service does not accept the client ID or its secret | Choose **Use another client ID** in the dialog |
+| It does not accept the address it would send you back to | Set the public address of Octipus (`oauth.publicUrl`) to its `https` address, or enter a client that allows the shown address |
+| Sign-in services send people back only to an https address or to their own machine | You opened Octipus at a plain `http` address in your network. Open it at `localhost` on the machine it runs on, or put it behind `https` and set `oauth.publicUrl` |
+| The sign-in ended in another browser or at another address | Start and finish in one browser, and open Octipus at the address in `oauth.publicUrl` |
+
+The return address is `<oauth.publicUrl>/api/auth/oauth/mcp_<service>/callback`,
+a different one for each sign-in service; the dialog shows it. Without
+`oauth.publicUrl` it is the `https` address of the page, or `localhost` with the
+port of the API. A public server cannot send Octipus to addresses in your local
+network.
+
 ### Import from Claude Code, Codex or Cursor
 
 **Import** on the MCP servers page (also linked in the [setup guide](ONBOARDING.md))

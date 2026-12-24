@@ -1,10 +1,11 @@
+//! The collaboration wire format against Yjs: documents, updates, admission
+//! and text merges must read and answer as Node's Yjs and hub did (saved
+//! answers, `fixtures/node-yjs-v1.json` included), so existing documents and
+//! browsers keep working.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
-use std::io::Write;
-use std::process::{Command, Stdio};
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -13,56 +14,8 @@ use serde_json::{Value, json};
 use yrs::StateVector;
 use yrs::updates::decoder::Decode;
 
-// Keep subprocess cleanup active if writing its request panics.
-struct PeerProcess(Option<std::process::Child>);
-
-impl Drop for PeerProcess {
-    fn drop(&mut self) {
-        if let Some(child) = self.0.as_mut() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
-fn peer(request: &Value) -> Value {
-    let mut process = PeerProcess(None);
-    // tsx and yjs come from the frozen Node reference, which runs its copy of the peer.
-    let reference = node_reference();
-    let child = Command::new("node")
-        .current_dir(&reference)
-        .args(["--import", "tsx"])
-        .env("TSX_TSCONFIG_PATH", reference.join("tsconfig.json"))
-        .arg(reference.join("rust/crates/octipus-collab/tests/yjs-peer.mjs"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start installed Node Yjs peer");
-    process.0 = Some(child);
-    let mut stdin = process
-        .0
-        .as_mut()
-        .expect("peer process")
-        .stdin
-        .take()
-        .expect("peer stdin");
-    stdin
-        .write_all(&serde_json::to_vec(request).expect("request JSON"))
-        .expect("write peer request");
-    drop(stdin);
-    let output = process
-        .0
-        .take()
-        .expect("peer process")
-        .wait_with_output()
-        .expect("collect peer");
-    assert!(
-        output.status.success(),
-        "Yjs peer failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("peer JSON")
+fn fixtures() -> Value {
+    serde_json::from_str(include_str!("fixtures/node-yjs-v1.json")).unwrap()
 }
 
 fn bytes(value: &Value) -> Vec<u8> {
@@ -73,7 +26,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 
 #[test]
 fn admission_matches_node_on_hidden_content_and_plain_text() {
-    let cases = peer(&json!({"op": "admission"}));
+    let cases = saved::saved("wire", "admission");
     for case in cases.as_array().unwrap() {
         let problem = octipus_collab::wire::text_only_update_problem(&bytes(&case["update"]));
         assert_eq!(
@@ -143,7 +96,7 @@ fn text_merge_and_splices_match_node_on_repeated_lines_unicode_and_conflicts() {
     ] {
         cases.push(json!({"base":base, "current":current, "next":next}));
     }
-    let expected = peer(&json!({"op":"merge", "cases":cases}));
+    let expected = saved::saved("wire", "merge");
     assert_eq!(expected.as_array().unwrap().len(), cases.len());
     for (input, output) in cases.iter().zip(expected.as_array().unwrap()) {
         let base = input["base"].as_str().unwrap();
@@ -161,8 +114,8 @@ fn text_merge_and_splices_match_node_on_repeated_lines_unicode_and_conflicts() {
 }
 
 #[test]
-fn recorded_node_fixture_remains_readable_without_node() {
-    let fixtures: Value = serde_json::from_str(include_str!("fixtures/node-yjs-v1.json")).unwrap();
+fn updates_arriving_last_first_merge_as_in_node() {
+    let fixtures = fixtures();
     let mut rust = Document::new("");
     rust.apply_update(&bytes(&fixtures["seed"]["state"]))
         .unwrap();
@@ -177,21 +130,22 @@ fn recorded_node_fixture_remains_readable_without_node() {
 }
 
 #[test]
-fn node_seed_is_read_by_yrs_and_yrs_state_is_read_by_node() {
-    let fixtures = peer(&json!({"op": "fixtures"}));
+fn node_seed_is_read_and_written_back_as_node_read_it() {
+    let fixtures = fixtures();
     let mut rust = Document::new("");
     rust.apply_update(&bytes(&fixtures["seed"]["state"]))
         .expect("Node seed");
     assert_eq!(rust.body(), fixtures["seed"]["body"].as_str().unwrap());
-    let node =
-        peer(&json!({"op": "apply", "state": STANDARD.encode(rust.state()), "update": "AAA="}));
+    // Node read exactly these bytes.
+    let node = saved::saved("wire", "state Node read");
+    assert_eq!(rust.state(), bytes(&node["state"]));
     assert_eq!(node["body"], fixtures["seed"]["body"]);
     assert_eq!(bytes(&node["vector"]), rust.state_vector());
 }
 
 #[test]
 fn node_concurrent_updates_converge_in_both_arrival_orders_and_replay_is_idempotent() {
-    let fixtures = peer(&json!({"op": "fixtures"}));
+    let fixtures = fixtures();
     for order in [
         ["first", "second", "concurrent"],
         ["concurrent", "second", "first"],
@@ -218,7 +172,7 @@ fn node_concurrent_updates_converge_in_both_arrival_orders_and_replay_is_idempot
 
 #[test]
 fn pending_node_update_waits_for_missing_predecessor() {
-    let fixtures = peer(&json!({"op": "fixtures"}));
+    let fixtures = fixtures();
     let mut rust = Document::new("");
     rust.apply_update(&bytes(&fixtures["second"]))
         .expect("out of order");
@@ -232,24 +186,36 @@ fn pending_node_update_waits_for_missing_predecessor() {
     assert_eq!(rust.body(), fixtures["merged"]["body"].as_str().unwrap());
 }
 
+/// A document seeded by Rust, edited by Node: Rust reads the edit, and sends
+/// a reconnecting Node the bytes that Node read back to the same text.
 #[test]
 fn node_edits_rust_seed_with_utf16_offsets_and_rust_reconnect_delta_applies_in_node() {
-    let mut rust = Document::new("start 🦀 end\r\nnext\rline");
-    let original = rust.state();
-    let original_vector = rust.state_vector();
-    let node = peer(&json!({"op": "edit", "state": STANDARD.encode(&original)}));
-    rust.apply_update(&bytes(&node["delta"]))
+    const TEXT: &str = "start 🦀 end\r\nnext\rline";
+    let saved = saved::saved("wire", "edit");
+    let mut rust = Document::new("");
+    rust.apply_update(&bytes(&saved["seed"])).unwrap();
+    let vector = rust.state_vector();
+
+    // A new seed has the saved one's bytes, but for its random client id:
+    // the vector is one client, its id and its clock (one byte here).
+    let without = |state: &[u8], vector: &[u8]| {
+        let id = &vector[1..vector.len() - 1];
+        let at = state.windows(id.len()).position(|w| w == id).unwrap();
+        [&state[..at], &state[at + id.len()..]].concat()
+    };
+    let fresh = Document::new(TEXT);
+    assert_eq!(
+        without(&fresh.state(), &fresh.state_vector()),
+        without(&bytes(&saved["seed"]), &vector)
+    );
+
+    rust.apply_update(&bytes(&saved["nodeDelta"]))
         .expect("Node edit");
     assert_eq!(rust.body(), "start 🐙 end\nnext\nline");
-    assert_eq!(rust.body(), node["body"].as_str().unwrap());
-    let delta = rust
-        .update_since(&original_vector)
-        .expect("reconnect vector");
-    let replay = peer(
-        &json!({"op": "apply", "state": STANDARD.encode(original), "update": STANDARD.encode(delta)}),
-    );
-    assert_eq!(replay["body"], node["body"]);
-    assert_eq!(bytes(&replay["vector"]), rust.state_vector());
+    assert_eq!(rust.body(), saved["body"].as_str().unwrap());
+    let delta = rust.update_since(&vector).expect("reconnect vector");
+    assert_eq!(delta, bytes(&saved["rustDelta"]));
+    assert_eq!(rust.state_vector(), bytes(&saved["vector"]));
 }
 
 #[test]

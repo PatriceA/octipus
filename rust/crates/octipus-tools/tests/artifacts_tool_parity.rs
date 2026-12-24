@@ -649,6 +649,8 @@ async fn rust_with(db: &PgPool, root: &Path, host: Host, ops: &[Value]) -> Vec<V
     ));
     let mut answers = Vec::new();
     for op in ops {
+        // Lists are sorted by times in whole milliseconds: no two calls may share one.
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
         let ctx = context(&op["ctx"]);
         *host.role.lock().unwrap() = op["ctx"]["space"]["role"].as_str().unwrap_or("").into();
         let (g, name, args) = (

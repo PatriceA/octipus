@@ -1290,6 +1290,25 @@ async fn chat_approvals_are_answered_by_typed_replies_and_queued_prompts_follow_
     let turns = rig.requested.lock().unwrap().len();
     assert_eq!(turns, 0, "the reply started no agent turn");
 
+    // A secret is not given by a "yes" in the chat, but a "no" declines it.
+    let secret = {
+        let state = Arc::clone(&rig.state);
+        let session = session.clone();
+        tokio::spawn(async move {
+            let args = json!({ "name": "weather-key", "reason": "For the forecast" });
+            let args = args.as_object().unwrap();
+            let who = [USER, &*session, "agent-68"];
+            crate::secret_requests::request(&state, who, args, CancellationToken::new()).await
+        })
+    };
+    wait_for("Reply **no** to decline").await;
+    reply("yes").await;
+    wait_for("Enter it in the Octipus web app, not here").await;
+    assert!(!secret.is_finished());
+    reply("no").await;
+    let told = secret.await.unwrap().unwrap();
+    assert!(told.contains("\"stored\":false"), "{told}");
+
     // A queued prompt whose request stopped waiting is dropped, not sent.
     let gone: String = sqlx::query_scalar(
         "INSERT INTO channel_deliveries (user_id, channel_type, channel_id, content, kind, meta, attempts, next_attempt_at)
