@@ -763,6 +763,8 @@ impl Checked {
         };
         let target = text(&Path::new(&self.repo.common_dir).join("config"));
         let write = |args: &[&str]| {
+            // git follows a link here, and one may have come since.
+            read_file(&open_dir(Path::new(&self.repo.common_dir))?, "config")?;
             let args: Vec<String> = ["config", "--file", &target]
                 .iter()
                 .chain(args)

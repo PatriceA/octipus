@@ -749,6 +749,29 @@ mod tests {
         );
     }
 
+    /// What git recorded is not written through a link that took the place of
+    /// the repository's file.
+    #[test]
+    fn a_kept_setting_follows_no_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, other) = (dir.path().join("repo"), dir.path().join("other"));
+        planted(&repo, "");
+        let guard = open(&repo, false).unwrap();
+        let (args, vars) = guard
+            .run(0, &["config", "branch.x.remote", "origin"], false)
+            .unwrap();
+        // As a push that sets the upstream, which writes to the copy.
+        ask(repo.to_str().unwrap(), &args, &vars).unwrap();
+        std::fs::write(&other, "[user]\n\tname = t\n").unwrap();
+        let config = repo.join(".git/config");
+        std::fs::remove_file(&config).unwrap();
+        std::os::unix::fs::symlink(&other, &config).unwrap();
+        let refused = guard.settle().unwrap_err();
+        assert!(refused.contains("it is a link"), "{refused}");
+        let kept = std::fs::read_to_string(&other).unwrap();
+        assert_eq!(kept, "[user]\n\tname = t\n");
+    }
+
     #[test]
     fn comparing_branches_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
