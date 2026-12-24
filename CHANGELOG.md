@@ -69,8 +69,9 @@ labels reflect blast radius, not contract guarantees.
 - In a host execution environment, the git tool now makes the same checks as
   without one, with the folders of that environment: the whole repository,
   submodules, clone sources and destinations, and remotes on this machine must
-  lie in them. With account authority, every folder stays allowed. Update installs
-  with several users.
+  lie in them. With account authority, every folder stays allowed. In sandbox and
+  SSH environments, the settings of a repository there that a pull or clone reads
+  from are now checked as well, as for a push. Update installs with several users.
 
 - `github repo_clone` follows the rules of the git tool for its destination: a
   relative path starts in the chat's project or workspace files instead of the

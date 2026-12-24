@@ -1308,6 +1308,12 @@ fn told(guard: &Guard, at: usize, dir: &str, args: &[&str]) -> Result<String, To
         .map_err(|said| ToolError::Failed(guard.shown(&said)))
 }
 
+/// [`told`] behind the boundary of an execution environment.
+fn told_in_environment(cwd: Option<&str>, args: &[&str]) -> Result<String, ToolError> {
+    let full = hardened(args.iter().map(|a| (*a).to_owned()));
+    run_git(&full, cwd, &[plain_words()], false, true).map(|out| js::trim(&out).to_owned())
+}
+
 /// Every git run in a judged repository: it takes only the listed settings
 /// of the repository. `lazy`: git's options for a run that may fetch what a
 /// partial clone misses ([`promisors`]).
@@ -1351,14 +1357,16 @@ impl Call<'_> {
         if let Some(guard) = &self.guard {
             return guarded(guard, self.place(), args, reach, &self.lazy);
         }
-        self.run_behind_boundary(args, reach, false)
+        self.run_behind_boundary(args, reach)
     }
 
-    /// What git says for a decision of this server ([`told`]).
+    /// What git says for a decision of this server ([`told`]). In an
+    /// environment with a boundary of its own the questions start no program
+    /// and connect nowhere, whatever the repository configures.
     fn told(&self, args: &[&str]) -> Result<String, ToolError> {
         match &self.guard {
             Some(guard) => told(guard, 0, self.place(), args),
-            None => self.run_behind_boundary(args, Reach::Nowhere, true),
+            None => told_in_environment(self.cwd, args),
         }
     }
 
@@ -1372,12 +1380,7 @@ impl Call<'_> {
     }
 
     /// A git run in an execution environment with a boundary of its own.
-    fn run_behind_boundary(
-        &self,
-        args: &[&str],
-        reach: Reach,
-        whole: bool,
-    ) -> Result<String, ToolError> {
+    fn run_behind_boundary(&self, args: &[&str], reach: Reach) -> Result<String, ToolError> {
         let entries = environment_config(self.cwd)?;
         let network = match reach {
             Reach::Nowhere => false,
@@ -1390,9 +1393,7 @@ impl Call<'_> {
                 .into_iter()
                 .chain(args.iter().map(|s| (*s).to_owned())),
         );
-        let words = [plain_words()];
-        let vars = if whole { &words[..] } else { &[] };
-        run_git(&full, self.cwd, vars, network, whole).map(|out| js::trim(&out).to_owned())
+        run_git(&full, self.cwd, &[], network, false).map(|out| js::trim(&out).to_owned())
     }
 
     /// The URLs git contacts for `remote`, as git resolves them after
@@ -1686,6 +1687,8 @@ impl Call<'_> {
         if let Some(fs) = &self.files {
             self.clone_here(fs, args, &url, &path)?;
         } else {
+            let service = self.environment_service("upload-pack", std::slice::from_ref(&url))?;
+            args.extend(service.map(|s| s.option));
             args.extend(["--".to_owned(), url.clone()]);
             args.extend(dest);
             self.judge_remote(false, &url)?;
@@ -1764,10 +1767,7 @@ impl Call<'_> {
     fn service_option(&self, push: bool, remote: &str) -> Result<Option<Service>, ToolError> {
         let service = if push { "receive-pack" } else { "upload-pack" };
         let (Some(fs), Some(guard)) = (&self.files, &self.guard) else {
-            if !push {
-                return Ok(None);
-            }
-            return environment_service(service, self.cwd, &self.remote_urls(push, remote)?);
+            return self.environment_service(service, &self.remote_urls(push, remote)?);
         };
         let Ok(repo) = guard.repository() else {
             // git says so itself.
@@ -1786,6 +1786,98 @@ impl Call<'_> {
         let sources = local_sources(fs, base, self.remote_urls(push, remote)?, push)?;
         Service::new(service, sources)
     }
+
+    /// [`Service`] in an execution environment with a boundary of its own, for
+    /// the paths among `urls`.
+    fn environment_service(
+        &self,
+        name: &str,
+        urls: &[String],
+    ) -> Result<Option<Service>, ToolError> {
+        let local: Vec<&String> = urls.iter().filter(|u| local_push_url(u)).collect();
+        if local.is_empty() {
+            return Ok(None);
+        }
+        let cwd = || {
+            let requested = self.cwd.map(|c| Value::String(c.to_owned()));
+            crate::environment::resolve_environment_cwd(requested.as_ref(), self.ctx)
+                .map(Option::unwrap_or_default)
+        };
+        // git goes to the top of the work tree before it reads a path; a clone
+        // and a bare repository stay where they are.
+        let base = if self.clones {
+            cwd()?
+        } else {
+            match told_in_environment(self.cwd, &["rev-parse", "--show-toplevel"]) {
+                Err(e) if e.message().contains("must be run in a work tree") => cwd()?,
+                top => top?,
+            }
+        };
+        let mut options = Vec::new();
+        for url in local {
+            options.extend(environment_source(&base, url)?);
+        }
+        let git: Vec<String> = std::iter::once("git".to_owned())
+            .chain(hardened(options))
+            .chain(std::iter::once(name.to_owned()))
+            .map(|a| shell_quote(&a))
+            .collect();
+        let offline = NO_NETWORK.map(|(name, value)| format!("{name}={value}"));
+        Ok(Some(Service {
+            option: format!("--{name}={} {}", offline.join(" "), git.join(" ")),
+            _sources: Vec::new(),
+        }))
+    }
+}
+
+/// The options that switch off what the repository at `url`, a path from
+/// `base` or a `file:` URL, configures behind an environment's boundary.
+fn environment_source(base: &str, url: &str) -> Result<Vec<String>, ToolError> {
+    let path = if scheme_before(url, "://").is_some() {
+        repository::file_url_path(url).map_err(not_executed)?
+    } else {
+        url.to_owned()
+    };
+    // Links are there, not here: what a later `..` leaves is not known.
+    let up = |part: &&str| matches!(*part, "" | "." | "..");
+    if path.split('/').skip_while(up).any(|part| part == "..") || path.starts_with('~') {
+        return Err(not_executed(format!(
+            "{url} cannot be checked in this environment; use an absolute path without \"..\""
+        )));
+    }
+    let path = resolve(&[base, &path]);
+    // git tries the name with `.git` too, and looks for no repository above.
+    let ask = [
+        "rev-parse",
+        "--git-dir",
+        "--is-inside-work-tree",
+        "--show-prefix",
+    ];
+    let itself = match told_in_environment(Some(&path), &ask) {
+        // A folder below the top of a work tree has a prefix as well.
+        Ok(said) => {
+            matches!(said.split('\n').next(), Some("." | ".git")) || said.ends_with("\ntrue")
+        }
+        Err(e) => {
+            // A bundle configures nothing.
+            let heads = ["bundle", "list-heads", &path];
+            return match told_in_environment(Some(base), &heads) {
+                Ok(_) => Ok(Vec::new()),
+                Err(_) => Err(e),
+            };
+        }
+    };
+    if !itself {
+        return Err(not_executed(format!(
+            "{url} is not a git repository itself; name its folder in full"
+        )));
+    }
+    judge(&environment_config(Some(&path))?, false).map_err(|keys| {
+        not_executed(format!(
+            "The repository {path} on this machine: {}",
+            refusal(&keys)
+        ))
+    })
 }
 
 /// The repositories on this machine among `urls`, by the path git gives its
@@ -1907,45 +1999,6 @@ impl Service {
             _sources: sources.into_iter().map(|(_, s)| s).collect(),
         }))
     }
-}
-
-/// [`Service`] in an execution environment with a boundary of its own, for
-/// the paths among `urls`.
-fn environment_service(
-    name: &str,
-    cwd: Option<&str>,
-    urls: &[String],
-) -> Result<Option<Service>, ToolError> {
-    let mut options = Vec::new();
-    let mut local = false;
-    for url in urls.iter().filter(|u| local_push_url(u)) {
-        let path = if scheme_before(url, "://").is_some() {
-            repository::file_url_path(url).map_err(not_executed)?
-        } else {
-            resolve(&[cwd.unwrap_or(""), url])
-        };
-        local = true;
-        let entries = environment_config(Some(&path))?;
-        options.extend(judge(&entries, false).map_err(|keys| {
-            not_executed(format!(
-                "The repository {path} on this machine: {}",
-                refusal(&keys)
-            ))
-        })?);
-    }
-    if !local {
-        return Ok(None);
-    }
-    let git: Vec<String> = std::iter::once("git".to_owned())
-        .chain(hardened(options))
-        .chain(std::iter::once(name.to_owned()))
-        .map(|a| shell_quote(&a))
-        .collect();
-    let offline = NO_NETWORK.map(|(name, value)| format!("{name}={value}"));
-    Ok(Some(Service {
-        option: format!("--{name}={} {}", offline.join(" "), git.join(" ")),
-        _sources: Vec::new(),
-    }))
 }
 
 fn process_directory() -> Result<String, ToolError> {

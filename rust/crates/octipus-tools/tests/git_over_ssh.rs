@@ -137,6 +137,7 @@ fn child() {
     };
     let t = World { root, ran, ctx };
     pushes(&t);
+    sources(&t);
     denials(&t);
 }
 
@@ -171,6 +172,91 @@ fn pushes(t: &World) {
     let args = json!({"path": "work", "remote": "../hub.git", "branch": "main:new"});
     t.run(&Git::new(), "push", &args).unwrap();
     assert!(!t.ran.exists());
+}
+
+/// The repository that is judged is the one git opens for the path, for a
+/// pull and a clone as for a push.
+fn sources(t: &World) {
+    let made = "[made]\n\tup = 1\n";
+    let refused = |name: &str, args: &Value| {
+        let said = t.run(&Git::new(), name, args);
+        assert!(
+            matches!(&said, Err(ToolError::NotExecuted(m)) if m.contains("made.up")),
+            "{name} {args}: {said:?}"
+        );
+    };
+    t.configure("");
+    let other = t.root.join("other.git/config");
+    let plain = std::fs::read_to_string(&other).unwrap();
+    std::fs::write(&other, format!("{plain}{made}")).unwrap();
+    // From a folder below the top the path still counts from the top.
+    std::fs::create_dir(t.root.join("work/deep")).unwrap();
+    git(
+        &t.root,
+        &["clone", "-q", "--bare", "work", "work/other.git"],
+    );
+    refused(
+        "push",
+        &json!({"path": "work/deep", "remote": "../other.git", "branch": "main:b"}),
+    );
+    for (name, args) in [
+        (
+            "push",
+            json!({"path": "work", "remote": "../other.git", "branch": "main:b"}),
+        ),
+        (
+            "pull",
+            json!({"path": "work", "remote": "../other.git", "branch": "main"}),
+        ),
+        ("clone", json!({"path": "copied", "url": "../other.git"})),
+    ] {
+        refused(name, &args);
+    }
+    // git finds `other.git` for this one, not what the folder lies in.
+    std::fs::create_dir(t.root.join("other")).unwrap();
+    git(&t.root, &["init", "-q"]);
+    let near = json!({"path": "work", "remote": "../other", "branch": "main:b"});
+    let said = t.run(&Git::new(), "push", &near);
+    assert!(matches!(&said, Err(ToolError::NotExecuted(_))), "{said:?}");
+    std::fs::remove_dir_all(t.root.join(".git")).unwrap();
+    std::fs::write(other, plain).unwrap();
+
+    // Ordinary use.
+    git(
+        &t.root,
+        &[
+            "-C",
+            "work",
+            "bundle",
+            "create",
+            "-q",
+            "../all.bundle",
+            "main",
+        ],
+    );
+    for (name, args) in [
+        (
+            "push",
+            json!({"path": "work/deep", "remote": "../other.git", "branch": "main:b"}),
+        ),
+        (
+            "pull",
+            json!({"path": "work", "remote": "../other.git", "branch": "main"}),
+        ),
+        (
+            "pull",
+            json!({"path": "work", "remote": "../all.bundle", "branch": "main"}),
+        ),
+        ("clone", json!({"path": "one", "url": "../other.git"})),
+        ("clone", json!({"path": "two", "url": "../all.bundle"})),
+        (
+            "clone",
+            json!({"path": "three", "url": t.root.join("work")}),
+        ),
+    ] {
+        let said = t.run(&Git::new(), name, &args);
+        assert!(said.is_ok(), "{name} {args}: {said:?}");
+    }
 }
 
 /// Every address git would connect to is judged, by the name and in the
