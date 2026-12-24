@@ -432,7 +432,7 @@ async fn failed_and_unknown_tools_publish_errors_and_persist_transcripts_before_
             (
                 "unknown".into(),
                 "missing".into(),
-                Err("Tool not found: missing".into())
+                Err("Tool not found: missing. Call only the tools you were given.".into())
             ),
         ]
     );
@@ -454,7 +454,7 @@ async fn failed_and_unknown_tools_publish_errors_and_persist_transcripts_before_
         observations[0].event.data,
         json!({"results": [
             {"toolCallId": "failed", "result": null, "error": "invalid input"},
-            {"toolCallId": "unknown", "result": null, "error": "Tool not found: missing"},
+            {"toolCallId": "unknown", "result": null, "error": "Tool not found: missing. Call only the tools you were given."},
         ]})
     );
     assert_eq!(rig.runner.manager.running_count(), 0);

@@ -31,8 +31,8 @@ use crate::compaction::{
     truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
 use crate::guards::{
-    FailureStreak, GuardAction, StreakVerdict, block_response, guard_input, guard_output,
-    strip_swarm_scaffolding,
+    FailureStreak, GuardAction, RepeatedFailures, StreakVerdict, block_response, guard_input,
+    guard_output, strip_swarm_scaffolding,
 };
 use crate::model::ChatModel;
 use crate::prompt::{assemble_system_prompt, build_pre_hook_volatile_parts};
@@ -100,6 +100,9 @@ pub enum RunEnd {
     Blocked,
     /// The iteration budget ran out; the text is the graceful summary.
     IterationLimit,
+    /// The model answered after a streak of failed tool rounds without a
+    /// success since: the text explains why, the task is not done.
+    GaveUp,
 }
 
 /// The result of one turn.
@@ -264,6 +267,9 @@ pub struct Agent<M> {
     tools_disabled: bool,
     billable: u64,
     failures: FailureStreak,
+    repeats: RepeatedFailures,
+    /// Hashes of the last request's parts, to log where the next one changes.
+    last_shape: std::sync::Mutex<Vec<u64>>,
     handle: Option<Arc<AgentHandle>>,
     usage_sink: Option<UsageSink>,
     tool_sink: Option<ToolSink>,
@@ -315,6 +321,8 @@ impl<M: ChatModel> Agent<M> {
             tools_disabled: false,
             billable: 0,
             failures: FailureStreak::default(),
+            repeats: RepeatedFailures::default(),
+            last_shape: std::sync::Mutex::default(),
             handle: None,
             usage_sink: None,
             tool_sink: None,
@@ -552,6 +560,7 @@ impl<M: ChatModel> Agent<M> {
             tools: self.tool_specs(),
             ..Request::default()
         };
+        self.log_prompt_shape(&request);
         let Some(log) = &self.log else {
             return self.model.complete(&request).await;
         };
@@ -568,8 +577,102 @@ impl<M: ChatModel> Agent<M> {
         }
     }
 
+    /// One line per model call: estimated tokens by section and the first
+    /// part that changed since the previous call (a prompt-cache miss from
+    /// there on). Sizes and positions only, never content.
+    // ponytail: sections in system, tools, history order, as most chat
+    // templates render them; a template that moves tools shifts the offset.
+    fn log_prompt_shape(&self, request: &Request) {
+        use std::hash::{Hash, Hasher};
+        let hash = |s: &str| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            s.hash(&mut h);
+            h.finish()
+        };
+        let leads = request
+            .messages
+            .iter()
+            .take_while(|m| m.role == Role::System)
+            .count();
+        let mut tools = String::new();
+        for t in &request.tools {
+            let _ = std::fmt::Write::write_fmt(
+                &mut tools,
+                format_args!("{}{}{}", t.name, t.description, t.parameters),
+            );
+        }
+        let message = |m: &Message| format!("{:?}{}{:?}", m.role, m.content, m.tool_calls);
+        // (label, tokens, hash) in render order.
+        let mut parts: Vec<(&str, usize, u64)> = Vec::new();
+        for m in &request.messages[..leads] {
+            let text = message(m);
+            parts.push(("system", estimate_tokens(&m.content), hash(&text)));
+        }
+        parts.push(("tools", estimate_tokens(&tools), hash(&tools)));
+        for m in &request.messages[leads..] {
+            let text = message(m);
+            parts.push(("history", calculate_total_tokens([m]), hash(&text)));
+        }
+        let shape: Vec<u64> = parts.iter().map(|p| p.2).collect();
+        let previous = std::mem::replace(
+            &mut *self
+                .last_shape
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            shape.clone(),
+        );
+        let changed = shape
+            .iter()
+            .zip(&previous)
+            .position(|(a, b)| a != b)
+            .or_else(|| (previous.len() > shape.len()).then_some(shape.len()));
+        let sum =
+            |label: &str| -> usize { parts.iter().filter(|p| p.0 == label).map(|p| p.1).sum() };
+        let (changed_part, changed_at) = match changed {
+            Some(i) => (
+                parts.get(i).map_or("end", |p| p.0),
+                parts[..i.min(parts.len())]
+                    .iter()
+                    .map(|p| p.1)
+                    .sum::<usize>(),
+            ),
+            None => ("none", parts.iter().map(|p| p.1).sum()),
+        };
+        tracing::info!(
+            model = %request.model,
+            system_tokens = sum("system"),
+            tools_tokens = sum("tools"),
+            tools = request.tools.len(),
+            history_tokens = sum("history"),
+            messages = request.messages.len(),
+            first_call = previous.is_empty(),
+            changed_part,
+            changed_at_tokens = changed_at,
+            "agent: prompt shape"
+        );
+    }
+
     fn unknown_tool(&self, name: &str) -> Result<String, String> {
-        let out = Err(format!("Tool not found: {name}"));
+        // The nearest advertised names, so the next call can be a real one.
+        let words: Vec<&str> = name
+            .split(['_', '-', '.'])
+            .filter(|w| w.len() > 2)
+            .collect();
+        let near: Vec<&str> = self
+            .tools
+            .iter()
+            .map(|t| t.spec.name.as_str())
+            .filter(|n| words.iter().any(|w| n.contains(w)))
+            .take(5)
+            .collect();
+        let out = Err(if near.is_empty() {
+            format!("Tool not found: {name}. Call only the tools you were given.")
+        } else {
+            format!(
+                "Tool not found: {name}. Similar tools: {}.",
+                near.join(", ")
+            )
+        });
         // The model made the name up: it may hold anything, and the log holds
         // no content.
         self.log_tool("unknown", &out, None);
@@ -639,9 +742,17 @@ impl<M: ChatModel> Agent<M> {
             Vec::new()
         };
         let mut outcomes = Vec::with_capacity(calls.len());
+        let mut refused = vec![false; calls.len()];
         for (i, call) in calls.iter().enumerate() {
             if let Some(at) = fanned.iter().position(|(j, _)| *j == i) {
                 outcomes.push(fanned.swap_remove(at).1);
+                continue;
+            }
+            if let Some(why) = self.repeats.refusal(&call.name, &call.arguments) {
+                refused[i] = true;
+                // The name may be made up: the log holds no content.
+                self.log_tool("repeat", &Err(String::new()), None);
+                outcomes.push(Err(why));
                 continue;
             }
             let out = match self.dispatch(call) {
@@ -675,6 +786,14 @@ impl<M: ChatModel> Agent<M> {
                 .collect();
             handle.emit(AgentEventKind::Observation, json!({"results": results}));
         }
+        self.repeats.record_round(
+            calls
+                .iter()
+                .zip(&outcomes)
+                .zip(refused)
+                .filter(|(_, refused)| !refused)
+                .map(|((call, out), _)| (call.name.as_str(), &call.arguments, out)),
+        );
         // A final tool that errored did not finish anything (tool-executor.ts).
         if calls
             .iter()
@@ -832,6 +951,9 @@ impl<M: ChatModel> Agent<M> {
     /// failure within its retries, or a call that would cross the token budget.
     #[allow(clippy::too_many_lines)] // one port of `AgentWorker.run`'s loop
     pub async fn run(&mut self, user_message: &str) -> Result<RunOutcome, AgentError> {
+        // A kept agent's next message is a new run: no stale streak or refusals.
+        self.failures.reset();
+        self.repeats.clear();
         let guard = guard_input(user_message);
         let flags = guard.flags.clone();
         let outcome = |text: String, end, iterations, billable, replaced| RunOutcome {
@@ -941,7 +1063,16 @@ impl<M: ChatModel> Agent<M> {
                 }
                 match self.failures.record(calls, &errors) {
                     StreakVerdict::None => {}
-                    StreakVerdict::Nudge(text) => self.messages.push(Message::user(text)),
+                    // In the tool result, not a new user message: a chat
+                    // template that renders tools before the last user
+                    // message would move them, and the prompt cache with them.
+                    StreakVerdict::Nudge(text) => match self.messages.last_mut() {
+                        Some(last) if last.role == Role::Tool => {
+                            last.content.push_str("\n\n");
+                            last.content.push_str(&text);
+                        }
+                        _ => self.messages.push(Message::user(text)),
+                    },
                     StreakVerdict::Stop(text) => {
                         self.tools_disabled = true;
                         self.messages.push(Message::user(text));
@@ -963,13 +1094,12 @@ impl<M: ChatModel> Agent<M> {
             let text = strip_swarm_scaffolding(&guarded.response);
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
-            let done = outcome(
-                text,
-                RunEnd::Answered,
-                iteration,
-                self.billable,
-                guarded.replaced,
-            );
+            let end = if self.failures.gave_up() {
+                RunEnd::GaveUp
+            } else {
+                RunEnd::Answered
+            };
+            let done = outcome(text, end, iteration, self.billable, guarded.replaced);
             return Ok(RunOutcome {
                 empty,
                 answer_tokens: spent,

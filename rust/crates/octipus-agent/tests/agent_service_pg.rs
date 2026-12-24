@@ -301,8 +301,9 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     let factory = ComposingFactory::new(
         move |_| fake_model(&url),
         move |_| files.clone(),
-        Vec::new(),
-        // A fresh install, as recorded: no module on, no capability.
+        // Node advertised the skill-bundle tools unconditionally.
+        vec!["skill_bundles".into()],
+        // A fresh install, as recorded: no module on.
         Vec::new(),
     );
     let service = AgentService::new(runner, store, factory);
