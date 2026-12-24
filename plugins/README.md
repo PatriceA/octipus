@@ -13,7 +13,8 @@ that serves MCP over WASI stdio under Wasmtime:
 This folder holds the Node.js versions of the same two plugins
 (`server.mjs` and a `ui/` page). Octipus does not ship or run them, and no test
 runs them either. `rust/crates/octipus-plugins/tests/service_parity.rs` still
-installs the Reader from here to compare the database rows.
+installs the Reader from here to compare the database rows, and two browser
+tests (`tests/web/`) load the pages in `ui/`.
 
 ## Reader: a call that does its work at once
 

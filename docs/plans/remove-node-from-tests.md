@@ -246,8 +246,9 @@ No whole test is gone. These parts are:
   checkout. Install Chromium without `npx`.
 - Replace the two upgrade scripts with a test that upgrades a saved database from
   the last Node version.
-- Delete the Node Reader and Research in `plugins/`. Nothing runs them any more; one
-  test still installs the Reader from there to compare its database rows.
+- Delete the Node Reader and Research in `plugins/`. Nothing runs their servers any
+  more, but `service_parity.rs` still installs the Reader from there and two browser
+  tests (`tests/web/reader-plugin.spec.ts`, `research-plugin.spec.ts`) load their pages.
 - Update `AGENTS.md` (the last sentence of D14), `AGENT.md`, `docs/TESTING.md`
   and `contract/README.md`.
 
