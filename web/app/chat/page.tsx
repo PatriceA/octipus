@@ -456,9 +456,12 @@ export default function ChatPage() {
             content: m.content,
             timestamp: new Date(m.createdAt),
             ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
-            // The monitor trigger also marks other background turns.
-            ...(m.role === 'user' && m.metadata?.trigger === 'monitor'
-              && m.content.startsWith('Monitor wake-up (') && { monitorWake: true }),
+            // Refused wake-ups may have been stored without a trigger.
+            ...(m.role === 'user' && m.content.startsWith('Monitor wake-up (')
+              && (m.metadata?.trigger === 'monitor' || (!m.metadata?.trigger
+                && /^Monitor wake-up \([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\)\./i.test(m.content)
+                && m.content.includes('\n\n<untrusted_tool_result source="monitor observation">')))
+              && { monitorWake: true }),
             // A turn refused by a spend budget keeps its card after a reload.
             ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
             // Sent from an interactive answer's suggestion: its chip.

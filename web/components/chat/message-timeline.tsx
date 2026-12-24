@@ -306,7 +306,7 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
           <span className="min-w-0 flex-1 truncate font-medium">Monitor woke this session</span>
           <ChevronDown size={14} className="shrink-0 group-open:rotate-180" aria-hidden="true" />
         </summary>
-        <pre className="m-0 max-h-52 overflow-auto whitespace-pre-wrap border-t border-outline-variant px-3 py-2 [overflow-wrap:anywhere]">{content}</pre>
+        <pre tabIndex={0} role="region" aria-label="Monitor wake-up details" className="m-0 max-h-52 overflow-auto whitespace-pre-wrap border-t border-outline-variant px-3 py-2 [overflow-wrap:anywhere]">{content}</pre>
       </details>
     );
   }
