@@ -131,6 +131,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **The companion moves with what it is doing.** It hops when work is done,
+  shakes when something was interrupted, tilts when it needs you and bobs while
+  it works. It leans toward the pointer in the appearance preview and the setup
+  guide, and studio characters blink now and then while idle. An avatar that is
+  off screen holds still, as do all of them in a hidden tab or with reduced
+  motion.
+
 - **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
   vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
   what each vendor asks for. See
