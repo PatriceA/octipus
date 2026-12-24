@@ -1230,14 +1230,20 @@ fn open_guard(fs: &WorkspaceFs, dir: &str, untracked: bool) -> Result<Guard, Str
 // ponytail: needs git ≥ 2.26 (`--show-scope`); Node's per-file fallback for
 // older git is not ported.
 fn environment_config(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> {
+    let failed = RefCell::new(None);
     let mut entries = read_config(|args| match run_git(args, cwd, &[], false, true) {
         Err(ToolError::Failed(e)) if e.contains("show-scope") => {
             tracing::debug!(err = e, "git config --show-scope failed");
             Ok(String::new())
         }
-        said => said.map_err(|e| js::trim(e.message()).to_owned()),
+        said => said.map_err(|e| {
+            let words = js::trim(e.message()).to_owned();
+            failed.replace(Some(e));
+            words
+        }),
     })
-    .map_err(not_executed)?;
+    // The environment's own answer, else what the configuration holds.
+    .map_err(|why| failed.take().unwrap_or_else(|| not_executed(why)))?;
     entries.retain(|e| e.key != "core.worktree");
     Ok(entries)
 }
