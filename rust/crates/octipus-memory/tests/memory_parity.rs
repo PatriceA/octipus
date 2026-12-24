@@ -1,11 +1,9 @@
 //! Memory recall parity: a fixed corpus with fake (hand-written) embeddings,
-//! read by Node's src/core/memory (tests/memory-peer.ts) and by this crate,
-//! must give the same rows in the same order with the same similarities,
-//! the same rendered block, the same rows counted as accessed, and the same
+//! read by this crate, must give the same rows in the same order with the
+//! same similarities, the same rendered block, the same rows counted as accessed, and the same
 //! quote-basis, owner-message and extractor verdicts.
-//! `fixtures/memory-recall.json` is Node's answer, recorded with
-//! `RECORD_MEMORY_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Needs Docker and, for the live comparison, the repository's `node_modules`.
+//! `fixtures/memory-recall.json` holds the answers, recorded from the old Node
+//! backend. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -14,7 +12,7 @@ mod common;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_memory::extractor::{
     CandidateFact, OwnerTurn, build_extractor_payload, looks_worth_extracting,
     parse_extractor_response,
@@ -205,7 +203,7 @@ async fn seeded() -> (Pg, PgPool) {
     (pg, pool)
 }
 
-/// The ops, in the peer's format.
+/// The ops.
 #[allow(clippy::too_many_lines)]
 fn ops() -> Vec<Value> {
     let mut long = "word ".repeat(80);
@@ -331,7 +329,7 @@ async fn counters(db: &PgPool) -> Vec<(String, i32, Option<String>)> {
     .unwrap()
 }
 
-/// Run `op` through this crate, serialised like the peer's output.
+/// Run `op` through this crate, serialised like the saved answers.
 #[allow(clippy::too_many_lines)]
 async fn rust(db: &PgPool, op: &Value) -> Value {
     let limit = op["limit"].as_i64();
@@ -546,23 +544,6 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
     }
 }
 
-fn node(pg: &Pg, ops: &[Value]) -> Vec<Value> {
-    let out = node_command(
-        &pg.url,
-        &repo_root().join("rust/crates/octipus-memory/tests/memory-peer.ts"),
-    )
-    .arg(Value::Array(ops.to_vec()).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "memory peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 const TIMES: [&str; 5] = [
     "createdAt",
     "updatedAt",
@@ -571,23 +552,45 @@ const TIMES: [&str; 5] = [
     "validUntil",
 ];
 
+/// `at` as whole hours from the corpus' `now()`: `-720h` is 30 days before it.
+fn from_seed(at: &str, seed: i64) -> String {
+    let ms = chrono::DateTime::parse_from_rfc3339(at)
+        .unwrap()
+        .timestamp_millis()
+        - seed;
+    assert_eq!(ms % 3_600_000, 0, "{at} is not whole hours from the seed");
+    format!("{:+}h", ms / 3_600_000)
+}
+
+/// The corpus' `now()`, in milliseconds.
+async fn seed_time(db: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT floor(extract(epoch FROM created_at + interval '31 days') * 1000)::bigint
+         FROM memories WHERE id = $1::uuid",
+    )
+    .bind(mem(1))
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
 /// Numbers compare as f64 (JavaScript prints `0`, serde `0.0`). With
-/// `mask_times`, absolute row times become `"<set>"`, so the recorded
-/// fixture does not depend on the day it was recorded.
-fn normalise(v: &mut Value, mask_times: bool) {
+/// `seed`, row times become their distance from it, as the recorded answers
+/// hold them.
+fn normalise(v: &mut Value, seed: Option<i64>) {
     match v {
-        Value::Array(a) => a.iter_mut().for_each(|x| normalise(x, mask_times)),
+        Value::Array(a) => a.iter_mut().for_each(|x| normalise(x, seed)),
         Value::Object(o) => {
-            if mask_times {
+            if let Some(seed) = seed {
                 for k in TIMES {
                     if let Some(t) = o.get_mut(k)
-                        && t.is_string()
+                        && let Some(at) = t.as_str()
                     {
-                        *t = json!("<set>");
+                        *t = from_seed(at, seed).into();
                     }
                 }
             }
-            o.values_mut().for_each(|x| normalise(x, mask_times));
+            o.values_mut().for_each(|x| normalise(x, seed));
         }
         // ponytail: 6 decimals, because pgvector's float32 maths differs in
         // the 7th between CPUs (CI runner vs the recording machine).
@@ -620,55 +623,25 @@ fn first_diff(a: &Value, b: &Value, path: &str) -> Option<String> {
 }
 
 fn recorded() -> Vec<Value> {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/memory-recall.json (record with RECORD_MEMORY_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/memory-recall.json");
     let mut v: Vec<Value> = serde_json::from_str(&text).unwrap();
     for x in &mut v {
-        normalise(x, true);
+        normalise(x, None);
     }
     v
 }
 
-/// Node and Rust on the same database: equal, similarities included; and
-/// Node's answer is still the recorded fixture.
-#[tokio::test]
-async fn rust_recalls_like_node() {
-    let (pg, db) = seeded().await;
-    let ops = ops();
-    let mut from_node = Value::Array(node(&pg, &ops));
-    normalise(&mut from_node, false);
-    for (i, op) in ops.iter().enumerate() {
-        let mut got = rust(&db, op).await;
-        normalise(&mut got, false);
-        assert!(
-            got == from_node[i],
-            "op {i} differs from Node at {:?}",
-            first_diff(&got, &from_node[i], "")
-        );
-    }
-    normalise(&mut from_node, true);
-    if std::env::var_os("RECORD_MEMORY_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&from_node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        from_node,
-        Value::Array(recorded()),
-        "Node's recall moved away from the recorded fixture"
-    );
-}
-
-/// Rust alone against the recorded Node answer (survives the removal of src/).
+/// Rust against the recorded Node answer.
 #[tokio::test]
 async fn rust_recalls_like_the_recorded_fixture() {
     let (_pg, db) = seeded().await;
+    let seed = seed_time(&db).await;
     let want = recorded();
     let ops = ops();
     assert_eq!(want.len(), ops.len(), "fixture and ops out of step");
     for (i, op) in ops.iter().enumerate() {
         let mut got = rust(&db, op).await;
-        normalise(&mut got, true);
+        normalise(&mut got, Some(seed));
         assert!(
             got == want[i],
             "op {i} differs from the recorded fixture at {:?}",

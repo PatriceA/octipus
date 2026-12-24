@@ -1,8 +1,9 @@
 # Remove Node from the backend tests
 
 Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`,
-`octipus-agent` and `octipus-api` (2026-12-23) and `octipus-models` (2026-12-24).
-The other crates, 15 test files, and step 4 are not started.
+`octipus-agent` and `octipus-api` (2026-12-23), `octipus-models`, `octipus-memory`
+and `octipus-rag` (2026-12-24). The other crates, 11 test files, and step 4 are not
+started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -192,9 +193,22 @@ in another time zone and temporary folder. The crate passes with a trap in place
 One test is gone: `local_engine::manifest_copy_matches_node`. It compared the list of
 local models with the old backend's copy, and the Rust list is now the only one.
 
-**Still to do:** `octipus-db`, `octipus-memory`, `octipus-rag`,
-`octipus-plugins`, `octipus-artifacts`, `octipus-core`, `octipus-collab`,
-`octipus-cli` and the `octipus` binary.
+**`octipus-memory` and `octipus-rag` (done 2026-12-24).** The 8 tests that started
+Node, in four test files, no longer do. Both recordings were equal, the second in
+another time zone and temporary folder, and both crates pass with a trap in place of
+`node`.
+
+- Three were live copies of tests that already checked saved answers, and are gone:
+  `rust_recalls_like_node`, `rust_writes_like_node` and `rust_ranks_like_node`. Only
+  they checked the exact times of a row, so the saved answers now hold each time as
+  hours from the test's start instead of `<set>`.
+- `chunk_boundaries_match_node` is now `generated_chunk_boundaries_match_node`. Its
+  other half, the hand-written documents, was already saved.
+- The reads in `index_rows_match_node` now run over the rows Rust wrote, not Node's.
+  The test first checks that both are equal.
+
+**Still to do:** `octipus-db`, `octipus-plugins`, `octipus-artifacts`,
+`octipus-core`, `octipus-collab`, `octipus-cli` and the `octipus` binary.
 
 ### Step 4. Remove the reference
 

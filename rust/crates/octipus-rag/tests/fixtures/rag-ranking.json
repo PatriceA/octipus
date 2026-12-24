@@ -95,7 +95,7 @@
       "content": "The contract defines payment milestones and penalties.",
       "headingLevel": null,
       "id": "00000000-0000-4000-8000-000000000003",
-      "lastVerifiedAt": "<set>",
+      "lastVerifiedAt": "-24h",
       "metadata": {
         "title": "Contract"
       },
@@ -448,7 +448,7 @@
       "content": "The contract defines payment milestones and penalties.",
       "headingLevel": null,
       "id": "00000000-0000-4000-8000-000000000003",
-      "lastVerifiedAt": "<set>",
+      "lastVerifiedAt": "-24h",
       "metadata": {
         "title": "Contract"
       },
@@ -466,7 +466,7 @@
       "content": "The contract defines payment milestones and penalties.",
       "headingLevel": null,
       "id": "00000000-0000-4000-8000-000000000003",
-      "lastVerifiedAt": "<set>",
+      "lastVerifiedAt": "-24h",
       "metadata": {
         "title": "Contract"
       },
@@ -643,7 +643,7 @@
         "cosine": 0.6375767390162896,
         "headingLevel": null,
         "id": "00000000-0000-4000-8000-000000000003",
-        "lastVerifiedAt": "<set>",
+        "lastVerifiedAt": "-24h",
         "matchedLexemes": [
           "payment"
         ],
@@ -861,7 +861,7 @@
         "cosine": null,
         "headingLevel": null,
         "id": "00000000-0000-4000-8000-000000000003",
-        "lastVerifiedAt": "<set>",
+        "lastVerifiedAt": "-24h",
         "matchedLexemes": [
           "payment"
         ],
@@ -1009,7 +1009,7 @@
         "cosine": 0.8164965809277261,
         "headingLevel": null,
         "id": "00000000-0000-4000-8000-000000000003",
-        "lastVerifiedAt": "<set>",
+        "lastVerifiedAt": "-24h",
         "matchedLexemes": [
           "payment"
         ],
@@ -1127,7 +1127,7 @@
         "cosine": 0.5773502691896258,
         "headingLevel": null,
         "id": "00000000-0000-4000-8000-000000000003",
-        "lastVerifiedAt": "<set>",
+        "lastVerifiedAt": "-24h",
         "matchedLexemes": [],
         "metadata": {
           "title": "Contract"
