@@ -411,8 +411,10 @@ Personal shell runs can opt into the host SSH agent with
 boolean from the existing `security.shellSandbox` mode.
 
 On Linux, macOS and WSL2, `octi start` and `octi restart` keep a working
-`SSH_AUTH_SOCK`, including an empty agent or a custom agent such as 1Password.
-If a terminal relay is missing or broken, startup checks the following sources.
+`SSH_AUTH_SOCK` when it has identities. For a local launch with an empty systemd
+agent or Herdr relay, startup checks the following sources for a loaded agent.
+An empty custom agent or an empty agent inherited from an SSH login stays selected.
+Startup also checks these sources when the inherited socket is missing or broken.
 
 | Host | Fallback sockets in order |
 | --- | --- |
@@ -421,7 +423,7 @@ If a terminal relay is missing or broken, startup checks the following sources.
 | Windows via WSL2 | The systemd user manager's `SSH_AUTH_SOCK`, existing [Windows agent bridges](WINDOWS-SANDBOX.md#ssh-agents), then `$XDG_RUNTIME_DIR/ssh-agent.socket` |
 
 Discovery uses `ssh-add -l`. Among fallbacks it prefers an agent with
-identities, prints the selected path and warns if the agent is empty.
+identities, prints the selected path and warns with the socket path whenever the selected agent is empty.
 Octipus never loads keys or starts an agent. For a custom socket outside
 these locations, export its path as `SSH_AUTH_SOCK` before starting Octipus.
 
