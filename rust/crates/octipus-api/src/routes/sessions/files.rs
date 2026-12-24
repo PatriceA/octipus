@@ -16,8 +16,6 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use octipus_models::js;
-use octipus_tools::environment::path_in_environment;
 use octipus_tools::paths::{relative, resolve};
 use octipus_tools::workspace_fs::WorkspaceFs;
 use serde_json::{Value, json};
@@ -30,6 +28,7 @@ use super::{
 };
 use crate::AppState;
 use crate::pipeline::{Failure, Principal, Reply};
+use crate::project_folder::Error as ProjectError;
 
 /// `MAX_FILE_BYTES`.
 const MAX_FILE: u64 = 1024 * 1024;
@@ -168,16 +167,14 @@ pub(crate) async fn session_fs(
             .map_err(|e| Refusal::Fail(Failure::internal(e)));
     }
     let ctx = s.context();
-    let companion: Vec<String> = ctx
-        .get("companion")
-        .and_then(|c| c.get("sourceFiles"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|f| f.get("path").and_then(Value::as_str))
-        .map(|p| resolve(&[p]))
-        .collect();
-    let mut extras: Vec<String> = extra.to_vec();
+    let refused = |e: ProjectError| match e {
+        // The session's own state is in the way, not this request.
+        ProjectError::Refused(why) => reply(
+            StatusCode::CONFLICT,
+            json!({ "error": why, "code": "project_folder" }),
+        ),
+        ProjectError::Failed(why) => Refusal::Fail(Failure::internal(why)),
+    };
     let env = session_environment(state, p, s).await?;
     if let Some(env) = env {
         if is_ssh(Some(&env)) {
@@ -185,39 +182,17 @@ pub(crate) async fn session_fs(
                 "This session uses a remote environment. Use the remote filesystem tools.",
             )));
         }
-        let roots: Vec<String> = env["roots"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        let root = ctx
-            .get("projectPath")
-            .and_then(Value::as_str)
-            .filter(|p| !p.is_empty())
-            .map_or_else(
-                || roots.first().cloned().unwrap_or_default(),
-                |p| resolve(&[p]),
-            );
-        let account = env["authority"] == "account";
-        if !account && !roots.iter().any(|r| path_in_environment(r, &root)) {
-            return Err(Refusal::Fail(Failure::internal(
-                "Project is outside the selected environment folders",
-            )));
-        }
-        let mut allowed = extras;
-        allowed.extend(if account { vec!["/".to_owned()] } else { roots });
-        return Ok(WorkspaceFs::with_root(&root, &allowed));
+        let project = crate::project_folder::named_in_environment(&ctx);
+        return crate::project_folder::in_environment(&env, project)
+            .map(|files| files.with_extra(extra))
+            .map_err(refused);
     }
-    extras.extend(companion);
-    if ctx.get("devMode").is_some_and(js::truthy)
-        && let Some(project) = ctx
-            .get("projectPath")
-            .and_then(Value::as_str)
-            .filter(|p| !p.is_empty())
-    {
-        return Ok(WorkspaceFs::with_root(&resolve(&[project]), &extras));
+    let attachments = goal_attachments(sp.db, s).await?;
+    if let Some(project) = crate::project_folder::named(&ctx) {
+        let folder = crate::project_folder::resolve(state, s.user_id(), s.workspace_id(), project)
+            .await
+            .map_err(refused)?;
+        return Ok(WorkspaceFs::at(&folder, extra).with_files(attachments));
     }
     // `forPrincipal(agentPrincipal(session))`: the owner's workspace.
     let segment = match s.workspace_id() {
@@ -249,7 +224,46 @@ pub(crate) async fn session_fs(
         &segment,
         "files",
     ]);
-    Ok(WorkspaceFs::with_root(&root, &extras))
+    Ok(WorkspaceFs::with_root(&root, extra).with_files(attachments))
+}
+
+/// The folder of the media the app made for the owner of a session that works
+/// in a project: it stays in the workspace files, so the project's own files
+/// do not reach it. For reading only; `None` when there is none, or when a
+/// link leads elsewhere.
+async fn made_media(state: &AppState, s: &Session) -> Result<Option<String>, Failure> {
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))?;
+    let paths = crate::routes::workspace::config_paths(native).await?;
+    let root =
+        crate::repo_graph::personal_files_root(&native.db, &paths, s.user_id(), s.workspace_id())
+            .await?;
+    let Ok(root) = std::fs::canonicalize(&root) else {
+        return Ok(None);
+    };
+    let media = root.join(".octipus/media");
+    Ok(std::fs::canonicalize(&media)
+        .is_ok_and(|real| real == media)
+        .then(|| media.to_string_lossy().into_owned()))
+}
+
+/// The attachments of the Companion goal that created this session, from the
+/// owner's goal itself: a session's context can be edited by its user.
+async fn goal_attachments(db: &sqlx::PgPool, s: &Session) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT f->>'path' FROM companion_session_links l
+           JOIN companion_goals g ON g.id = l.goal_id
+           CROSS JOIN LATERAL jsonb_array_elements(g.attachments) f
+          WHERE l.session_id = $1::uuid AND l.origin = 'created'
+            AND g.user_id = $2::uuid AND g.workspace_id = $3::uuid AND f->>'path' IS NOT NULL",
+    )
+    .bind(s.id())
+    .bind(s.user_id())
+    .bind(s.workspace_id())
+    .fetch_all(db)
+    .await
 }
 
 /// `computeVersion(content, mtimeMs)`.
@@ -442,18 +456,7 @@ pub(crate) async fn read_file(
                 json!({ "error": "Missing required query param: path" }),
             ));
         };
-        if is_ssh(session_environment(&state, &p, &s).await?.as_ref()) {
-            return Err(remote_unported());
-        }
-        let extra: Vec<String> = super::setting(&state, "workspace.additionalPaths")
-            .await
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|p| resolve(&[p]))
-            .collect();
-        let fs = session_fs(&state, &p, &s, &extra).await?;
+        let fs = products::file_access(&state, &p, &s).await?;
         match read_session_file(&fs, path)? {
             Ok(body) => Ok(with_etag(body)),
             Err(e) => Err(e.refusal(true)),
@@ -575,11 +578,30 @@ pub(crate) async fn write_file(
     respond(r)
 }
 
-/// `runGit(cwd, args)`: `(ok, stdout)`; a missing git is `(false, "")`.
-async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
-    let run = tokio::process::Command::new("git")
-        .args(args)
-        .current_dir(cwd)
+/// `runGit(cwd, args)`: `(ok, stdout)`; a missing git is `(false, "")`. The
+/// session's agent writes the repository, so nothing its configuration names
+/// runs here, and a read changes nothing in it.
+pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
+    let dir = std::path::PathBuf::from(cwd);
+    let run: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let command = tokio::task::spawn_blocking(move || {
+        let run: Vec<&str> = run.iter().map(String::as_str).collect();
+        octipus_agent::repo_git::command(&dir, &run)
+    })
+    .await;
+    let command = match command {
+        Ok(Ok(command)) => command,
+        Ok(Err(why)) => {
+            tracing::warn!(%why, "git was not run for a file view");
+            return (false, vec![]);
+        }
+        Err(err) => {
+            tracing::error!(%err, "git was not run for a file view");
+            return (false, vec![]);
+        }
+    };
+    let run = tokio::process::Command::from(command)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -589,19 +611,25 @@ async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
     }
 }
 
-/// `repoRootFor(root)`: the root only when it is the repository's top level.
-async fn repo_root(root: &str) -> Option<String> {
+/// `repoRootFor(root)`: the root only when it is the repository's top level,
+/// and all of that repository lies where `fs` allows.
+async fn repo_root(fs: &WorkspaceFs, root: &str) -> Option<String> {
     if !FsPath::new(root).exists() {
         return None;
     }
-    let (ok, out) = git(root, &["rev-parse", "--show-toplevel"]).await;
-    let top = String::from_utf8_lossy(&out).trim().to_owned();
-    if !ok || top.is_empty() {
-        return None;
-    }
+    let (fs, dir) = (fs.clone(), root.to_owned());
+    let found = tokio::task::spawn_blocking(move || {
+        octipus_tools::git::repository::contained(&fs, &dir, false)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .flatten()
+    .inspect_err(|why| tracing::warn!(%why, "No changes are read from this repository"))
+    .ok()??;
     let real_root = std::fs::canonicalize(root).ok()?;
-    let real_top = std::fs::canonicalize(&top).ok()?;
-    (real_root == real_top).then(|| real_top.to_string_lossy().into_owned())
+    found
+        .top
+        .filter(|top| real_root == FsPath::new(top.as_str()))
 }
 
 fn porcelain_status(xy: &str) -> &'static str {
@@ -631,9 +659,9 @@ async fn changes_root(state: &AppState, p: &Principal, id: &str) -> Out<(Session
     Ok((s, fs))
 }
 
-/// `getWorkspaceChanges(root)`.
-async fn workspace_changes(root: &str) -> Value {
-    let Some(repo) = repo_root(root).await else {
+/// `getWorkspaceChanges(root)` for the root of `fs`.
+async fn workspace_changes(fs: &WorkspaceFs) -> Value {
+    let Some(repo) = repo_root(fs, &fs.root).await else {
         return json!({ "isGitRepo": false, "changes": [] });
     };
     let (ok, out) = git(&repo, &["status", "--porcelain", "-z", "--no-renames"]).await;
@@ -676,7 +704,7 @@ pub(crate) async fn changes(
                 return Ok(Reply::ok(products::list(&state, &fs, &id, &q, true).await?));
             }
             let (_, fs) = changes_root(&state, &p, &id).await?;
-            Ok(Reply::ok(workspace_changes(&fs.root).await))
+            Ok(Reply::ok(workspace_changes(&fs).await))
         }
         .await,
     )
@@ -695,9 +723,9 @@ fn cap(text: &str) -> (&str, bool) {
 }
 
 /// `getWorkspaceChangeDiff(root, absPath)`.
-async fn workspace_change_diff(root: &str, abs: &str) -> Result<Value, Failure> {
-    let repo = repo_root(root).await;
-    let rel = relative(repo.as_deref().unwrap_or(root), abs);
+async fn workspace_change_diff(fs: &WorkspaceFs, abs: &str) -> Result<Value, Failure> {
+    let repo = repo_root(fs, &fs.root).await;
+    let rel = relative(repo.as_deref().unwrap_or(&fs.root), abs);
     let on_disk = FsPath::new(abs).exists();
     let modified = if on_disk {
         match std::fs::read(abs) {
@@ -773,7 +801,7 @@ pub(crate) async fn change_diff(
                     json!({ "error": fs.refusal_message(path) }),
                 )
             })?;
-            Ok(Reply::ok(workspace_change_diff(&fs.root, &abs).await?))
+            Ok(Reply::ok(workspace_change_diff(&fs, &abs).await?))
         }
         .await,
     )
@@ -863,7 +891,7 @@ pub(crate) async fn changes_command(
         let Ok(abs) = fs.resolve(path) else {
             return Ok(format!("Invalid path: {}", fs.refusal_message(path)));
         };
-        let diff = workspace_change_diff(&fs.root, &abs).await.map_err(e)?;
+        let diff = workspace_change_diff(&fs, &abs).await.map_err(e)?;
         let s = |k: &str| diff[k].as_str().unwrap_or_default();
         let d = octipus_tools::diff::compute_line_diff(s("original"), s("modified"));
         if crate::pipeline::js_trim(&d.patch).is_empty() {
@@ -882,7 +910,7 @@ pub(crate) async fn changes_command(
             d.patch
         ));
     }
-    let result = workspace_changes(&fs.root).await;
+    let result = workspace_changes(&fs).await;
     if result["isGitRepo"] != true {
         return Ok("Not a git repository — no changes to show.".into());
     }

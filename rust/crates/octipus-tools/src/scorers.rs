@@ -838,7 +838,8 @@ impl ToolScorerHost {
                 )
             });
         }
-        // A dev-mode child works in its project, so a relative path is its.
+        // A dev-mode child works in its project, so a relative path is its;
+        // files the app kept for it are in its workspace, by absolute path.
         let project = self
             .scope
             .ctx
@@ -846,7 +847,15 @@ impl ToolScorerHost {
             .as_deref()
             .filter(|p| !p.is_empty() && std::path::Path::new(p).exists());
         let fs = match project {
-            Some(p) => WorkspaceFs::with_root(p, &[]),
+            Some(p) => {
+                let ctx = &self.scope.ctx;
+                let personal = ctx.environment.is_none() && !ctx.in_space && ctx.space.is_none();
+                // Refused only without a real user, who has no workspace.
+                personal
+                    .then(|| WorkspaceFs::for_agent(&self.settings.shell.workspace, ctx).ok())
+                    .flatten()
+                    .unwrap_or_else(|| WorkspaceFs::with_root(p, &[]))
+            }
             None => match self.workspace() {
                 Some(fs) => fs,
                 None => {

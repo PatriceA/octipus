@@ -10,7 +10,8 @@
 //!   caller-supplied value reaching a path or ref is the id, validated to
 //!   `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`.
 //! - Every call runs with hooks disabled, fsmonitor off and signing off
-//!   ([`SERVER_GIT_CONFIG`]).
+//!   ([`SERVER_GIT_CONFIG`]), and starts no program the repository's own
+//!   configuration names ([`crate::repo_git`]).
 //! - Tree-mutating commands get a long timeout; a failed merge is aborted.
 //! - A merge is attempted only when the project is on a branch, clean, not
 //!   mid-merge and still contains the base commit. A conflict is aborted and
@@ -74,6 +75,8 @@ async fn run_git(cwd: &Path, args: &[String], timeout: Duration) -> GitOut {
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(args)
         .current_dir(cwd)
+        .env_clear()
+        .envs(crate::repo_git::environment(false))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -125,7 +128,15 @@ async fn run_git(cwd: &Path, args: &[String], timeout: Duration) -> GitOut {
 }
 
 async fn git(cwd: &Path, args: &[&str], mode: Mode) -> Result<GitOut, String> {
-    let mut full: Vec<String> = SERVER_GIT_CONFIG.iter().map(|s| (*s).to_owned()).collect();
+    let dir = cwd.to_owned();
+    let run: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    let mut full = tokio::task::spawn_blocking(move || {
+        let run: Vec<&str> = run.iter().map(String::as_str).collect();
+        crate::repo_git::trusted_args(&dir, &run)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    full.extend(SERVER_GIT_CONFIG.map(str::to_owned));
     if mode == Mode::Mutate
         && matches!(args.first(), Some(&("commit" | "merge")))
         && !args.contains(&"--abort")
@@ -619,7 +630,10 @@ pub async fn finish_worktree(
     }
     if has_uncommitted(&h.path).await {
         must(&h.path, &["add", "-A"], Mode::Mutate).await?;
-        if !read(&h.path, &["diff", "--cached", "--quiet"]).await.ok {
+        if !read(&h.path, &["diff", "--no-ext-diff", "--cached", "--quiet"])
+            .await
+            .ok
+        {
             let extra = label.map(|l| format!("\n\n{l}")).unwrap_or_default();
             let msg = format!("octipus: uncommitted work from swarm child {}{extra}", h.id);
             must(

@@ -1098,8 +1098,19 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         &workspace_listing(input.workspace_root),
         true,
     );
+    // A frozen listing of another folder is stale: the session's project was
+    // set or changed since.
+    let root = input.workspace_root.to_string_lossy();
+    let listed = |frozen: &&Value| {
+        frozen
+            .pointer("/drift/workspace-listing")
+            .and_then(Value::as_str)
+            .and_then(|text| text.trim_start().lines().next())
+            .and_then(|line| line.strip_prefix("WORKSPACE: "))
+            .is_none_or(|at| at.strip_prefix("Root is ").unwrap_or(at) == root)
+    };
     let (frozen, replayed) = prompt.freeze_drift(
-        input.session_context.get("staticPrompt"),
+        input.session_context.get("staticPrompt").filter(listed),
         &generation,
         checkpoint.as_deref(),
     );

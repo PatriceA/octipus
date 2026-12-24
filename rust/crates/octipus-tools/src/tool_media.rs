@@ -39,8 +39,8 @@ pub fn keep_tool_image(
         "png"
     };
     let path = format!(".octipus/media/{kind}/{}.{ext}", uuid::Uuid::new_v4());
-    let target = fs
-        .resolve(&path)
+    let (path, target) = fs
+        .kept(&path)
         .map_err(|_| ToolError::Failed(fs.refusal_message(&path)))?;
     if let Some(dir) = std::path::Path::new(&target).parent() {
         std::fs::create_dir_all(dir).map_err(failed)?;
@@ -51,8 +51,8 @@ pub fn keep_tool_image(
         .open(&target)
         .and_then(|mut f| f.write_all(bytes))
         .map_err(failed)?;
-    let cache = fs
-        .resolve(MEDIA_CACHE_DIR)
+    let (_, cache) = fs
+        .kept(MEDIA_CACHE_DIR)
         .map_err(|_| ToolError::Failed(fs.refusal_message(MEDIA_CACHE_DIR)))?;
     let media = normalize_image_bytes(bytes, &cache).map_err(|e| match e {
         MediaError::Refused(m) | MediaError::Failed(m) => ToolError::Failed(m),

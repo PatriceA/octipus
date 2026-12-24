@@ -31,6 +31,7 @@ pub mod pipeline_walk;
 pub mod prompt;
 mod prompt_consts;
 pub mod qa_gate;
+pub mod repo_git;
 pub mod root_turn;
 mod runner;
 pub mod service;

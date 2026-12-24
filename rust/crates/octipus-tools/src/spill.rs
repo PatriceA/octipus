@@ -193,8 +193,8 @@ pub fn spill_mcp_result(
 
 /// `saveSpill`: the text byte for byte, owner-only, under [`SPILL_DIR`].
 fn save(text: &str, id: &str, fs: &WorkspaceFs) -> std::io::Result<String> {
-    let abs = fs
-        .resolve(&format!("{SPILL_DIR}/{id}.txt"))
+    let (_, abs) = fs
+        .kept(&format!("{SPILL_DIR}/{id}.txt"))
         .map_err(|_| std::io::Error::other("outside the workspace"))?;
     let dir = dirname(&abs);
     fs::DirBuilder::new()

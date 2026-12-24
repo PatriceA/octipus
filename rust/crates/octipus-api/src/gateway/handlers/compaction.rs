@@ -245,7 +245,7 @@ async fn compact_cli(
     let adapter = key.split("@@").next().unwrap_or_default();
     let owner_agent = latest.unwrap_or_default();
     let model_id: Option<String> = sqlx::query_scalar(
-        "SELECT model FROM agents WHERE id = $1::uuid AND session_id = $2::uuid AND user_id = $3",
+        "SELECT model FROM agents WHERE id = $1 AND session_id = $2::uuid AND user_id = $3",
     )
     .bind(&owner_agent)
     .bind(session_id)
@@ -321,15 +321,24 @@ async fn compact_cli(
         &process,
         &crate::agent_host::install_root(&agent.root),
     )?;
-    let cwd =
-        crate::agent_host::workspace_root(&db, &agent.root, &user, workspace.as_deref()).await;
+    // The vendor files its conversations by the folder the turns ran in.
+    let cwd = crate::project_folder::turn_root(
+        state,
+        &db,
+        &agent.root,
+        &user,
+        workspace.as_deref(),
+        session_id,
+    )
+    .await?;
     let ctx = crate::routes::settings::ctx(state)
         .await
         .map_err(|e| e.to_string())?;
     let binary = crate::routes::onboarding::summary::cli_binary(&ctx, tool.name)
         .await
         .ok_or_else(|| format!("CLI tool \"{}\" is not installed on this system", tool.name))?;
-    let id = record["id"].as_str().unwrap_or_default();
+    let id = octipus_tools::cli_agent::session_store::vendor_id(record)
+        .ok_or("The stored CLI session has no valid id; send a message to start a new one.")?;
     let mut noop = None;
     let _slot = octipus_tools::cli_agent::complete::acquire_cli_slot().await;
     let (usage, done) = match adapter {

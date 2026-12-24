@@ -9,7 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -403,16 +402,15 @@ static GIT: Mutex<()> = Mutex::new(());
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let _serial = GIT.lock().unwrap_or_else(PoisonError::into_inner);
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "user.name=octipus",
-            "-c",
-            "user.email=octipus@localhost",
-        ])
-        .args(args)
+    // Lanes write this repository, so nothing it configures may run here.
+    let identity = [
+        "-c",
+        "user.name=octipus",
+        "-c",
+        "user.email=octipus@localhost",
+    ];
+    let out = crate::repo_git::command(dir, &[&identity, args].concat())
+        .map_err(|e| format!("git {}: {e}", args.join(" ")))?
         .output()
         .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
     let text = format!(

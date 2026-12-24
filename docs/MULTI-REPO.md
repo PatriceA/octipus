@@ -53,6 +53,33 @@ directories in bubblewrap are read-only rather than accepting files that vanish
 when the command exits. Shared spaces do not inherit personal project paths or
 additional workspace directories.
 
+## Project folder of a chat
+
+A personal chat can have one project folder (`context.projectPath` with
+`context.devMode`). Its turns then start there: relative paths of the file, git,
+image, audio, data and attachment tools, shell commands, the vendor CLI's
+working directory and the folder listing in the prompt. Chats without one keep working in the workspace files.
+
+- Generated images, speech and saved long tool output without a chosen path stay
+  in the workspace files (`.octipus/`), not in the project.
+- The folder must exist inside the workspace files or a configured
+  `workspace.additionalPaths` entry. Links and `..` are resolved first, so a
+  link to another place is refused. An additional path may itself be a link.
+- A refused or missing folder fails the turn with the reason. The turn never
+  moves to the workspace files instead. The chat's file view answers 409 with the
+  same reason.
+- With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
+  environment's folders apply instead, also for a vendor CLI and attached files.
+  Links are resolved first here too.
+- The chat's file view also shows, but does not change, the media kept in
+  `.octipus/media` of the workspace files.
+- A child gets its own worktree only when the project's repository lies in the
+  allowed folders.
+- A coding child or pipeline lane with its own worktree works in that worktree.
+- Shared spaces ignore personal project folders.
+- When the folder of a chat changes, a vendor CLI starts a new conversation
+  there and receives the chat history again.
+
 ## How agents use it
 
 The General/root role and code-oriented roles (architecture, coding, review, research) get the

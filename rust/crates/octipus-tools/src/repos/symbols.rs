@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Component, Path};
-use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -620,19 +619,11 @@ pub fn extract_symbols(source: &str, lang: Lang) -> Option<Vec<CodeSymbol>> {
 /// rules applied); a directory outside any work tree gets a throwaway bare
 /// repository as its git dir.
 fn source_candidates(root: &Path) -> Option<Vec<String>> {
-    let config = [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.untrackedCache=false",
-    ];
+    let config = ["-c", "core.untrackedCache=false"];
     let git = |args: &[&str]| {
-        let mut cmd = Command::new("git");
-        cmd.args(args)
-            .current_dir(root)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE");
+        let mut cmd = octipus_agent::repo_git::command(root, args)
+            .inspect_err(|why| tracing::warn!(%why, "The repository is not read with git"))
+            .ok()?;
         run(&mut cmd, Duration::from_secs(5), 8 * 1024 * 1024)
     };
     let mut scratch = None;

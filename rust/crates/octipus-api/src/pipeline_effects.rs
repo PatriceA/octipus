@@ -42,9 +42,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::AppState;
-use crate::agent_host::{
-    AgentSettings, KeyedProvider, capabilities, is_lite, usable_window, workspace_root,
-};
+use crate::agent_host::{AgentSettings, KeyedProvider, capabilities, is_lite, usable_window};
 
 /// `COMMAND_TOOLS`.
 const COMMAND_TOOLS: [&str; 3] = ["shell__run", "shell__run_background", "run_test_container"];
@@ -520,6 +518,29 @@ impl NativeEffects {
             // not ported, the worker sees them through `get_skill`.
             tracing::warn!(pipeline_id = run.pipeline_id, stage = run.name, skills = ?spec.skill_ids, "Stage skills are not loaded in full natively");
         }
+        // #32: snapshots and evidence look at the run's repository; without
+        // one, at the folder the stage's tools start in.
+        let repo = octipus_agent::pipeline_lanes::run_repository(db, &run.pipeline_id)
+            .await
+            .ok()
+            .flatten();
+        let root = match (run.cwd.clone(), repo) {
+            (Some(cwd), _) => cwd,
+            (None, Some(repo)) => repo,
+            (None, None) => match crate::project_folder::turn_root(
+                &state,
+                db,
+                &settings.root,
+                &o.user,
+                o.workspace.as_deref(),
+                &o.session,
+            )
+            .await
+            {
+                Ok(root) => root.to_string_lossy().into_owned(),
+                Err(e) => return failed(e),
+            },
+        };
         let topic = role.topic.clone();
         let Ok(handle) = host
             .spawn(SpawnOptions {
@@ -658,20 +679,6 @@ impl NativeEffects {
                 "{}\n\n--- Context from previous steps ---\n{}",
                 run.input, run.stage_context
             )
-        };
-        // #32: snapshots and evidence look at the run's repository, not
-        // the session's project folder.
-        let repo = octipus_agent::pipeline_lanes::run_repository(db, &run.pipeline_id)
-            .await
-            .ok()
-            .flatten();
-        let root = match (run.cwd.clone(), repo) {
-            (Some(cwd), _) => cwd,
-            (None, Some(repo)) => repo,
-            (None, None) => workspace_root(db, &settings.root, &o.user, o.workspace.as_deref())
-                .await
-                .to_string_lossy()
-                .into_owned(),
         };
         // Only the stage's own `readOnly` judges its changes
         // (`stageEvidenceFailure`); a read-only role just lost its writers
@@ -1327,27 +1334,19 @@ impl PipelineEffects for NativeEffects {
     /// known to this call.
     async fn workspace_head(&self, cwd: Option<&str>) -> Option<String> {
         let cwd = cwd?;
-        let git = |args: &'static [&'static str]| {
-            tokio::process::Command::new("git")
-                .args(args)
-                .current_dir(cwd)
-                .output()
-        };
-        let head = git(&["rev-parse", "--short", "HEAD"]).await.ok()?;
-        let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+        // The run's agents write this checkout.
+        let git = crate::routes::sessions::files::git;
+        let (_, head) = git(cwd, &["rev-parse", "--short", "HEAD"]).await;
+        let head = String::from_utf8_lossy(&head).trim().to_owned();
         if head.is_empty() {
             return None;
         }
-        let status = git(&["status", "--porcelain", "--untracked-files=no"])
-            .await
-            .ok()?;
-        Some(
-            if status.status.success() && !status.stdout.trim_ascii().is_empty() {
-                format!("{head} plus uncommitted changes")
-            } else {
-                head
-            },
-        )
+        let (ok, status) = git(cwd, &["status", "--porcelain", "--untracked-files=no"]).await;
+        Some(if ok && !status.trim_ascii().is_empty() {
+            format!("{head} plus uncommitted changes")
+        } else {
+            head
+        })
     }
 
     // ponytail: needs a cwd like workspace_head, so only lanes measure late
@@ -1359,18 +1358,20 @@ impl PipelineEffects for NativeEffects {
         since: Option<&str>,
     ) -> Option<u64> {
         let since = since?.split_whitespace().next()?;
-        let out = tokio::process::Command::new("git")
-            .args(["diff", "--shortstat", since])
-            .current_dir(cwd?)
-            .output()
-            .await
-            .ok()?;
-        if !out.status.success() {
+        let args = [
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--shortstat",
+            since,
+        ];
+        let (ok, out) = crate::routes::sessions::files::git(cwd?, &args).await;
+        if !ok {
             return None;
         }
         // " 3 files changed, 120 insertions(+), 8 deletions(-)"
         Some(
-            String::from_utf8_lossy(&out.stdout)
+            String::from_utf8_lossy(&out)
                 .split(',')
                 .filter(|part| part.contains("insertion") || part.contains("deletion"))
                 .filter_map(|part| part.split_whitespace().next()?.parse::<u64>().ok())
@@ -1586,22 +1587,39 @@ impl NativeEffects {
     }
 
     /// The folder a run's commands run in: its repository (#32), else the
-    /// owner's workspace.
-    async fn stage_root(&self, pipeline_id: &str) -> Option<std::path::PathBuf> {
+    /// session's project folder, else the owner's workspace.
+    ///
+    /// # Errors
+    /// The project folder is refused or missing.
+    async fn stage_root(&self, pipeline_id: &str) -> Result<Option<std::path::PathBuf>, String> {
         if let Ok(Some(repo)) =
             octipus_agent::pipeline_lanes::run_repository(&self.db, pipeline_id).await
         {
-            return Some(repo.into());
+            return Ok(Some(repo.into()));
         }
-        let state = self.state.upgrade()?;
-        let o = owner(&self.db, pipeline_id).await.ok()??;
+        let Some(state) = self.state.upgrade() else {
+            return Ok(None);
+        };
+        let Ok(Some(o)) = owner(&self.db, pipeline_id).await else {
+            return Ok(None);
+        };
         let settings = AgentSettings::read(&state).await;
-        Some(workspace_root(&self.db, &settings.root, &o.user, o.workspace.as_deref()).await)
+        crate::project_folder::turn_root(
+            &state,
+            &self.db,
+            &settings.root,
+            &o.user,
+            o.workspace.as_deref(),
+            &o.session,
+        )
+        .await
+        .map(Some)
     }
 
     /// `runStageEvidence` + `runEvidenceHooks` (`agent.evidenceHooks`).
-    // ponytail: no remote (SSH) refusal and no dev-mode project folder; the
-    // run's repository or the owner's workspace decides which hooks apply.
+    // ponytail: no remote (SSH) refusal; [`Self::stage_root`] decides which
+    // hooks apply.
+    #[allow(clippy::too_many_lines)] // one pass: settings, folder, then each hook
     async fn evidence(&self, req: &EvidenceRequest) -> EvidenceRun {
         let raw = self.hooks_setting().await.unwrap_or_else(|| json!([]));
         let hooks: Vec<Hook> = match crate::host_schema::boot_schema("agent.evidenceHooks", &raw) {
@@ -1639,7 +1657,16 @@ impl NativeEffects {
                     .collect()
             })
             .clone();
-        let Some(root) = self.stage_root(&req.pipeline_id).await else {
+        let root = match self.stage_root(&req.pipeline_id).await {
+            Ok(root) => root,
+            Err(why) => {
+                return EvidenceRun {
+                    blocked: Some(why),
+                    ..EvidenceRun::default()
+                };
+            }
+        };
+        let Some(root) = root else {
             return EvidenceRun {
                 unmatched: Some(format!(
                     "{} evidence hook(s) are configured, but this run has no project folder to match them against; no hook ran.",

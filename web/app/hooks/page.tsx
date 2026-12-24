@@ -819,7 +819,7 @@ function CreateHookModal({ open, onClose, onCreated }: CreateHookModalProps) {
               <label className="block text-sm text-on-surface">
                 Project folder (optional)
                 <input value={projectPath} onChange={e => setProjectPath(e.target.value)} className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-on-surface" placeholder="Absolute folder on the selected machine" />
-                <span className="mt-1 block text-xs text-on-surface-variant">Use this project for every run. Access follows Environments &amp; Access.</span>
+                <span className="mt-1 block text-xs text-on-surface-variant">Every run works in this folder. It must be in your workspace files, an additional workspace path or the folders of your execution environment.</span>
               </label>
               {trigger === 'webhook' && (
                 <ThreadFields threadKey={threadKey} setThreadKey={setThreadKey} endActions={threadEndActions} setEndActions={setThreadEndActions} readOnly={readOnly} setReadOnly={setReadOnly} onlyOnChange={onlyOnChange} setOnlyOnChange={setOnlyOnChange} />
@@ -1202,7 +1202,7 @@ function EditHookModal({ hook, onClose, onSaved }: EditHookModalProps) {
               <label className="block text-sm text-on-surface">
                 Project folder (optional)
                 <input value={projectPath} onChange={e => setProjectPath(e.target.value)} className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-3 py-2 text-on-surface" placeholder="Absolute folder on the selected machine" />
-                <span className="mt-1 block text-xs text-on-surface-variant">Use this project for every run. Access follows Environments &amp; Access.</span>
+                <span className="mt-1 block text-xs text-on-surface-variant">Every run works in this folder. It must be in your workspace files, an additional workspace path or the folders of your execution environment.</span>
               </label>
               {trigger === 'webhook' && (
                 <ThreadFields threadKey={threadKey} setThreadKey={setThreadKey} endActions={threadEndActions} setEndActions={setThreadEndActions} readOnly={readOnly} setReadOnly={setReadOnly} onlyOnChange={onlyOnChange} setOnlyOnChange={setOnlyOnChange} />

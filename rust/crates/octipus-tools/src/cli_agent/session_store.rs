@@ -90,6 +90,21 @@ pub fn session_generation(context: &Value) -> String {
         .to_owned()
 }
 
+/// The vendor conversation a stored record names. A session's context can be
+/// edited through the API and the id is an argument of the vendor CLI, so only
+/// letters, digits, `-` and `_` make one (the vendors' are UUIDs or `ses_…`),
+/// and none that reads as an option.
+#[must_use]
+pub fn vendor_id(record: &Value) -> Option<&str> {
+    record.get("id").and_then(Value::as_str).filter(|id| {
+        !id.is_empty()
+            && !id.starts_with('-')
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
 /// `loadCliSession` over a session's context: the stored record when its
 /// fingerprint and generation match and it is not older than a /clear.
 #[must_use]
@@ -98,6 +113,7 @@ pub fn usable_record(context: &Value, key: &str, fingerprint: &str) -> Option<Va
     if rec.get("fingerprint").and_then(Value::as_str) != Some(fingerprint) {
         return None;
     }
+    vendor_id(rec)?;
     let generation = session_generation(context);
     if rec.get("generation").and_then(Value::as_str) != Some(generation.as_str()) {
         return None;
@@ -193,11 +209,34 @@ mod tests {
             assert_eq!(fingerprint_run(model, cwd, identity, instructions), node);
         }
         let ctx = json!({ "clearedAt": "2026-01-02", "cliSessions": { "k": {
-            "fingerprint": "f", "generation": "2026-01-02", "lastUsedAt": "2026-01-01" } } });
+            "id": "v", "fingerprint": "f", "generation": "2026-01-02", "lastUsedAt": "2026-01-01" } } });
         assert!(
             usable_record(&ctx, "k", "f").is_none(),
             "older than the clear"
         );
+        let named = |id: Value| {
+            json!({ "cliSessions": { "k": {
+                "id": id, "fingerprint": "f", "generation": "", "lastUsedAt": "2026-01-01" } } })
+        };
+        for id in ["v-1", "ses_1Ab", "019b2c1e-7f7e-7000-8000-000000000000"] {
+            assert!(usable_record(&named(json!(id)), "k", "f").is_some());
+        }
+        for id in [
+            json!("--settings=x"),
+            json!("-c"),
+            json!("a b"),
+            json!("../a"),
+            json!("a=b"),
+            json!("é"),
+            json!(""),
+            json!(1),
+            Value::Null,
+        ] {
+            assert!(
+                usable_record(&named(id.clone()), "k", "f").is_none(),
+                "{id}"
+            );
+        }
         assert!(claim_cli_session("s", "k", "a"));
         assert!(!claim_cli_session("s", "k", "b"));
         release_cli_sessions("a");

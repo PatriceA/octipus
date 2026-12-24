@@ -1106,7 +1106,15 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
                 .workspace_id
                 .as_deref()
                 .or(session.workspace_id.as_deref());
-            crate::agent_host::workspace_root(&caller.db, &settings.root, &caller.user_id, ws).await
+            crate::project_folder::turn_root(
+                &state,
+                &caller.db,
+                &settings.root,
+                &caller.user_id,
+                ws,
+                &caller.session_id,
+            )
+            .await?
         }
     };
     let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;

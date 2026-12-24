@@ -48,6 +48,7 @@ pub mod pipeline;
 mod pipeline_tools;
 mod plugin_runtime;
 pub mod plugin_ticks;
+mod project_folder;
 pub mod reminders;
 pub mod repo_graph;
 mod root_tools;

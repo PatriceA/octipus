@@ -7,7 +7,86 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Security
+
+- A chat's stored context no longer decides which files its file view reaches.
+  The attachments of a Companion goal come from the goal itself, for the session
+  that goal created and those files only. Stored CLI conversation ids that read
+  as command options, or hold anything but letters, digits, `-` and `_`, are
+  ignored, and a child's worktree is only made of a project inside its execution
+  environment. Update installs with several users.
+
+- The server no longer starts programs that a repository names in its own git
+  configuration. The Changes and diff views, `/diff`, child worktrees, pipeline
+  lanes and stage evidence now switch off its hooks, filters, merge drivers and
+  similar settings, as the git tool does, also those of its submodules, and git
+  does not connect to a remote for them. Your own global git configuration still
+  applies: to use Git LFS or another filter in worktrees, set it up there (`git
+  lfs install`), not per repository. Hooks no longer run on the commits and merges
+  of pipeline lanes. The Changes and diff views also read only a repository that
+  lies in the chat's folders. Update installs with several users.
+
+- Settings in a repository's own git configuration are accepted only from a known
+  list: the ones git, Git LFS and `gh repo clone` write for remotes, branches and
+  submodules, and common harmless ones. Some others get your own value or a
+  neutral one; for example, commits are signed only if your global configuration
+  says so. Anything else is refused with the name of the setting. That includes
+  every `include`, and `http.*`, `url.*` and similar settings when git connects
+  to a remote: put those in your own global git configuration. Your credential
+  helpers keep working in a repository that sets its own. Update installs with
+  several users.
+
+- The git tool now checks the whole repository it works on, not only the folder
+  a call names: the work tree, the git directory, linked and borrowed object
+  stores and submodules must lie in the allowed folders. The same goes for a
+  clone source and for every remote on this machine that a pull or push reaches.
+  A worktree that its main repository lists keeps working when that repository
+  is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
+  push no longer enter submodules. Update installs with several users.
+
+- A project folder is now compared with an execution environment's folders after
+  links are followed, for the tools and the chat's file view. A link inside an
+  environment's folder no longer opens the place it leads to; add that place to
+  the environment if a chat needs it. A child's worktree is only made of a
+  repository in the allowed folders, and attached files are read from the folder
+  that was checked, not from one put in its place. Update installs with several
+  users.
+
 ### Changed
+
+- **A vendor CLI works in the project of its execution environment.** With a host
+  or sandbox environment selected, it started in the workspace files, as did the
+  folder listing, attached files and `/compact`; a schedule could report success
+  from the wrong folder. They now use the environment's project. A chat whose
+  environment has no project selected still uses the workspace files there.
+
+- A schedule waits for a busy session: when agents or a pipeline that can be
+  resumed hold another project folder, the run does not start and does not count
+  against its cooldown or max executions. Before, a paused, stopped or failed
+  pipeline could lose its folder.
+
+- The file view of a project chat shows the media the app made for it.
+
+- **A chat works in its project folder without an execution environment.** File
+  tools, shell commands, vendor CLIs and the folder listing in the prompt start
+  in the project of a personal chat; before, they started in the workspace
+  files. The folder must exist inside the workspace files or
+  `workspace.additionalPaths`, otherwise the turn fails with the reason. Add the
+  parent folder of projects kept elsewhere. A `spawn_agent` schedule with a
+  `projectPath` now runs there instead of failing. The git, image, audio, data
+  and attachment tools take relative paths from the project too. See
+  [Project folder of a chat](docs/MULTI-REPO.md#project-folder-of-a-chat).
+
+- The file view of a chat opens a project folder only inside the same allowed
+  folders. Before, it opened any folder the server could read. A refused folder
+  answers 409 with the reason.
+
+- **The git tool works inside the allowed folders.** Without an execution
+  environment it starts in the chat's project, or in the workspace files, and
+  refuses a repository, clone source or clone destination outside them. Before,
+  relative paths started in the server's own directory and any path was
+  accepted. Add repositories kept elsewhere, and local remotes, to
+  `workspace.additionalPaths`.
 
 - Models, Users and Topic assignments now say when other accounts can run on a
   CLI's subscription login, what the provider's terms say about it, and when a
@@ -161,6 +240,9 @@ labels reflect blast radius, not contract guarantees.
   process (the Rust port) own channel delivery without both sending.
 
 ### Fixed
+
+- `/compact` works in a chat that runs on a vendor CLI. It always failed with a
+  database error.
 
 - **Antigravity sees what the Octipus tools take.** Current versions show the
   model only the names of MCP tools and put the parameters into files, which our

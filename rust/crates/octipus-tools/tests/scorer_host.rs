@@ -62,6 +62,52 @@ async fn the_baseline_is_taken_once_and_measures_every_later_write() {
     assert_eq!(h.files_touched().await, Some(2));
 }
 
+/// In a project, `file_exists` looks there first, and finds a file the app
+/// kept in the workspace files by its absolute path.
+#[tokio::test]
+async fn a_file_kept_in_the_workspace_files_counts_in_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let user = "11111111-1111-4111-8111-111111111111";
+    let files = base.join(format!("root/users/{user}/workspaces/default/files"));
+    for (folder, name) in [
+        (base.join("project"), "a.txt"),
+        (files.join(".octipus"), "kept.txt"),
+        (base.join("other"), "b.txt"),
+    ] {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(name), "x").unwrap();
+    }
+    let settings = ScorerSettings {
+        shell: ShellConfig {
+            workspace: WorkspaceConfig {
+                root_path: base.join("root").to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+            sandbox_mode: SandboxMode::Off,
+            ssh_agent: false,
+            cli_runtimes: Vec::new(),
+        },
+        flow_guard: true,
+    };
+    let mut scope = ScorerScope::default();
+    scope.ctx.user_id = user.into();
+    scope.ctx.project_path = Some(base.join("project").to_string_lossy().into_owned());
+    let h = ToolScorerHost::new(
+        PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap(),
+        Rules::defaults(),
+        settings,
+        scope,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let missing = async |path: &str| h.file_exists(path).await.is_some();
+    assert!(!missing("a.txt").await);
+    assert!(!missing(&files.join(".octipus/kept.txt").to_string_lossy()).await);
+    assert!(missing(".octipus/kept.txt").await);
+    assert!(missing(&base.join("other/b.txt").to_string_lossy()).await);
+}
+
 #[tokio::test]
 async fn a_retry_is_judged_against_the_first_attempts_baseline() {
     let dir = tempfile::tempdir().unwrap();

@@ -8,8 +8,9 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
+use octipus_agent::repo_git::command;
 use octipus_tools::ToolContext;
 use octipus_tools::paths::is_inside;
 use serde_json::{Value, json};
@@ -43,22 +44,17 @@ fn hex(bytes: &[u8]) -> String {
 /// excludes file is neutralised here, and `info/exclude` is hashed by
 /// [`scan`].
 fn list_source(root: &str) -> Result<Vec<u8>, String> {
-    let mut child = Command::new("git")
-        // The checkout's own config is not trusted to run anything (`fsmonitor`).
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.excludesFile=/dev/null",
-        ])
-        .args(["-C", root])
-        .args([
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ])
+    let args = [
+        "-c",
+        "core.excludesFile=/dev/null",
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ];
+    // The checkout's own config is not trusted.
+    let mut child = command(Path::new(root), &args)?
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -125,8 +121,8 @@ fn scan(root: &str) -> Result<(String, BTreeSet<String>), String> {
     paths.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     let mut hash = Sha256::new();
     // The checkout's own exclude file decides which files are listed.
-    let found = Command::new("git")
-        .args(["-C", root, "rev-parse", "--git-path", "info/exclude"])
+    let args = ["rev-parse", "--git-path", "info/exclude"];
+    let found = command(Path::new(root), &args)?
         .output()
         .map_err(|e| format!("git could not run: {e}"))?;
     if !found.status.success() {
@@ -507,7 +503,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git")
+        let ok = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
             .args(args)
@@ -592,7 +588,7 @@ mod tests {
         std::fs::write(root.join("real"), "r").unwrap();
         std::os::unix::fs::symlink("real", root.join("link")).unwrap();
         assert!(
-            Command::new("mkfifo")
+            std::process::Command::new("mkfifo")
                 .arg(root.join("pipe"))
                 .status()
                 .unwrap()

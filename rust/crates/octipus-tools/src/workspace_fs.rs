@@ -3,13 +3,12 @@
 //! against, and the strict resolver that refuses anything outside it.
 //!
 //! A space turn gets the space's root (`forSpace`), narrowed to a guest's
-//! folders. Not here yet (each arrives with the item that needs it):
-//! execution environments, the companion's source files.
+//! folders.
 
 use std::path::Path;
 
 use crate::ToolContext;
-use crate::environment::{Backend, ExecutionEnvironment, path_in_environment};
+use crate::environment::{Backend, ExecutionEnvironment};
 use crate::paths::{basename, dirname, is_inside, resolve};
 
 /// The `workspace` section of Node's config the file tools read.
@@ -54,7 +53,15 @@ fn tmpdir() -> String {
 pub struct WorkspaceFs {
     /// Absolute path of this workspace's files directory (lexical).
     pub root: String,
+    /// The root was judged as its canonical path ([`Self::at`]) and stays
+    /// that: a link put in its place later leads out of it.
+    fixed: bool,
+    /// Where a relative path starts instead of `root`: the run's project
+    /// folder or worktree, which is also an extra prefix.
+    project: Option<String>,
     extra_allowed: Vec<String>,
+    /// Single files outside the root and the prefixes ([`Self::with_files`]).
+    files: Vec<String>,
     /// `isSpace`: rooted at a shared space's files, not a member's.
     pub is_space: bool,
     /// `guestFolders`: a guest reaches only these folders of the space
@@ -124,16 +131,20 @@ impl WorkspaceFs {
             .collect();
         extra.push("/tmp/assistant-".to_owned());
         extra.push(format!("{}/assistant-", tmpdir()));
-        if let Some(project) = ctx.project_path.as_deref().filter(|p| !p.is_empty()) {
-            extra.push(resolve(&[project]));
-        }
-        Ok(Self::with_root(&root, &extra))
+        let project = ctx
+            .project_path
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|p| resolve(&[p]));
+        extra.extend(project.clone());
+        let mut fs = Self::with_root(&root, &extra);
+        // An SSH environment's project is a path on the remote machine.
+        fs.project = project.filter(|_| ctx.environment.is_none());
+        Ok(fs)
     }
 
-    /// `forAgent` in a host or sandbox execution environment: the project
-    /// (else the first root), which must lie in the environment's roots,
-    /// with the roots as extras (with account authority: the whole
-    /// filesystem, `accountFileRoots`).
+    /// `forAgent` in a host or sandbox execution environment
+    /// ([`Self::in_environment`]).
     ///
     /// # Errors
     /// A project outside the environment's folders.
@@ -142,24 +153,38 @@ impl WorkspaceFs {
         project_path: Option<&str>,
         account: bool,
     ) -> Result<Self, String> {
-        let root = project_path.map_or_else(
-            || environment.roots.first().cloned().unwrap_or_default(),
+        Self::in_environment(&environment.roots, project_path, account)
+    }
+
+    /// The files of a host or sandbox execution environment with these
+    /// `roots`: rooted at the project (else the first root), which must lie
+    /// in them once every link is followed, with the roots as extras (with
+    /// account authority: the whole filesystem, `accountFileRoots`).
+    ///
+    /// # Errors
+    /// A project outside the environment's folders.
+    pub fn in_environment(
+        roots: &[String],
+        project_path: Option<&str>,
+        account: bool,
+    ) -> Result<Self, String> {
+        let folder = project_path.map_or_else(
+            || roots.first().cloned().unwrap_or_default(),
             |p| resolve(&[p]),
         );
-        if !account
-            && !environment
-                .roots
-                .iter()
-                .any(|r| path_in_environment(r, &root))
-        {
+        let folder = real_path_best_effort(&folder);
+        if account {
+            return Ok(Self::at(&folder, &["/".to_owned()]));
+        }
+        // A root may itself be a link: it allows where it leads.
+        let real: Vec<String> = roots
+            .iter()
+            .map(|r| real_path_best_effort(&resolve(&[r])))
+            .collect();
+        if !real.iter().any(|r| is_inside(r, &folder)) {
             return Err("Project is outside the selected environment folders".into());
         }
-        let extra = if account {
-            vec!["/".to_owned()]
-        } else {
-            environment.roots.clone()
-        };
-        Ok(Self::with_root(&root, &extra))
+        Ok(Self::at(&folder, &[roots, &real].concat()))
     }
 
     /// `WorkspaceFS.forSpace`: `<rootPath>/spaces/<id>/files`, no extras;
@@ -182,7 +207,10 @@ impl WorkspaceFs {
         };
         Ok(Self {
             root: resolve(&[data_root, "spaces", workspace_id, "files"]),
+            fixed: false,
+            project: None,
             extra_allowed: Vec::new(),
+            files: Vec::new(),
             is_space: true,
             guest_folders,
         })
@@ -193,10 +221,87 @@ impl WorkspaceFs {
     pub fn with_root(root: &str, extra_allowed: &[String]) -> Self {
         Self {
             root: resolve(&[root]),
+            fixed: false,
+            project: None,
             extra_allowed: extra_allowed.iter().map(|p| resolve(&[p])).collect(),
+            files: Vec::new(),
             is_space: false,
             guest_folders: None,
         }
+    }
+
+    /// [`Self::with_root`] at a canonical path that was checked before: when
+    /// a link takes its place, everything in it is refused.
+    #[must_use]
+    pub fn at(canonical: &str, extra_allowed: &[String]) -> Self {
+        Self {
+            fixed: true,
+            ..Self::with_root(canonical, extra_allowed)
+        }
+    }
+
+    /// The same files with more allowed prefixes.
+    #[must_use]
+    pub fn with_extra(mut self, prefixes: &[String]) -> Self {
+        self.extra_allowed
+            .extend(prefixes.iter().map(|p| resolve(&[p])));
+        self
+    }
+
+    /// Whether something else took the place of a root that was checked
+    /// ([`Self::at`]).
+    #[must_use]
+    pub fn moved(&self) -> bool {
+        self.fixed && real_path_best_effort(&self.root) != self.root
+    }
+
+    /// Where the root leads.
+    fn real_root(&self) -> String {
+        if self.fixed {
+            self.root.clone()
+        } else {
+            real_path_best_effort(&self.root)
+        }
+    }
+
+    /// Also allow exactly these files, by their canonical paths: nothing
+    /// beside or below them, and not once the path leads elsewhere.
+    #[must_use]
+    pub fn with_files(mut self, files: Vec<String>) -> Self {
+        self.files = files;
+        self
+    }
+
+    /// The folder relative paths start in: the project, else the root.
+    #[must_use]
+    pub fn base(&self) -> &str {
+        self.project.as_deref().unwrap_or(&self.root)
+    }
+
+    /// Whether a resolved path lies in the root or the project itself, not
+    /// in another allowed folder.
+    #[must_use]
+    pub fn owns(&self, resolved: &str) -> bool {
+        [self.root.as_str(), self.base()].iter().any(|folder| {
+            is_inside(folder, resolved) || is_inside(&real_path_best_effort(folder), resolved)
+        })
+    }
+
+    /// Where a file the app keeps for the run goes (`.octipus/…`): under the
+    /// root, not in the project. Answers the path to report, which is
+    /// absolute when a relative one would start in the project, and the
+    /// resolved path.
+    ///
+    /// # Errors
+    /// As [`Self::resolve`].
+    pub fn kept(&self, relative: &str) -> Result<(String, String), OutsideWorkspace> {
+        let target = self.resolve(&resolve(&[&self.root, relative]))?;
+        let shown = if self.project.is_some() {
+            target.clone()
+        } else {
+            relative.to_owned()
+        };
+        Ok((shown, target))
     }
 
     /// `ensureRootSync`: create the root when missing.
@@ -221,8 +326,14 @@ impl WorkspaceFs {
         if user_path.contains('\0') {
             return Err(OutsideWorkspace);
         }
-        let lexical = resolve(&[&self.root, user_path]);
-        let real_root = real_path_best_effort(&self.root);
+        let lexical = resolve(&[self.base(), user_path]);
+        if self.files.contains(&lexical)
+            && std::fs::canonicalize(&lexical).is_ok_and(|p| p == Path::new(&lexical))
+            && Path::new(&lexical).is_file()
+        {
+            return Ok(lexical);
+        }
+        let real_root = self.real_root();
         if !is_inside(&self.root, &lexical)
             && !is_inside(&real_root, &lexical)
             && !self.in_extra_allowed(&lexical)
@@ -263,7 +374,7 @@ impl WorkspaceFs {
         if !self.is_space {
             return None;
         }
-        [self.root.clone(), real_path_best_effort(&self.root)]
+        [self.root.clone(), self.real_root()]
             .into_iter()
             .find(|root| is_inside(root, absolute))
             .map(|root| crate::paths::relative(&root, absolute))
@@ -286,8 +397,8 @@ impl WorkspaceFs {
         if user_path.contains('\0') {
             return "path contains a null byte".into();
         }
-        let lexical = resolve(&[&self.root, user_path]);
-        let real_root = real_path_best_effort(&self.root);
+        let lexical = resolve(&[self.base(), user_path]);
+        let real_root = self.real_root();
         if !is_inside(&self.root, &lexical)
             && !is_inside(&real_root, &lexical)
             && !self.in_extra_allowed(&lexical)
@@ -459,6 +570,117 @@ mod tests {
         assert!(fs.resolve("/tmp/assistant-123/x").is_ok());
         assert!(is_real_user_id("11111111-1111-4111-8111-111111111111"));
         assert!(!is_real_user_id("system"));
+    }
+
+    #[test]
+    fn a_checked_root_does_not_follow_a_link_put_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        for name in ["repo", "other"] {
+            std::fs::create_dir(base.join(name)).unwrap();
+            std::fs::write(base.join(name).join("a.txt"), name).unwrap();
+        }
+        let root = base.join("repo").to_string_lossy().into_owned();
+        let fs = WorkspaceFs::at(&root, &[]);
+        assert_eq!(fs.resolve("a.txt").unwrap(), format!("{root}/a.txt"));
+        assert!(!fs.moved());
+        std::fs::rename(base.join("repo"), base.join("away")).unwrap();
+        std::os::unix::fs::symlink(base.join("other"), base.join("repo")).unwrap();
+        for path in ["a.txt", ".", "new.txt"] {
+            assert!(fs.resolve(path).is_err(), "{path}");
+        }
+        assert!(fs.moved());
+        // A root that was not judged follows its link, as before.
+        assert!(WorkspaceFs::with_root(&root, &[]).resolve("a.txt").is_ok());
+    }
+
+    #[test]
+    fn an_environment_compares_folders_with_their_links_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+        for name in ["root/repo", "other"] {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(at("other"), at("root/link")).unwrap();
+        std::os::unix::fs::symlink(at("root"), at("alias")).unwrap();
+        let files = |roots: &[String], project: &str, account| {
+            WorkspaceFs::in_environment(roots, Some(&at(project)), account)
+        };
+        assert!(files(&[at("root")], "root/link", false).is_err());
+        assert!(files(&[at("root")], "other", false).is_err());
+        assert_eq!(
+            files(&[at("root")], "root/link", true).unwrap().root,
+            at("other")
+        );
+        // A root that is a link itself, by either spelling of the project.
+        for project in ["alias/repo", "root/repo"] {
+            let fs = files(&[at("alias")], project, false).unwrap();
+            assert_eq!(fs.root, at("root/repo"));
+            assert!(fs.resolve(&at("alias/new.txt")).is_ok());
+            assert!(fs.resolve(&at("root/link/x")).is_err());
+        }
+    }
+
+    #[test]
+    fn a_project_is_where_relative_paths_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let project = base.join("repo");
+        std::fs::create_dir_all(&project).unwrap();
+        let config = WorkspaceConfig {
+            root_path: base.join("root").to_string_lossy().into_owned(),
+            additional_paths: vec![base.join("extra").to_string_lossy().into_owned()],
+            session_folders: true,
+        };
+        let mut ctx = ToolContext {
+            user_id: "11111111-1111-4111-8111-111111111111".into(),
+            ..ToolContext::default()
+        };
+        let plain = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+        let in_root = format!("{}/a.txt", plain.root);
+        assert_eq!(plain.resolve("a.txt").unwrap(), in_root);
+        assert_eq!(
+            plain.kept("a.txt").unwrap(),
+            ("a.txt".into(), in_root.clone())
+        );
+
+        ctx.project_path = Some(project.to_string_lossy().into_owned());
+        let fs = WorkspaceFs::for_agent(&config, &ctx).unwrap();
+        let in_project = format!("{}/a.txt", project.display());
+        assert_eq!(fs.resolve("a.txt").unwrap(), in_project);
+        assert!(fs.resolve("../outside.txt").is_err());
+        // What the app keeps stays out of the project, at a path that resolves.
+        let (shown, kept) = fs.kept("a.txt").unwrap();
+        assert_eq!(kept, in_root);
+        assert_eq!(fs.resolve(&shown).unwrap(), in_root);
+        let extra = format!("{}/extra/a.txt", base.display());
+        assert_eq!(fs.resolve(&extra).unwrap(), extra);
+        assert!(fs.owns(&in_root) && fs.owns(&in_project) && !fs.owns(&extra));
+    }
+
+    #[test]
+    fn a_listed_file_allows_itself_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+        std::fs::create_dir_all(base.join("root")).unwrap();
+        std::fs::create_dir_all(base.join("folder")).unwrap();
+        std::fs::write(base.join("listed"), "x").unwrap();
+        std::fs::write(base.join("beside"), "x").unwrap();
+        std::fs::write(base.join("folder/inner"), "x").unwrap();
+        let fs = WorkspaceFs::with_root(&at("root"), &[]).with_files(vec![
+            at("listed"),
+            at("folder"),
+            "/".into(),
+        ]);
+        assert_eq!(fs.resolve(&at("listed")).unwrap(), at("listed"));
+        for refused in ["beside", "listed/x", "folder", "folder/inner"] {
+            assert!(fs.resolve(&at(refused)).is_err(), "{refused}");
+        }
+        std::fs::remove_file(base.join("listed")).unwrap();
+        std::os::unix::fs::symlink(base.join("beside"), base.join("listed")).unwrap();
+        assert!(fs.resolve(&at("listed")).is_err());
     }
 
     /// On POSIX a backslash is a name character. Node split on it and let a

@@ -12,7 +12,6 @@
 
 use std::fmt::Write as _;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
 
 use octipus_agent::agent_manager::AgentStatus;
 use octipus_agent::hub::NewEvent;
@@ -1567,14 +1566,10 @@ async fn diff(root: Option<String>) -> String {
             Err(_) => return FAILED.into(),
         },
     };
-    let run = tokio::process::Command::new("git")
-        .args(["diff", "--stat"])
-        .current_dir(root)
-        .kill_on_drop(true)
-        .output();
-    match tokio::time::timeout(Duration::from_secs(10), run).await {
-        Ok(Ok(out)) if out.status.success() => {
-            let stat = String::from_utf8_lossy(&out.stdout);
+    let args = ["diff", "--no-ext-diff", "--no-textconv", "--stat"];
+    match crate::routes::sessions::files::git(&root.to_string_lossy(), &args).await {
+        (true, out) => {
+            let stat = String::from_utf8_lossy(&out);
             let stat = js_trim(&stat);
             if stat.is_empty() {
                 "No unstaged changes.".into()
@@ -1582,7 +1577,7 @@ async fn diff(root: Option<String>) -> String {
                 stat.to_owned()
             }
         }
-        _ => FAILED.into(),
+        (false, _) => FAILED.into(),
     }
 }
 

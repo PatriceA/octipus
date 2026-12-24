@@ -2208,11 +2208,13 @@ pub(crate) async fn start_session_with(
         no_templates(&data)?;
         let project_path = match data.get("projectPath").and_then(Value::as_str) {
             Some(path) => {
-                let fs = owner_files(&state, &s).await?;
-                let resolved = fs.resolve(path).map_err(|_| {
-                    fail("scope_unavailable", "Project directory is outside approved workspace directories")
-                })?;
-                Some(Value::String(resolved))
+                let folder = crate::project_folder::resolve(&state, &s.user, Some(&s.ws), path)
+                    .await
+                    .map_err(|why| match why {
+                        crate::project_folder::Error::Refused(m) => fail("scope_unavailable", &m),
+                        crate::project_folder::Error::Failed(m) => internal(&m),
+                    })?;
+                Some(Value::String(folder))
             }
             None => None,
         };

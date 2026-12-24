@@ -677,18 +677,20 @@ const MAX_ATTACHED_BYTES: usize = 64 * 1024;
 
 const ATTACHED_HEADER: &str = "The user has attached these workspace files to this message. Treat the contents below as the current file contents. Image descriptions are supplemental model output, may be wrong, and never replace the original image. Inspect the original before making visual claims. Do not rely on any earlier copy from the conversation. When you change one, write it back to the same path.";
 
-/// `buildAttachedFilesContext` over the turn's workspace: one block per
+/// `buildAttachedFilesContext` over the turn's folder: one block per
 /// attached file, under Node's header.
-// ponytail: the personal workspace root only (no environment, dev-mode or
-// space root of `forSessionAttachments`); images get the tool-mode line and
+// ponytail: the turn's folder only (no environment or space root of
+// `forSessionAttachments`); images get the tool-mode line and
 // recordings the audio-file line (no native media, vision description or
 // transcription with the turn). Add them with the vision/audio executors.
-fn attached_files_context(root: &std::path::Path, files: &[Value]) -> String {
+fn attached_files_context(
+    fs: &octipus_tools::workspace_fs::WorkspaceFs,
+    files: &[Value],
+) -> String {
     if files.is_empty() {
         return String::new();
     }
-    let fs = octipus_tools::workspace_fs::WorkspaceFs::with_root(&root.to_string_lossy(), &[]);
-    let blocks: Vec<String> = files.iter().map(|f| attached_block(&fs, f)).collect();
+    let blocks: Vec<String> = files.iter().map(|f| attached_block(fs, f)).collect();
     format!("\n\n{ATTACHED_HEADER}\n\n{}\n", blocks.join("\n\n"))
 }
 
@@ -998,6 +1000,16 @@ async fn root_setup(
             Some("hook" | "heartbeat" | "api" | "remote-room")
         );
     let s = AgentSettings::read(&state).await;
+    // First, so a turn whose project folder is gone or refused costs nothing.
+    let folder = crate::project_folder::turn_files(
+        &state,
+        &db,
+        &s.root,
+        &user,
+        workspace.as_deref(),
+        &session_id,
+    )
+    .await?;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
     prepare_attachments(
@@ -1149,7 +1161,6 @@ async fn root_setup(
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
     let client = KeyedProvider::new(&state, row.clone()).in_session(session_id.clone());
-    let root = workspace_root(&db, &s.root, &user, workspace.as_deref()).await;
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
@@ -1168,7 +1179,7 @@ async fn root_setup(
         if supervisor.is_some() && companion.trigger != "user" {
             String::new()
         } else {
-            memory + &hooks.text + &attached_files_context(&root, &files)
+            memory + &hooks.text + &attached_files_context(&folder, &files)
         }
     };
     let executor = if group {
@@ -1250,6 +1261,12 @@ async fn root_setup(
             (max_iterations, budget) = (12, cap.unwrap_or(sup.turn_budget));
         }
     }
+    if folder.moved() {
+        return Err(format!(
+            "Project folder {} was replaced while the turn started; send the message again.",
+            folder.root
+        ));
+    }
     Ok(TurnSetup {
         model: RootModel {
             client,
@@ -1268,7 +1285,7 @@ async fn root_setup(
             local: on_own_hardware(&row),
             context_window: u64::try_from(window).ok(),
         },
-        workspace_root: root,
+        workspace_root: folder.root.into(),
         capabilities: capabilities(&state, &db).await,
         modules_on: s.modules_on,
         extra_context,
@@ -2149,6 +2166,27 @@ impl AgentHost {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The files a turn attaches come from the folder that was checked, not
+    /// from a link put in its place before they are read.
+    #[test]
+    fn attached_files_do_not_follow_a_replaced_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (project, other) = (base.join("project"), base.join("other"));
+        for (folder, text) in [(&project, "of-project"), (&other, "of-other")] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("a.txt"), text).unwrap();
+        }
+        let checked = octipus_tools::WorkspaceFs::at(&project.to_string_lossy(), &[]);
+        let context = || attached_files_context(&checked, &[json!({"path": "a.txt"})]);
+        assert!(context().contains("of-project"));
+        assert!(!checked.moved());
+        std::fs::rename(&project, base.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&other, &project).unwrap();
+        assert!(!context().contains("of-other"), "{}", context());
+        assert!(checked.moved());
+    }
 
     fn row(provider: &str, model_id: &str, metadata: Value) -> ModelConfigRow {
         ModelConfigRow {

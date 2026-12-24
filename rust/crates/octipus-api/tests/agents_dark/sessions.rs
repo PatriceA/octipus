@@ -291,6 +291,17 @@ async fn distill_offer_rejects_stale_answers_and_records_never_once() {
     pool.close().await;
 }
 
+/// A project folder must be inside the workspace files or an additional path.
+async fn allow_project(pool: &PgPool, dir: &std::path::Path) {
+    sqlx::query(
+        "INSERT INTO settings (key, value, value_type, category) VALUES ('workspace.additionalPaths', $1, 'json', 'test')",
+    )
+    .bind(json!([std::fs::canonicalize(dir).unwrap()]).to_string())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One private directory: write, conflict, limits, then deletion.
 async fn file_writes_enforce_versions_scope_and_byte_boundaries() {
@@ -304,6 +315,7 @@ async fn file_writes_enforce_versions_scope_and_byte_boundaries() {
         .execute(&pool)
         .await
         .unwrap();
+    allow_project(&pool, dir.path()).await;
     let app = app(&pool, &["sessions"]);
     let path = format!("/api/sessions/{CHAT}/files");
     let (s, first) = send(
@@ -495,6 +507,7 @@ async fn attachments_take_bodies_past_axum_default_up_to_the_node_file_cap() {
         .execute(&pool)
         .await
         .unwrap();
+    allow_project(&pool, dir.path()).await;
     let app = app(&pool, &["sessions"]);
     let (s, b) = upload(&app, 3 * 1024 * 1024).await;
     assert_eq!(s, StatusCode::OK, "{b}");
