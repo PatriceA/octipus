@@ -142,8 +142,8 @@ test('stale refresh cannot erase a live answer while activity history is loading
   // clock; installed later, a timer already scheduled on the real clock can
   // miss the fast-forward and the held refresh never starts.
   await page.clock.install();
-  await page.goto('/chat');
-  await selectChatSession(page, 'sess-1');
+  await page.goto('/chat?session=sess-1');
+  await page.locator('[data-desktop-pane="primary"] [data-chat-session="sess-1"]').waitFor();
   await expect.poll(() => gateway.subscribed()).toBe(1);
   hold = true;
   // The page may set its refresh timer only after the first jump.
