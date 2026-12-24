@@ -55,7 +55,9 @@ impl World {
         let mut args = args.as_object().unwrap().clone();
         let path = self.root.join(args["path"].as_str().unwrap());
         args["path"] = json!(path);
-        group.run(name, &args, &self.ctx)
+        let mut ctx = self.ctx.clone();
+        ctx.project_path = Some(self.root.join("work").to_string_lossy().into_owned());
+        group.run(name, &args, &ctx)
     }
 
     fn denied(&self, name: &str, args: &Value) {
@@ -195,6 +197,13 @@ fn denials(t: &World) {
     ));
     t.run(&Git::with_egress(Arc::new(Judge)), "push", &push)
         .unwrap();
+
+    // A clone does not ask the project it starts in what a URL means.
+    t.configure(&format!(
+        "[remote \"{denied}\"]\n\turl = https://git.example/x\n"
+    ));
+    let clone = json!({"url": denied, "path": "copy"});
+    t.denied("clone", &clone);
 
     // Any other run connects nowhere under a policy.
     let hub = t.root.join("hub.git");

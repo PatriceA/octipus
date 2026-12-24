@@ -1399,7 +1399,12 @@ impl Call<'_> {
     /// `insteadOf`, for a push all of them, with `pushurl` and
     /// `pushInsteadOf`. Asking git touches no network.
     fn remote_urls(&self, push: bool, remote: &str) -> Result<Vec<String>, ToolError> {
-        let mut urls = lines(&self.told(&["ls-remote", "--get-url", "--", remote])?);
+        let mut ask = vec!["ls-remote", "--get-url", "--", remote];
+        if self.clones {
+            // A clone reads no repository's configuration but the new one's.
+            ask.insert(0, "--git-dir=/dev/null");
+        }
+        let mut urls = lines(&self.told(&ask)?);
         if !push {
             return Ok(urls);
         }
