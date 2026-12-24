@@ -128,6 +128,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Sign in to remote MCP servers.** Hosted MCP servers that use OAuth now get a
+  **Sign in** button on the MCP page. Octipus finds the sign-in service,
+  registers itself, stores the tokens encrypted and renews them. If a service
+  does not register clients, enter a client ID. See
+  [Sign in to a remote server](docs/MCP-INTEGRATION.md#sign-in-to-a-remote-server).
+
 - **Choose how Antigravity signs in.** Models → Edit offers the Google account, a
   Gemini API key and Google Cloud (Gemini Enterprise, formerly Vertex AI). The API
   key saved on the Secrets page now works too, not only `GEMINI_API_KEY`. See

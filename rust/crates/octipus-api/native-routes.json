@@ -472,6 +472,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/auth/oauth/{provider}/client.json",
+      "group": "auth"
+    },
+    {
+      "method": "GET",
       "path": "/api/auth/oauth/{provider}/accounts",
       "group": "auth"
     },
@@ -618,6 +623,16 @@
     {
       "method": "POST",
       "path": "/api/mcp/servers/{id}/disconnect",
+      "group": "mcp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mcp/servers/{id}/oauth",
+      "group": "mcp"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/mcp/servers/{id}/oauth",
       "group": "mcp"
     },
     {
