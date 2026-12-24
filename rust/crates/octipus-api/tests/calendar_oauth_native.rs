@@ -49,6 +49,8 @@ fn email_mail_calendar_and_oauth_mounts_match_contract() {
     let mut mounted: Vec<_> = native_route_table()
         .into_iter()
         .filter(|r| group(r.path).is_some())
+        // For the sign-in to MCP servers, newer than the frozen contract.
+        .filter(|r| r.path != "/api/auth/oauth/{provider}/client.json")
         .map(|r| (r.method.to_owned(), r.path, r.group))
         .collect();
     expected.sort_unstable();
