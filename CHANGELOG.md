@@ -258,6 +258,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Web and desktop chat show monitor wake-ups as a single expandable line.
+
 - **A message no longer waits for a long command or for subagents.** Claude Code
   (2.1.286 or later) now reads your message within a few seconds, also during a
   long shell command, which continues in the background. An agent that waits for

@@ -237,3 +237,36 @@ test('a web session is not refetched on a timer while the gateway is connected',
   await page.clock.runFor(200);
   expect(messageRequests).toBe(settled);
 });
+
+test('monitor wake details are collapsed in chat history', async ({ authenticatedPage: page }) => {
+  const createdAt = new Date().toISOString();
+  const wakeBody = [
+    'Monitor wake-up (c64984b3-c5bc-4a7a-a70f-a822c5310bdd).',
+    'Saved continuation: Check status.json.',
+    '<untrusted_tool_result source="monitor observation">',
+    'Raw monitor observation ' + 'x'.repeat(8000),
+    '</untrusted_tool_result>',
+  ].join('\n');
+  await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, {
+    messages: [
+      { id: 'wake', role: 'user', content: wakeBody, createdAt, metadata: { trigger: 'monitor' } },
+      { id: 'reply', role: 'assistant', content: 'Cleanup verified.', createdAt },
+      { id: 'user', role: 'user', content: 'Monitor wake-up (an ordinary message).', createdAt, metadata: { trigger: 'user' } },
+    ],
+  }));
+  await page.goto('/chat');
+  await selectChatSession(page, 'sess-1');
+
+  const timeline = page.getByTestId('chat-timeline');
+  const summary = timeline.locator('summary').filter({ hasText: 'Monitor woke this session' });
+  const observation = timeline.getByText('Raw monitor observation', { exact: false });
+  await expect(summary).toBeVisible();
+  await expect(observation).toBeHidden();
+  await expect(timeline.getByText('Cleanup verified.', { exact: true })).toBeVisible();
+  await expect(timeline.getByText('Monitor wake-up (an ordinary message).', { exact: true })).toBeVisible();
+  await summary.focus();
+  await page.keyboard.press('Enter');
+  await expect(observation).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(observation).toBeHidden();
+});

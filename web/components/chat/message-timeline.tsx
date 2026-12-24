@@ -2,6 +2,7 @@
 
 import type { CompanionAppearance, CompanionIdentity } from '../../../src/shared/companion';
 import {
+  Bell,
   CheckCircle,
   ChevronDown,
   ChevronRight,
@@ -70,6 +71,7 @@ export interface ChatMessageData {
   /** A reply received in this open tab, never reconstructed from history. */
   arrivedLiveAt?: number;
   activityOnly?: boolean;
+  monitorWake?: boolean;
   /**
    * Images and speech the turn made for the person, shown under the answer:
    * live from the turn result's `media`, on reload from the row's
@@ -295,6 +297,19 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
   // replay arrival gestures on its previously received messages.
   const [freshArrival] = useState(() => message.arrivedLiveAt !== undefined
     && Date.now() - message.arrivedLiveAt < 1500);
+
+  if (message.monitorWake) {
+    return (
+      <details className="group min-w-0 rounded-lg bg-surface-container-low text-xs text-on-surface-variant">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 hover:bg-surface-container focus-visible:outline focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+          <Bell size={14} className="shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate font-medium">Monitor woke this session</span>
+          <ChevronDown size={14} className="shrink-0 group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <pre className="m-0 max-h-52 overflow-auto whitespace-pre-wrap border-t border-outline-variant px-3 py-2 [overflow-wrap:anywhere]">{content}</pre>
+      </details>
+    );
+  }
 
   if (role === 'progress') {
     return (

@@ -437,7 +437,7 @@ export default function ChatPage() {
     const revision = (messageLoadsRef.current.get(sessionId) ?? 0) + 1;
     messageLoadsRef.current.set(sessionId, revision);
     try {
-      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
+      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; trigger?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
         `/sessions/${sessionId}/messages?roles=user,assistant,system&limit=10000`, { retryRateLimit: false }
       ).catch((error: unknown) => {
         if (api.getWorkspaceId() === workspaceId && error instanceof ApiError && (error.status === 404 || error.status === 410)) clearPendingDraft(sessionId);
@@ -456,6 +456,9 @@ export default function ChatPage() {
             content: m.content,
             timestamp: new Date(m.createdAt),
             ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
+            // The monitor trigger also marks other background turns.
+            ...(m.role === 'user' && m.metadata?.trigger === 'monitor'
+              && m.content.startsWith('Monitor wake-up (') && { monitorWake: true }),
             // A turn refused by a spend budget keeps its card after a reload.
             ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
             // Sent from an interactive answer's suggestion: its chip.
