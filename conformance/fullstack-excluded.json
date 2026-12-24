@@ -5,6 +5,7 @@
   "artifact-entry.spec.ts": "never reaches the backend: renders a src/ helper on routed external origins with the base Playwright test; no full-stack signal",
   "button-contrast.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "calendar.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
+  "chat-attachments.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "chat-delivery.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",
   "chat-file-links.spec.ts": "asserts data and errors its own /api stubs serve (fixed ids, names, counts, failure statuses); a fresh seeded database holds none of it",
   "chat-scroll.spec.ts": "drives the page through the stubbed /gateway socket (scripted events, approvals, streams) that a real backend with the fake provider does not emit",

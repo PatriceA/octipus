@@ -97,12 +97,16 @@ test('a pasted image is uploaded, referenced in the turn, and survives history r
   await expect.poll(() => gateway.sent.find(m => m.type === 'chat.send')?.type).toBe('chat.send');
   const sent = gateway.sent.find(m => m.type === 'chat.send')!;
   expect(sent.fileRefs).toEqual([{ path: '.octipus/attachments/upload/paste.png', protectionLevel: 2 }]);
-  expect(sent.content).toContain('Read this image');
-  expect(sent.content).toContain('Attached file: .octipus/attachments/upload/paste.png');
-  persisted = [{ id: 'persisted-image-message', role: 'user', content: sent.content, createdAt: new Date().toISOString() }];
+  expect(sent.content).toBe('Read this image');
+  await expect(page.getByRole('button', { name: 'Open paste.png' })).toBeVisible();
+  persisted = [{ id: 'persisted-image-message', role: 'user', content: sent.content, createdAt: new Date().toISOString(), metadata: { attachments: [
+    { type: 'image', path: '.octipus/attachments/upload/paste.png', filename: 'paste.png', mimeType: 'image/png', size: 4, source: 'user' },
+  ] } }];
   await page.reload();
   await selectChatSession(page, 'sess-1');
-  await expect(page.getByText(/Attached file: .octipus\/attachments\/upload\/paste.png/)).toBeVisible();
+  await expect(page.getByText('Read this image', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open paste.png' })).toBeVisible();
+  await expect(page.getByText(/Attached file:/)).toHaveCount(0);
 });
 
 for (const level of [1, 4]) test(`a PDF requires an explicit sensitivity choice and sends level ${level}`, async ({ authenticatedPage: page }) => {

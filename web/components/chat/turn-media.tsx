@@ -33,19 +33,37 @@ function unavailableReason(kind: TurnMedia['kind'], res: FileResponse | null | u
 }
 
 /**
+ * Previews of uploads, which never change (each has its own folder): a
+ * message shown again, or replaced by its stored copy, keeps its picture.
+ */
+const previews = new Map<string, Promise<FileResponse>>();
+const PREVIEWS_KEPT = 60;
+
+function readMedia(sessionId: string, path: string, preview: boolean): Promise<FileResponse> {
+  const url = sessionFileApiPath(sessionId, path, preview ? 'preview' : undefined);
+  if (!preview || !path.includes('.octipus/attachments/')) return api.get<FileResponse>(url);
+  const known = previews.get(url);
+  if (known) return known;
+  const read = api.get<FileResponse>(url);
+  previews.set(url, read);
+  read.catch(() => previews.delete(url));
+  if (previews.size > PREVIEWS_KEPT) previews.delete(previews.keys().next().value!);
+  return read;
+}
+
+/**
  * An object URL for the media's bytes, or why there is none. The result is
  * keyed by the file it belongs to (as `AuthedImage` does), so a stale result
  * is filtered on read and the effect never sets state synchronously.
  */
-function useSessionMediaUrl(sessionId: string, path: string, kind: TurnMedia['kind']): { url: string | null; error: string | null } {
+export function useSessionMediaUrl(sessionId: string, path: string, kind: TurnMedia['kind'], preview = false): { url: string | null; error: string | null } {
   const key = `${sessionId}\n${path}`;
   const [result, setResult] = useState<{ key: string; url: string | null; error: string | null } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let url: string | null = null;
-    api
-      .get<FileResponse>(sessionFileApiPath(sessionId, path))
+    readMedia(sessionId, path, preview)
       .then((res) => {
         if (cancelled) return;
         const blob = res && 'dataUrl' in res && typeof res.dataUrl === 'string' ? dataUrlToBlob(res.dataUrl) : null;
@@ -63,7 +81,7 @@ function useSessionMediaUrl(sessionId: string, path: string, kind: TurnMedia['ki
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [key, sessionId, path, kind]);
+  }, [key, sessionId, path, kind, preview]);
 
   const current = result?.key === key ? result : null;
   return { url: current?.url ?? null, error: current?.error ?? null };

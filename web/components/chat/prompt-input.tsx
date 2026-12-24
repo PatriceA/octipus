@@ -127,7 +127,24 @@ function truncateFilename(name: string, maxLen = 20): string {
 }
 
 const ACCEPTED_TYPES =
-  'image/*,audio/*,.pdf,.txt,.md,.js,.ts,.py,.json,.csv,.html,.css';
+  'image/*,audio/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.log,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.cpp,.h,.sh,.sql,.json,.yaml,.yml,.toml,.xml,.csv,.tsv,.html,.css';
+
+/** What the server takes per message (`POST /sessions/:id/attachments`). */
+const MAX_FILES = 10;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+/** The files the server would take of `files`, with room for `room` more, and why the others were left out. */
+function admitFiles(files: File[], room: number): { admitted: File[]; refused: string | null } {
+  const reasons: string[] = [];
+  const sound = files.filter((file) => {
+    if (file.size === 0) reasons.push(`${file.name} is empty.`);
+    else if (file.size > MAX_FILE_BYTES) reasons.push(`${file.name} is larger than 10 MB.`);
+    else return true;
+    return false;
+  });
+  if (sound.length > room) reasons.push(`A message takes at most ${MAX_FILES} files.`);
+  return { admitted: sound.slice(0, Math.max(0, room)), refused: reasons.length ? reasons.join(' ') : null };
+}
 
 const MAX_HISTORY = 50;
 const EMPTY_ATTACHMENTS: Attachment[] = [];
@@ -175,6 +192,7 @@ export default function PromptInput({
   const selectedCommand = matchingCommands[commandIndex] ?? matchingCommands[0];
   const [attachments, setAttachments] = useSessionValue('uploads', sessionId, EMPTY_ATTACHMENTS);
   const [attachmentProtectionLevel, setAttachmentProtectionLevel] = useSessionValue<ProtectionLevel | ''>('attachment-protection', sessionId, '');
+  const [filesRefused, setFilesRefused] = useState<string | null>(null);
   const hasFiles = attachments.length > 0 || hasAttachedFiles;
   const [previousSession, setPreviousSession] = useState(sessionId);
   const sensitivityId = useId();
@@ -240,7 +258,10 @@ export default function PromptInput({
   }, []);
 
   const addFiles = useCallback((files: FileList | File[]) => {
-    const newAttachments: Attachment[] = Array.from(files).map((file) => {
+    const { admitted, refused } = admitFiles(Array.from(files), MAX_FILES - attachments.length);
+    setFilesRefused(refused);
+    if (!admitted.length) return;
+    const newAttachments: Attachment[] = admitted.map((file) => {
       const type = getAttachmentType(file);
       const preview = type === 'image' ? URL.createObjectURL(file) : undefined;
       if (preview) previewUrls.add(preview);
@@ -253,9 +274,10 @@ export default function PromptInput({
     });
     setAttachments((prev) => [...prev, ...newAttachments]);
     setAttachmentProtectionLevel('');
-  }, [previewUrls, setAttachments, setAttachmentProtectionLevel]);
+  }, [attachments.length, previewUrls, setAttachments, setAttachmentProtectionLevel]);
 
   const removeAttachment = useCallback((id: string) => {
+    setFilesRefused(null);
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id);
       if (target?.preview) {
@@ -296,6 +318,7 @@ export default function PromptInput({
       }),
     });
     setText('');
+    setFilesRefused(null);
     for (const attachment of attachments) {
       if (!attachment.preview) continue;
       URL.revokeObjectURL(attachment.preview);
@@ -395,17 +418,15 @@ export default function PromptInput({
       const items = e.clipboardData?.items;
       if (!items) return;
 
-      const imageFiles: File[] = [];
+      const files: File[] = [];
       for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith('image/')) {
-          const file = items[i].getAsFile();
-          if (file) imageFiles.push(file);
-        }
+        const file = items[i].kind === 'file' ? items[i].getAsFile() : null;
+        if (file) files.push(file);
       }
 
-      if (imageFiles.length > 0) {
+      if (files.length > 0) {
         e.preventDefault();
-        addFiles(imageFiles);
+        addFiles(files);
       }
     },
     [addFiles]
@@ -625,6 +646,7 @@ export default function PromptInput({
           <button type="button" onClick={() => setLinkNote(null)} className="underline" aria-label="Dismiss the link note">dismiss</button>
         </div>
       )}
+      {filesRefused && <p role="alert" className="mb-2 text-xs text-error">Not attached: {filesRefused}</p>}
       {attachments.length > 0 && (
         <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
           {attachments.map((attachment) => {
@@ -638,17 +660,18 @@ export default function PromptInput({
                   <img
                     src={attachment.preview}
                     alt={attachment.file.name}
-                    className="h-10 w-10 rounded object-cover"
+                    className="h-16 w-16 rounded object-cover"
                   />
                 ) : (
                   <Icon className="h-4 w-4 text-on-surface-variant" />
                 )}
-                <span className="max-w-[120px] truncate text-on-surface-variant">
+                <span title={attachment.file.name} className="max-w-[120px] truncate text-on-surface-variant">
                   {truncateFilename(attachment.file.name)}
                 </span>
                 <button
                   type="button"
                   onClick={() => removeAttachment(attachment.id)}
+                  aria-label={`Remove ${attachment.file.name}`}
                   className="rounded p-0.5 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface"
                 >
                   <X className="h-3 w-3" />

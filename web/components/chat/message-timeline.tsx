@@ -25,11 +25,13 @@ import { type InlineUiViewAction, type JsonObject, valueToText } from '../../../
 import { CompanionAvatar, type CompanionState } from '@/components/companion/companion-avatar';
 import DiffView from '@/components/chat/diff-view';
 import { TurnMediaList } from '@/components/chat/turn-media';
+import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
 import { Markdown } from '@/components/ui/markdown-renderer';
 import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@/lib/spend-budgets';
 import { initials } from '@/lib/rooms';
 import type { TurnMedia } from '@/lib/turn-media';
+import { shownText, type UserAttachment } from '@/lib/user-attachments';
 import { cn } from '@/lib/utils';
 
 // ---------------------------------------------------------------------------
@@ -76,6 +78,8 @@ export interface ChatMessageData {
    * `metadata.attachments` (`source: 'assistant'`). See `@/lib/turn-media`.
    */
   media?: TurnMedia[];
+  /** The files the person sent with this message. See `@/lib/user-attachments`. */
+  attachments?: UserAttachment[];
 }
 
 export interface TrackedAgent {
@@ -332,6 +336,9 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
     );
   }
 
+  const files = role === 'user' && message.attachments?.length && sessionId ? message.attachments : undefined;
+  const text = shownText(content, files);
+
   if (role === 'user' && message.author && !message.author.mine) {
     // Another member's post in a room: left, with their initials and name.
     return (
@@ -350,9 +357,10 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
             <span className="text-[10px] text-on-surface-variant px-1" data-testid="from-inline-ui">from an interactive answer</span>
           )}
           {message.inlineUiAction && <InlineUiActionValues context={message.inlineUiAction.context} align="start" />}
-          <div className="bg-surface-container-high text-on-surface px-4 py-2.5 rounded-2xl rounded-tl-md shadow-xs">
-            <p className="whitespace-pre-wrap text-sm">{content}</p>
-          </div>
+          {files && <UserAttachments attachments={files} sessionId={sessionId!} onOpenFile={onOpenFile} align="start" />}
+          {(text || !files) && <div className="bg-surface-container-high text-on-surface px-4 py-2.5 rounded-2xl rounded-tl-md shadow-xs">
+            <p className="whitespace-pre-wrap text-sm">{text}</p>
+          </div>}
           <span className="text-[10px] text-on-surface-variant/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>
@@ -369,9 +377,10 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
             <span className="text-[10px] text-on-surface-variant px-1" data-testid="from-inline-ui">from an interactive answer</span>
           )}
           {message.inlineUiAction && <InlineUiActionValues context={message.inlineUiAction.context} />}
-          <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
-            <p className="whitespace-pre-wrap text-sm">{content}</p>
-          </div>
+          {files && <UserAttachments attachments={files} sessionId={sessionId!} onOpenFile={onOpenFile} />}
+          {(text || !files) && <div className={cn('chat-user-bubble bg-linear-to-r from-primary to-primary-container text-on-primary px-4 py-2.5 rounded-2xl rounded-br-md shadow-xs', message.pending && 'opacity-60')}>
+            <p className="whitespace-pre-wrap text-sm">{text}</p>
+          </div>}
           <span className="text-[10px] text-on-surface-variant/60 px-1 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>
