@@ -34,7 +34,21 @@ labels reflect blast radius, not contract guarantees.
   is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
   push no longer enter submodules. Update installs with several users.
 
+- A project folder is now compared with an execution environment's folders after
+  links are followed, for the tools and the chat's file view. A link inside an
+  environment's folder no longer opens the place it leads to; add that place to
+  the environment if a chat needs it. A child's worktree is only made of a
+  repository in the allowed folders, and attached files are read from the folder
+  that was checked, not from one put in its place. Update installs with several
+  users.
+
 ### Changed
+
+- **A vendor CLI works in the project of its execution environment.** With a host
+  or sandbox environment selected, it started in the workspace files, as did the
+  folder listing, attached files and `/compact`; a schedule could report success
+  from the wrong folder. They now use the environment's project. A chat whose
+  environment has no project selected still uses the workspace files there.
 
 - **A chat works in its project folder without an execution environment.** File
   tools, shell commands, vendor CLIs and the folder listing in the prompt start

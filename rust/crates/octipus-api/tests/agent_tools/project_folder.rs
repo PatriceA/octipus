@@ -257,18 +257,17 @@ async fn a_lane_worktree_wins_and_a_space_ignores_the_project_folder() {
     drop(pg);
 }
 
-/// A root on a vendor CLI starts in the project. Its vendor conversation
-/// continues in the same folder and starts anew when the project changes.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_cli_root_starts_in_the_sessions_project_folder() {
-    let (pg, _url, pool) = common::start_pg().await;
-    let fake = Fake::start(Vec::new()).await;
-    let f = Folders::new(&pool, &fake).await;
-    let bin = tempfile::tempdir().unwrap();
-    let claude = bin.path().join("claude");
-    std::fs::write(
-        &claude,
-        r#"#!/bin/sh
+/// A stand-in `claude` that writes `from-cli.txt` where it starts and notes
+/// each start as one line: its folder, then its arguments.
+struct FakeClaude(tempfile::TempDir);
+
+impl FakeClaude {
+    async fn new(pool: &PgPool) -> Self {
+        let bin = tempfile::tempdir().unwrap();
+        let claude = bin.path().join("claude");
+        std::fs::write(
+            &claude,
+            r#"#!/bin/sh
 read -r input
 if [ "${input#/compact}" != "$input" ]; then
   echo "$(pwd -P) compact $3" >> "$0.log"
@@ -276,22 +275,67 @@ if [ "${input#/compact}" != "$input" ]; then
   echo '{"type":"result","is_error":false,"usage":{"input_tokens":1,"output_tokens":1}}'
   exit 0
 fi
+echo "$input" >> "$0.input"
 echo made > from-cli.txt
 echo "$(pwd -P) $*" | tr '\n' ' ' >> "$0.log"
 echo >> "$0.log"
 echo '{"type":"system","subtype":"init","session_id":"v","model":"claude-x"}'
 echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v","num_turns":1,"usage":{"input_tokens":1,"output_tokens":1}}'
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        )
+        .unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        setting(
+            pool,
+            "cliModels.claudeCode.binaryPath",
+            &claude.to_string_lossy(),
+            "string",
+        )
+        .await;
+        Self(bin)
+    }
+    fn started(&self) -> Vec<String> {
+        self.read("claude.log").lines().map(str::to_owned).collect()
+    }
+    /// The messages every start was given.
+    fn input(&self) -> String {
+        self.read("claude.input")
+    }
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.0.path().join(name)).unwrap_or_default()
+    }
+}
+
+/// Select a host environment over `root` for the chat.
+async fn environment(pool: &PgPool, root: &Path) {
+    let environment = json!([{
+        "id": "e", "name": "e", "userId": ALICE, "workspaceId": null, "backend": "host",
+        "hostIdentity": true, "roots": [root], "enabled": true, "revision": 1,
+    }]);
     setting(
-        &pool,
-        "cliModels.claudeCode.binaryPath",
-        &claude.to_string_lossy(),
-        "string",
+        pool,
+        "security.executionEnvironments",
+        &environment.to_string(),
+        "json",
     )
     .await;
+    exec(
+        pool,
+        &format!(
+            "UPDATE sessions SET context = '{{\"executionEnvironmentId\": \"e\"}}' WHERE id = '{CHAT}';"
+        ),
+    )
+    .await;
+}
+
+/// A root on a vendor CLI starts in the project. Its vendor conversation
+/// continues in the same folder and starts anew when the project changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cli_root_starts_in_the_sessions_project_folder() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let claude = FakeClaude::new(&pool).await;
     exec(
         &pool,
         "UPDATE model_config SET provider = 'cli', model_id = 'cli/claude', endpoint = NULL WHERE name = 'chat-model'",
@@ -304,13 +348,7 @@ echo '{"type":"result","subtype":"success","result":"cli done","session_id":"v",
             .with_dark_groups(vec!["agents".into(), "chat".into(), "gateway".into()])
             .with_native(Native::new(pool.clone(), env())),
     ));
-    let started = || {
-        std::fs::read_to_string(bin.path().join("claude.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
+    let started = || claude.started();
     let turn = async |message: &str| {
         let (status, body) = chat(&app, message).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -495,22 +533,11 @@ async fn an_environment_places_the_project_folder_instead() {
     let f = Folders::new(&pool, &fake).await;
     let granted = real(f.outside.path());
     std::fs::create_dir_all(granted.join("repo")).unwrap();
-    let environment = json!([{
-        "id": "e", "name": "e", "userId": ALICE, "workspaceId": null, "backend": "host",
-        "hostIdentity": true, "roots": [granted], "enabled": true, "revision": 1,
-    }]);
-    setting(
-        &pool,
-        "security.executionEnvironments",
-        &environment.to_string(),
-        "json",
-    )
-    .await;
+    environment(&pool, &granted).await;
     exec(
         &pool,
         &format!(
-            "UPDATE sessions SET context = '{{\"executionEnvironmentId\": \"e\"}}' WHERE id = '{CHAT}';
-             INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+            "INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
                ('{ALICE}', 'filesystem', 'write', 'ALLOW'), ('{ALICE}', 'shell', 'execute', 'ALLOW');"
         ),
     )
@@ -532,6 +559,218 @@ async fn an_environment_places_the_project_folder_instead() {
     let refused = run("git__status", json!({})).unwrap().await;
     let text = format!("{refused:?}");
     assert!(text.contains("approved folders"), "{text}");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// With an execution environment a vendor CLI starts in the project the
+/// environment allows too, with that folder's listing and attached files,
+/// and is compacted there. A link in the environment's folder does not make
+/// what it leads to one of them, for the CLI, the tools or the file view.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cli_root_starts_in_its_environments_project() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let fake = Fake::start(Vec::new()).await;
+    let f = Folders::new(&pool, &fake).await;
+    let claude = FakeClaude::new(&pool).await;
+    let granted = real(f.outside.path());
+    let project = granted.join("repo");
+    std::fs::create_dir_all(project.join("listed-in-environment")).unwrap();
+    std::fs::write(project.join("notes.txt"), "attached-from-project").unwrap();
+    std::fs::write(f.files().join("notes.txt"), "attached-from-files").unwrap();
+    environment(&pool, &granted).await;
+    exec(
+        &pool,
+        "UPDATE model_config SET provider = 'cli', model_id = 'cli/claude', endpoint = NULL WHERE name = 'chat-model'",
+    )
+    .await;
+    let state = Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(
+                ["agents", "chat", "gateway", "sessions"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            )
+            .with_native(Native::new(pool.clone(), env())),
+    );
+    let app = router(Arc::clone(&state));
+
+    // An environment places the project without dev mode as well.
+    for (context, message) in [
+        (json!({"projectPath": project}), "one"),
+        (json!({"projectPath": project, "devMode": true}), "two"),
+    ] {
+        sqlx::query("UPDATE sessions SET context = context || $2::jsonb WHERE id = $1::uuid")
+            .bind(CHAT)
+            .bind(context.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/chat",
+            json!({"message": message, "sessionId": CHAT,
+                   "fileRefs": [{"path": "notes.txt", "protectionLevel": 1}]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.to_string().contains("cli done"), "{body}");
+        let start = claude.started().last().cloned().unwrap();
+        assert!(
+            start.starts_with(&format!("{} ", project.display())),
+            "{message}: {start}"
+        );
+        // A continued conversation is not given the listing again.
+        let given = claude.started().join("\n") + &claude.input();
+        assert!(given.contains("listed-in-environment"), "{given}");
+        assert!(given.contains("attached-from-project"), "{given}");
+        assert!(!given.contains("attached-from-files"), "{given}");
+    }
+    assert_eq!(f.found("from-cli.txt"), [project.join("from-cli.txt")]);
+    let (status, body) = chat(&app, "/compact").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let compacted = claude.started().last().cloned().unwrap();
+    assert!(
+        compacted.starts_with(&format!("{} compact ", project.display())),
+        "{compacted} {body}"
+    );
+
+    let runs = claude.started().len();
+    std::fs::write(f.repo().join("secret.txt"), "s").unwrap();
+    let link = granted.join("link");
+    std::os::unix::fs::symlink(f.repo(), &link).unwrap();
+    select(&pool, CHAT, &link).await;
+    let (_, body) = chat(&app, "three").await;
+    assert!(body.to_string().contains("approved folders"), "{body}");
+    assert_eq!(claude.started().len(), runs, "the CLI did not start");
+    let run = executor(&state, turn()).await.unwrap();
+    for path in ["secret.txt".into(), f.repo().join("secret.txt")] {
+        let path: std::path::PathBuf = path;
+        let read = run("filesystem__read_file", json!({"path": path}));
+        let refused = read.unwrap().await;
+        assert!(refused.is_err(), "{path:?}: {refused:?}");
+        let (status, body) = request(
+            &app,
+            "GET",
+            &format!("/api/sessions/{CHAT}/files?path={}", path.display()),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path:?}: {body}");
+    }
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// Whether this process has a worktrees folder of its own. If not, `name`
+/// runs again in one that has: the folder is read from the environment.
+fn with_own_worktrees(name: &str) -> bool {
+    const SET: &str = "OCTIPUS_WORKTREES_DIR";
+    const RUN: &str = "OCTIPUS_TEST_OWN_WORKTREES";
+    if std::env::var_os(RUN).is_some() {
+        return true;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture"])
+        .env(SET, real(dir.path()))
+        .env(RUN, "1")
+        .status()
+        .unwrap();
+    assert!(run.success(), "{name} failed");
+    false
+}
+
+/// A coding child on a vendor CLI gets a worktree of the session's project,
+/// but none of a project whose repository lies outside the allowed folders.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_childs_worktree_is_made_of_a_repository_in_the_allowed_folders() {
+    if !with_own_worktrees(
+        "project_folder::a_childs_worktree_is_made_of_a_repository_in_the_allowed_folders",
+    ) {
+        return;
+    }
+    let (pg, _url, pool) = common::start_pg().await;
+    let delegate = |when: &str| {
+        json!({"when": when, "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": format!("Work on {when}")})),
+        ]})
+    };
+    let fake = Fake::start(vec![delegate("DELEGATE-ONE"), delegate("DELEGATE-TWO")]).await;
+    let f = Folders::new(&pool, &fake).await;
+    let claude = FakeClaude::new(&pool).await;
+    setting(&pool, "swarm.worktreeIsolation", "true", "boolean").await;
+    exec(
+        &pool,
+        "UPDATE model_config SET topics = ARRAY['everyday', 'verify', 'research'],
+                topic_roles = topic_roles - 'build' WHERE name = 'chat-model';
+         INSERT INTO model_config (name, provider, model_id, is_enabled, supports_tools, topics, topic_roles)
+         VALUES ('cli-model', 'cli', 'cli/claude', true, true, ARRAY['build'], '{\"build\": \"primary\"}');",
+    )
+    .await;
+    role_tools(&pool, "coding", &json!(["filesystem", "shell"])).await;
+    let repository = |dir: &Path| {
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "c",
+            ],
+        ] {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(done.success());
+        }
+    };
+    repository(&f.repo());
+    let app = router(state(&pool));
+    let child = async |message: &str| {
+        exec(
+            &pool,
+            "DELETE FROM agents WHERE parent_agent_id IS NOT NULL",
+        )
+        .await;
+        let before = claude.started().len();
+        let (status, body) = chat(&app, message).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        settled_child(&pool, "coding").await;
+        let started = claude.started();
+        assert!(started.len() > before, "{body}");
+        started[before].split(' ').next().unwrap().to_owned()
+    };
+    let worktrees = std::env::var("OCTIPUS_WORKTREES_DIR").unwrap();
+    select(&pool, CHAT, &f.repo()).await;
+    let own = child("DELEGATE-ONE").await;
+    assert!(own.starts_with(&worktrees), "{own}");
+
+    let (elsewhere, pointer) = (
+        real(f.outside.path()),
+        f.repo().parent().unwrap().join("pointer"),
+    );
+    repository(&elsewhere);
+    std::fs::create_dir(&pointer).unwrap();
+    std::fs::write(
+        pointer.join(".git"),
+        format!("gitdir: {}\n", elsewhere.join(".git").display()),
+    )
+    .unwrap();
+    select(&pool, CHAT, &pointer).await;
+    assert_eq!(child("DELEGATE-TWO").await, pointer.to_string_lossy());
     drop(fake);
     pool.close().await;
     drop(pg);

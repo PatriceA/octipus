@@ -1466,7 +1466,7 @@ impl ChildRun<'_> {
                     &c.session_id,
                 )
                 .await;
-                let project: std::path::PathBuf = if let Ok(Some((profile, _))) = environment {
+                if let Ok(Some((profile, _))) = environment {
                     let host = profile["backend"].as_str() == Some("host");
                     let root = octipus_agent::swarm::worktrees_root();
                     let reaches = profile["roots"].as_array().is_some_and(|r| {
@@ -1480,22 +1480,25 @@ impl ChildRun<'_> {
                     if !host || !reaches {
                         return None;
                     }
-                    let project = dev_project(&c.db, &c.session_id).await?;
-                    crate::routes::sessions::environment_cwd(
-                        &profile,
-                        project.to_str(),
-                        profile["authority"] == "account",
-                    )
-                    .inspect_err(|err| tracing::warn!(%err, "No worktree for this child"))
-                    .ok()?
-                    .into()
-                } else {
-                    crate::project_folder::of_session(self.state, &c.user_id, ws, &c.session_id)
+                    // Only a dev-mode session's project gets worktrees.
+                    dev_project(&c.db, &c.session_id).await?;
+                }
+                let (project, files) =
+                    crate::project_folder::placed(self.state, &c.user_id, ws, &c.session_id)
                         .await
                         .inspect_err(|err| tracing::warn!(%err, "No worktree for this child"))
-                        .ok()??
-                        .into()
-                };
+                        .ok()??;
+                // A worktree shows the child all of the repository.
+                let folder = project.clone();
+                tokio::task::spawn_blocking(move || {
+                    octipus_tools::git::repository::contained(&files, &folder)
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .flatten()
+                .inspect_err(|err| tracing::warn!(%err, "No worktree for this child"))
+                .ok()??;
+                let project = std::path::PathBuf::from(project);
                 prepare_worktree(self.cfg, &project).await
             })
             .await

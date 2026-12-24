@@ -69,7 +69,10 @@ working directory and the folder listing in the prompt. Chats without one keep w
   moves to the workspace files instead. The chat's file view answers 409 with the
   same reason.
 - With an [execution environment](EXECUTION_ENVIRONMENTS.md) selected, that
-  environment's folders apply instead.
+  environment's folders apply instead, also for a vendor CLI and attached files.
+  Links are resolved first here too.
+- A child gets its own worktree only when the project's repository lies in the
+  allowed folders.
 - A coding child or pipeline lane with its own worktree works in that worktree.
 - Shared spaces ignore personal project folders.
 - When the folder of a chat changes, a vendor CLI starts a new conversation

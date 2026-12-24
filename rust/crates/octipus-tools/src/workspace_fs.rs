@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use crate::ToolContext;
-use crate::environment::{Backend, ExecutionEnvironment, path_in_environment};
+use crate::environment::{Backend, ExecutionEnvironment};
 use crate::paths::{basename, dirname, is_inside, resolve};
 
 /// The `workspace` section of Node's config the file tools read.
@@ -143,10 +143,8 @@ impl WorkspaceFs {
         Ok(fs)
     }
 
-    /// `forAgent` in a host or sandbox execution environment: the project
-    /// (else the first root), which must lie in the environment's roots,
-    /// with the roots as extras (with account authority: the whole
-    /// filesystem, `accountFileRoots`).
+    /// `forAgent` in a host or sandbox execution environment
+    /// ([`Self::in_environment`]).
     ///
     /// # Errors
     /// A project outside the environment's folders.
@@ -155,24 +153,38 @@ impl WorkspaceFs {
         project_path: Option<&str>,
         account: bool,
     ) -> Result<Self, String> {
-        let root = project_path.map_or_else(
-            || environment.roots.first().cloned().unwrap_or_default(),
+        Self::in_environment(&environment.roots, project_path, account)
+    }
+
+    /// The files of a host or sandbox execution environment with these
+    /// `roots`: rooted at the project (else the first root), which must lie
+    /// in them once every link is followed, with the roots as extras (with
+    /// account authority: the whole filesystem, `accountFileRoots`).
+    ///
+    /// # Errors
+    /// A project outside the environment's folders.
+    pub fn in_environment(
+        roots: &[String],
+        project_path: Option<&str>,
+        account: bool,
+    ) -> Result<Self, String> {
+        let folder = project_path.map_or_else(
+            || roots.first().cloned().unwrap_or_default(),
             |p| resolve(&[p]),
         );
-        if !account
-            && !environment
-                .roots
-                .iter()
-                .any(|r| path_in_environment(r, &root))
-        {
+        let folder = real_path_best_effort(&folder);
+        if account {
+            return Ok(Self::at(&folder, &["/".to_owned()]));
+        }
+        // A root may itself be a link: it allows where it leads.
+        let real: Vec<String> = roots
+            .iter()
+            .map(|r| real_path_best_effort(&resolve(&[r])))
+            .collect();
+        if !real.iter().any(|r| is_inside(r, &folder)) {
             return Err("Project is outside the selected environment folders".into());
         }
-        let extra = if account {
-            vec!["/".to_owned()]
-        } else {
-            environment.roots.clone()
-        };
-        Ok(Self::with_root(&root, &extra))
+        Ok(Self::at(&folder, &[roots, &real].concat()))
     }
 
     /// `WorkspaceFS.forSpace`: `<rootPath>/spaces/<id>/files`, no extras;
@@ -226,6 +238,14 @@ impl WorkspaceFs {
             fixed: true,
             ..Self::with_root(canonical, extra_allowed)
         }
+    }
+
+    /// The same files with more allowed prefixes.
+    #[must_use]
+    pub fn with_extra(mut self, prefixes: &[String]) -> Self {
+        self.extra_allowed
+            .extend(prefixes.iter().map(|p| resolve(&[p])));
+        self
     }
 
     /// Whether something else took the place of a root that was checked
@@ -572,6 +592,34 @@ mod tests {
         assert!(fs.moved());
         // A root that was not judged follows its link, as before.
         assert!(WorkspaceFs::with_root(&root, &[]).resolve("a.txt").is_ok());
+    }
+
+    #[test]
+    fn an_environment_compares_folders_with_their_links_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let at = |name: &str| base.join(name).to_string_lossy().into_owned();
+        for name in ["root/repo", "other"] {
+            std::fs::create_dir_all(base.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(at("other"), at("root/link")).unwrap();
+        std::os::unix::fs::symlink(at("root"), at("alias")).unwrap();
+        let files = |roots: &[String], project: &str, account| {
+            WorkspaceFs::in_environment(roots, Some(&at(project)), account)
+        };
+        assert!(files(&[at("root")], "root/link", false).is_err());
+        assert!(files(&[at("root")], "other", false).is_err());
+        assert_eq!(
+            files(&[at("root")], "root/link", true).unwrap().root,
+            at("other")
+        );
+        // A root that is a link itself, by either spelling of the project.
+        for project in ["alias/repo", "root/repo"] {
+            let fs = files(&[at("alias")], project, false).unwrap();
+            assert_eq!(fs.root, at("root/repo"));
+            assert!(fs.resolve(&at("alias/new.txt")).is_ok());
+            assert!(fs.resolve(&at("root/link/x")).is_err());
+        }
     }
 
     #[test]

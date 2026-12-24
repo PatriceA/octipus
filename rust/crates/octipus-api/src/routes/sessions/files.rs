@@ -16,7 +16,6 @@ use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
-use octipus_tools::environment::path_in_environment;
 use octipus_tools::paths::{relative, resolve};
 use octipus_tools::workspace_fs::WorkspaceFs;
 use serde_json::{Value, json};
@@ -168,7 +167,14 @@ pub(crate) async fn session_fs(
             .map_err(|e| Refusal::Fail(Failure::internal(e)));
     }
     let ctx = s.context();
-    let extras = extra.to_vec();
+    let refused = |e: ProjectError| match e {
+        // The session's own state is in the way, not this request.
+        ProjectError::Refused(why) => reply(
+            StatusCode::CONFLICT,
+            json!({ "error": why, "code": "project_folder" }),
+        ),
+        ProjectError::Failed(why) => Refusal::Fail(Failure::internal(why)),
+    };
     let env = session_environment(state, p, s).await?;
     if let Some(env) = env {
         if is_ssh(Some(&env)) {
@@ -176,44 +182,17 @@ pub(crate) async fn session_fs(
                 "This session uses a remote environment. Use the remote filesystem tools.",
             )));
         }
-        let roots: Vec<String> = env["roots"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
-        let root = ctx
-            .get("projectPath")
-            .and_then(Value::as_str)
-            .filter(|p| !p.is_empty())
-            .map_or_else(
-                || roots.first().cloned().unwrap_or_default(),
-                |p| resolve(&[p]),
-            );
-        let account = env["authority"] == "account";
-        if !account && !roots.iter().any(|r| path_in_environment(r, &root)) {
-            return Err(Refusal::Fail(Failure::internal(
-                "Project is outside the selected environment folders",
-            )));
-        }
-        let mut allowed = extras;
-        allowed.extend(if account { vec!["/".to_owned()] } else { roots });
-        return Ok(WorkspaceFs::with_root(&root, &allowed));
+        let project = crate::project_folder::named_in_environment(&ctx);
+        return crate::project_folder::in_environment(&env, project)
+            .map(|files| files.with_extra(extra))
+            .map_err(refused);
     }
     let attachments = goal_attachments(sp.db, s).await?;
     if let Some(project) = crate::project_folder::named(&ctx) {
         let folder = crate::project_folder::resolve(state, s.user_id(), s.workspace_id(), project)
             .await
-            .map_err(|e| match e {
-                // The session's own state is in the way, not this request.
-                ProjectError::Refused(why) => reply(
-                    StatusCode::CONFLICT,
-                    json!({ "error": why, "code": "project_folder" }),
-                ),
-                ProjectError::Failed(why) => Refusal::Fail(Failure::internal(why)),
-            })?;
-        return Ok(WorkspaceFs::at(&folder, &extras).with_files(attachments));
+            .map_err(refused)?;
+        return Ok(WorkspaceFs::at(&folder, extra).with_files(attachments));
     }
     // `forPrincipal(agentPrincipal(session))`: the owner's workspace.
     let segment = match s.workspace_id() {
@@ -245,7 +224,7 @@ pub(crate) async fn session_fs(
         &segment,
         "files",
     ]);
-    Ok(WorkspaceFs::with_root(&root, &extras).with_files(attachments))
+    Ok(WorkspaceFs::with_root(&root, extra).with_files(attachments))
 }
 
 /// The attachments of the Companion goal that created this session, from the

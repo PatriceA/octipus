@@ -12,21 +12,12 @@ use sqlx::PgPool;
 use crate::AppState;
 use crate::routes::sessions::{
     configured_environments, environment_cwd, environment_for, is_shared_workspace,
-    turn_environment,
 };
 
-/// `path` as a project folder of `user` in the personal workspace `ws`: an
-/// existing folder inside the workspace files or a configured additional
-/// path, judged and answered as its canonical path.
-///
-/// # Errors
-/// Why the folder is refused, naming `path`, or what failed.
-pub(crate) async fn resolve(
-    state: &AppState,
-    user: &str,
-    ws: Option<&str>,
-    path: &str,
-) -> Result<String, Error> {
+/// The folders a personal project of `user` in the workspace `ws` may lie in
+/// without an execution environment: the workspace files and the configured
+/// additional paths.
+async fn allowed(state: &AppState, user: &str, ws: Option<&str>) -> Result<WorkspaceFs, Error> {
     let native = state
         .native
         .as_ref()
@@ -45,14 +36,67 @@ pub(crate) async fn resolve(
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     allowed.extend(real);
-    let folder = WorkspaceFs::with_root(&root, &allowed)
-        .resolve(path)
+    Ok(WorkspaceFs::with_root(&root, &allowed))
+}
+
+/// `path` as a project folder of `user` in the personal workspace `ws`: an
+/// existing folder inside the workspace files or a configured additional
+/// path, judged and answered as its canonical path.
+///
+/// # Errors
+/// Why the folder is refused, naming `path`, or what failed.
+pub(crate) async fn resolve(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    path: &str,
+) -> Result<String, Error> {
+    within(&allowed(state, user, ws).await?, path)
+}
+
+fn within(files: &WorkspaceFs, path: &str) -> Result<String, Error> {
+    let folder = files.resolve(path).map_err(|_| {
+        Error::Refused(format!(
+            "Project folder {path} is outside this workspace's files and the additional workspace paths. Choose a folder inside them, or ask an admin to add its parent to workspace.additionalPaths."
+        ))
+    })?;
+    existing(path, folder).map_err(Error::Refused)
+}
+
+/// The files of a chat in the host or sandbox environment `env`, rooted at
+/// its project `path` (else the environment's first folder), judged and
+/// answered as its canonical path.
+///
+/// # Errors
+/// The project is outside the environment's folders or is not there.
+pub(crate) fn in_environment(env: &Value, path: Option<&str>) -> Result<WorkspaceFs, Error> {
+    let roots: Vec<String> = env["roots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let files = WorkspaceFs::in_environment(&roots, path, env["authority"] == "account")
         .map_err(|_| {
             Error::Refused(format!(
-                "Project folder {path} is outside this workspace's files and the additional workspace paths. Choose a folder inside them, or ask an admin to add its parent to workspace.additionalPaths."
+                "Project folder {} is outside this environment’s approved folders. Open Settings → Environments & Access.",
+                path.unwrap_or_default()
             ))
         })?;
-    existing(path, folder).map_err(Error::Refused)
+    if let Some(path) = path {
+        existing(path, files.root.clone()).map_err(Error::Refused)?;
+    }
+    Ok(files)
+}
+
+/// The project a session's `context` names for an execution environment,
+/// which places it without dev mode too.
+pub(crate) fn named_in_environment(context: &Value) -> Option<&str> {
+    context
+        .get("projectPath")
+        .and_then(Value::as_str)
+        .filter(|p| p.starts_with('/'))
 }
 
 /// Why [`resolve`] answers no folder.
@@ -104,34 +148,61 @@ async fn context_of(db: &PgPool, session: &str) -> Result<Value, String> {
     }
 }
 
-/// The folder `session`'s turns work in instead of its workspace files.
-/// `None` without a project, in a shared space, and with an execution
-/// environment, whose own roots place the project.
+/// The folder `session`'s turns work in instead of its workspace files, with
+/// every folder those turns may use. `None` without a project, in a shared
+/// space, and over SSH, where the project is a path on the other machine.
 ///
 /// # Errors
-/// [`resolve`] refuses the stored folder, or `executionEnvironmentFor` the
+/// The stored folder is refused, or `executionEnvironmentFor` the
 /// environment.
+pub(crate) async fn placed(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    session: &str,
+) -> Result<Option<(String, WorkspaceFs)>, String> {
+    let db = state.db().map_err(|e| e.to_string())?;
+    let context = context_of(db, session).await?;
+    let in_environment_of = named_in_environment(&context);
+    if in_environment_of.is_none() && named(&context).is_none()
+        || is_shared_workspace(db, ws)
+            .await
+            .map_err(|e| e.to_string())?
+    {
+        return Ok(None);
+    }
+    // One reading of the session decides both the environment and the folder.
+    let all = configured_environments(state)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(env) = environment_for(&all, user, ws, &context)? {
+        return Ok(match in_environment_of {
+            Some(path) if env["backend"] != "ssh" => {
+                let files = in_environment(env, Some(path))?;
+                Some((files.root.clone(), files))
+            }
+            _ => None,
+        });
+    }
+    let Some(path) = named(&context) else {
+        return Ok(None);
+    };
+    let files = allowed(state, user, ws).await?;
+    Ok(Some((within(&files, path)?, files)))
+}
+
+/// The folder of [`placed`].
+///
+/// # Errors
+/// As [`placed`].
 pub(crate) async fn of_session(
     state: &AppState,
     user: &str,
     ws: Option<&str>,
     session: &str,
 ) -> Result<Option<String>, String> {
-    let db = state.db().map_err(|e| e.to_string())?;
-    let context = context_of(db, session).await?;
-    let Some(path) = named(&context) else {
-        return Ok(None);
-    };
-    if is_shared_workspace(db, ws)
-        .await
-        .map_err(|e| e.to_string())?
-        || Box::pin(turn_environment(state, user, ws, session))
-            .await?
-            .is_some()
-    {
-        return Ok(None);
-    }
-    Ok(Some(Box::pin(resolve(state, user, ws, path)).await?))
+    let placed = Box::pin(placed(state, user, ws, session)).await?;
+    Ok(placed.map(|(folder, _)| folder))
 }
 
 /// Where `session`'s turns start: its project folder, else the files of its
@@ -206,11 +277,10 @@ pub(crate) async fn assign(
     let folder = match environment_for(&all, user, ws, &wanted)? {
         Some(env) => {
             let folder = environment_cwd(env, Some(path), env["authority"] == "account")?;
-            if env["backend"] == "ssh" {
-                folder
-            } else {
-                existing(path, folder)?
+            if env["backend"] != "ssh" {
+                in_environment(env, Some(&folder))?;
             }
+            folder
         }
         None => resolve(state, user, ws, path).await?,
     };
