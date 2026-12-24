@@ -844,6 +844,19 @@ fn hash_mask_is_stable_across_multiline_fetch_and_diff_output() {
     assert_eq!(normalise_text(" \t\n"), " \t\n");
 }
 
+/// An answer without the wording of a refused setting: Node refused the
+/// ones it knew, the port all but those it knows, and it says so.
+fn refused_setting(answer: &Value) -> Value {
+    let mut answer = answer.clone();
+    if let Some(why) = answer.get("notExecuted").and_then(Value::as_str)
+        && let Some((_, rest)) = why.split_once(" sets ")
+        && let Some((key, _)) = rest.split_once(", which ")
+    {
+        answer["notExecuted"] = json!(format!("refused for {key}"));
+    }
+    answer
+}
+
 /// The crate alone against the recorded fixture.
 #[test]
 fn rust_matches_the_recorded_fixture() {
@@ -857,7 +870,8 @@ fn rust_matches_the_recorded_fixture() {
     let (from_rust, tree) = run(&world, rust, &ops);
     for (i, op) in ops.iter().enumerate() {
         assert_eq!(
-            from_rust[i], recorded[i],
+            refused_setting(&from_rust[i]),
+            refused_setting(&recorded[i]),
             "op {i} differs from the fixture: {op}"
         );
     }
@@ -925,7 +939,8 @@ fn quoted_local_receivers_are_hardened_or_refused() {
     let world = World::with_prefix("octipus git 'qa ");
     let ops = ops()[55..58].to_vec();
     let (answers, tree) = run(&world, rust, &ops);
-    assert_eq!(answers, recorded()[55..58]);
+    let settings = |all: &[Value]| all.iter().map(refused_setting).collect::<Vec<_>>();
+    assert_eq!(settings(&answers), settings(&recorded()[55..58]));
     let markers: Vec<_> = tree
         .keys()
         .filter(|key| key.starts_with("marker"))

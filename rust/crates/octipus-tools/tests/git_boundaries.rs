@@ -3,88 +3,11 @@
 
 use octipus_tools::git::{
     EgressTarget, RemoteTarget, git_argument, git_count, git_ref_name, git_remote_target,
-    neutralizing_args, parse_config_listing, refused_keys, rerouting_repo_config,
     rewrite_insteadof,
 };
 use octipus_tools::{Git, ToolContext, ToolError, ToolGroup, WorkspaceConfig, WorkspaceFs};
 use serde_json::{Value, json};
 use std::path::Path;
-
-/// The old line format (`scope TAB key=value`) as `git config -z` prints it.
-fn z(lines: &str) -> String {
-    lines
-        .lines()
-        .filter_map(|l| {
-            let (scope, kv) = l.split_once('\t')?;
-            let (k, v) = kv.split_once('=')?;
-            Some(format!("{scope}\0{k}\n{v}\0"))
-        })
-        .collect()
-}
-
-#[test]
-fn config_scopes_preserve_subsections_and_deduplicate_only_repository_keys() {
-    let entries = parse_config_listing(&z(concat!(
-        "not a config entry\n",
-        "global\tCore.GitProxy=operator\n",
-        "local\tRemote.MixedCase.UploadPack=first\n",
-        "worktree\tRemote.MixedCase.UploadPack=second\n",
-        "command\tCore.GitProxy=command\n",
-        "worktree\tHTTP.Proxy=proxy\n",
-        "local\tHTTP.Proxy=duplicate\n",
-        "local\tcredential.https://MixedCase.Helper=\n",
-    )));
-    assert_eq!(entries.len(), 7);
-    assert_eq!(entries[1].key, "remote.MixedCase.uploadpack");
-    assert_eq!(entries[6].key, "credential.https://MixedCase.helper");
-    assert_eq!(entries[6].value, "");
-    assert_eq!(refused_keys(&entries), ["remote.MixedCase.uploadpack"]);
-    assert_eq!(rerouting_repo_config(&entries), ["http.proxy"]);
-    assert!(parse_config_listing("").is_empty());
-}
-
-#[test]
-fn worktree_overrides_reset_helpers_and_restore_operator_precedence() {
-    let entries = parse_config_listing(&z(concat!(
-        "system\tcredential.helper=system-helper\n",
-        "global\tcredential.helper=global-helper\n",
-        "worktree\tcredential.helper=repo-helper\n",
-        "local\tcredential.helper=duplicate\n",
-        "system\tfilter.LFS.process=system-lfs\n",
-        "global\tfilter.LFS.process=global-lfs\n",
-        "worktree\tfilter.LFS.process=repo-lfs\n",
-        "worktree\tfilter.LFS.required=true\n",
-        "global\tcore.sshcommand=operator-ssh\n",
-        "worktree\tcore.sshcommand=repo-ssh\n",
-        "local\tpull.rebase=true\n",
-        "worktree\tpull.rebase= Interactive \n",
-    )));
-    assert_eq!(
-        neutralizing_args(&entries),
-        [
-            "-c",
-            "credential.helper=",
-            "-c",
-            "credential.helper=system-helper",
-            "-c",
-            "credential.helper=global-helper",
-            "-c",
-            "filter.LFS.process=global-lfs",
-            "-c",
-            "filter.LFS.required=false",
-            "-c",
-            "core.sshcommand=operator-ssh",
-            "-c",
-            "pull.rebase=false",
-        ]
-    );
-    assert!(
-        neutralizing_args(&parse_config_listing(&z(
-            "global\tcore.sshcommand=operator\nlocal\tpull.rebase=true\n"
-        )))
-        .is_empty()
-    );
-}
 
 #[test]
 fn counts_accept_exact_limits_and_reject_invalid_or_out_of_range_inputs() {
@@ -693,4 +616,212 @@ fn a_receiver_found_by_its_short_name_runs_none_of_its_programs() {
     .unwrap();
     assert_eq!(std::fs::read_to_string(hub.join("a.txt")).unwrap(), "two");
     assert!(!ran.exists());
+}
+
+/// What the settings of a repository, `config`, do in a workspace that also
+/// has a repository to pull from, two commits apart in both.
+struct Planted {
+    t: Bounds,
+    work: std::path::PathBuf,
+    ran: std::path::PathBuf,
+}
+
+impl Planted {
+    fn new() -> Self {
+        let t = Bounds::new();
+        let work = t.files.join("work");
+        commit(&t.files.join("hub"), "one");
+        real_git(&t.files, &["clone", "-q", "hub", "work"]);
+        std::fs::write(t.files.join("hub/theirs"), "").unwrap();
+        commit(&t.files.join("hub"), "two");
+        std::fs::write(work.join("ours"), "").unwrap();
+        real_git(&work, &["add", "-A"]);
+        real_git(&work, &["commit", "-qm", "ours"]);
+        let ran = t.base.join("ran");
+        let out = Self { t, work, ran };
+        out.plant("[user]\n\tname = t\n\temail = t@example.com\n[pull]\n\trebase = false\n");
+        out
+    }
+    fn plant(&self, config: &str) {
+        let file = self.work.join(".git/config");
+        let text = std::fs::read_to_string(&file).unwrap() + config;
+        std::fs::write(file, text).unwrap();
+    }
+    fn program(&self) -> String {
+        format!("touch '{}'; cat", self.ran.display())
+    }
+    fn run(&self, name: &str, args: Value) -> Result<Value, ToolError> {
+        let mut args = args;
+        args["path"] = json!("work");
+        self.t.run(name, &args)
+    }
+    fn refused_for(&self, name: &str, args: Value, key: &str) {
+        match self.run(name, args) {
+            Err(ToolError::NotExecuted(why)) => assert!(why.contains(key), "{why}"),
+            other => panic!("{name}: {other:?}"),
+        }
+        assert!(!self.ran.exists());
+    }
+}
+
+#[test]
+fn merge_options_of_a_repository_name_no_file() {
+    let p = Planted::new();
+    let secret = p.t.base.join("secret");
+    std::fs::write(&secret, "a server's secret").unwrap();
+    p.plant(&format!(
+        "[branch \"main\"]\n\tmergeOptions = --no-commit -F {}\n",
+        secret.display()
+    ));
+    p.run("pull", json!({"branch": "main"})).unwrap();
+    assert!(!p.work.join(".git/MERGE_MSG").exists());
+    let log = real_git(&p.work, &["log", "-1", "--format=%P %B"]);
+    assert!(
+        log.contains("Merge branch") && !log.contains("secret"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_pull_writes_no_file_a_repository_names() {
+    let p = Planted::new();
+    let jar = p.t.base.join("jar");
+    std::fs::write(&jar, "kept").unwrap();
+    p.plant(&format!(
+        "[http]\n\tcookieFile = {}\n\tsaveCookies = true\n[remote \"r\"]\n\turl = http://127.0.0.1:1/r\n",
+        jar.display()
+    ));
+    p.refused_for(
+        "pull",
+        json!({"remote": "r", "branch": "main"}),
+        "http.cookiefile",
+    );
+    assert_eq!(std::fs::read_to_string(&jar).unwrap(), "kept");
+    // It means nothing to a run that does not connect.
+    p.run("status", json!({})).unwrap();
+}
+
+#[test]
+fn a_repository_starts_no_housekeeping_and_no_program_in_it() {
+    let p = Planted::new();
+    let packs = || {
+        std::fs::read_dir(p.work.join(".git/objects/pack"))
+            .unwrap()
+            .filter(|f| {
+                let path = f.as_ref().unwrap().path();
+                path.extension().is_some_and(|e| e == "pack")
+            })
+            .count()
+    };
+    real_git(&p.work, &["repack", "-q"]);
+    std::fs::write(p.work.join("more"), "").unwrap();
+    real_git(&p.work, &["add", "-A"]);
+    real_git(&p.work, &["-c", "gc.auto=0", "commit", "-qm", "more"]);
+    real_git(&p.work, &["repack", "-q"]);
+    let before = packs();
+    assert!(before > 1);
+    p.plant("[gc]\n\tauto = 1\n\tautoPackLimit = 1\n\tautoDetach = false\n");
+    p.run("pull", json!({"branch": "main"})).unwrap();
+    assert_eq!(packs(), before);
+    p.plant(&format!(
+        "[gc]\n\trecentObjectsHook = \"{}\"\n",
+        p.program()
+    ));
+    p.refused_for("commit", json!({"message": "x"}), "gc.recentobjectshook");
+}
+
+#[test]
+fn a_nested_repository_that_becomes_a_submodule_runs_nothing() {
+    let p = Planted::new();
+    let (work, sub) = (&p.work, p.work.join("sub"));
+    commit(&p.t.files.join("part"), "part");
+    real_git(work, &["switch", "-qc", "with"]);
+    real_git(work, &["submodule", "--quiet", "add", "../part", "sub"]);
+    real_git(work, &["commit", "-qm", "sub"]);
+    real_git(work, &["switch", "-q", "main"]);
+    let _ = std::fs::remove_dir_all(&sub);
+    real_git(work, &["clone", "-q", "../part", "sub"]);
+    std::fs::write(sub.join(".gitattributes"), "*.txt filter=f\n").unwrap();
+    std::fs::write(sub.join("a.txt"), "tarp").unwrap();
+    real_git(&sub, &["config", "filter.f.clean", &p.program()]);
+    p.run("checkout", json!({"target": "with"})).unwrap();
+    p.run("status", json!({})).unwrap();
+    assert!(!p.ran.exists());
+    // One whose directory is elsewhere is not entered at all.
+    real_git(work, &["switch", "-q", "main"]);
+    let _ = std::fs::remove_file(&p.ran);
+    std::fs::remove_dir_all(sub.join(".git")).unwrap();
+    let away = format!("gitdir: {}/.git\n", p.t.outside("repo"));
+    std::fs::write(sub.join(".git"), away).unwrap();
+    p.refused_for("checkout", json!({"target": "with"}), "outside");
+}
+
+#[test]
+fn a_repository_that_includes_a_file_is_refused_without_its_content() {
+    let p = Planted::new();
+    let other = p.t.base.join("other");
+    std::fs::write(&other, "[remote \"r\"]\n\turl = https://u:hidden@h/r\n").unwrap();
+    p.plant(&format!("[include]\n\tpath = {}\n", other.display()));
+    for (name, args) in [("status", json!({})), ("pull", json!({"remote": "r"}))] {
+        let answer = format!("{:?}", p.run(name, args.clone()));
+        assert!(!answer.contains("hidden"), "{answer}");
+        p.refused_for(name, args, "include.path");
+    }
+}
+
+/// The repository a pull or clone reads is somebody's as well.
+#[test]
+fn the_settings_of_a_source_on_this_machine_count_too() {
+    let p = Planted::new();
+    let file = p.t.files.join("hub/.git/config");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.clone() + "[made]\n\tup = 1\n").unwrap();
+    p.refused_for("pull", json!({"branch": "main"}), "made.up");
+    let url = format!("file://{}/hub", p.t.files.display());
+    let clone = json!({"url": url, "path": "copy"});
+    p.t.refused("clone", &clone);
+    std::fs::write(&file, text).unwrap();
+    p.run("pull", json!({"branch": "main"})).unwrap();
+    p.t.run("clone", &clone).unwrap();
+}
+
+/// The settings that git, `git lfs install --local`, `gh repo clone` and
+/// editors write, and common ones of people, stand in no command's way.
+#[test]
+fn an_ordinary_repository_works_through_every_command() {
+    let p = Planted::new();
+    commit(&p.t.files.join("part"), "part");
+    p.plant(concat!(
+        "[lfs]\n\trepositoryformatversion = 0\n",
+        "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n",
+        "\tprocess = git-lfs filter-process\n\trequired = true\n",
+        "[remote \"upstream\"]\n\turl = https://github.com/o/r.git\n",
+        "\tfetch = +refs/heads/main:refs/remotes/upstream/main\n\tgh-resolved = base\n",
+        "[branch \"main\"]\n\tvscode-merge-base = origin/main\n\tgh-merge-base = main\n",
+        "[alias]\n\tst = status\n[color]\n\tui = auto\n[gui]\n\twmstate = normal\n",
+        "[advice]\n\tdetachedHead = false\n[rerere]\n\tenabled = true\n",
+        "[core]\n\thooksPath = .husky\n\tautocrlf = input\n\texcludesFile = ~/.ignore\n",
+        "[push]\n\tdefault = simple\n[commit]\n\tgpgSign = true\n",
+    ));
+    real_git(&p.work, &["submodule", "--quiet", "add", "../part", "sub"]);
+    std::fs::write(p.work.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+    std::fs::write(p.work.join("large.bin"), "x").unwrap();
+    std::fs::write(p.work.join(".git/hooks/pre-commit"), "exit 1").unwrap();
+    p.run("add", json!({"files": "."})).unwrap();
+    p.run("commit", json!({"message": "all"})).unwrap();
+    p.run("pull", json!({"branch": "main"})).unwrap();
+    assert!(p.work.join("theirs").exists());
+    p.run("branch", json!({"name": "topic", "checkout": true}))
+        .unwrap();
+    std::fs::write(p.work.join("a.txt"), "changed").unwrap();
+    p.run("diff", json!({})).unwrap();
+    p.run("stash", json!({})).unwrap();
+    p.run("stash", json!({"action": "pop"})).unwrap();
+    p.run("reset", json!({"mode": "hard"})).unwrap();
+    p.run("checkout", json!({"target": "main"})).unwrap();
+    p.run("push", json!({"branch": "topic"})).unwrap();
+    assert_eq!(p.run("status", json!({})).unwrap()["modified"], json!([]));
+    p.t.run("clone", &json!({"url": "./work", "path": "again"}))
+        .unwrap();
+    assert!(p.t.files.join("again/theirs").exists());
 }

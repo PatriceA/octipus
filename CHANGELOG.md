@@ -19,13 +19,22 @@ labels reflect blast radius, not contract guarantees.
 - The server no longer starts programs that a repository names in its own git
   configuration. The Changes and diff views, `/diff`, child worktrees, pipeline
   lanes and stage evidence now switch off its hooks, filters, merge drivers and
-  similar settings, as the git tool does, also those of its submodules. Your own
-  global git configuration still applies: to use Git LFS or another filter in
-  worktrees, set it up there (`git lfs install`), not per repository. Hooks no
-  longer run on the commits and merges of pipeline lanes. A repository that sets
-  what git cannot switch off, such as `remote.<name>.uploadpack`, is refused.
-  The Changes and diff views also read only a repository that lies in the chat's
-  folders. Update installs with several users.
+  similar settings, as the git tool does, also those of its submodules, and git
+  does not connect to a remote for them. Your own global git configuration still
+  applies: to use Git LFS or another filter in worktrees, set it up there (`git
+  lfs install`), not per repository. Hooks no longer run on the commits and merges
+  of pipeline lanes. The Changes and diff views also read only a repository that
+  lies in the chat's folders. Update installs with several users.
+
+- Settings in a repository's own git configuration are accepted only from a known
+  list: the ones git, Git LFS and `gh repo clone` write for remotes, branches and
+  submodules, and common harmless ones. Some others get your own value or a
+  neutral one; for example, commits are signed only if your global configuration
+  says so. Anything else is refused with the name of the setting. That includes
+  every `include`, and `http.*`, `url.*` and similar settings when git connects
+  to a remote: put those in your own global git configuration. Your credential
+  helpers keep working in a repository that sets its own. Update installs with
+  several users.
 
 - The git tool now checks the whole repository it works on, not only the folder
   a call names: the work tree, the git directory, linked and borrowed object

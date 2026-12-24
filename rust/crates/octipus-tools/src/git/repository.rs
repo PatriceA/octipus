@@ -68,11 +68,16 @@ impl Repository {
 
 /// The repository git works on from `dir`, once every part of it lies where
 /// `fs` allows; `None` where git finds none. A work tree registered by its
-/// main repository may have that one elsewhere.
+/// main repository may have that one elsewhere. `untracked` as in
+/// [`nested_repositories`].
 ///
 /// # Errors
 /// What lies outside, or cannot be checked.
-pub fn contained(fs: &WorkspaceFs, dir: &str) -> Result<Option<Repository>, String> {
+pub fn contained(
+    fs: &WorkspaceFs,
+    dir: &str,
+    untracked: bool,
+) -> Result<Option<Repository>, String> {
     let Some(repo) = locate(dir)? else {
         return Ok(None);
     };
@@ -80,7 +85,7 @@ pub fn contained(fs: &WorkspaceFs, dir: &str) -> Result<Option<Repository>, Stri
         return Ok(Some(repo));
     }
     check(fs, &repo)?;
-    for nested in nested_repositories(dir)? {
+    for nested in nested_repositories(dir, untracked)? {
         let inner = locate(&nested)?
             .ok_or_else(|| format!("The submodule at {nested} is not a git repository"))?;
         check(fs, &inner)?;
@@ -203,7 +208,7 @@ pub fn local_source(fs: &WorkspaceFs, base: &str, spec: &str) -> Result<String, 
             if !marked(".git") && !marked("HEAD") {
                 continue;
             }
-            let found = contained(fs, &real)?.filter(|r| {
+            let found = contained(fs, &real, false)?.filter(|r| {
                 r.git_dir == real
                     || r.top.as_deref() == Some(&real)
                     || r.git_dir == resolve(&[&real, ".git"])

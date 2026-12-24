@@ -4,15 +4,14 @@
 //!
 //! git runs on the host, outside the shell sandbox, and the model can write
 //! `.git/config` and `.git/hooks`. So every run switches hooks, fsmonitor,
-//! pagers, editors and `ext::` off on the command line, neutralises the
-//! repository's own program-running settings with `-c` (the operator's
-//! global/system values put back), and refuses the action where no `-c` can
-//! switch a program off. No user value becomes a git option.
+//! pagers, editors and `ext::` off on the command line, and takes only
+//! listed settings from the repository: some get the operator's value or a
+//! harmless one, any other refuses the action
+//! ([`octipus_agent::repo_git::policy`]). No user value becomes a git option.
 //!
 //! Under an egress policy ([`EgressJudge`]) the URLs git will contact are
 //! judged before it starts (after `insteadOf`, and for a push after
-//! `pushurl`/`pushInsteadOf`), and repository settings that reroute a
-//! network run are refused.
+//! `pushurl`/`pushInsteadOf`).
 //!
 //! In a selected execution environment every git run goes through its
 //! runtime ([`crate::environment`]: host, bubblewrap sandbox or SSH, vault
@@ -25,10 +24,11 @@ use std::cell::RefCell;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, LazyLock};
 
-pub use octipus_agent::repo_git::{
-    ConfigEntry, neutralizing_args, parse_config_listing, refused_keys, rerouting_repo_config,
+use octipus_agent::repo_git::{
+    ConfigEntry, NO_NETWORK, changes_index, config_of, environment, hardened, judge,
+    nested_repositories, operator_filter, read_config, refusal,
 };
-use octipus_agent::repo_git::{hardened, nested_repositories};
+pub use octipus_agent::repo_git::{child_env, child_env_keeping, is_sensitive_env_name};
 use octipus_models::js;
 use regress::Regex;
 use serde_json::{Map, Value, json};
@@ -601,54 +601,6 @@ fn lines(out: &str) -> Vec<String> {
         .collect()
 }
 
-// ─── Child environment (src/security/child-env.ts `buildChildEnv`) ──────────
-
-/// `isSensitiveEnvName`: Octipus's root secrets, or a name that looks like a
-/// credential.
-#[must_use]
-pub fn is_sensitive_env_name(k: &str) -> bool {
-    const EXACT: [&str; 6] = [
-        "MASTER_KEY",
-        "JWT_SECRET",
-        "SESSION_SECRET",
-        "DATABASE_URL",
-        "REDIS_URL",
-        "POSTGRES_PASSWORD",
-    ];
-    let up = k.to_uppercase();
-    EXACT.contains(&k)
-        || ["KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL"]
-            .iter()
-            .any(|p| up.contains(p))
-}
-
-/// The host environment without credentials and without git's environment
-/// configuration (`GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`/`PARAMETERS`).
-#[must_use]
-pub fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    child_env_keeping(&[])
-}
-
-/// [`child_env`], keeping the named variables even when they look like
-/// credentials (`buildChildEnv`'s `keep`).
-#[must_use]
-pub fn child_env_keeping(keep: &[&str]) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    let git_config = |k: &str| {
-        k == "GIT_CONFIG_COUNT"
-            || k == "GIT_CONFIG_PARAMETERS"
-            || ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"].iter().any(|p| {
-                k.strip_prefix(p)
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            })
-    };
-    std::env::vars_os()
-        .filter(|(k, _)| {
-            let k = k.to_string_lossy();
-            keep.contains(&k.as_ref()) || (!is_sensitive_env_name(&k) && !git_config(&k))
-        })
-        .collect()
-}
-
 // ─── The group ──────────────────────────────────────────────────────────────
 
 pub struct Git {
@@ -965,7 +917,9 @@ impl ToolGroup for Git {
         // The folder is allowed; the repository git finds from it must be too.
         let repository = match (&files, &cwd) {
             (Some(fs), Some(dir)) if name != "clone" => {
-                repository::contained(fs, dir).map_err(not_executed)?
+                // These can turn a repository in the work tree into a submodule.
+                let changes = matches!(name, "checkout" | "pull" | "stash" | "reset");
+                repository::contained(fs, dir, changes).map_err(not_executed)?
             }
             _ => None,
         };
@@ -1078,7 +1032,8 @@ fn run_git_in_environment(
 }
 
 /// Spawn `git` with `args` in `cwd`; stdout trimmed, or stderr as the error.
-fn run_git(args: &[String], cwd: Option<&str>) -> Result<String, ToolError> {
+/// `network`: it may connect to a remote.
+fn run_git(args: &[String], cwd: Option<&str>, network: bool) -> Result<String, ToolError> {
     let in_environment = CALLER.with(|c| {
         c.borrow().as_ref().and_then(|ctx| {
             let environment = ctx.environment.as_ref()?;
@@ -1091,7 +1046,7 @@ fn run_git(args: &[String], cwd: Option<&str>) -> Result<String, ToolError> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         .env_clear()
-        .envs(child_env())
+        .envs(environment(network))
         .stdin(Stdio::null());
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
@@ -1119,31 +1074,52 @@ fn run_git(args: &[String], cwd: Option<&str>) -> Result<String, ToolError> {
     }))
 }
 
-/// The configuration git reads in `cwd`, with scopes; empty where it cannot
-/// be listed.
-// ponytail: needs git ≥ 2.26 (`--show-scope`); Node's per-file fallback for
-// older git is not ported (refuse there if such a git ever has to be served).
-fn repo_config(cwd: Option<&str>) -> Vec<ConfigEntry> {
-    let args = hardened(["config", "--list", "--show-scope", "-z"].map(String::from));
-    match run_git(&args, cwd) {
-        Ok(out) => parse_config_listing(&out),
-        Err(e) => {
-            tracing::debug!(err = e.message(), "git config --show-scope failed");
-            Vec::new()
-        }
-    }
+/// Whether the handler on this thread runs git in an execution environment.
+fn in_environment() -> bool {
+    CALLER.with(|c| c.borrow().is_some())
 }
 
-/// [`repo_config`] with that of the submodules git enters. In an execution
-/// environment git runs behind that environment's own boundary.
-fn config_with_nested(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> {
-    let mut entries = repo_config(cwd);
-    if CALLER.with(|c| c.borrow().is_none()) {
-        for nested in nested_repositories(cwd.unwrap_or(".")).map_err(not_executed)? {
-            entries.extend(repo_config(Some(&nested)));
+/// The configuration git reads in `cwd`, with scopes.
+// ponytail: needs git ≥ 2.26 (`--show-scope`); Node's per-file fallback for
+// older git is not ported.
+fn repo_config(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> {
+    if !in_environment() {
+        let dir = cwd.unwrap_or(".");
+        if !std::path::Path::new(dir).exists() {
+            return Err(ToolError::Failed("spawn git ENOENT".into()));
+        }
+        return config_of(dir).map_err(not_executed);
+    }
+    let mut entries = read_config(|args| {
+        Ok(run_git(args, cwd, false).unwrap_or_else(|e| {
+            tracing::debug!(err = e.message(), "git config --show-scope failed");
+            String::new()
+        }))
+    })
+    .map_err(not_executed)?;
+    entries.retain(|e| e.key != "core.worktree");
+    Ok(entries)
+}
+
+/// [`repo_config`] with that of the repositories git enters
+/// ([`nested_repositories`]). In an execution environment git runs behind
+/// that environment's own boundary.
+fn config_with_nested(cwd: Option<&str>, untracked: bool) -> Result<Vec<ConfigEntry>, ToolError> {
+    let mut entries = repo_config(cwd)?;
+    if !in_environment() {
+        for nested in nested_repositories(cwd.unwrap_or("."), untracked).map_err(not_executed)? {
+            entries.extend(repo_config(Some(&nested))?);
         }
     }
     Ok(entries)
+}
+
+/// The name of a remote that promised the objects a partial clone misses.
+fn promisor(entry: &ConfigEntry) -> Option<&str> {
+    if entry.key == "extensions.partialclone" {
+        return Some(&entry.value);
+    }
+    entry.key.strip_prefix("remote.")?.strip_suffix(".promisor")
 }
 
 /// The URLs git contacts for `remote`, as git resolves them after
@@ -1151,18 +1127,24 @@ fn config_with_nested(cwd: Option<&str>) -> Result<Vec<ConfigEntry>, ToolError> 
 /// touches no network.
 fn remote_urls(push: bool, remote: &str, cwd: Option<&str>) -> Result<Vec<String>, ToolError> {
     let named = named_remote(remote);
-    let mut urls = lines(&git(&["ls-remote", "--get-url", "--", remote], cwd)?);
+    let mut urls = lines(&git(
+        &["ls-remote", "--get-url", "--", remote],
+        cwd,
+        Reach::Nowhere,
+    )?);
     if push {
         if named {
             urls.extend(lines(&git(
                 &["remote", "get-url", "--push", "--all", "--", remote],
                 cwd,
+                Reach::Nowhere,
             )?));
         } else {
             let rules = lines(
                 &git(
                     &["config", "--get-regexp", "^url\\..*\\.pushinsteadof$"],
                     cwd,
+                    Reach::Nowhere,
                 )
                 .unwrap_or_default(),
             );
@@ -1173,23 +1155,33 @@ fn remote_urls(push: bool, remote: &str, cwd: Option<&str>) -> Result<Vec<String
     Ok(urls)
 }
 
-/// Every git run of the tool: refused for unswitchable repository programs,
-/// the rest neutralised.
-fn git(args: &[&str], cwd: Option<&str>) -> Result<String, ToolError> {
-    let entries = config_with_nested(cwd)?;
-    let refused = refused_keys(&entries);
-    if !refused.is_empty() {
-        return Err(not_executed(format!(
-            "The repository's own git configuration sets {}, which would run a program on the host outside the sandbox and cannot be switched off; the git tool does not run in it. Remove those keys from .git/config (or run git through the sandboxed shell).",
-            refused.join(", ")
-        )));
-    }
+/// Where a git run may connect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Nowhere,
+    /// Only to the remote that promised what a partial clone misses.
+    Promisor,
+    Remote,
+}
+
+/// Every git run of the tool: it takes only the listed settings of the
+/// repository.
+fn git(args: &[&str], cwd: Option<&str>, reach: Reach) -> Result<String, ToolError> {
+    let changes = changes_index(args);
+    let entries = config_with_nested(cwd, changes)?;
+    let network = match reach {
+        Reach::Nowhere => false,
+        Reach::Promisor => entries.iter().any(|e| promisor(e).is_some()),
+        Reach::Remote => true,
+    };
+    let connects = network || (changes && operator_filter(&entries));
+    let options = judge(&entries, connects).map_err(|keys| not_executed(refusal(&keys)))?;
     let full = hardened(
-        neutralizing_args(&entries)
+        options
             .into_iter()
             .chain(args.iter().map(|s| (*s).to_owned())),
     );
-    run_git(&full, cwd)
+    run_git(&full, cwd, network)
 }
 
 impl Call<'_> {
@@ -1197,11 +1189,19 @@ impl Call<'_> {
         self.args.get(key)
     }
 
+    /// A run that is no pull, push or clone. Under a policy it connects
+    /// nowhere: what it would fetch was not judged.
+    fn git(&self, args: &[&str]) -> Result<String, ToolError> {
+        let reach = if self.egress.is_some() {
+            Reach::Nowhere
+        } else {
+            Reach::Promisor
+        };
+        git(args, self.cwd, reach)
+    }
+
     fn status(&self) -> Result<Value, ToolError> {
-        Ok(parse_status(&git(
-            &["status", "--porcelain", "-b"],
-            self.cwd,
-        )?))
+        Ok(parse_status(&self.git(&["status", "--porcelain", "-b"])?))
     }
 
     fn log(&self) -> Result<Value, ToolError> {
@@ -1217,7 +1217,7 @@ impl Call<'_> {
         } else {
             "--format=%H|%an|%ae|%at|%s"
         };
-        let out = git(&["log", &format!("-{count}"), format], self.cwd)?;
+        let out = self.git(&["log", &format!("-{count}"), format])?;
         let rows = out.split('\n').filter(|l| !l.is_empty());
         if oneline {
             return Ok(json!(rows.collect::<Vec<_>>()));
@@ -1255,7 +1255,7 @@ impl Call<'_> {
             args.push("--".into());
             args.push(git_argument(self.arg("file"), "file")?);
         }
-        Ok(json!(git(&refs(&args), self.cwd)?))
+        Ok(json!(self.git(&refs(&args))?))
     }
 
     fn add(&self) -> Result<Value, ToolError> {
@@ -1266,13 +1266,13 @@ impl Call<'_> {
         args.extend(flags.iter().map(|s| s.as_str()));
         args.push("--");
         args.extend(paths.iter().map(|s| s.as_str()));
-        git(&args, self.cwd)?;
+        self.git(&args)?;
         Ok(json!({ "staged": files }))
     }
 
     fn commit(&self) -> Result<Value, ToolError> {
         let message = self.arg("message").map(js_string).unwrap_or_default();
-        let out = git(&["commit", "-m", &message], self.cwd)?;
+        let out = self.git(&["commit", "-m", &message])?;
         Ok(json!({ "success": true, "output": out }))
     }
 
@@ -1285,7 +1285,7 @@ impl Call<'_> {
             } else {
                 &["branch", &name]
             };
-            git(args, self.cwd)?;
+            self.git(args)?;
             let mut o = Map::new();
             o.insert("created".into(), self.args["name"].clone());
             if let Some(c) = self.arg("checkout") {
@@ -1293,7 +1293,7 @@ impl Call<'_> {
             }
             return Ok(Value::Object(o));
         }
-        let out = git(&["branch", "-a"], self.cwd)?;
+        let out = self.git(&["branch", "-a"])?;
         Ok(Value::Array(
             out.split('\n')
                 .filter(|b| !b.is_empty())
@@ -1314,7 +1314,7 @@ impl Call<'_> {
 
     fn checkout(&self) -> Result<Value, ToolError> {
         let target = git_argument(self.arg("target"), "target")?;
-        git(&["checkout", &target], self.cwd)?;
+        self.git(&["checkout", &target])?;
         Ok(json!({ "checkedOut": self.args["target"] }))
     }
 
@@ -1343,9 +1343,11 @@ impl Call<'_> {
         if truthy(self.arg("branch")) {
             args.push(git_refspec(self.arg("branch"))?);
         }
-        self.contain_remote(false, &remote)?;
+        let contained = self.contain_remote(false, &remote)?;
         self.judge_remote(false, &remote, self.cwd)?;
-        let out = self.network_git(&args, self.cwd, true)?;
+        let service = self.service_option(false, &remote, contained)?;
+        args.splice(1..1, service);
+        let out = git(&refs(&args), self.cwd, Reach::Remote)?;
         Ok(json!({ "success": true, "output": out }))
     }
 
@@ -1362,12 +1364,9 @@ impl Call<'_> {
         }
         let contained = self.contain_remote(true, &remote)?;
         self.judge_remote(true, &remote, self.cwd)?;
-        // A push into a repository on this machine runs ITS hooks in a
-        // receive-pack that does not inherit our `-c`.
-        if let Some(receive_pack) = self.local_receive_pack(&remote, contained)? {
-            args.insert(1, format!("--receive-pack={receive_pack}"));
-        }
-        let out = self.network_git(&args, self.cwd, true)?;
+        let service = self.service_option(true, &remote, contained)?;
+        args.splice(1..1, service);
+        let out = git(&refs(&args), self.cwd, Reach::Remote)?;
         Ok(json!({ "success": true, "output": out }))
     }
 
@@ -1387,7 +1386,7 @@ impl Call<'_> {
             ("save", Some(m)) => vec!["stash", "push", "-m", m],
             _ => vec!["stash", &action],
         };
-        let out = git(&args, self.cwd)?;
+        let out = self.git(&args)?;
         Ok(json!({ "action": action, "output": out }))
     }
 
@@ -1408,7 +1407,7 @@ impl Call<'_> {
             ),
             "target",
         )?;
-        let out = git(&["reset", &format!("--{mode}"), &target], self.cwd)?;
+        let out = self.git(&["reset", &format!("--{mode}"), &target])?;
         let mut o = Map::new();
         for key in ["mode", "target"] {
             if let Some(v) = self.arg(key) {
@@ -1467,7 +1466,13 @@ impl Call<'_> {
         args.push(url.clone());
         args.extend(dest);
         self.judge_remote(false, &url, cwd)?;
-        self.network_git(&args, cwd, false)?;
+        if !in_environment() {
+            let sources = self.local_repositories(std::slice::from_ref(&url))?;
+            if let Some(service) = Self::local_service("upload-pack", &sources)? {
+                args.insert(1, format!("--upload-pack={service}"));
+            }
+        }
+        git(&refs(&args), cwd, Reach::Remote)?;
         Ok(json!({ "cloned": self.args["url"], "path": path }))
     }
 
@@ -1477,18 +1482,10 @@ impl Call<'_> {
         let (Some(fs), Some(_), Some(cwd)) = (&self.files, &self.repository, self.cwd) else {
             return Ok(());
         };
-        let nested = nested_repositories(cwd).map_err(not_executed)?;
+        let nested = nested_repositories(cwd, false).map_err(not_executed)?;
         for dir in std::iter::once(cwd.to_owned()).chain(nested) {
-            for entry in repo_config(Some(&dir)) {
-                let remote = if entry.key == "extensions.partialclone" {
-                    entry.value.as_str()
-                } else if let Some(name) = entry
-                    .key
-                    .strip_prefix("remote.")
-                    .and_then(|k| k.strip_suffix(".promisor"))
-                {
-                    name
-                } else {
+            for entry in repo_config(Some(&dir))? {
+                let Some(remote) = promisor(&entry) else {
                     continue;
                 };
                 for url in remote_urls(false, remote, Some(&dir))? {
@@ -1509,7 +1506,7 @@ impl Call<'_> {
         };
         // A group (`remotes.<name>`) stands for several remotes.
         let group = format!("remotes.{}", remote.to_lowercase());
-        if repo_config(self.cwd).iter().any(|e| e.key == group) {
+        if repo_config(self.cwd)?.iter().any(|e| e.key == group) {
             return Err(not_executed(format!(
                 "{remote} is a group of remotes; name one of them"
             )));
@@ -1534,87 +1531,80 @@ impl Call<'_> {
         enforce_git_remotes(judge, self.ctx, ID, &urls)
     }
 
-    /// `localReceivePack`: for a push into a repository on this machine, the
-    /// receive-pack command with hooks off and that repository's programs
-    /// neutralised; refused for keys that cannot be. `None` off-machine.
-    fn local_receive_pack(
+    /// The option that starts [`Self::local_service`] for a push, else a
+    /// pull, to `remote`; `contained` as [`Self::contain_remote`] answers.
+    fn service_option(
         &self,
+        push: bool,
         remote: &str,
         contained: Option<Vec<String>>,
     ) -> Result<Option<String>, ToolError> {
-        let local = match contained {
-            Some(paths) => paths,
-            None => self.local_receivers(remote)?,
-        };
-        if local.is_empty() {
+        if !push && in_environment() {
             return Ok(None);
         }
-        let mut neutralize = Vec::new();
-        for path in local {
-            let entries = config_with_nested(Some(&path))?;
-            let refused = refused_keys(&entries);
-            if !refused.is_empty() {
-                return Err(not_executed(format!(
-                    "The repository this pushes into sets {}, which would run a program on the host; not pushed.",
-                    refused.join(", ")
-                )));
-            }
-            neutralize.extend(neutralizing_args(&entries));
+        let paths = match contained {
+            Some(paths) => paths
+                .into_iter()
+                .filter(|p| std::path::Path::new(p).is_dir())
+                .collect(),
+            None => self.local_repositories(&remote_urls(push, remote, self.cwd)?)?,
+        };
+        let service = if push { "receive-pack" } else { "upload-pack" };
+        Ok(Self::local_service(service, &paths)?.map(|s| format!("--{service}={s}")))
+    }
+
+    /// `localReceivePack`: for a run that reaches repositories on this
+    /// machine, git's other half (`service`), which does not inherit our
+    /// `-c`: as [`git`], with their settings judged, and connecting nowhere.
+    /// `None` off-machine.
+    fn local_service(service: &str, paths: &[String]) -> Result<Option<String>, ToolError> {
+        let mut options = Vec::new();
+        for path in paths {
+            let entries = config_with_nested(Some(path), true)?;
+            options.extend(judge(&entries, false).map_err(|keys| {
+                not_executed(format!(
+                    "The repository {path} on this machine: {}",
+                    refusal(&keys)
+                ))
+            })?);
         }
-        let parts: Vec<String> = std::iter::once("git".to_owned())
-            .chain(hardened(neutralize))
-            .chain(std::iter::once("receive-pack".to_owned()))
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let git: Vec<String> = std::iter::once("git".to_owned())
+            .chain(hardened(options))
+            .chain(std::iter::once(service.to_owned()))
             .map(|a| shell_quote(&a))
             .collect();
-        Ok(Some(parts.join(" ")))
+        let offline = NO_NETWORK.map(|(name, value)| format!("{name}={value}"));
+        Ok(Some(format!("{} {}", offline.join(" "), git.join(" "))))
     }
 
-    /// The repositories on this machine a push to `remote` writes, where no
-    /// folders bound the run.
-    fn local_receivers(&self, remote: &str) -> Result<Vec<String>, ToolError> {
-        let urls = if named_remote(remote) {
-            let out = git(
-                &["remote", "get-url", "--push", "--all", "--", remote],
-                self.cwd,
-            )
-            .unwrap_or_else(|_| remote.to_owned());
-            lines(&out)
-        } else {
-            vec![remote.to_owned()]
-        };
-        urls.iter()
-            .filter(|u| local_push_url(u))
-            .map(|url| {
-                if scheme_before(url, "://").is_some() {
-                    repository::file_url_path(url).map_err(not_executed)
-                } else {
-                    // Node resolves against `args.path` and throws without one;
-                    // the process directory is what git itself uses then.
-                    Ok(resolve(&[self.cwd.unwrap_or(""), url]))
-                }
-            })
-            .collect()
-    }
-
-    /// `networkGit`: under a policy, repository settings that reroute the
-    /// run are refused first.
-    fn network_git(
-        &self,
-        args: &[String],
-        cwd: Option<&str>,
-        in_repo: bool,
-    ) -> Result<String, ToolError> {
-        if self.egress.is_some() && in_repo {
-            let risky = rerouting_repo_config(&repo_config(cwd));
-            if !risky.is_empty() {
-                return Err(not_executed(format!(
-                    "The repository's own git configuration sets {}, which can reroute this {} around the egress policy or run a command; it was not run. Remove those keys from .git/config.",
-                    risky.join(", "),
-                    args.first().map_or("", String::as_str)
-                )));
+    /// The repositories on this machine among `urls`, where no folders bound
+    /// the run.
+    fn local_repositories(&self, urls: &[String]) -> Result<Vec<String>, ToolError> {
+        let mut out = Vec::new();
+        for url in urls.iter().filter(|u| local_push_url(u)) {
+            let path = if scheme_before(url, "://").is_some() {
+                repository::file_url_path(url).map_err(not_executed)?
+            } else {
+                // Node resolves against `args.path` and throws without one;
+                // the process directory is what git itself uses then.
+                resolve(&[self.cwd.unwrap_or(""), url])
+            };
+            if in_environment() {
+                out.push(path);
+                continue;
             }
+            // git also tries the name with `.git` added; a bundle has no settings.
+            let short = format!("{}.git", path.trim_end_matches('/'));
+            out.extend(
+                [path, short]
+                    .into_iter()
+                    .filter(|p| std::path::Path::new(p).is_dir()),
+            );
         }
-        git(&refs(args), cwd)
+        Ok(out)
     }
 }
 
@@ -1706,11 +1696,13 @@ mod tests {
             "[core]\n\tsshCommand = repo-ssh\n",
         ));
         std::fs::write(&config, text).unwrap();
-        let entries = repo_config(Some(&repo));
+        let entries = repo_config(Some(&repo)).unwrap();
         let bar = entries.iter().find(|e| e.key == "foo.bar").unwrap();
         assert_eq!(bar.scope, "local");
         assert!(bar.value.contains("forged-helper"));
-        let args = neutralizing_args(&entries).join(" ");
+        assert_eq!(judge(&entries, false), Err(vec!["foo.bar".to_owned()]));
+        let rest: Vec<_> = entries.into_iter().filter(|e| e.key != "foo.bar").collect();
+        let args = judge(&rest, false).unwrap().join(" ");
         assert!(!args.contains("forged"), "{args}");
         assert!(args.contains("credential.helper="), "{args}");
     }
@@ -1771,28 +1763,5 @@ mod tests {
         ] {
             assert_eq!(git_remote_target(r), RemoteTarget::Unjudgeable, "{r}");
         }
-    }
-
-    #[test]
-    fn neutralising_puts_the_operators_values_back() {
-        let entries = parse_config_listing(
-            "global\0credential.helper\nop\0local\0credential.helper\nrepo\0local\0filter.lfs.required\ntrue\0local\0pull.rebase\nI\0local\0core.sshCommand\nx\0local\0remote.o.uploadpack\nx\0",
-        );
-        assert_eq!(
-            neutralizing_args(&entries),
-            [
-                "-c",
-                "credential.helper=",
-                "-c",
-                "credential.helper=op",
-                "-c",
-                "filter.lfs.required=false",
-                "-c",
-                "pull.rebase=false",
-                "-c",
-                "core.sshcommand=ssh"
-            ]
-        );
-        assert_eq!(refused_keys(&entries), ["remote.o.uploadpack"]);
     }
 }

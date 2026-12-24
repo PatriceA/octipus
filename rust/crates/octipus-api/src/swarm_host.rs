@@ -1491,7 +1491,7 @@ impl ChildRun<'_> {
                 // A worktree shows the child all of the repository.
                 let folder = project.clone();
                 tokio::task::spawn_blocking(move || {
-                    octipus_tools::git::repository::contained(&files, &folder)
+                    octipus_tools::git::repository::contained(&files, &folder, false)
                 })
                 .await
                 .map_err(|e| e.to_string())

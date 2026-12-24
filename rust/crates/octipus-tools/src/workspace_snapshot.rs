@@ -236,12 +236,15 @@ pub fn count_changed_files(
     u64::try_from(changed).ok()
 }
 
-/// The options that keep git from starting what the repository at `root`
-/// configures: an agent writes it.
-fn trusted_args(root: &str) -> Option<Vec<String>> {
-    octipus_agent::repo_git::trusted_args(Path::new(root))
+/// The output of a git run in `root` that only reads: an agent writes the
+/// repository, so its settings do not count.
+fn read_git(root: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let out = octipus_agent::repo_git::command(Path::new(root), args)
         .inspect_err(|why| tracing::warn!(%why, "The workspace is not read with git"))
-        .ok()
+        .ok()?
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 /// The key under which [`git_snapshot`] records `HEAD`.
@@ -256,17 +259,7 @@ const HEAD_KEY: &str = "\0HEAD";
 #[must_use]
 pub fn git_snapshot(root: &str) -> Option<WorkspaceSnapshot> {
     use std::hash::{Hash, Hasher};
-    let trusted = trusted_args(root)?;
-    let git = |args: &[&str]| -> Option<Vec<u8>> {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(&trusted)
-            .args(args)
-            .output()
-            .ok()?;
-        out.status.success().then_some(out.stdout)
-    };
+    let git = |args: &[&str]| read_git(root, args);
     let top = git(&["rev-parse", "--show-toplevel"])?;
     let top = Path::new(String::from_utf8_lossy(&top).trim()).to_path_buf();
     let head = git(&["rev-parse", "--verify", "-q", "HEAD"])
@@ -309,16 +302,12 @@ pub fn git_snapshot(root: &str) -> Option<WorkspaceSnapshot> {
 #[must_use]
 pub fn item_commit(root: &str, item_id: &str) -> Option<String> {
     let short = item_id.get(..8).filter(|s| s.len() == 8)?;
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(trusted_args(root)?)
-        .args(["log", "-n", "1", "--format=%H", "--fixed-strings"])
-        .arg(format!("--grep={short}"))
-        .output()
-        .ok()?;
-    let sha = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && !sha.is_empty()).then_some(sha)
+    let grep = format!("--grep={short}");
+    let args = ["log", "-n", "1", "--format=%H", "--fixed-strings", &grep];
+    let sha = String::from_utf8_lossy(&read_git(root, &args)?)
+        .trim()
+        .to_owned();
+    (!sha.is_empty()).then_some(sha)
 }
 
 /// The paths that differ between two snapshots, sorted; a new commit is

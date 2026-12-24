@@ -206,44 +206,47 @@ the proxy, so a policy is applied before git starts:
   to use for that host (`git_protocol`), and the parent of a fork. This is
   check-then-use: `gh repo view` and the clone are two gh runs, and what the
   first reported is what was judged.
-- **Repository configuration** the model could have written that reroutes
-  a network run or runs a command — `http.proxy`, `remote.<name>.proxy`,
-  `remote.<name>.uploadpack`/`receivepack`, `core.sshCommand`,
-  `core.gitProxy`, `core.fsmonitor`, `core.hooksPath`, credential helpers,
-  `protocol.*`, includes, filter and merge drivers, submodule recursion,
-  `http.curloptResolve`, `pull.rebase`, `rebase.*`, `gpg.*`,
-  `push.gpgSign` — is refused at repository scope for pull, push and clone. The operator's global and system git
-  configuration is trusted and left alone.
+- **Repository configuration** the model could have written is accepted only
+  from a known list (below), which holds no setting that reroutes a network
+  run. With a policy, only pull, push and clone connect to a remote; other
+  actions do not fetch what a partial clone left out. The operator's global
+  and system git configuration is trusted and left alone.
 - **No git run of the git tool executes a program the repository names, with
   or without a policy.** git runs on the host, outside the shell sandbox,
   while a sandboxed command (or the model) can write `.git/config` and
   `.git/hooks`. Every run — status, diff, log, add, commit, checkout, reset,
   stash, pull, push, clone — gets `--no-pager`, hooks off
   (`core.hooksPath=/dev/null`), `core.fsmonitor=false`, editors that do
-  nothing and `protocol.ext.allow=never`; diff also gets `--no-ext-diff
+  nothing, `protocol.ext.allow=never`, no automatic housekeeping
+  (`gc.auto=0`, `maintenance.auto=false`) and `diff.submodule=short`; diff also gets `--no-ext-diff
   --no-textconv`.
-  - **Neutralised** (the action runs; the repository's program does not):
-    credential helpers (the list is reset, the operator's global/system
-    helpers are added back), filter drivers (each part the repository sets
-    is emptied and made not required, so git treats the filter as absent and
-    an LFS file stays its pointer; the operator's value for the same part is
-    put back instead), merge drivers, `core.sshCommand` (to the operator's or
-    `ssh`), `core.askPass`, `gpg.program` and `gpg.<format>.program` (to the
-    operator's or the default), `submodule.*.update`, `submodule.recurse`,
-    `interactive.diffFilter`, `pull.rebase=interactive`. Includes are not
-    refused: what they bring in is judged like the rest.
-  - **Refused** (the action does not run, the key is named), because no
-    command-line value switches them off: `remote.<name>.uploadpack` and
-    `receivepack` (git uses the first value, and a `-c` comes last),
-    `remote.<name>.vcs`, `core.gitProxy`, `core.alternateRefsCommand`,
-    `gpg.ssh.defaultKeyCommand`, config-based hooks (`hook.<name>.command`
-    / `.event`).
-  - **A push into a repository on this machine** runs that repository's
-    receive-pack with the same switch-offs and its own settings neutralised
-    (a filter would run when `receive.denyCurrentBranch=updateInstead`
-    checks files out); a refused key there refuses the push.
+  - **Accepted**: the settings listed in `repo_git/policy.rs`
+    (`octipus-agent`). They describe the repository (`core.*` file
+    handling, `extensions.*`), its remotes' URLs and refspecs, branches,
+    submodules, the user's name and how git prints, merges and packs.
+    Sections git does not act on here (`alias`, `color`, `gui`, `advice` and
+    the like) are left alone.
+  - **Replaced** by the operator's global or system value, else by a neutral
+    one (the action runs): credential helpers (the operator's, general and
+    per URL), filter drivers (without an operator's, the filter is absent
+    and an LFS file stays its pointer), merge drivers, external diff and
+    `textconv` programs, `core.sshCommand`, `core.askPass`, `gpg.*`
+    programs, commit, tag and push signing, `core.excludesFile`,
+    `core.attributesFile` and `commit.template`, submodule recursion,
+    interactive `pull.rebase`, and `branch.<name>.mergeOptions` other than
+    plain merge switches.
+  - **Refused** (the action does not run, the key is named): every other
+    setting, `include.path` and `includeIf` among them; an included file is
+    not read. `http.*`, `url.*`, `protocol.*`, `credential.*` and the like are
+    refused only when git may connect to a remote, except harmless ones such
+    as an `Authorization` header for a server or `http.postBuffer`. Set what
+    you need in the operator's global configuration.
+  - **A push to, or a pull or clone from, a repository on this machine**
+    starts git there with the same switch-offs and with that repository's
+    settings judged in the same way.
   - git reads a submodule's settings while it works on the repository around
-    it, so they count in the same way.
+    it, so they count in the same way. So do those of any other repository
+    in the work tree when an action can change the index, such as a checkout.
   - The server's own runs in a checkout an agent writes (Changes and diff
     views, `/diff`, child worktrees, pipeline lanes, stage evidence) follow
     the same rules.

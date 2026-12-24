@@ -500,11 +500,20 @@ fn compare_ops(name: &str, backend: &str, ops: fn(&Path, &str) -> Vec<Value>) ->
     }
     // What each run was asked is Node's; how it is carried there is Rust's.
     // The remote file scripts are Rust's own, so only their answers are saved.
+    // The port adds these to every git run, and first asks for the
+    // configuration without the files it includes.
+    let added = " '-c' 'gc.auto=0' '-c' 'maintenance.auto=false' '-c' 'diff.submodule=short'";
+    let logs = got["logs"].to_string();
+    assert_eq!(
+        logs.matches(added).count(),
+        logs.matches("'git' '--no-pager'").count()
+    );
+    let logs = logs
+        .replace(added, "")
+        .replace("'config' '--no-includes'", "'config'");
+    let logs: Value = serde_json::from_str(&logs).unwrap();
     for (name, log) in want["logs"].as_object().unwrap() {
-        assert_eq!(
-            &got["logs"][name], log,
-            "{backend}: what reached {name} differs"
-        );
+        assert_eq!(&logs[name], log, "{backend}: what reached {name} differs");
     }
     (rust_answers, rust_logs)
 }

@@ -422,11 +422,10 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
     if !is_file_or_dir(&root.join(".git")) {
         return None;
     }
-    let out = run(
-        Command::new("git").args(args).current_dir(root),
-        Duration::from_secs(5),
-        usize::MAX,
-    )?;
+    let mut command = octipus_agent::repo_git::command(root, args)
+        .inspect_err(|why| tracing::warn!(%why, "The repository is not read with git"))
+        .ok()?;
+    let out = run(&mut command, Duration::from_secs(5), usize::MAX)?;
     let text = String::from_utf8_lossy(&out).trim().to_owned();
     (!text.is_empty()).then_some(text)
 }

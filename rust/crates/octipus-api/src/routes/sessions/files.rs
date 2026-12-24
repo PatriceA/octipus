@@ -583,10 +583,14 @@ pub(crate) async fn write_file(
 /// runs here, and a read changes nothing in it.
 pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
     let dir = std::path::PathBuf::from(cwd);
-    let trusted =
-        tokio::task::spawn_blocking(move || octipus_agent::repo_git::trusted_args(&dir)).await;
-    let trusted = match trusted {
-        Ok(Ok(trusted)) => trusted,
+    let run: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let command = tokio::task::spawn_blocking(move || {
+        let run: Vec<&str> = run.iter().map(String::as_str).collect();
+        octipus_agent::repo_git::command(&dir, &run)
+    })
+    .await;
+    let command = match command {
+        Ok(Ok(command)) => command,
         Ok(Err(why)) => {
             tracing::warn!(%why, "git was not run for a file view");
             return (false, vec![]);
@@ -596,13 +600,8 @@ pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
             return (false, vec![]);
         }
     };
-    let run = tokio::process::Command::new("git")
-        .args(trusted)
-        .args(args)
-        .current_dir(cwd)
-        .env_clear()
-        .envs(octipus_tools::git::child_env())
-        .envs([("GIT_OPTIONAL_LOCKS", "0"), ("GIT_NO_LAZY_FETCH", "1")])
+    let run = tokio::process::Command::from(command)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
@@ -619,13 +618,14 @@ async fn repo_root(fs: &WorkspaceFs, root: &str) -> Option<String> {
         return None;
     }
     let (fs, dir) = (fs.clone(), root.to_owned());
-    let found =
-        tokio::task::spawn_blocking(move || octipus_tools::git::repository::contained(&fs, &dir))
-            .await
-            .map_err(|e| e.to_string())
-            .flatten()
-            .inspect_err(|why| tracing::warn!(%why, "No changes are read from this repository"))
-            .ok()??;
+    let found = tokio::task::spawn_blocking(move || {
+        octipus_tools::git::repository::contained(&fs, &dir, false)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .flatten()
+    .inspect_err(|why| tracing::warn!(%why, "No changes are read from this repository"))
+    .ok()??;
     let real_root = std::fs::canonicalize(root).ok()?;
     found
         .top
