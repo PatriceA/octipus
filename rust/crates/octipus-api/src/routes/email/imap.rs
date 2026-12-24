@@ -299,7 +299,7 @@ pub(crate) async fn ai_refusal(
     }
     let n = effective(level);
     Ok(Some(format!(
-        "This mail is at protection level {n}{}, which stays on local models, and {} not local. Bind a local model, or lower the mail's level if it is not confidential.",
+        "This mail is at protection level {n}{}, which stays on local models, and {} not local. Bind a local model to that lane (Topics page), or lower the mail's level if it is not confidential.",
         if level.is_none() {
             " (not classified)"
         } else {

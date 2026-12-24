@@ -2,7 +2,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { MessagesPane } from './components/messages-pane';
 import { createTranscriptView } from './components/transcript-view';
-import { OLDER_PAGE, OlderTurns, RETRY_MS, type HistoryRow } from './older-turns';
+import { OLDER_PAGE, OlderTurns, RETRY_MS, toChatMessage, type HistoryRow } from './older-turns';
 
 const strip = (lines: readonly string[]) => lines.map(line => line.replace(/\x1b\[[0-9;]*m/g, ''));
 const row = (n: number): HistoryRow => ({ id: `id-${n}`, role: n % 2 ? 'assistant' : 'user', content: `turn ${n}`, at: new Date(1_700_000_000_000 + n * 1000).toISOString() });
@@ -176,5 +176,38 @@ describe('where the reader is', () => {
     view.updateLayout(lines.length, 20, () => {});
     view.document.render(60);
     expect(t.getJson).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('attachments of a stored message', () => {
+  const file = (type: string, name: string) => ({ type, path: `.octipus/attachments/a/${name}`, filename: name, size: 2048, source: 'user' });
+
+  test('are named under the text, without the path lines older versions wrote', () => {
+    const pane = new MessagesPane({ maxVisible: 8 });
+    pane.push(toChatMessage({ id: 'a', role: 'user', content: 'Look\n\nAttached file: .octipus/attachments/a/photo.png', at: '2026-01-01T00:00:00Z' }));
+    pane.push(toChatMessage({ id: 'b', role: 'user', content: 'Attached: report.pdf', at: '2026-01-01T00:00:01Z', attachments: [file('file', 'report.pdf')] }));
+    const lines = strip(pane.documentLines(80));
+    expect(lines).toContain('│ [image] photo.png');
+    expect(lines).toContain('│ [file] report.pdf · 2 KB');
+    expect(lines.join('\n')).not.toMatch(/Attached|\.octipus/);
+    expect(pane.entries().map(e => e.content)).toEqual(['Look\n[image: photo.png]', '[file: report.pdf]']);
+  });
+
+  test('images get their preview, and one that cannot be read says why', async () => {
+    const pane = new MessagesPane({ maxVisible: 8 });
+    const getJson = vi.fn(async (path: string): Promise<unknown> => {
+      if (path.includes('gone.png')) throw new Error('File not found');
+      return { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' };
+    });
+    const older = new OlderTurns(pane, getJson as <T>(path: string) => Promise<T>, () => 'sess-1', vi.fn(), Date.now, () => true);
+    const message = toChatMessage({ role: 'user', content: 'Look', at: '2026-01-01T00:00:00Z', attachments: [file('image', 'gone.png'), file('image', 'photo.png'), file('file', 'a.pdf')] });
+    pane.push(message);
+    await older.loadImages([message]);
+    expect(getJson.mock.calls.map(([path]) => path)).toEqual([
+      '/sessions/sess-1/files?path=.octipus%2Fattachments%2Fa%2Fphoto.png&view=preview',
+      '/sessions/sess-1/files?path=.octipus%2Fattachments%2Fa%2Fgone.png&view=preview',
+    ]);
+    expect(message.attachments?.[1]?.image).toMatchObject({ mimeType: 'image/png', data: 'iVBORw0KGgo=' });
+    expect(strip(pane.documentLines(80)).join('\n')).toContain('[image] gone.png · 2 KB · no preview: File not found');
   });
 });

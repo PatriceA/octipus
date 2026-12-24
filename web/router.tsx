@@ -82,6 +82,7 @@ const router = createBrowserRouter([
       { path: 'artifacts/:id', element: <LegacyArtifactRedirect /> },
       { path: 'chat', element: <Pages.ChatPage /> },
       { path: 'companion', element: <Pages.CompanionPage /> },
+      { path: 'quick-ask', element: <Pages.QuickAskPage /> },
       { path: 'onboarding', element: <Pages.OnboardingPage /> },
       { path: 'documents', element: <Pages.DocumentsPage /> },
       { path: 'email', element: <Pages.EmailPage /> },

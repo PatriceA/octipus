@@ -187,7 +187,14 @@ pub(crate) async fn session_fs(
             .map(|files| files.with_extra(extra))
             .map_err(refused);
     }
-    let attachments = goal_attachments(sp.db, s).await?;
+    let attachments = crate::project_folder::still_allowed(
+        state,
+        s.user_id(),
+        s.workspace_id(),
+        goal_attachments(sp.db, s).await?,
+    )
+    .await
+    .map_err(|why| Refusal::Fail(Failure::internal(why)))?;
     if let Some(project) = crate::project_folder::named(&ctx) {
         let folder = crate::project_folder::resolve(state, s.user_id(), s.workspace_id(), project)
             .await
@@ -317,8 +324,36 @@ fn ext_of(p: &str) -> String {
     }
 }
 
+/// How `GET /files` answers a file (`view`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum View {
+    /// For the file view: text, or the bytes of what a browser shows.
+    Full,
+    /// An image at reading size, for a thumbnail; other files as [`View::Full`].
+    Preview,
+    /// The bytes of any file.
+    Download,
+}
+
+/// `image` at reading size, from the workspace's media cache.
+fn preview(fs: &WorkspaceFs, image: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
+    use octipus_models::media::{MEDIA_CACHE_DIR, MediaError, normalize_image_bytes};
+    let (_, cache) = fs
+        .kept(MEDIA_CACHE_DIR)
+        .map_err(|_| fs.refusal_message(MEDIA_CACHE_DIR))?;
+    let copy = normalize_image_bytes(image, &cache).map_err(|e| match e {
+        MediaError::Refused(m) | MediaError::Failed(m) => m,
+    })?;
+    let bytes = std::fs::read(&copy.path).map_err(|e| e.to_string())?;
+    Ok((bytes, copy.mime_type))
+}
+
 /// `readSessionFile(fs, path)`.
-fn read_session_file(fs: &WorkspaceFs, path: &str) -> Result<Result<Value, FileError>, Failure> {
+fn read_session_file(
+    fs: &WorkspaceFs,
+    path: &str,
+    view: View,
+) -> Result<Result<Value, FileError>, Failure> {
     let resolved = match resolve_in(fs, path) {
         Ok(r) => r,
         Err(e) => return Ok(Err(e)),
@@ -352,7 +387,8 @@ fn read_session_file(fs: &WorkspaceFs, path: &str) -> Result<Result<Value, FileE
     }
     let ext = ext_of(&resolved);
     let (image, audio) = mime(&ext);
-    let cap = if image.or(audio).is_some() {
+    let pdf = (ext == "pdf").then_some("application/pdf");
+    let cap = if view == View::Download || image.or(audio).or(pdf).is_some() {
         10 * MAX_FILE
     } else {
         MAX_FILE
@@ -368,28 +404,42 @@ fn read_session_file(fs: &WorkspaceFs, path: &str) -> Result<Result<Value, FileE
     };
     let version = version(&buf, &meta);
     let mut out = serde_json::Map::new();
-    let b64 = || base64::engine::general_purpose::STANDARD.encode(&buf);
-    out.insert("path".into(), json!(resolved));
-    if let Some(m) = image.filter(|_| ext != "svg") {
-        out.insert("type".into(), json!("image"));
-        out.insert("mimeType".into(), json!(m));
+    let mut shown = |kind: &str, mime: &str, bytes: &[u8]| {
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        out.insert("type".into(), json!(kind));
+        out.insert("mimeType".into(), json!(mime));
         out.insert(
             "dataUrl".into(),
-            json!(format!("data:{m};base64,{}", b64())),
+            json!(format!("data:{mime};base64,{data}")),
         );
+    };
+    if view == View::Download {
+        let mime = image
+            .or(audio)
+            .or(pdf)
+            .unwrap_or("application/octet-stream");
+        shown("download", mime, &buf);
+    } else if let Some(m) = image.filter(|_| ext != "svg") {
+        match (view == View::Preview).then(|| preview(fs, &buf)) {
+            Some(Ok((small, mime))) => shown("image", mime, &small),
+            failed => {
+                if let Some(Err(err)) = failed {
+                    tracing::warn!(%err, "An image is shown without its smaller copy");
+                }
+                shown("image", m, &buf);
+            }
+        }
     } else if let Some(m) = audio {
-        out.insert("type".into(), json!("audio"));
-        out.insert("mimeType".into(), json!(m));
-        out.insert(
-            "dataUrl".into(),
-            json!(format!("data:{m};base64,{}", b64())),
-        );
+        shown("audio", m, &buf);
+    } else if let Some(m) = pdf {
+        shown("pdf", m, &buf);
     } else if buf[..buf.len().min(8192)].contains(&0) {
         out.insert("type".into(), json!("binary"));
     } else {
         out.insert("type".into(), json!("text"));
         out.insert("content".into(), json!(String::from_utf8_lossy(&buf)));
     }
+    out.insert("path".into(), json!(resolved));
     out.insert("version".into(), json!(version));
     out.insert("size".into(), json!(meta.len()));
     out.insert("modifiedAt".into(), json!(modified_at(&meta)));
@@ -413,7 +463,7 @@ fn read_session_file(fs: &WorkspaceFs, path: &str) -> Result<Result<Value, FileE
 /// `readSessionFile` for a turn's attached files: the result, or the
 /// `SessionFileError` (or I/O) message `buildAttachedFilesContext` shows.
 pub(crate) fn read_attachment(fs: &WorkspaceFs, path: &str) -> Result<Value, String> {
-    match read_session_file(fs, path) {
+    match read_session_file(fs, path, View::Full) {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(e.2),
         Err(f) => Err(f.to_string()),
@@ -457,7 +507,12 @@ pub(crate) async fn read_file(
             ));
         };
         let fs = products::file_access(&state, &p, &s).await?;
-        match read_session_file(&fs, path)? {
+        let view = match q.get("view").map(String::as_str) {
+            Some("preview") => View::Preview,
+            Some("download") => View::Download,
+            _ => View::Full,
+        };
+        match read_session_file(&fs, path, view)? {
             Ok(body) => Ok(with_etag(body)),
             Err(e) => Err(e.refusal(true)),
         }
@@ -589,8 +644,8 @@ pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
         octipus_agent::repo_git::command(&dir, &run)
     })
     .await;
-    let command = match command {
-        Ok(Ok(command)) => command,
+    let run = match command {
+        Ok(Ok(run)) => run,
         Ok(Err(why)) => {
             tracing::warn!(%why, "git was not run for a file view");
             return (false, vec![]);
@@ -600,15 +655,19 @@ pub(crate) async fn git(cwd: &str, args: &[&str]) -> (bool, Vec<u8>) {
             return (false, vec![]);
         }
     };
+    // What git works with lasts until it ended.
+    let octipus_agent::repo_git::Run { command, guard } = run;
     let run = tokio::process::Command::from(command)
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .output();
-    match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
+    let out = match tokio::time::timeout(std::time::Duration::from_secs(10), run).await {
         Ok(Ok(out)) => (out.status.success(), out.stdout),
         _ => (false, vec![]),
-    }
+    };
+    drop(guard);
+    out
 }
 
 /// `repoRootFor(root)`: the root only when it is the repository's top level,

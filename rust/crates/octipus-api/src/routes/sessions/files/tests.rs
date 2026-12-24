@@ -1,7 +1,7 @@
 use super::*;
 
 fn read(fs: &WorkspaceFs, path: &str) -> Value {
-    match read_session_file(fs, path).unwrap() {
+    match read_session_file(fs, path, View::Full).unwrap() {
         Ok(body) => body,
         Err(e) => panic!("{} {} {}", e.0, e.1, e.2),
     }
@@ -41,12 +41,12 @@ fn file_view_rejects_escape_nul_and_missing_paths() {
     let dir = tempfile::tempdir().unwrap();
     let fs = WorkspaceFs::with_root(dir.path().to_str().unwrap(), &[]);
     for path in ["../escape.txt", "bad\0name"] {
-        let Err(e) = read_session_file(&fs, path).unwrap() else {
+        let Err(e) = read_session_file(&fs, path, View::Full).unwrap() else {
             panic!("accepted {path:?}")
         };
         assert_eq!((e.0, e.1), (StatusCode::BAD_REQUEST, "invalid_path"));
     }
-    let Err(e) = read_session_file(&fs, "missing.txt").unwrap() else {
+    let Err(e) = read_session_file(&fs, "missing.txt", View::Full).unwrap() else {
         panic!("accepted missing file")
     };
     assert_eq!((e.0, e.1), (StatusCode::NOT_FOUND, "not_found"));
@@ -196,4 +196,55 @@ async fn changes_come_only_from_a_repository_inside_the_folder() {
             .unwrap();
         assert_eq!(diff["original"] != "", seen, "{diff}");
     }
+}
+
+#[test]
+fn previews_are_small_pdfs_are_shown_and_any_file_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = WorkspaceFs::with_root(dir.path().to_str().unwrap(), &[]);
+    let body = |name: &str, view| match read_session_file(&fs, name, view).unwrap() {
+        Ok(body) => body,
+        Err(e) => panic!("{}", e.2),
+    };
+    let bytes = |body: &Value| {
+        let url = body["dataUrl"].as_str().unwrap();
+        base64::engine::general_purpose::STANDARD
+            .decode(url.split_once(',').unwrap().1)
+            .unwrap()
+    };
+    let byte = |n: u32| u8::try_from(n % 256).unwrap();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(2600, 100, |x, y| {
+        image::Rgb([byte(x * 7), byte(y * 13), byte(x * y)])
+    }))
+    .write_to(&mut png, image::ImageFormat::Png)
+    .unwrap();
+    let png = png.into_inner();
+    std::fs::write(dir.path().join("wide.png"), &png).unwrap();
+    assert_eq!(bytes(&body("wide.png", View::Full)), png);
+    let small = body("wide.png", View::Preview);
+    assert_eq!(small["type"], "image");
+    assert_eq!(small["size"], png.len(), "the file's size, not the copy's");
+    let shown = image::load_from_memory(&bytes(&small)).unwrap();
+    assert_eq!(shown.width(), 2048);
+
+    // An image nothing can decode still shows as it is.
+    std::fs::write(dir.path().join("odd.png"), b"\x89PNG\r\n\x1a\nbroken").unwrap();
+    assert_eq!(
+        bytes(&body("odd.png", View::Preview)),
+        b"\x89PNG\r\n\x1a\nbroken"
+    );
+
+    let long = vec![b'%'; usize::try_from(MAX_FILE).unwrap() + 1];
+    std::fs::write(dir.path().join("long.pdf"), &long).unwrap();
+    let pdf = body("long.pdf", View::Full);
+    assert_eq!(
+        (&pdf["type"], &pdf["mimeType"]),
+        (&json!("pdf"), &json!("application/pdf"))
+    );
+    std::fs::write(dir.path().join("data.xlsx"), b"PK\0\x01").unwrap();
+    assert_eq!(body("data.xlsx", View::Full)["type"], "binary");
+    let download = body("data.xlsx", View::Download);
+    assert_eq!(download["type"], "download");
+    assert_eq!(bytes(&download), b"PK\0\x01");
 }

@@ -375,20 +375,37 @@ struct Gate {
 
 impl Gate {
     async fn load(state: &AppState, db: &PgPool, level: i32) -> Self {
-        let on = match state.native.as_ref() {
-            Some(n) => n.settings().current().await.is_some_and(|s| {
-                crate::routes::tool_registry::modules_on(&s.modules_enabled).contains("protection")
-            }),
-            None => false,
+        let settings = match state.native.as_ref() {
+            Some(n) => n.settings().current().await,
+            None => None,
         };
-        let rows = ModelRegistry::new(db.clone())
+        let on = settings.as_ref().is_some_and(|s| {
+            crate::routes::tool_registry::modules_on(&s.modules_enabled).contains("protection")
+        });
+        let mut rows = ModelRegistry::new(db.clone())
             .get_all_models()
             .await
             .unwrap_or_default();
+        if let Some(s) = &settings {
+            crate::protection_policy::Policy::read(|key| s.service.get(key).cloned())
+                .sort(&mut rows);
+        }
         Self {
             local_only: on && level >= 2,
             rows,
         }
+    }
+
+    /// The gate of a conversation at `level` (`None`: protection is off).
+    async fn of_session(db: &PgPool, level: Option<i64>) -> Result<Self, String> {
+        let rows = ModelRegistry::new(db.clone())
+            .get_all_models()
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            local_only: level.is_some_and(|l| l >= 2),
+            rows,
+        })
     }
 
     fn admits_name(&self, name: &str) -> bool {
@@ -464,9 +481,17 @@ async fn process_doc(
             extract_structured(path, &doc.original_name, &doc.mime_type).await?
         }
         Strategy::Ocr if doc.mime_type == "application/pdf" => {
-            extract_pdf(state, &gate, path, &doc.user_id).await?
+            if let Ok(Some(text)) = pdf_text(path).await {
+                text
+            } else {
+                let host = InstallHost::load(state).await.map_err(Failed::from)?;
+                scanned_pdf(&host, &gate, path, &doc.user_id).await?
+            }
         }
-        Strategy::Ocr => process_image(state, &gate, path, &doc.user_id).await?,
+        Strategy::Ocr => {
+            let host = InstallHost::load(state).await.map_err(Failed::from)?;
+            process_image(&host, &gate, path, &doc.user_id).await?
+        }
         Strategy::Text => read_text(path).await?,
     };
     if text.trim().is_empty() {
@@ -526,6 +551,62 @@ async fn process_doc(
         "Document processed successfully"
     );
     Ok(())
+}
+
+/// The text a document holds without a model reading it: a PDF's text layer
+/// or an Office file's content. `None`: a PDF without one (a scan).
+///
+/// # Errors
+/// A file that cannot be read, or no `pdftotext` to read a PDF.
+pub(crate) async fn stored_text(
+    path: &FsPath,
+    mime: &str,
+    name: &str,
+) -> Result<Option<String>, String> {
+    if mime == "application/pdf" {
+        return pdf_text(path).await;
+    }
+    extract_structured(path, name, mime)
+        .await
+        .map(Some)
+        .map_err(|f| f.message)
+}
+
+/// `documentProcessor.extractText`: the text of a file for a turn's tool,
+/// read by a model where the file holds none, within the conversation's
+/// protection `level`.
+///
+/// # Errors
+/// The file cannot be read, or no model may read it.
+pub(crate) async fn text_for_turn(
+    host: &InstallHost,
+    path: &FsPath,
+    mime: &str,
+    name: &str,
+    user: &str,
+    level: Option<i64>,
+) -> Result<String, String> {
+    let gate = async || Gate::of_session(host.db(), level).await;
+    let read = match classify(mime, name) {
+        Strategy::Structured => extract_structured(path, name, mime).await,
+        Strategy::Text => read_plain(path, name).await,
+        Strategy::Ocr if mime == "application/pdf" => match pdf_text(path).await {
+            Ok(Some(text)) => Ok(text),
+            _ => scanned_pdf(host, &gate().await?, path, user).await,
+        },
+        Strategy::Ocr => process_image(host, &gate().await?, path, user).await,
+    };
+    read.map_err(|f| f.message)
+}
+
+/// The text of a file no strategy claims; a binary one is refused, not
+/// shown as garbage.
+async fn read_plain(path: &FsPath, name: &str) -> Result<String, Failed> {
+    let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return Err(format!("{name} is a binary file: it has no text to read.").into());
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 async fn read_text(path: &FsPath) -> Result<String, Failed> {
@@ -889,50 +970,76 @@ async fn run_tool(cmd: &str, args: &[&str], timeout: Duration) -> Option<std::pr
     tokio::time::timeout(timeout, child).await.ok()?.ok()
 }
 
-/// `extractPdfText`: text layer, else OCR of the rendered pages.
-async fn extract_pdf(
-    state: &Arc<AppState>,
-    gate: &Gate,
-    path: &FsPath,
-    user: &str,
-) -> Result<String, Failed> {
+/// How many pages the PDF at `path` has; `None` when it cannot be read.
+pub(crate) async fn pdf_pages(path: &FsPath) -> Option<u32> {
+    let out = run_tool(
+        "pdfinfo",
+        &[&path.to_string_lossy()],
+        Duration::from_secs(10),
+    )
+    .await?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix("Pages:")?.trim().parse().ok())
+}
+
+/// A PDF's text layer; `None` for a scan.
+///
+/// # Errors
+/// `pdftotext` is missing or cannot read the file: that is not a scan.
+async fn pdf_text(path: &FsPath) -> Result<Option<String>, String> {
     let p = path.to_string_lossy();
     let last = PDF_MAX_PAGES.to_string();
-    if let Some(out) = run_tool(
+    let Some(out) = run_tool(
         "pdftotext",
         &["-layout", "-enc", "UTF-8", "-l", &last, &p, "-"],
         Duration::from_secs(30),
     )
     .await
-    {
-        let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-        if text.chars().count() > 50 {
-            let pages = run_tool("pdfinfo", &[&p], Duration::from_secs(10))
-                .await
-                .and_then(|o| {
-                    String::from_utf8_lossy(&o.stdout).lines().find_map(|l| {
-                        l.strip_prefix("Pages:")
-                            .and_then(|n| n.trim().parse::<u32>().ok())
-                    })
-                });
-            return Ok(match pages {
-                Some(n) if n > PDF_MAX_PAGES => format!(
-                    "{text}\n\n[Truncated: pages {}–{n} of {n} were not extracted ({PDF_MAX_PAGES}-page limit).]",
-                    PDF_MAX_PAGES + 1
-                ),
-                _ => text,
-            });
-        }
-    } else {
-        tracing::warn!(file = %p, "pdftotext failed");
+    else {
+        tracing::warn!(file = %p, "pdftotext is not installed or did not finish");
+        return Err(
+            "pdftotext, which reads PDFs, is not installed on the server or did not finish (install poppler-utils)"
+                .into(),
+        );
+    };
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if text.chars().count() > 50 {
+        return Ok(Some(match pdf_pages(path).await {
+            Some(n) if n > PDF_MAX_PAGES => format!(
+                "{text}\n\n[Truncated: pages {}–{n} of {n} were not extracted ({PDF_MAX_PAGES}-page limit).]",
+                PDF_MAX_PAGES + 1
+            ),
+            _ => text,
+        }));
     }
-    let host = InstallHost::load(state).await.map_err(Failed::from)?;
-    let (row, ocr) = match VisionHost::topic_row(&host, "ocr")
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let why = why
+            .lines()
+            .next()
+            .unwrap_or("unknown error")
+            .trim()
+            .to_owned();
+        tracing::warn!(file = %p, %why, "pdftotext failed");
+        return Err(why);
+    }
+    Ok(None)
+}
+
+/// A PDF without a text layer, read page by page through the OCR or Vision lane.
+async fn scanned_pdf(
+    host: &InstallHost,
+    gate: &Gate,
+    path: &FsPath,
+    user: &str,
+) -> Result<String, Failed> {
+    let (row, ocr) = match VisionHost::topic_row(host, "ocr")
         .await
         .filter(|r| bound_to(r, "ocr"))
     {
         Some(r) => (r, true),
-        None => match resolve_see(&host, None, Some(user)).await {
+        None => match resolve_see(host, None, Some(user)).await {
             Ok(r) => (r, false),
             Err(_) => return Err(capability_off()),
         },
@@ -946,7 +1053,7 @@ async fn extract_pdf(
     {
         return Err("Scanned/image-only PDF detected, but pdftoppm is not installed. Install poppler (e.g. `choco install poppler` on Windows, `brew install poppler` on macOS, `apt-get install poppler-utils` on Linux) so pages can be rendered for OCR.".to_owned().into());
     }
-    ocr_pdf(&host, &row, ocr, path, user)
+    ocr_pdf(host, &row, ocr, path, user)
         .await
         .map_err(Failed::from)
 }
@@ -1105,20 +1212,19 @@ async fn prepare_image(path: &FsPath) -> Result<(Vec<u8>, String), String> {
 /// `processImage`: OCR lane first, the vision lane when OCR found no
 /// substantive text, else the configured direct OCR endpoint.
 async fn process_image(
-    state: &Arc<AppState>,
+    host: &InstallHost,
     gate: &Gate,
     path: &FsPath,
     user: &str,
 ) -> Result<String, Failed> {
     let (bytes, mime) = prepare_image(path).await.map_err(Failed::from)?;
-    let host = InstallHost::load(state).await.map_err(Failed::from)?;
     let mut parts = Vec::new();
     let mut ocr_yielded = false;
-    let ocr_row = VisionHost::topic_row(&host, "ocr")
+    let ocr_row = VisionHost::topic_row(host, "ocr")
         .await
         .filter(|r| bound_to(r, "ocr") && gate.admits_name(&r.name));
     if let Some(row) = &ocr_row {
-        match vision(&host, row, OCR_PROMPT, &bytes, &mime, user).await {
+        match vision(host, row, OCR_PROMPT, &bytes, &mime, user).await {
             Ok(t) => {
                 let t = clean_ocr(&t);
                 if is_substantive(&t) {
@@ -1131,14 +1237,14 @@ async fn process_image(
             Err(err) => tracing::warn!(%err, model = %row.model_id, "OCR extraction failed"),
         }
     }
-    let endpoint = setting(state, "workspace.ocrEndpoint").await;
-    let endpoint_model = setting(state, "workspace.ocrModel").await;
-    let vision_row = resolve_see(&host, None, Some(user))
+    let endpoint = host.setting("workspace.ocrEndpoint");
+    let endpoint_model = host.setting("workspace.ocrModel");
+    let vision_row = resolve_see(host, None, Some(user))
         .await
         .ok()
         .filter(|r| gate.admits_name(&r.name));
     if let (Some(row), false) = (&vision_row, ocr_yielded) {
-        match vision(&host, row, "Describe this image in detail. What does it show? Include all visible details, objects, text, colors, and layout.", &bytes, &mime, user).await {
+        match vision(host, row, "Describe this image in detail. What does it show? Include all visible details, objects, text, colors, and layout.", &bytes, &mime, user).await {
             Ok(d) if !d.trim().is_empty() => parts.push(format!("[Image Description]\n{}", d.trim())),
             Ok(_) => {}
             Err(err) => tracing::warn!(%err, model = %row.model_id, "Vision analysis failed"),
@@ -1149,7 +1255,7 @@ async fn process_image(
     }
     if let Some(row) = ocr_row.as_ref().or(vision_row.as_ref()) {
         return vision(
-            &host,
+            host,
             row,
             "Describe this image and extract any text content.",
             &bytes,
@@ -1191,15 +1297,6 @@ async fn process_image(
             .to_owned());
     }
     Err(capability_off())
-}
-
-async fn setting(state: &AppState, key: &str) -> Option<String> {
-    let snap = state.native.as_ref()?.settings().current().await?;
-    snap.service
-        .get(key)?
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
 }
 
 // ── categorise, summarise, index, file ───────────────────────────────────

@@ -217,15 +217,8 @@ async fn environments(
     user: &str,
     workspace: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
-    let stored = crate::routes::sessions::setting(state, "security.executionEnvironments")
-        .await
-        .unwrap_or_else(|| json!([]));
-    let all = crate::host_schema::environments(Some(&stored))
-        .map_err(|issues| Failure::Internal(crate::host_schema::message(&issues)))?;
+    let all = crate::routes::sessions::configured_environments(state).await?;
     Ok(all
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
         .into_iter()
         .filter(|e| {
             e.get("enabled") == Some(&Value::Bool(true))
@@ -300,44 +293,15 @@ pub(super) fn remote_path(remote: &str) -> Option<String> {
     body.split('/').all(seg_ok).then_some(path)
 }
 
-/// `runGit` on the host: fixed executable, no hooks, no config, no prompt.
+/// `runGit` on the host, in a repository whose parts all lie in `roots`.
 async fn run_git(
-    env: &Value,
+    roots: &[String],
     cwd: &str,
     args: &[&str],
     ok_codes: &[i32],
 ) -> Result<String, SetupError> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.args([
-        "--no-replace-objects",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.pager=cat",
-    ])
-    .args(args)
-    .current_dir(cwd)
-    .env_clear()
-    .env("GIT_CONFIG_NOSYSTEM", "1")
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_TERMINAL_PROMPT", "0")
-    .env("GIT_OPTIONAL_LOCKS", "0")
-    .env("GIT_NO_LAZY_FETCH", "1")
-    .env(
-        "PATH",
-        str_list(env.get("pathDirectories"))
-            .into_iter()
-            .map(str::to_owned)
-            .chain(std::env::var("PATH").ok())
-            .collect::<Vec<_>>()
-            .join(":"),
-    )
-    .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(10), cmd.output())
+    let out = crate::plugin_git::run(roots, cwd, args, None, Duration::from_secs(10))
         .await
-        .map_err(|_| SetupError::Other(format!("git {} failed: cancelled or timed out", args[0])))?
         .map_err(|e| SetupError::Other(format!("git {} failed: {e}", args[0])))?;
     let code = out.status.code().unwrap_or(-1);
     if code == 0 || ok_codes.contains(&code) {
@@ -475,7 +439,7 @@ async fn setup_repositories(
         return pkg("Your rules deny reads of the selected repository.");
     }
     let git =
-        |args: &'static [&'static str], codes: &'static [i32]| run_git(&env, &cwd, args, codes);
+        |args: &'static [&'static str], codes: &'static [i32]| run_git(&roots, &cwd, args, codes);
     let common = match git(
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         &[],
@@ -1147,6 +1111,67 @@ pub(crate) async fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(repo: &std::path::Path, args: &[&str]) {
+        let done = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(repo)
+            .status();
+        assert!(done.unwrap().success(), "git {args:?}");
+    }
+
+    /// The picker lists the refs and remote of a repository in the
+    /// environment, starts nothing its configuration names, and refuses one
+    /// that takes objects from elsewhere.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_picked_repository_lies_in_its_environment() {
+        const ALICE: &str = "11111111-1111-4111-8111-111111111111";
+        let (_pg, db) = crate::routes::plugin_host::tests::start_pg_as("setup-picker").await;
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (root, other) = (base.join("env"), base.join("other"));
+        let repo = root.join("app");
+        for at in [&repo, &other] {
+            std::fs::create_dir_all(at).unwrap();
+            git(at, &["init", "-q", "-b", "main"]);
+            git(at, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        }
+        let marker = base.join("ran");
+        let monitor = format!("touch '{}'; false", marker.display());
+        git(&repo, &["config", "core.fsmonitor", &monitor]);
+        git(
+            &repo,
+            &["remote", "add", "origin", "https://h.example/org/app"],
+        );
+        let environments = json!([{"id": "here", "name": "Here", "userId": ALICE, "backend": "host", "enabled": true, "roots": [root]}]);
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false);
+             INSERT INTO settings (key, value, value_type, category) VALUES ('security.executionEnvironments', '{environments}', 'json', 'test');"
+        )))
+        .execute(&db)
+        .await
+        .unwrap();
+        let native = crate::pipeline::Native::new(db, octipus_core::config::Env::default());
+        let state = AppState::new(None, None).unwrap().with_native(native);
+        let pick = async || {
+            let (folder, repo) = (root.to_str().unwrap(), repo.to_str());
+            match setup_repositories(&state, ALICE, None, "here", folder, repo).await {
+                Ok(Ok(v)) => Ok(v),
+                Ok(Err(SetupError::Package(why) | SetupError::Other(why))) => Err(why),
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let picked = pick().await.unwrap().to_string();
+        assert!(picked.contains("\"main\""), "{picked}");
+        assert!(picked.contains("/org/app.git"), "{picked}");
+        assert!(!marker.exists());
+
+        let objects = format!("{}\n", other.join(".git/objects").display());
+        std::fs::write(repo.join(".git/objects/info/alternates"), objects).unwrap();
+        let why = pick().await.unwrap_err();
+        assert!(why.contains("outside the folders"), "{why}");
+    }
 
     #[test]
     fn remote_paths() {

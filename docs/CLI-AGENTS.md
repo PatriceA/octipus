@@ -202,6 +202,8 @@ stages run; a model-supplied profile is a proposal, never an authorization.
 `repoPath` names the target repository. `repoPaths` can name additional repositories.
 Each path must be accessible to the session's filesystem scope (including its
 configured additional paths); the profile does not grant new filesystem access.
+The run's repository is checked against the owner's folders when it is set and
+again before each stage and lane.
 Run approval uses the actual absolute execution `cwd` in an approved repository
 or its subdirectories. Octipus shell defaults use its workspace resolver; native
 CLI permissions use the server-observed CLI spawn directory. A profile never
@@ -1329,9 +1331,8 @@ and instructions to inspect them with native image-reading tools.
 
 Image paths are resolved against the session workspace before launch. Missing,
 oversized, or unsupported CLI images are reported rather than converted to text.
-Raw image bytes are omitted from prompt dumps. API-worker auxiliary vision
-summaries are labeled as fallible supplemental descriptions, never authoritative
-replacements for the original image.
+Raw image bytes are omitted from prompt dumps. What API models get is in
+[Images and audio](MEDIA.md#an-image-in-the-chat).
 
 
 ### Evidence, decisions, prerequisites and runtime caches

@@ -312,7 +312,7 @@ async fn role_agents(db: &PgPool, user: &str) -> Vec<Value> {
     views
 }
 
-fn modules_state(listed: &Value) -> Value {
+fn modules_state(listed: &Value, protection: &Value) -> Value {
     let listed: Vec<String> = listed
         .as_array()
         .into_iter()
@@ -338,9 +338,12 @@ fn modules_state(listed: &Value) -> Value {
                 entries.push(json!({"id": module.id, "title": module.title}));
             }
         }
-        available.push(
-            json!({"id": module.id, "title": module.title, "description": module.description}),
-        );
+        let mut entry =
+            json!({"id": module.id, "title": module.title, "description": module.description});
+        if module.id == crate::protection_policy::MODULE && protection["missing"].is_string() {
+            entry["blocked"] = protection["missing"].clone();
+        }
+        available.push(entry);
     }
     json!({"enabled": enabled, "byUseCase": by_use_case, "available": available})
 }
@@ -436,7 +439,10 @@ pub(super) async fn read(
         "pipelineTemplates": templates,
         "mcpServers": mcp_servers,
         "workspaceRoot": if admin { setting(&ctx, "workspace.rootPath").await } else { Value::Null },
-        "modules": modules_state(&setting(&ctx, modules::MODULES_SETTING).await),
+        "modules": modules_state(
+            &setting(&ctx, modules::MODULES_SETTING).await,
+            &modules::protection_status(&state, ctx.db, user).await,
+        ),
         "progress": progress.unwrap_or_else(|_| json!({})),
     });
     if admin && let Some(model) = local_embedding_model(None) {

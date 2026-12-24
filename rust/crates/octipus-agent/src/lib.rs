@@ -36,6 +36,7 @@ pub mod root_turn;
 mod runner;
 pub mod service;
 pub mod session_compaction;
+pub mod shown_media;
 mod steering;
 pub mod swarm;
 pub mod text;
@@ -53,6 +54,7 @@ pub use compaction::{
     should_compact_tool_outputs, strip_signed_reasoning, summary_budget_tokens,
     summary_length_guidance, truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
+pub use compaction::{PDF_PAGE_TOKENS, REPLAY_RECENT_IMAGES};
 pub use envelope::{
     close_open_envelope, neutralize_delimiters, sanitize_source, splice_notice,
     truncate_keeping_envelope, wrap_untrusted,

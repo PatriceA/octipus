@@ -184,6 +184,14 @@ fn loaded(m: &Message) -> impl Iterator<Item = (&Media, &str)> {
         .filter_map(|x| x.data.as_deref().filter(|d| !d.is_empty()).map(|d| (x, d)))
 }
 
+/// Whether a user message of `req` carries a PDF's bytes.
+fn holds_document(req: &Request) -> bool {
+    req.messages
+        .iter()
+        .filter(|m| m.role == Role::User)
+        .any(|m| loaded(m).any(|(media, _)| media.kind == MediaKind::Document))
+}
+
 /// `openAiContentParts`: the text, then `image_url` / `input_audio` parts.
 fn content_parts(m: &Message) -> Value {
     if loaded(m).next().is_none() {
@@ -195,6 +203,9 @@ fn content_parts(m: &Message) -> Value {
     }
     for (media, data) in loaded(m) {
         parts.push(match media.kind {
+            // The compatible endpoints define no PDF part; `gemini` goes to its
+            // native endpoint for one.
+            MediaKind::Document => continue,
             MediaKind::Image => {
                 json!({ "type": "image_url", "image_url": { "url": format!("data:{};base64,{data}", media.mime_type) } })
             }
@@ -999,6 +1010,14 @@ fn turn_blocks(role: Role, m: &Message) -> Vec<Value> {
             .collect();
     }
     let mut blocks = Vec::new();
+    if role != Role::Assistant {
+        // Before the text, as Anthropic asks for documents.
+        blocks.extend(
+            loaded(m)
+                .filter(|(media, _)| media.kind == MediaKind::Document)
+                .map(|(media, data)| json!({ "type": "document", "source": { "type": "base64", "media_type": media.mime_type, "data": data } })),
+        );
+    }
     if !js::trim(&m.content).is_empty() {
         blocks.push(json!({ "type": "text", "text": m.content }));
     }
@@ -1435,6 +1454,20 @@ pub(crate) fn build(
                 )
             }
         }
+        // Google's compatible endpoint takes no PDF, its native one does.
+        Dialect::OpenAi if provider == "gemini" && holds_document(req) => {
+            let action = if stream {
+                query.push(("alt", "sse".to_owned()));
+                "streamGenerateContent"
+            } else {
+                "generateContent"
+            };
+            let path = format!(
+                "/v1beta/models/{}:{action}",
+                js::encode_uri_component(req.model.trim_start_matches("models/"))
+            );
+            (Dialect::Gemini, path, gemini_native::document_body(req))
+        }
         Dialect::OpenAi => {
             let body = match provider {
                 "openai" => openai_body(req, stream),
@@ -1497,6 +1530,101 @@ mod tests {
             let sent = call_turn(provider, &m, model, false);
             assert!(!sent.contains_key("reasoning_content"), "{provider}");
         }
+    }
+
+    /// A turn with a PDF, the question after it.
+    fn with_pdf(model: &str) -> Request {
+        let mut asked = Message::user("What does it say?");
+        asked.media.push(Media {
+            kind: MediaKind::Document,
+            mime_type: "application/pdf".into(),
+            path: Some("a.pdf".into()),
+            data: Some("JVBERg==".into()),
+            pages: Some(2),
+        });
+        Request {
+            model: model.into(),
+            messages: vec![asked],
+            ..Request::default()
+        }
+    }
+
+    #[test]
+    fn claude_gets_a_pdf_before_the_question() {
+        let s = Settings {
+            anthropic_native: true,
+            ..Settings::default()
+        };
+        let built = build(
+            "anthropic",
+            Dialect::Anthropic,
+            &with_pdf("claude"),
+            false,
+            &s,
+        )
+        .unwrap();
+        let blocks = &built.body["messages"][0]["content"];
+        assert_eq!(
+            blocks[0],
+            json!({ "type": "document", "source": { "type": "base64", "media_type": "application/pdf", "data": "JVBERg==" } })
+        );
+        assert_eq!(blocks[1]["text"], "What does it say?");
+    }
+
+    #[test]
+    fn gemini_gets_a_pdf_on_its_native_endpoint_with_its_history_and_settings() {
+        let mut req = with_pdf("gemini-3-pro");
+        let call = |raw: Value| {
+            let mut m = Message::assistant(
+                "",
+                vec![ToolCall {
+                    id: "c1".into(),
+                    name: "look".into(),
+                    arguments: json!({ "a": 1 }),
+                }],
+            );
+            m.provider_raw = raw.as_object().cloned();
+            m
+        };
+        // One turn answered by the compatible endpoint, one by the native.
+        req.messages.push(call(
+            json!({ "role": "assistant", "content": "x", "tool_calls": [
+            { "id": "c1", "extra_content": { "google": { "thought_signature": "s1" } } }] }),
+        ));
+        req.messages
+            .push(call(json!({ "content": { "role": "model", "parts": [
+            { "functionCall": { "name": "look", "args": {}, "thoughtSignature": "s2" } }] } })));
+        req.extra_body
+            .insert("reasoning_effort".into(), "high".into());
+        let built = build("gemini", Dialect::OpenAi, &req, true, &Settings::default()).unwrap();
+        assert_eq!(built.wire, Dialect::Gemini);
+        assert_eq!(
+            built.path,
+            "/v1beta/models/gemini-3-pro:streamGenerateContent"
+        );
+        let contents = built.body["contents"].as_array().unwrap();
+        assert_eq!(
+            contents[0]["parts"][1],
+            json!({ "inline_data": { "mime_type": "application/pdf", "data": "JVBERg==" } })
+        );
+        let signed: Vec<&Value> = contents
+            .iter()
+            .flat_map(|c| c["parts"].as_array().unwrap())
+            .filter(|p| p.get("functionCall").is_some())
+            .collect();
+        assert_eq!(signed[0]["thoughtSignature"], "s1");
+        assert_eq!(signed[1]["thoughtSignature"], "s2");
+        assert!(signed[1]["functionCall"].get("thoughtSignature").is_none());
+        assert_eq!(
+            built.body["generationConfig"]["thinkingConfig"],
+            json!({ "thinkingLevel": "high" })
+        );
+        assert!(built.body.get("reasoning_effort").is_none());
+
+        // Without one it stays on the compatible endpoint.
+        req.messages[0].media.clear();
+        let built = build("gemini", Dialect::OpenAi, &req, true, &Settings::default()).unwrap();
+        assert_eq!(built.wire, Dialect::OpenAi);
     }
 
     #[test]

@@ -71,9 +71,13 @@ export function mediaFileName(media: TurnMedia): string {
   return media.filename || media.path.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || (media.kind === 'image' ? 'image' : 'audio');
 }
 
-/** The session files API path that reads `path` (relative to the API base, as `api.get` takes it). */
-export function sessionFileApiPath(sessionId: string, path: string): string {
-  return `/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}`;
+/**
+ * The session files API path that reads `path` (relative to the API base, as
+ * `api.get` takes it). `preview`: an image at thumbnail weight; `download`:
+ * the bytes of any file.
+ */
+export function sessionFileApiPath(sessionId: string, path: string, view?: 'preview' | 'download'): string {
+  return `/sessions/${encodeURIComponent(sessionId)}/files?path=${encodeURIComponent(path)}${view ? `&view=${view}` : ''}`;
 }
 
 /**

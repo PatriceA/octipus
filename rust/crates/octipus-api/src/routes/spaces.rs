@@ -68,6 +68,17 @@ pub(crate) enum Refusal {
     Fail(Failure),
 }
 
+impl Refusal {
+    /// The reason, for a caller that is no request.
+    pub(crate) fn text(self) -> String {
+        match self {
+            Self::Space(_, m) => m,
+            Self::Reply(_) => "refused".to_owned(),
+            Self::Fail(f) => f.to_string(),
+        }
+    }
+}
+
 impl From<sqlx::Error> for Refusal {
     fn from(err: sqlx::Error) -> Self {
         Self::Fail(err.into())

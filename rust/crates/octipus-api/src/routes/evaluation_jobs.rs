@@ -515,7 +515,9 @@ fn with_png(content: &str, png: &str) -> Message {
     let mut m = Message::user(content.to_owned());
     m.media.push(Media {
         kind: MediaKind::Image,
+        pages: None,
         mime_type: "image/png".into(),
+        path: None,
         data: Some(png.to_owned()),
     });
     m

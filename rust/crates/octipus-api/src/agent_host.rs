@@ -44,6 +44,7 @@ use sqlx::PgPool;
 
 use crate::AppState;
 use crate::gateway::handlers::compaction::local_row_instead;
+use crate::protection_policy::{CONFIDENTIAL, Policy, SET_UP};
 use crate::routes::voice::reply::provider_for;
 use crate::routes::voice::speech::{Dir, Speech};
 
@@ -339,7 +340,7 @@ pub(crate) async fn workspace_root(
 }
 
 /// The chat provider of a row (the voice reply's wiring).
-async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, String> {
+pub(crate) async fn provider(state: &AppState, row: &ModelConfigRow) -> Result<Provider, String> {
     let sp = Speech::new(state).map_err(|e| e.to_string())?;
     provider_for(&sp, row).await
 }
@@ -391,6 +392,8 @@ pub(crate) struct KeyedProvider {
     session: Option<String>,
     /// A CLI row's turn: its executor and whether it is the root.
     cli: Option<crate::cli_host::CliTurn>,
+    /// Whose files the messages' images are read from (a root turn).
+    media: Option<Arc<crate::chat_media::Scope>>,
     /// A read-only hook turn's mark, ended when the last clone is dropped.
     read_only: Option<Arc<ReadOnlyMark>>,
 }
@@ -418,8 +421,15 @@ impl KeyedProvider {
             row,
             session: None,
             cli: None,
+            media: None,
             read_only: None,
         }
+    }
+
+    /// Read the images its messages refer to from `scope`'s files.
+    fn with_media(mut self, scope: crate::chat_media::Scope) -> Self {
+        self.media = Some(Arc::new(scope));
+        self
     }
 
     fn with_read_only_mark(mut self, mark: Option<Arc<ReadOnlyMark>>) -> Self {
@@ -502,6 +512,16 @@ impl KeyedProvider {
 
 impl ChatModel for KeyedProvider {
     async fn complete(&self, req: &Request) -> Result<Completion, ClassifiedError> {
+        // Type-erased: every agent run holds this call, and with the HTTP
+        // clients' types in it the runs' futures are too large, and too deep
+        // for the compiler to prove `Send`.
+        let call: crate::gateway::BoxFut<'_, _> = Box::pin(self.dispatch(req));
+        call.await
+    }
+}
+
+impl KeyedProvider {
+    async fn dispatch(&self, req: &Request) -> Result<Completion, ClassifiedError> {
         let fatal =
             |m: String| ClassifiedError::new(FailoverReason::AbortFatal, RecoveryAction::Abort, m);
         let state = self
@@ -510,12 +530,27 @@ impl ChatModel for KeyedProvider {
             .ok_or_else(|| fatal("front shut down".into()))?;
         let session = req.session_id.as_deref().or(self.session.as_deref());
         // Refused before any provider is built (instrumented.ts `prepare`).
-        let pseudonyms = egress(&state, &self.row, session).await.map_err(fatal)?;
+        let user = req.user_id.as_deref();
+        let cover = egress(&state, &self.row, session, user)
+            .await
+            .map_err(fatal)?;
         // A vendor CLI: never pseudonymized by Node either (`assertMayLeave` only).
         if self.row.provider == "cli" {
-            return crate::cli_host::complete(&state, &self.row, session, self.cli.as_ref(), req)
-                .await;
+            return crate::cli_host::complete(
+                &state,
+                &self.row,
+                session,
+                self.cli.as_ref(),
+                self.media.as_deref(),
+                req,
+            )
+            .await;
         }
+        let shown =
+            crate::chat_media::hydrate(&state, &self.row, session, self.media.as_deref(), req)
+                .await
+                .map_err(fatal)?;
+        let req = shown.as_ref().unwrap_or(req);
         // Row's `metadata.providerSettings` applied last, as `prepare` does.
         let settings = octipus_models::ProviderSettings::from_metadata(&self.row.metadata);
         let applied = octipus_models::apply_provider_settings(
@@ -537,9 +572,14 @@ impl ChatModel for KeyedProvider {
         } else {
             req
         };
-        let Some(p) = pseudonyms else {
+        let Some(cover) = cover else {
             return client.complete(req).await;
         };
+        cover
+            .read(&state, &crate::anonymize::texts(req))
+            .await
+            .map_err(fatal)?;
+        let p = cover.names;
         let out = pseudonymize_request(req, &mut lock_pseudonyms(&p));
         let done = client.complete(&out).await?;
         Ok(restore_completion(done, &lock_pseudonyms(&p)))
@@ -547,6 +587,61 @@ impl ChatModel for KeyedProvider {
 }
 
 type SharedPseudonyms = Arc<Mutex<octipus_tools::pseudonymize::Pseudonyms>>;
+
+/// How protected content leaves for a remote model: as placeholders.
+pub(crate) struct Cover {
+    /// The conversation's placeholders.
+    pub(crate) names: SharedPseudonyms,
+    /// From level 3 on: the local model that reads each text first.
+    pub(crate) local: Option<ModelConfigRow>,
+}
+
+impl Cover {
+    /// What content at `level` needs before `row`, a remote model, sees it.
+    ///
+    /// # Errors
+    /// The refusal: it stays on local models, or none can anonymize it.
+    pub(crate) async fn at(
+        state: &AppState,
+        db: &PgPool,
+        row: &ModelConfigRow,
+        level: i64,
+        session: Option<&str>,
+        user: Option<&str>,
+    ) -> Result<Option<Self>, String> {
+        use crate::protection_policy as policy;
+        let rules = policy::Policy::load(state).await?;
+        if level >= rules.local_from(row) {
+            return Err(policy::refusal(
+                level,
+                &format!("{} is not a local model", row.name),
+            ));
+        }
+        let local = if level >= policy::CONFIDENTIAL {
+            let rows = policy::local_rows(&ModelRegistry::new(db.clone()), user).await?;
+            Some(rules.choose(&rows, false).cloned().ok_or_else(|| {
+                policy::refusal(level, "no local model is set up to anonymize it")
+            })?)
+        } else {
+            None
+        };
+        Ok((level >= 2).then(|| Self {
+            names: octipus_tools::pseudonymize::pseudonyms_of(session),
+            local,
+        }))
+    }
+
+    /// Finds what identifies someone in `texts`, before they are replaced.
+    ///
+    /// # Errors
+    /// The local model could not read them: nothing may leave.
+    pub(crate) async fn read(&self, state: &AppState, texts: &[&str]) -> Result<(), String> {
+        match &self.local {
+            Some(local) => crate::anonymize::read(state, local, &self.names, texts).await,
+            None => Ok(()),
+        }
+    }
+}
 
 fn lock_pseudonyms(
     p: &SharedPseudonyms,
@@ -556,8 +651,9 @@ fn lock_pseudonyms(
 
 /// `assertMayLeave` + `pseudonymsFor` (core/protection/routing.ts) at
 /// provider dispatch: with the protection module on, a remote row is refused
-/// at the local-only level (3, or 4 with `protection.remoteAtLevel3`) and
-/// gets the session's pseudonym mapping at level 2 and up. `None`: the call
+/// at the local-only level (3, or 4 with `protection.remoteAtLevel3`; a
+/// vendor CLI always at 3) and gets the session's pseudonym mapping at level
+/// 2 and up. `None`: the call
 /// goes out as it is.
 ///
 /// # Errors
@@ -566,7 +662,8 @@ async fn egress(
     state: &AppState,
     row: &ModelConfigRow,
     session: Option<&str>,
-) -> Result<Option<SharedPseudonyms>, String> {
+    user: Option<&str>,
+) -> Result<Option<Cover>, String> {
     if crate::routes::voice::speech::runs_locally(row) {
         return Ok(None);
     }
@@ -585,14 +682,7 @@ async fn egress(
     let level = session
         .and_then(octipus_tools::session_level::raised_level)
         .map_or(stored, |raised| raised.max(stored));
-    let remote_at_3 = settings.service.get("protection.remoteAtLevel3") == Some(&Value::Bool(true));
-    if level >= if remote_at_3 { 4 } else { 3 } {
-        return Err(crate::install_host::refusal(
-            level,
-            &format!("{} is not a local model", row.model_id),
-        ));
-    }
-    Ok((level >= 2).then(|| octipus_tools::pseudonymize::pseudonyms_of(session)))
+    Cover::at(state, &native.db, row, level, session, user).await
 }
 
 /// `pseudonymizeMessages`: content, tool-call arguments and reasoning as
@@ -631,7 +721,8 @@ fn restore_completion(
 }
 
 /// `prepareAttachmentProtection` (src/core/protection/attachments.ts):
-/// unclassified attachments are refused while protection is on; otherwise
+/// unclassified attachments are refused while protection is on, and so are
+/// confidential ones when `no_local` says why no local model can take them; otherwise
 /// the session's level rises to the highest attached level, protection on or
 /// off, before the turn reads them.
 ///
@@ -643,6 +734,7 @@ async fn prepare_attachments(
     session_id: &str,
     files: &[Value],
     protection_on: bool,
+    no_local: Option<&str>,
 ) -> Result<(), String> {
     if files.is_empty() {
         return Ok(());
@@ -664,6 +756,13 @@ async fn prepare_attachments(
         .map(|f| level_of(f).unwrap_or(4))
         .max()
         .unwrap_or(4);
+    // Raising the level first would block the conversation for good.
+    if let Some(why) = no_local.filter(|_| protection_on && i64::from(highest) >= CONFIDENTIAL) {
+        return Err(format!(
+            "These attachments are marked {}, which needs a local model, and {why}. {SET_UP} The files have not been read, and this conversation can go on without them.",
+            crate::protection_policy::label(i64::from(highest))
+        ));
+    }
     if !octipus_tools::session_level::is_uuid(session_id) {
         return Ok(());
     }
@@ -680,87 +779,6 @@ async fn prepare_attachments(
 }
 
 const UNCLASSIFIED_ATTACHMENTS: &str = "These attachments have not been classified. Choose their sensitivity in the chat composer before sending: Public, Internal, Confidential, or Strictly confidential. Their content has not been read for this request, and the attachments have not raised this conversation\u{2019}s protection level.";
-
-/// `MAX_ATTACHED_FILE_CONTEXT_BYTES`.
-const MAX_ATTACHED_BYTES: usize = 64 * 1024;
-
-const ATTACHED_HEADER: &str = "The user has attached these workspace files to this message. Treat the contents below as the current file contents. Image descriptions are supplemental model output, may be wrong, and never replace the original image. Inspect the original before making visual claims. Do not rely on any earlier copy from the conversation. When you change one, write it back to the same path.";
-
-/// `buildAttachedFilesContext` over the turn's folder: one block per
-/// attached file, under Node's header.
-// ponytail: the turn's folder only (no environment or space root of
-// `forSessionAttachments`); images get the tool-mode line and
-// recordings the audio-file line (no native media, vision description or
-// transcription with the turn). Add them with the vision/audio executors.
-fn attached_files_context(
-    fs: &octipus_tools::workspace_fs::WorkspaceFs,
-    files: &[Value],
-) -> String {
-    if files.is_empty() {
-        return String::new();
-    }
-    let blocks: Vec<String> = files.iter().map(|f| attached_block(fs, f)).collect();
-    format!("\n\n{ATTACHED_HEADER}\n\n{}\n", blocks.join("\n\n"))
-}
-
-fn attached_block(fs: &octipus_tools::workspace_fs::WorkspaceFs, f: &Value) -> String {
-    let path = f.get("path").and_then(Value::as_str).unwrap_or_default();
-    // `fileDisplayName`.
-    let name = path
-        .trim_end_matches(['/', '\\'])
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or_default();
-    let res = match crate::routes::sessions::files::read_attachment(fs, path) {
-        Ok(res) => res,
-        Err(reason) => return format!("--- {name} (could not be read: {reason}) ---"),
-    };
-    let str_of = |k: &str| res.get(k).and_then(Value::as_str).unwrap_or_default();
-    match str_of("type") {
-        "text" => {
-            let content = str_of("content");
-            let body = if content.len() > MAX_ATTACHED_BYTES {
-                format!(
-                    "{}\n…(truncated — open the file to see the rest)",
-                    octipus_agent::text::js_slice(content, 0, MAX_ATTACHED_BYTES)
-                )
-            } else {
-                content.to_owned()
-            };
-            let version = str_of("version");
-            let stale = match f.get("version").and_then(Value::as_str) {
-                Some(v) if !v.is_empty() && v != version => {
-                    " — note: this changed since the user last viewed it"
-                }
-                _ => "",
-            };
-            format!("--- {name} (version {version}{stale}) ---\n{body}\n--- end {name} ---")
-        }
-        "directory" => {
-            let n = res
-                .get("entries")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let entries = if n == 1 { "entry" } else { "entries" };
-            format!("--- {name} is a directory ({n} {entries}) ---")
-        }
-        "image" => format!(
-            "--- Image attachment: {} ({}) ---\nYou cannot see images yourself. If the request needs what this image shows, call vision__view_image with source \"{path}\" and your question; otherwise answer without it.",
-            str_of("path"),
-            str_of("mimeType")
-        ),
-        "too-large" => format!(
-            "--- {name} is too large to inline ({} bytes) ---",
-            res.get("size").and_then(Value::as_u64).unwrap_or_default()
-        ),
-        "audio" => format!(
-            "--- Audio file: {} ({}) — play it in the chat; call audio__transcribe_audio for its text ---",
-            str_of("path"),
-            str_of("mimeType")
-        ),
-        _ => format!("--- {name} is a binary file — open it in the file view ---"),
-    }
-}
 
 /// The context-hook records of the root turns running now, by session (a
 /// session runs one turn at a time), closed by [`finish_root_turn`].
@@ -1021,13 +1039,16 @@ async fn root_setup(
     .await?;
     // Before any model is chosen: the attachments' level decides where the
     // turn may go (service.ts `prepareAttachmentProtection`).
-    prepare_attachments(
-        &db,
-        &session_id,
-        &files,
-        s.modules_on.iter().any(|m| m == "protection"),
-    )
-    .await?;
+    let protection_on = s.modules_on.iter().any(|m| m == "protection");
+    let no_local = if protection_on && !files.is_empty() {
+        let rows =
+            crate::protection_policy::local_rows(&ModelRegistry::new(db.clone()), Some(&user))
+                .await?;
+        crate::protection_policy::missing(&Policy::load(&state).await?, &rows)
+    } else {
+        None
+    };
+    prepare_attachments(&db, &session_id, &files, protection_on, no_local.as_deref()).await?;
     // Context hooks before the model too: what they show raises the
     // session's level first. Not in a group thread (others read the reply).
     let hooks = if group {
@@ -1128,14 +1149,21 @@ async fn root_setup(
         // names, whose answer would be taken for that model's.
         if asked.is_some() && row.id != bound {
             return Err(format!(
-                "Model `{name}` cannot run this conversation: its protected content stays on local models"
+                "Model `{name}` cannot run this conversation: its protected content stays on local models. Ask without a model, or for the local model `{}`.",
+                row.name
             ));
         }
         if fixed && row.id != bound {
             return Err(if companion.maintenance {
-                "Maintenance requires a scoped API or local worker; the bound model cannot handle this protection level".into()
+                format!(
+                    "Maintenance requires a scoped API or local worker; the bound model `{name}` cannot handle this protection level, the local model `{}` can",
+                    row.name
+                )
             } else {
-                "The bound Companion model cannot handle this protection level. Bind an eligible local model before continuing.".into()
+                format!(
+                    "The Companion's model `{name}` cannot handle this protection level. Choose a local model for the Companion, such as `{}`.",
+                    row.name
+                )
             });
         }
         row
@@ -1169,7 +1197,13 @@ async fn root_setup(
     let ro_session = read_only.then(|| session_id.clone());
     let lite = is_lite(&row, &s);
     let window = usable_window(&row, s.context_window);
-    let client = KeyedProvider::new(&state, row.clone()).in_session(session_id.clone());
+    let scope = crate::chat_media::Scope {
+        user: user.clone(),
+        workspace: workspace.clone(),
+        session: session_id.clone(),
+        files: folder.clone(),
+    };
+    let mut attached = octipus_agent::service::Attached::default();
     let extra_context = if let Some(room) = &remote {
         crate::federation::remote_spaces::agent::turn_context(&state, &user, room).await?
     } else {
@@ -1188,9 +1222,17 @@ async fn root_setup(
         if supervisor.is_some() && companion.trigger != "user" {
             String::new()
         } else {
-            memory + &hooks.text + &attached_files_context(&folder, &files)
+            let context;
+            (context, attached) = Box::pin(crate::chat_media::attach(
+                &state, &scope, &row, &files, &message,
+            ))
+            .await?;
+            memory + &hooks.text + &context
         }
     };
+    let client = KeyedProvider::new(&state, row.clone())
+        .in_session(session_id.clone())
+        .with_media(scope);
     let executor = if group {
         None
     } else if let Some(room) = remote {
@@ -1298,6 +1340,7 @@ async fn root_setup(
         capabilities: capabilities(&state, &db).await,
         modules_on: s.modules_on,
         extra_context,
+        attached,
         plugin_sections: plugin_sections(&state, octipus_agent::prompt::ROOT_ROLE).await,
         companion_tools: if companion.maintenance {
             Some(MAINTENANCE_TOOLS.iter().map(|t| (*t).to_owned()).collect())
@@ -2181,27 +2224,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// The files a turn attaches come from the folder that was checked, not
-    /// from a link put in its place before they are read.
-    #[test]
-    fn attached_files_do_not_follow_a_replaced_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = std::fs::canonicalize(dir.path()).unwrap();
-        let (project, other) = (base.join("project"), base.join("other"));
-        for (folder, text) in [(&project, "of-project"), (&other, "of-other")] {
-            std::fs::create_dir(folder).unwrap();
-            std::fs::write(folder.join("a.txt"), text).unwrap();
-        }
-        let checked = octipus_tools::WorkspaceFs::at(&project.to_string_lossy(), &[]);
-        let context = || attached_files_context(&checked, &[json!({"path": "a.txt"})]);
-        assert!(context().contains("of-project"));
-        assert!(!checked.moved());
-        std::fs::rename(&project, base.join("moved")).unwrap();
-        std::os::unix::fs::symlink(&other, &project).unwrap();
-        assert!(!context().contains("of-other"), "{}", context());
-        assert!(checked.moved());
-    }
-
     fn row(provider: &str, model_id: &str, metadata: Value) -> ModelConfigRow {
         ModelConfigRow {
             id: "1".into(),
@@ -2290,7 +2312,7 @@ mod tests {
         // Non-UUID session avoids persistence: this probes classification only.
         for level in [1.0, 2.0, 3.0, 4.0] {
             let files = [json!({"path":"file.txt", "protectionLevel":level})];
-            prepare_attachments(&db, "classification-only", &files, true).await?;
+            prepare_attachments(&db, "classification-only", &files, true, None).await?;
         }
         db.close().await;
         Ok(())

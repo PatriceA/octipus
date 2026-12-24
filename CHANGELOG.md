@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **A CLI agent no longer gets level 3 content.** With
+  `protection.remoteAtLevel3` on, a conversation bound to a vendor CLI passed
+  confidential content to it as it was, although the docs said it stays local. A
+  local model answers now. Update installs that use this setting.
+
 - A chat's stored context no longer decides which files its file view reaches.
   The attachments of a Companion goal come from the goal itself, for the session
   that goal created and those files only. Stored CLI conversation ids that read
@@ -40,9 +45,15 @@ labels reflect blast radius, not contract guarantees.
   a call names: the work tree, the git directory, linked and borrowed object
   stores and submodules must lie in the allowed folders. The same goes for a
   clone source and for every remote on this machine that a pull or push reaches.
+  Every URL of a remote counts, whatever the remote is called. Under an egress
+  policy, so does the remote that a partial clone gets missing objects from. When
+  the source of a partial clone is gone or may not be used, only what needs it
+  fails, with the reason.
   A worktree that its main repository lists keeps working when that repository
   is elsewhere. `file:` URLs with a query, fragment or host are refused. Pull and
-  push no longer enter submodules. Update installs with several users.
+  push no longer enter submodules. A push to a repository on this machine that
+  updates its checked-out files does so only in the work tree the remote names.
+  Update installs with several users.
 
 - A project folder is now compared with an execution environment's folders after
   links are followed, for the tools and the chat's file view. A link inside an
@@ -52,7 +63,76 @@ labels reflect blast radius, not contract guarantees.
   that was checked, not from one put in its place. Update installs with several
   users.
 
+- Git commands that may start a program or connect to a remote now work with
+  exactly the repository configuration the server checked. For them, a change to
+  `.git/config` while an action runs counts from the next action, in the git tool,
+  the Changes and diff views, child worktrees, pipeline lanes and stage evidence,
+  and for submodules too. A clone is made in a private folder and
+  then moved to its destination. The server needs a temporary folder or a
+  `~/.octipus` that is not mounted `noexec`. Private folders that a killed server
+  leaves behind are removed when it starts again. The server needs git 2.31 or
+  newer, and says so when it finds an older one. Update installs with several
+  users.
+
+- In a host execution environment, the git tool now makes the same checks as
+  without one, with the folders of that environment: the whole repository,
+  submodules, clone sources and destinations, and remotes on this machine must
+  lie in them. With account authority, every folder stays allowed. In sandbox and
+  SSH environments, the settings of a repository there that a pull or clone reads
+  from are now checked as well, as for a push. Update installs with several users.
+
+- `github repo_clone` follows the rules of the git tool for its destination: a
+  relative path starts in the chat's project or workspace files instead of the
+  server's own directory, and the folder must be an allowed one. A clone that you
+  want elsewhere needs that place in `workspace.additionalPaths` or in the
+  execution environment. Update installs with several users.
+
+- The `repoPath` of a pipeline must lie in the folders of its owner: the workspace
+  files, `workspace.additionalPaths` and the folders of their own execution
+  environments, or the files of the shared space. It is checked when it is set and
+  again before each stage and lane. Stages need only the folder itself to be
+  allowed; parallel plan items and evidence from git need the whole repository in
+  those folders. A run with a stored path outside them stops
+  with the reason; set another repository or add its folder. When the check itself
+  fails, a run with parallel plan items stops with the reason too. Update installs
+  with several users.
+
+- A project folder reserves a checkout for supervised work only when the owner of
+  the chat may use that folder and the chat uses it (`devMode`). Supervised work in
+  another folder fails with the reason instead of waiting, and the folders of other
+  chats no longer hold it up. Chats that work in the same project of an SSH
+  environment take turns as well. Work waits while the settings or
+  the folder cannot be read.
+  Update installs with several users.
+
+- A file attached to a goal is available only while it lies in a folder its owner
+  may use. This is checked again each time, also for goals from earlier versions.
+  Update installs with several users.
+
+- Repository setup for plugins, the evidence collector and Git over credential
+  connections now read a repository with the same checks as the git tool: programs
+  that its configuration names do not run, and the whole repository must lie in the
+  approved folders. They use the server's own `git`, not one from the environment's
+  `pathDirectories`. Update installs with several users.
+
 ### Changed
+
+- **Protection levels need a local model, and use it better.** The module can only
+  be turned on when a local model that calls tools is set up; Settings → Modules
+  says what is missing and where to add it, and lets you choose the local model
+  (`protection.localModel`). Confidential content can go to an external API model
+  after the local model replaced names and other identifying details; the answer
+  gets the real ones back. **If you already use `protection.remoteAtLevel3`:** it
+  relied on patterns alone and now needs a local model, otherwise level 3 is
+  refused. A file marked confidential that no local model can read is refused
+  before it is read, so the conversation is not blocked. The composer asks for the
+  sensitivity only while protection is on, and says which model will read the files.
+- **Claude and Gemini read attached PDFs themselves**, with tables and pictures, up
+  to 100 pages. `media.audioInput = native` now sends MP3 and WAV recordings to a
+  model that hears audio. All files of a message share one text budget that
+  follows the model's context window.
+- **The terminal app shows attachments with the message**: their names, and previews
+  of the newest images where the terminal draws images, instead of file paths.
 
 - **A vendor CLI works in the project of its execution environment.** With a host
   or sandbox environment selected, it started in the workspace files, as did the
@@ -143,6 +223,11 @@ labels reflect blast radius, not contract guarantees.
   guide, and studio characters blink now and then while idle. An avatar that is
   off screen holds still, as do all of them in a hidden tab or with reduced
   motion.
+
+- Desktop app: **quick ask**. Alt+Shift+Space opens a small panel over whatever
+  you are doing: hold the keys to talk to your companion, or tap them to type.
+  It shows the reply and opens the conversation on a click. The tray menu turns
+  it off. See [docs/DESKTOP.md](docs/DESKTOP.md#quick-ask).
 
 - **A list of hosted MCP servers.** **Browse** on the MCP page adds servers that
   vendors run themselves, such as Notion, Linear, Sentry or GitHub, with a note on
@@ -285,6 +370,26 @@ labels reflect blast radius, not contract guarantees.
   Unset or any other value keeps the current behaviour. This lets a second
   process (the Rust port) own channel delivery without both sending.
 
+- **Attachments show in the chat.** Images you attach appear as thumbnails,
+  recordings with a player and other files as cards, no longer as paths in the
+  message. Each opens in the chat's file view, which now also shows PDFs and
+  downloads any file up to 10 MB. You can paste any kind of file, and the
+  composer says which files it cannot take. Older messages show their files the
+  same way.
+
+- **The chat's model sees attached images itself.** If it reads images, it gets
+  the pictures with your message and in the next turns
+  (`media.replayRecentImages`), and what `view_image` and browser screenshots
+  show. Before, every model was told that it cannot see and had to ask the Vision
+  lane. Claude Code, Codex and Muse Code get the original file. Models that do
+  not read images keep the Vision lane, and confidential images are never sent to
+  a remote model. Images cost input tokens; `media.imageInput = describe` goes
+  back to descriptions. See [Images and audio](docs/MEDIA.md).
+
+- **Attached documents and recordings arrive as text.** The model gets the text
+  of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
+  your message. Before, it was told that the file is binary.
+
 ### Fixed
 
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
@@ -421,6 +526,14 @@ labels reflect blast radius, not contract guarantees.
   containers should label them `octipus.lane=$OCTIPUS_LANE_ID` when the
   variable is set; test containers started with the `run_test_container` tool
   are labelled automatically.
+
+- A chat with an execution environment and no project finds the files you attach.
+  They were saved in the environment's folder and looked for in the workspace.
+
+- A failed upload no longer loses your message and its files.
+
+- The Docker image can read the text of PDFs: it now has `pdftotext`. An install
+  without it says so, instead of calling every PDF a scan.
 
 ### Rust port
 

@@ -187,6 +187,7 @@ async fn stop_paused(state: &AppState, db: &PgPool) -> Result<(), sqlx::Error> {
 /// The claim transaction: still queued, the session not busy, the goal's
 /// prerequisites complete; `Some(lease token)` when claimed.
 async fn claim(state: &AppState, db: &PgPool, id: &str) -> Result<Option<String>, sqlx::Error> {
+    let host = crate::companion_supervisor::maintenance::Host::read(state).await;
     let mut tx = db.begin().await?;
     sqlx::query("SELECT id FROM companion_claim_mutex WHERE id = 'dispatch' FOR UPDATE")
         .fetch_one(&mut *tx)
@@ -253,7 +254,7 @@ async fn claim(state: &AppState, db: &PgPool, id: &str) -> Result<Option<String>
             return Ok(None);
         }
     }
-    if let Some(reason) = admission_wait(state, &mut tx, id).await? {
+    if let Some(reason) = admission_wait(state, &mut tx, host.as_ref(), id).await? {
         sqlx::query(
             "UPDATE companion_actions SET result = $2
               WHERE id = $1::uuid AND result IS DISTINCT FROM $2",
@@ -282,6 +283,7 @@ async fn claim(state: &AppState, db: &PgPool, id: &str) -> Result<Option<String>
 async fn admission_wait(
     state: &AppState,
     tx: &mut sqlx::PgTransaction<'_>,
+    host: Option<&crate::companion_supervisor::maintenance::Host>,
     id: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     let waiting: Option<String> = sqlx::query_scalar(
@@ -311,12 +313,7 @@ async fn admission_wait(
     if waiting.is_some() {
         return Ok(waiting);
     }
-    let host = crate::companion_supervisor::maintenance::Host::read(state).await;
-    Ok(
-        crate::companion_supervisor::maintenance::reserve(tx, host.as_ref(), id)
-            .await?
-            .map(str::to_owned),
-    )
+    crate::companion_supervisor::maintenance::reserve(state, tx, host, id).await
 }
 
 /// `run`: re-authorize, carry the goal's protection into the session, run

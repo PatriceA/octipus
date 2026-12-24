@@ -21,7 +21,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, UsageCall};
-use octipus_models::{ClassifiedError, Completion, Message, Request, Role, ToolCall};
+use octipus_models::{
+    ClassifiedError, Completion, Media, MediaKind, Message, Request, Role, ToolCall,
+};
 use serde_json::{Map, Value, json};
 use sqlx::{PgPool, Row};
 
@@ -357,19 +359,77 @@ fn to_context_message(row: &HistoryRow) -> Message {
     if row.role == "assistant" {
         Message::assistant(content, Vec::new())
     } else {
-        Message::user(content)
+        let mut message = Message::user(content);
+        message.media = stored_media(row.metadata.get("attachments"));
+        message
     }
 }
 
+/// The files a stored message showed the model itself (`metadata.attachments`):
+/// its images, and the PDFs and recordings marked `shown`. As references: the
+/// request reads the files.
+pub(crate) fn stored_media(attachments: Option<&Value>) -> Vec<Media> {
+    attachments
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| a["source"] == "user")
+        .filter_map(|a| match a["type"].as_str()? {
+            "image" => reference(a, MediaKind::Image),
+            "audio" if a["shown"] == true => reference(a, MediaKind::Audio),
+            "file" if a["shown"] == true => reference(a, MediaKind::Document),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `{ path, mimeType, pages }` as media without its bytes.
+fn reference(v: &Value, kind: MediaKind) -> Option<Media> {
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    Some(Media {
+        kind,
+        pages: v["pages"].as_u64().and_then(|n| u32::try_from(n).ok()),
+        mime_type: text("mimeType")?,
+        path: Some(text("path")?),
+        data: None,
+    })
+}
+
 /// `toContextMessage` as Node's `AgentMessage` JSON.
-// ponytail: no `media` references; add them with attachment hydration.
 fn context_json(row: &HistoryRow) -> Value {
-    json!({
+    let message = to_context_message(row);
+    let mut out = json!({
         "sourceMessageId": row.id,
         "role": row.role,
-        "content": to_context_message(row).content,
+        "content": message.content,
         "timestamp": row.created_at,
-    })
+    });
+    refer_to_media(&mut out, &message.media);
+    out
+}
+
+/// The files `media` names, on the stored `message`: a later request reads
+/// them again. Never their bytes.
+pub(crate) fn refer_to_media(message: &mut Value, media: &[Media]) {
+    let files: Vec<Value> = media
+        .iter()
+        .filter(|m| m.path.is_some())
+        .map(|m| {
+            let kind = match m.kind {
+                MediaKind::Image => "image",
+                MediaKind::Audio => "audio",
+                MediaKind::Document => "document",
+            };
+            let mut file = json!({ "kind": kind, "path": m.path, "mimeType": m.mime_type });
+            if let Some(pages) = m.pages {
+                file["pages"] = pages.into();
+            }
+            file
+        })
+        .collect();
+    if !files.is_empty() {
+        message["media"] = files.into();
+    }
 }
 
 /// What `loadHistory` read: the conversation and the checkpoint it continues.
@@ -423,6 +483,20 @@ pub fn native_message(v: &Value) -> Message {
         .and_then(Value::as_str)
         .map(str::to_owned);
     m.name = v.get("name").and_then(Value::as_str).map(str::to_owned);
+    if m.role == Role::User {
+        m.media = v
+            .get("media")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|r| match r["kind"].as_str()? {
+                "image" => reference(r, MediaKind::Image),
+                "audio" => reference(r, MediaKind::Audio),
+                "document" => reference(r, MediaKind::Document),
+                _ => None,
+            })
+            .collect();
+    }
     m
 }
 
@@ -1503,6 +1577,25 @@ mod tests {
                 next_eligible_tokens: 2002.0
             }
         );
+    }
+
+    #[test]
+    fn a_stored_message_keeps_the_images_its_author_attached() {
+        let row = HistoryRow {
+            id: "1".into(),
+            role: "user".into(),
+            content: "look".into(),
+            metadata: json!({ "attachments": [
+                { "type": "image", "source": "user", "path": "a.png", "mimeType": "image/png" },
+                { "type": "image", "source": "assistant", "path": "b.png", "mimeType": "image/png" },
+                { "type": "file", "source": "user", "path": "c.pdf", "mimeType": "application/pdf" },
+            ]}),
+            created_at: String::new(),
+        };
+        let message = to_context_message(&row);
+        let paths: Vec<_> = message.media.iter().map(|m| m.path.as_deref()).collect();
+        assert_eq!(paths, [Some("a.png")]);
+        assert_eq!(native_message(&context_json(&row)).media, message.media);
     }
 
     #[test]

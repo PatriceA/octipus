@@ -52,6 +52,7 @@ impl Op {
         }
     }
 }
+const MAX_TIME: Duration = Duration::from_mins(30);
 const MAX_REQUEST: usize = 64 * 1024 * 1024;
 // ponytail: the upstream answer is buffered (Node streams it) up to Node's
 // 512 MiB cap; stream it if audit fetches ever approach that.
@@ -222,11 +223,10 @@ async fn run(
     op: Op,
 ) -> Result<(String, String), String> {
     // Network Git never reads the agent-writable repository configuration.
-    let common = git
+    let repo = Repository { cwd, roots };
+    let common = repo
         .call(
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            cwd,
-            None,
             None,
         )
         .await?;
@@ -236,8 +236,8 @@ async fn run(
     if !inside(roots, &common) || !inside(roots, &objects) || !inside(roots, &refs) {
         return Err("Git metadata is outside the approved repository roots".into());
     }
-    let format = git
-        .call(&["rev-parse", "--show-object-format"], cwd, None, None)
+    let format = repo
+        .call(&["rev-parse", "--show-object-format"], None)
         .await?
         .trim()
         .to_owned();
@@ -245,7 +245,7 @@ async fn run(
         return Err("Unsupported Git object format".into());
     }
     let listing = ["for-each-ref", "--format=%(refname) %(objectname)"];
-    let before = ref_map(&git.call(&listing, cwd, None, None).await?)?;
+    let before = ref_map(&repo.call(&listing, None).await?)?;
     let temporary = TempDir::new()?;
     let tmp = temporary.0.as_path();
     let tmp_text = tmp.to_string_lossy().into_owned();
@@ -277,8 +277,8 @@ async fn run(
             .iter()
             .any(|r| r.strip_prefix('+').unwrap_or(r).starts_with("HEAD:"))
     {
-        let head = git
-            .call(&["rev-parse", "--verify", "HEAD"], cwd, None, None)
+        let head = repo
+            .call(&["rev-parse", "--verify", "HEAD"], None)
             .await?
             .trim()
             .to_owned();
@@ -340,12 +340,38 @@ async fn run(
             let _ = writeln!(input, "update {r} {h} {old}");
         }
         input.push_str("prepare\ncommit\n");
-        git.call(&["update-ref", "--stdin"], cwd, Some(&input), None)
-            .await?;
+        repo.call(&["update-ref", "--stdin"], Some(&input)).await?;
     }
     Ok((stdout, stderr))
 }
 
+/// The user's repository, all of it in `roots`.
+struct Repository<'a> {
+    cwd: &'a Path,
+    roots: &'a [PathBuf],
+}
+
+impl Repository<'_> {
+    async fn call(&self, args: &[&str], input: Option<&str>) -> Result<String, String> {
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let roots: Vec<String> = self.roots.iter().map(|r| text(r)).collect();
+        // The transfer as a whole has its own deadline.
+        let out = crate::plugin_git::run(&roots, &text(self.cwd), args, input, MAX_TIME).await?;
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        Err(failure(&out.stderr))
+    }
+}
+
+/// The last of what git said.
+fn failure(stderr: &[u8]) -> String {
+    let err: Vec<char> = String::from_utf8_lossy(stderr).chars().collect();
+    let tail: String = err[err.len().saturating_sub(64_000)..].iter().collect();
+    format!("Git operation failed: {tail}")
+}
+
+/// git for the private repository of the transfer.
 struct Git {
     path: String,
 }
@@ -431,16 +457,7 @@ impl Git {
             .await
             .map_err(|_| "Git executable could not start".to_owned())?;
         if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            let tail: String = err
-                .chars()
-                .rev()
-                .take(64_000)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            return Err(format!("Git operation failed: {tail}"));
+            return Err(failure(&out.stderr));
         }
         Ok((
             String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -675,7 +692,35 @@ async fn serve_one(broker: &Broker<'_>, stream: tokio::net::TcpStream) {
 
 #[cfg(test)]
 mod op_tests {
-    use super::Op;
+    use super::{Git, Op, run};
+
+    /// A transfer reads no repository that takes objects from elsewhere, and
+    /// says so before it connects.
+    #[tokio::test]
+    async fn a_repository_that_reaches_outside_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (mine, other) = (base.join("mine"), base.join("other"));
+        for repo in [&mine, &other] {
+            let init = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(repo)
+                .status();
+            assert!(init.unwrap().success());
+        }
+        let objects = format!("{}\n", other.join(".git/objects").display());
+        std::fs::write(mine.join(".git/objects/info/alternates"), objects).unwrap();
+        let git = Git {
+            path: std::env::var("PATH").unwrap(),
+        };
+        let refspecs = ["+refs/heads/*:refs/remotes/audit/*".to_owned()];
+        let nowhere = "http://127.0.0.1:1/x.git";
+        let roots = [mine.clone()];
+        let why = run(&git, &mine, &roots, nowhere, &refspecs, Op::Fetch)
+            .await
+            .unwrap_err();
+        assert!(why.contains("outside the folders"), "{why}");
+    }
 
     #[test]
     fn each_operation_serves_its_own_git_service() {

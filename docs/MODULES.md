@@ -22,7 +22,7 @@ spaces; settings, skills, the tools page and evaluations; backups.
 | `business` | Cases, contacts, record types, records and public forms ([CASES.md](CASES.md), [RECORDS.md](RECORDS.md)) |
 | `mail` | Mailboxes over IMAP / POP3 and sending over SMTP ([MAIL.md](MAIL.md)) |
 | `scan-folders` | Folders whose new files are filed into the documents ([SCAN-FOLDERS.md](SCAN-FOLDERS.md)) |
-| `protection` | Protection levels 1-4 ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)) |
+| `protection` | Protection levels 1-4 ([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md)). Can only be turned on when a local model is set up |
 | `inbox` | The Gmail / Outlook inbox of a connected account: triage, drafts, tasks from mail, the email processor tool and the heartbeat's inbox watch |
 | `artifacts` | Live artifacts: hosted dashboards, tables, feeds and pages, their refreshes, and saving a chat answer as one ([ARTIFACTS.md](ARTIFACTS.md)) |
 | `people` | Profiles of people, pets and organisations, the profiles tool, and the profile context agents get (the persona stays core) |
@@ -87,6 +87,10 @@ starts with the core only, until the onboarding or an admin turns modules on.
 
 `GET /api/modules` reports every module and whether it is on.
 `PUT /api/modules/:id` with `{ "on": true | false }` switches one (admins).
+A module that cannot be turned on yet carries the reason as `blocked`, and
+turning it on answers 409 with it. That is Protection levels without a local
+model; its state is in `protection`
+([PROTECTION-LEVELS.md](PROTECTION-LEVELS.md#what-it-needs-to-be-on)).
 
 ## Capability gates
 

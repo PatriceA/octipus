@@ -35,6 +35,7 @@ import { SessionTools, type SessionTool } from '@/components/chat/session-tools'
 import { useChatWindowHeader, useChatWindowVisible } from '@/components/desktop/chat-window-header';
 import { PaneControl } from '@/components/desktop/pane-control';
 import { randomId } from '@/lib/random-id';
+import { attachmentOf, attachmentsText, type UserAttachment, userMessageView } from '../../../src/shared/user-attachments';
 import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
 import MonitorPanel from '@/components/chat/monitor-panel';
@@ -491,6 +492,8 @@ export default function ChatPage() {
             ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
             // The answer's images and speech (generate_image, speak).
             ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
+            // What the person attached: shown as files, not as text.
+            ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
           }))
         : [welcomeMessage()];
 
@@ -1743,21 +1746,24 @@ export default function ChatPage() {
     }
     // Snapshot edit-and-continue attachments for this turn; cleared once sent.
     let fileRefs: Array<{ path: string; version?: string; protectionLevel?: 1 | 2 | 3 | 4 }> | undefined = attachedFiles.length ? attachedFiles : undefined;
+    let sentFiles: UserAttachment[] = attachedFiles.map(file => attachmentOf(file.path));
     // Chat/work split override: 'auto' → no override (heuristic decides).
     const outputModeOverride = outputMode === 'auto' ? undefined : outputMode === 'chat' ? 'inline' : 'file';
 
     if (attachments?.length) {
       try {
         if (attachments.length + (fileRefs?.length ?? 0) > 10) throw new Error('Attach at most 10 files per message.');
-        const result = await api.upload<{ uploaded: Array<{ path: string; name: string }> }>(
+        const result = await api.upload<{ uploaded: Array<{ path: string; name: string; mimeType?: string; size?: number }> }>(
           `/sessions/${sid}/attachments`, attachments.map(attachment => attachment.file));
         if (!canDispatch()) { cancelSend(); return; }
         fileRefs = [...(fileRefs ?? []), ...result.uploaded.map(file => ({ path: file.path }))];
-        userInput = [userInput, ...result.uploaded.map(file => `Attached file: ${file.path}`)].filter(Boolean).join('\n\n');
+        sentFiles = [...sentFiles, ...result.uploaded.map(file => attachmentOf(file.path, file))];
       } catch (error) {
-        if (!canDispatch()) { cancelSend(); return; }
+        // The text and files go back to the composer, whatever went wrong.
+        cancelSend();
+        if (!canDispatch()) return;
         updateSessionState(sid, prev => ({ ...prev, messages: [...prev.messages, {
-          id: Date.now().toString(), role: 'system', content: `Attachment upload failed: ${error instanceof Error ? error.message : String(error)}. Please attach the files again.`, timestamp: new Date(),
+          id: Date.now().toString(), role: 'system', content: `Attachment upload failed: ${error instanceof Error ? error.message : String(error)}. Your message and files are back in the composer.`, timestamp: new Date(),
         }] }));
         return;
       }
@@ -1767,11 +1773,15 @@ export default function ChatPage() {
       fileRefs = fileRefs.map(file => ({ ...file, protectionLevel: options.attachmentProtectionLevel }));
     }
 
+    // The server takes no empty message: one made only of files names them.
+    if (!userInput && sentFiles.length) userInput = attachmentsText(sentFiles);
+
     const userMessage: ChatMessageData = {
       id: Date.now().toString(),
       role: 'user',
       content: userInput,
       timestamp: new Date(),
+      ...(sentFiles.length ? { attachments: sentFiles } : {}),
       ...(options?.inlineUiProvenance ? { fromInlineUi: true } : {}),
       ...(options?.inlineUiAction ? { inlineUiAction: { blockId: options.inlineUiAction.action.blockId, name: options.inlineUiAction.action.name, context: options.inlineUiAction.action.context } } : {}),
     };

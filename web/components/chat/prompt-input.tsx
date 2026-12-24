@@ -15,10 +15,12 @@ import { type Ref, useCallback, useEffect, useId, useImperativeHandle, useRef, u
 import type { RealtimeState } from '@/hooks/useVoiceRealtime';
 import { randomId } from '@/lib/random-id';
 import { api } from '@/lib/api';
+import { useModules } from '@/lib/modules';
 import type { TranscribeAnswer } from '@/lib/types/voice';
 import { cn } from '@/lib/utils';
 import { audioFormatOf, blobToBase64, microphoneError, startClipRecorder } from '@/lib/voice-audio';
-import { PROTECTION_LEVELS, PROTECTION_LEVEL_LABELS, type ProtectionLevel } from '../../../src/shared/protection';
+import type { ProtectionLevel } from '../../../src/shared/protection';
+import { AttachmentSensitivity } from './attachment-sensitivity';
 import { AudioWaveform } from './audio-waveform';
 import type { LinkDraft } from '@/lib/prompt-link';
 import { useChatMemory, useSessionValue } from './use-session-value';
@@ -127,7 +129,24 @@ function truncateFilename(name: string, maxLen = 20): string {
 }
 
 const ACCEPTED_TYPES =
-  'image/*,audio/*,.pdf,.txt,.md,.js,.ts,.py,.json,.csv,.html,.css';
+  'image/*,audio/*,text/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.log,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.cpp,.h,.sh,.sql,.json,.yaml,.yml,.toml,.xml,.csv,.tsv,.html,.css';
+
+/** What the server takes per message (`POST /sessions/:id/attachments`). */
+const MAX_FILES = 10;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+/** The files the server would take of `files`, with room for `room` more, and why the others were left out. */
+function admitFiles(files: File[], room: number): { admitted: File[]; refused: string | null } {
+  const reasons: string[] = [];
+  const sound = files.filter((file) => {
+    if (file.size === 0) reasons.push(`${file.name} is empty.`);
+    else if (file.size > MAX_FILE_BYTES) reasons.push(`${file.name} is larger than 10 MB.`);
+    else return true;
+    return false;
+  });
+  if (sound.length > room) reasons.push(`A message takes at most ${MAX_FILES} files.`);
+  return { admitted: sound.slice(0, Math.max(0, room)), refused: reasons.length ? reasons.join(' ') : null };
+}
 
 const MAX_HISTORY = 50;
 const EMPTY_ATTACHMENTS: Attachment[] = [];
@@ -175,9 +194,12 @@ export default function PromptInput({
   const selectedCommand = matchingCommands[commandIndex] ?? matchingCommands[0];
   const [attachments, setAttachments] = useSessionValue('uploads', sessionId, EMPTY_ATTACHMENTS);
   const [attachmentProtectionLevel, setAttachmentProtectionLevel] = useSessionValue<ProtectionLevel | ''>('attachment-protection', sessionId, '');
+  const [filesRefused, setFilesRefused] = useState<string | null>(null);
   const hasFiles = attachments.length > 0 || hasAttachedFiles;
   const [previousSession, setPreviousSession] = useState(sessionId);
-  const sensitivityId = useId();
+  // Only while protection levels are on does the level decide anything.
+  const modules = useModules();
+  const needsSensitivity = hasFiles && (modules.data?.enabled.includes('protection') ?? false);
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
@@ -240,7 +262,10 @@ export default function PromptInput({
   }, []);
 
   const addFiles = useCallback((files: FileList | File[]) => {
-    const newAttachments: Attachment[] = Array.from(files).map((file) => {
+    const { admitted, refused } = admitFiles(Array.from(files), MAX_FILES - attachments.length);
+    setFilesRefused(refused);
+    if (!admitted.length) return;
+    const newAttachments: Attachment[] = admitted.map((file) => {
       const type = getAttachmentType(file);
       const preview = type === 'image' ? URL.createObjectURL(file) : undefined;
       if (preview) previewUrls.add(preview);
@@ -253,9 +278,10 @@ export default function PromptInput({
     });
     setAttachments((prev) => [...prev, ...newAttachments]);
     setAttachmentProtectionLevel('');
-  }, [previewUrls, setAttachments, setAttachmentProtectionLevel]);
+  }, [attachments.length, previewUrls, setAttachments, setAttachmentProtectionLevel]);
 
   const removeAttachment = useCallback((id: string) => {
+    setFilesRefused(null);
     setAttachments((prev) => {
       const target = prev.find((a) => a.id === id);
       if (target?.preview) {
@@ -269,7 +295,7 @@ export default function PromptInput({
   const handleSend = useCallback(() => {
     const trimmed = text.trim();
     if (!trimmed && !hasFiles) return;
-    if (disabled || sendBlocked || hasFiles && attachmentProtectionLevel === '') return;
+    if (disabled || sendBlocked || needsSensitivity && attachmentProtectionLevel === '') return;
 
     if (trimmed) {
       setHistory((prev) => {
@@ -282,7 +308,7 @@ export default function PromptInput({
 
     onSend(trimmed, attachments.length > 0 ? attachments : undefined, {
       ...(inlineUiSource ? { inlineUiProvenance: inlineUiSource.inlineUiId } : {}),
-      ...(hasFiles && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
+      ...(needsSensitivity && attachmentProtectionLevel !== '' ? { attachmentProtectionLevel } : {}),
       onUnsent: () => queueMicrotask(() => {
         setText(current => trimmed && current ? `${trimmed}\n\n${current}` : trimmed || current);
         setAttachments(current => [...attachments.map(attachment => {
@@ -296,6 +322,7 @@ export default function PromptInput({
       }),
     });
     setText('');
+    setFilesRefused(null);
     for (const attachment of attachments) {
       if (!attachment.preview) continue;
       URL.revokeObjectURL(attachment.preview);
@@ -312,7 +339,7 @@ export default function PromptInput({
         textareaRef.current.focus();
       }
     }, 0);
-  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource, setLinkNote]);
+  }, [text, attachments, disabled, sendBlocked, onSend, inlineUiSource, hasFiles, needsSensitivity, attachmentProtectionLevel, previewUrls, setHistory, setText, setAttachments, setAttachmentProtectionLevel, setInlineUiSource, setLinkNote]);
 
   useImperativeHandle(composerRef, () => ({
     insertDraft: (inserted, source) => {
@@ -395,17 +422,15 @@ export default function PromptInput({
       const items = e.clipboardData?.items;
       if (!items) return;
 
-      const imageFiles: File[] = [];
+      const files: File[] = [];
       for (let i = 0; i < items.length; i++) {
-        if (items[i].type.startsWith('image/')) {
-          const file = items[i].getAsFile();
-          if (file) imageFiles.push(file);
-        }
+        const file = items[i].kind === 'file' ? items[i].getAsFile() : null;
+        if (file) files.push(file);
       }
 
-      if (imageFiles.length > 0) {
+      if (files.length > 0) {
         e.preventDefault();
-        addFiles(imageFiles);
+        addFiles(files);
       }
     },
     [addFiles]
@@ -558,7 +583,7 @@ export default function PromptInput({
     };
   }, []);
 
-  const canSend = (text.trim().length > 0 || hasFiles) && !disabled && !sendBlocked && (!hasFiles || attachmentProtectionLevel !== '');
+  const canSend = (text.trim().length > 0 || hasFiles) && !disabled && !sendBlocked && (!needsSensitivity || attachmentProtectionLevel !== '');
 
   return (
     <div
@@ -625,6 +650,7 @@ export default function PromptInput({
           <button type="button" onClick={() => setLinkNote(null)} className="underline" aria-label="Dismiss the link note">dismiss</button>
         </div>
       )}
+      {filesRefused && <p role="alert" className="mb-2 text-xs text-error">Not attached: {filesRefused}</p>}
       {attachments.length > 0 && (
         <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
           {attachments.map((attachment) => {
@@ -638,17 +664,18 @@ export default function PromptInput({
                   <img
                     src={attachment.preview}
                     alt={attachment.file.name}
-                    className="h-10 w-10 rounded object-cover"
+                    className="h-16 w-16 rounded object-cover"
                   />
                 ) : (
                   <Icon className="h-4 w-4 text-on-surface-variant" />
                 )}
-                <span className="max-w-[120px] truncate text-on-surface-variant">
+                <span title={attachment.file.name} className="max-w-[120px] truncate text-on-surface-variant">
                   {truncateFilename(attachment.file.name)}
                 </span>
                 <button
                   type="button"
                   onClick={() => removeAttachment(attachment.id)}
+                  aria-label={`Remove ${attachment.file.name}`}
                   className="rounded p-0.5 text-on-surface-variant hover:bg-surface-container-highest hover:text-on-surface"
                 >
                   <X className="h-3 w-3" />
@@ -659,17 +686,9 @@ export default function PromptInput({
         </div>
       )}
 
-      {hasFiles && (
-        <div className="mb-3 space-y-1 text-xs">
-          <label htmlFor={sensitivityId} className="block font-medium text-on-surface">Attachment sensitivity</label>
-          <select id={sensitivityId} value={attachmentProtectionLevel}
-            onChange={event => setAttachmentProtectionLevel(event.target.value ? Number(event.target.value) as ProtectionLevel : '')}
-            disabled={disabled} className="w-full rounded-lg border border-outline-variant/40 bg-surface-container-high px-3 py-2 text-on-surface">
-            <option value="">Choose sensitivity before sending</option>
-            {PROTECTION_LEVELS.map(level => <option key={level} value={level}>{PROTECTION_LEVEL_LABELS[level]}</option>)}
-          </select>
-          <p className="text-on-surface-variant">Applies to all attached files. Choose the most sensitive content: Public, Internal, Confidential (personal data), or Strictly confidential (health, HR, legal, bank data). Strictly confidential files require a local model. Earlier protected content in this conversation still applies.</p>
-        </div>
+      {needsSensitivity && (
+        <AttachmentSensitivity level={attachmentProtectionLevel} onChange={setAttachmentProtectionLevel}
+          status={modules.data?.protection} disabled={disabled} />
       )}
 
       {/* Input row */}

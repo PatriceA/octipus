@@ -96,6 +96,7 @@ impl RootAgentFactory for Factory {
             model_name: None,
             provider: "custom-openai".into(),
             lite: false,
+            attachments: Vec::new(),
             composed: None,
         })
     }

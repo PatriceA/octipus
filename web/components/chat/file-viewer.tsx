@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  Download,
   FileDiff,
   FileText,
   FolderOpen,
@@ -16,6 +17,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { computeLineDiff } from '../../../src/shared/diff';
 import DiffView from '@/components/chat/diff-view';
 import { api } from '@/lib/api';
+import { dataUrlToBlob, sessionFileApiPath } from '@/lib/turn-media';
 
 // CodeMirror and its language table load with the first file opened, not
 // with every /chat visit.
@@ -33,6 +35,7 @@ type FileResponse =
   | { type: 'text'; path: string; content: string; version: string; size: number; modifiedAt: string }
   | { type: 'image'; path: string; dataUrl: string; mimeType: string; version: string; size: number; modifiedAt: string }
   | { type: 'audio'; path: string; dataUrl: string; mimeType: string; version: string; size: number; modifiedAt: string }
+  | { type: 'pdf'; path: string; dataUrl: string; mimeType: string; version: string; size: number; modifiedAt: string }
   | { type: 'binary'; path: string; version: string; size: number; modifiedAt: string }
   | { type: 'too-large'; path: string; size: number };
 
@@ -60,6 +63,20 @@ function displayName(p: string): string {
   return p.replace(/[/\\]+$/, '').split(/[/\\]/).pop() || p;
 }
 
+/** A PDF in the browser's own reader, from an object URL: browsers open no `data:` document in a frame. */
+function PdfView({ dataUrl, name }: { dataUrl: string; name: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const blob = dataUrlToBlob(dataUrl);
+    if (!blob) return;
+    const objectUrl = URL.createObjectURL(blob);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- an object URL is created and revoked with the effect
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [dataUrl]);
+  return url && <iframe src={url} title={name} data-testid="file-view-pdf" className="min-h-0 w-full flex-1 border-0 bg-white" />;
+}
+
 export default function FileViewer({ sessionId, path: initialPath, onClose, onAttach, reloadSignal = 0 }: FileViewerProps) {
   const [path, setPath] = useState(initialPath);
   const [data, setData] = useState<FileResponse | null>(null);
@@ -71,6 +88,7 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
   const [version, setVersion] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   // While editing: show a diff of unsaved changes vs the loaded baseline.
   const [showDiff, setShowDiff] = useState(false);
   // Brief flash after the agent writes the open file (live-work indicator).
@@ -79,6 +97,7 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
   const load = useCallback(async (p: string) => {
     setLoading(true);
     setError(null);
+    setDownloadError(null);
     setConflict(false);
     setEditing(false);
     setShowDiff(false);
@@ -160,6 +179,28 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
     onClose();
   }, [onAttach, path, version, onClose]);
 
+  const [downloading, setDownloading] = useState(false);
+  const download = useCallback(async () => {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const file = await api.get<{ type: string; dataUrl?: string }>(sessionFileApiPath(sessionId, path, 'download'));
+      const blob = file.dataUrl === undefined ? null : dataUrlToBlob(file.dataUrl);
+      if (!blob) throw new Error(file.type === 'too-large' ? 'the file is larger than 10 MB' : 'the server sent no file');
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = displayName(path);
+      link.click();
+      // The browser reads the URL after this handler returns.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (e) {
+      setDownloadError(`Could not download: ${(e as Error).message}`);
+    } finally {
+      setDownloading(false);
+    }
+  }, [sessionId, path]);
+
   const dirty = data?.type === 'text' && editing && draft !== data.content;
 
   return (
@@ -229,6 +270,18 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
                 </button>
               </>
             )}
+            {data && data.type !== 'directory' && !editing && (
+              <button
+                type="button"
+                onClick={() => { void download(); }}
+                disabled={downloading}
+                title="Download"
+                aria-label="Download file"
+                className="cursor-pointer rounded p-1 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface disabled:opacity-40"
+              >
+                {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => load(path)}
@@ -258,6 +311,12 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
             <button type="button" onClick={() => load(path)} className="ml-auto underline hover:opacity-80">
               Reload
             </button>
+          </div>
+        )}
+
+        {downloadError && (
+          <div role="alert" className="flex items-center gap-2 border-b border-error/30 px-3 py-2 text-xs text-error">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden /> {downloadError}
           </div>
         )}
 
@@ -301,6 +360,8 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
             </div>
           )}
 
+          {!loading && !error && data?.type === 'pdf' && <PdfView dataUrl={data.dataUrl} name={displayName(path)} />}
+
           {!loading && !error && data?.type === 'audio' && (
             <div className="flex items-center justify-center bg-[#0d1117] p-6">
               <audio controls src={data.dataUrl} className="w-full max-w-md" />
@@ -338,8 +399,8 @@ export default function FileViewer({ sessionId, path: initialPath, onClose, onAt
             <div className="flex flex-col items-center gap-1 px-4 py-12 text-center text-sm text-on-surface-variant">
               <AlertTriangle className="h-5 w-5 opacity-60" />
               {data.type === 'binary'
-                ? 'Binary file — no preview available.'
-                : `File too large to preview (${Math.round((data.size / 1024 / 1024) * 10) / 10} MB).`}
+                ? 'No preview for this kind of file. Download it to open it on your computer.'
+                : `File too large to preview (${Math.round((data.size / 1024 / 1024) * 10) / 10} MB). Files up to 10 MB can be downloaded.`}
             </div>
           )}
         </div>

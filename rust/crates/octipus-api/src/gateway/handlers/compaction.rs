@@ -12,8 +12,8 @@ use octipus_models::registry::ModelConfigRow;
 use serde_json::Value;
 
 use crate::AppState;
-use crate::routes::voice::engines::LEVEL_LABELS;
-use crate::routes::voice::speech::{Speech, runs_locally};
+use crate::protection_policy as policy;
+use crate::routes::voice::speech::Speech;
 
 /// [`SummaryModels`] over the front's registry, vault and settings.
 pub(crate) struct Models(pub(crate) Weak<AppState>);
@@ -101,7 +101,7 @@ pub(crate) async fn local_row_instead(
         .map_err(|e| e.to_string())?;
     if !modules
         .as_array()
-        .is_some_and(|m| m.iter().any(|v| v.as_str() == Some("protection")))
+        .is_some_and(|m| m.iter().any(|v| v.as_str() == Some(policy::MODULE)))
     {
         return Ok(row);
     }
@@ -119,41 +119,19 @@ pub(crate) async fn local_row_instead(
     } else {
         4
     };
-    // A pseudonymized completion: level 3 may go out where the owner allows it.
-    let remote_at_3 = settings
-        .get("protection.remoteAtLevel3")
-        .await
-        .is_ok_and(|v| v == Value::Bool(true));
-    let local_from = if remote_at_3 { 4 } else { 3 };
-    if level < local_from || runs_locally(&row) {
+    let policy = policy::Policy::load(state).await?;
+    if level < policy.local_from(&row) {
         return Ok(row);
     }
-    // `modelCandidates(requester)`: install access is checked before any
-    // fallback lookup; otherwise only the caller's enabled personal rows.
-    let rows = if sp
-        .registry
-        .may_use_install_models(user)
-        .await
-        .map_err(|e| e.to_string())?
-    {
-        sp.registry.get_all_models().await
-    } else if let Some(user) = user {
-        sp.registry.get_personal_models(user).await
-    } else {
-        Ok(Vec::new())
+    // Only models the caller may use: the install's where they are for them,
+    // and their own.
+    let rows = policy::local_rows(&sp.registry, user).await?;
+    if let Some(local) = policy.choose(&rows, tools) {
+        tracing::info!(session_id, level, from = %row.name, to = %local.name, "A local model answers instead: the conversation holds protected content");
+        return Ok(local.clone());
     }
-    .map_err(|e| e.to_string())?;
-    let name = row.name.clone();
-    std::iter::once(row)
-        .chain(rows.into_iter().filter(|r| r.name != name))
-        .find(|r| (if tools { serves_tools(r) } else { serves_text(r) }) && runs_locally(r))
-        .ok_or_else(|| {
-            let label = LEVEL_LABELS[usize::try_from(level.clamp(1, 4) - 1).unwrap_or(0)];
-            format!(
-                "This conversation holds {} content (protection level {level}), which stays on local models, and no local model is bound. Bind a local model (Models page) or start a new conversation for other work.",
-                label.to_lowercase()
-            )
-        })
+    let why = policy::missing(&policy, &rows).unwrap_or_else(|| "no local model is set up".into());
+    Err(policy::refusal(level, &why))
 }
 
 impl SummaryModels for Models {

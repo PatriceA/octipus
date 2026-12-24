@@ -254,6 +254,9 @@ pub struct Provider {
     settings: Settings,
 }
 
+/// Where Google's OpenAI-compatible endpoint is under its host.
+pub const GEMINI_COMPAT_PATH: &str = "/v1beta/openai";
+
 impl Provider {
     /// Dialect and default base URL of a first-party provider, by its Node name.
     /// The CLI providers, `local-*`, `voyage`, `vertex` and `typesafe` are not
@@ -447,6 +450,8 @@ impl Provider {
             if let Some(key) = key {
                 headers.push(match built.wire {
                     Dialect::Anthropic => ("x-api-key".into(), key.to_owned()),
+                    // The `gemini` provider's native endpoint.
+                    Dialect::Gemini => ("x-goog-api-key".into(), key.to_owned()),
                     _ => ("Authorization".into(), format!("Bearer {key}")),
                 });
             }
@@ -463,11 +468,15 @@ impl Provider {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), v.clone())),
         );
-        let mut url = format!(
-            "{}{}",
-            built.base.as_deref().unwrap_or(&self.base_url),
-            built.path
-        );
+        let base = built.base.as_deref().unwrap_or(&self.base_url);
+        // The native endpoint is beside the compatible one the row names.
+        let base = if self.dialect == Dialect::OpenAi && built.wire == Dialect::Gemini {
+            base.trim_end_matches('/')
+                .trim_end_matches(GEMINI_COMPAT_PATH)
+        } else {
+            base
+        };
+        let mut url = format!("{base}{}", built.path);
         append_query(&mut url, &query);
         Ok((url, headers))
     }

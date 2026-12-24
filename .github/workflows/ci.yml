@@ -99,13 +99,14 @@ jobs:
         with:
           tool: cargo-nextest
 
-      # ffmpeg: local transcription. Chromium: browser tool tests. Ubuntu 24
-      # blocks unprivileged user namespaces, which the offline embedded test
-      # and the sandbox tests create.
+      # ffmpeg: local transcription. poppler-utils: text of PDFs.
+      # Chromium: browser tool tests. Ubuntu 24 blocks unprivileged
+      # user namespaces, which the offline embedded test and the sandbox tests
+      # create.
       - name: Test prerequisites
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends ffmpeg
+          sudo apt-get install -yq --no-install-recommends ffmpeg poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           # Not --with-deps: the runner has Chromium's libraries, and the extra
           # fonts it adds took 7 and 22 minutes from a slow mirror.
