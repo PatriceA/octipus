@@ -20,8 +20,8 @@ use std::time::Duration;
 
 use chrono::Utc;
 use octipus_models::{
-    ClassifiedError, Completion, FailoverReason, Message, Request, Role, ToolSpec, billable_tokens,
-    estimate_tokens,
+    ClassifiedError, Completion, FailoverReason, Media, Message, Request, Role, ToolSpec,
+    billable_tokens, estimate_tokens,
 };
 use serde_json::{Value, json};
 
@@ -278,6 +278,8 @@ pub struct Agent<M> {
     /// A composed turn tier (`ComposedRoot`): it opens the user message and
     /// the system prompt stays static, as Node's worker splits them.
     prompt_context: Option<String>,
+    /// The images attached to the next user message.
+    turn_media: Vec<Media>,
     /// The static prompt as two system messages, the install tier first
     /// (`splitSharedPrefix`, Node's `cacheBreak` message).
     system_split: Option<(String, String)>,
@@ -377,6 +379,7 @@ impl<M: ChatModel> Agent<M> {
             usage_sink: None,
             tool_sink: None,
             prompt_context: None,
+            turn_media: Vec::new(),
             system_split: None,
             system_slots: 1,
             fallback: None,
@@ -410,6 +413,13 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_prompt_context(mut self, context: impl Into<String>) -> Self {
         self.prompt_context = Some(context.into());
+        self
+    }
+
+    /// Show the model `media` with the next user message.
+    #[must_use]
+    pub fn with_turn_media(mut self, media: Vec<Media>) -> Self {
+        self.turn_media = media;
         self
     }
 
@@ -1109,7 +1119,9 @@ impl<M: ChatModel> Agent<M> {
             Some(context) if !context.is_empty() => format!("{context}\n\n{user_message}"),
             _ => user_message.to_owned(),
         };
-        self.messages.push(Message::user(content));
+        let mut message = Message::user(content);
+        message.media = std::mem::take(&mut self.turn_media);
+        self.messages.push(message);
         self.turn_from = self.messages.len();
         self.turn_compacted.clear();
 
@@ -1230,6 +1242,12 @@ impl<M: ChatModel> Agent<M> {
             }
             if !completion.tool_calls.is_empty() && !self.tools_disabled {
                 let (calls, errors) = self.run_tools(completion).await?;
+                if let Some(handle) = &self.handle {
+                    let shown = crate::shown_media::take(&handle.id());
+                    if !shown.is_empty() {
+                        self.messages.push(crate::shown_media::message(shown));
+                    }
+                }
                 match self.failures.record(calls, &errors) {
                     StreakVerdict::None => {}
                     // In the tool result, not a new user message: a chat

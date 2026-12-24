@@ -128,6 +128,8 @@ last run did counts as done.
     or tick it in the picker below, or turn it on in Settings → Modules. Only an admin's run has this step.
   It only turns modules on, never off, so running the guide again with fewer
   use cases changes nothing that is on. It calls `POST /api/modules/enable`.
+  A module that cannot be turned on yet (Protection levels without a local
+  model) is left off, and the step says why.
 - **The plan review has a module picker** (admins). The modules the use cases
   bring are ticked; any other can be ticked too (contacts and records for a
   one-person business that builds software), and a ticked one unticked. One

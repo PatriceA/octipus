@@ -1329,9 +1329,8 @@ and instructions to inspect them with native image-reading tools.
 
 Image paths are resolved against the session workspace before launch. Missing,
 oversized, or unsupported CLI images are reported rather than converted to text.
-Raw image bytes are omitted from prompt dumps. API-worker auxiliary vision
-summaries are labeled as fallible supplemental descriptions, never authoritative
-replacements for the original image.
+Raw image bytes are omitted from prompt dumps. What API models get is in
+[Images and audio](MEDIA.md#an-image-in-the-chat).
 
 
 ### Evidence, decisions, prerequisites and runtime caches

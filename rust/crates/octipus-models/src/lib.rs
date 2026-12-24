@@ -49,7 +49,9 @@ pub use capabilities::{
     DetectedInputs, Detection, detect_inputs, detect_ollama_inputs, infer_inputs_from_family,
     upgrade_flags,
 };
-pub use client::{ChunkStream, Dialect, PreparedRequest, Provider, REDACTED, collect};
+pub use client::{
+    ChunkStream, Dialect, GEMINI_COMPAT_PATH, PreparedRequest, Provider, REDACTED, collect,
+};
 pub use cost::{
     CostEntry, Funding, PricingModel, UsageOptions, billable_tokens, cost_entry, estimate_cost,
     pick_pricing_model,
@@ -109,16 +111,23 @@ impl Role {
 pub enum MediaKind {
     Image,
     Audio,
+    /// A PDF, for the providers that read its pages.
+    Document,
 }
 
-/// An image or audio clip a message shows the model (Node's `MediaRef`).
+/// An image, audio clip or PDF a message shows the model (Node's `MediaRef`).
 /// Only a request's copy carries `data` (base64); without it the message is
 /// sent as its text alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Media {
     pub kind: MediaKind,
     pub mime_type: String,
+    /// The workspace file it came from: what the model is told when the
+    /// pixels are not sent. `None`: bytes a caller built for one request.
+    pub path: Option<String>,
     pub data: Option<String>,
+    /// A document's page count: what it costs a request depends on it.
+    pub pages: Option<u32>,
 }
 
 /// One conversation message (Node's `AgentMessage`).

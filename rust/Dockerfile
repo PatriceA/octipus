@@ -60,6 +60,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     jq \
     make \
+    poppler-utils \
     wget \
     tree \
     less \

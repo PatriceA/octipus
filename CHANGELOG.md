@@ -9,6 +9,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Security
 
+- **A CLI agent no longer gets level 3 content.** With
+  `protection.remoteAtLevel3` on, a conversation bound to a vendor CLI passed
+  confidential content to it as it was, although the docs said it stays local. A
+  local model answers now. Update installs that use this setting.
+
 - A chat's stored context no longer decides which files its file view reaches.
   The attachments of a Companion goal come from the goal itself, for the session
   that goal created and those files only. Stored CLI conversation ids that read
@@ -53,6 +58,23 @@ labels reflect blast radius, not contract guarantees.
   users.
 
 ### Changed
+
+- **Protection levels need a local model, and use it better.** The module can only
+  be turned on when a local model that calls tools is set up; Settings → Modules
+  says what is missing and where to add it, and lets you choose the local model
+  (`protection.localModel`). Confidential content can go to an external API model
+  after the local model replaced names and other identifying details; the answer
+  gets the real ones back. **If you already use `protection.remoteAtLevel3`:** it
+  relied on patterns alone and now needs a local model, otherwise level 3 is
+  refused. A file marked confidential that no local model can read is refused
+  before it is read, so the conversation is not blocked. The composer asks for the
+  sensitivity only while protection is on, and says which model will read the files.
+- **Claude and Gemini read attached PDFs themselves**, with tables and pictures, up
+  to 100 pages. `media.audioInput = native` now sends MP3 and WAV recordings to a
+  model that hears audio. All files of a message share one text budget that
+  follows the model's context window.
+- **The terminal app shows attachments with the message**: their names, and previews
+  of the newest images where the terminal draws images, instead of file paths.
 
 - **A vendor CLI works in the project of its execution environment.** With a host
   or sandbox environment selected, it started in the workspace files, as did the
@@ -279,6 +301,26 @@ labels reflect blast radius, not contract guarantees.
   Unset or any other value keeps the current behaviour. This lets a second
   process (the Rust port) own channel delivery without both sending.
 
+- **Attachments show in the chat.** Images you attach appear as thumbnails,
+  recordings with a player and other files as cards, no longer as paths in the
+  message. Each opens in the chat's file view, which now also shows PDFs and
+  downloads any file up to 10 MB. You can paste any kind of file, and the
+  composer says which files it cannot take. Older messages show their files the
+  same way.
+
+- **The chat's model sees attached images itself.** If it reads images, it gets
+  the pictures with your message and in the next turns
+  (`media.replayRecentImages`), and what `view_image` and browser screenshots
+  show. Before, every model was told that it cannot see and had to ask the Vision
+  lane. Claude Code, Codex and Muse Code get the original file. Models that do
+  not read images keep the Vision lane, and confidential images are never sent to
+  a remote model. Images cost input tokens; `media.imageInput = describe` goes
+  back to descriptions. See [Images and audio](docs/MEDIA.md).
+
+- **Attached documents and recordings arrive as text.** The model gets the text
+  of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
+  your message. Before, it was told that the file is binary.
+
 ### Fixed
 
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
@@ -415,6 +457,14 @@ labels reflect blast radius, not contract guarantees.
   containers should label them `octipus.lane=$OCTIPUS_LANE_ID` when the
   variable is set; test containers started with the `run_test_container` tool
   are labelled automatically.
+
+- A chat with an execution environment and no project finds the files you attach.
+  They were saved in the environment's folder and looked for in the workspace.
+
+- A failed upload no longer loses your message and its files.
+
+- The Docker image can read the text of PDFs: it now has `pdftotext`. An install
+  without it says so, instead of calling every PDF a scan.
 
 ### Rust port
 

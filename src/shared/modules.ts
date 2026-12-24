@@ -25,6 +25,22 @@ export interface ModuleView {
   tools: string[];
   jobs: string[];
   on: boolean;
+  /** Why it cannot be turned on, or does not work while it is: something it needs is missing. */
+  blocked?: string;
+}
+
+/** What protection levels need and use (docs/PROTECTION-LEVELS.md), for the signed-in user. */
+export interface ProtectionStatus {
+  /** The local model that answers for protected content; null when there is none. */
+  localModel: string | null;
+  /** The local models that could. */
+  localModels: string[];
+  /** The one the setting `protection.localModel` names; null: chosen automatically. */
+  preferred: string | null;
+  /** Confidential content (level 3) may go to an external API model, anonymized by the local one. */
+  externalConfidential: boolean;
+  /** Why no local model can be used, and where to set one up. */
+  missing: string | null;
 }
 
 export interface ModulesResponse {
@@ -37,4 +53,6 @@ export interface ModulesResponse {
    * of a module that is off.
    */
   capabilities: import('./capabilities').CapabilityView[];
+  /** Absent from a server before local models could be chosen for protection. */
+  protection?: ProtectionStatus;
 }

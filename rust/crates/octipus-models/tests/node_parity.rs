@@ -73,12 +73,14 @@ fn message(m: &Value) -> Message {
         .into_iter()
         .flatten()
         .map(|x| Media {
+            pages: None,
             kind: if x["kind"] == "audio" {
                 MediaKind::Audio
             } else {
                 MediaKind::Image
             },
             mime_type: x["mimeType"].as_str().unwrap().into(),
+            path: str_of(&x["path"]),
             data: str_of(&x["data"]),
         })
         .collect();

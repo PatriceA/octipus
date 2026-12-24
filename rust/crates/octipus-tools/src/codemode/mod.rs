@@ -34,7 +34,7 @@ pub use source::{SourceError, parse as parse_source, to_identifier};
 
 use crate::ToolError;
 use crate::format::strip_work_stream_meta;
-use crate::tool_media::TOOL_MEDIA_KEY;
+use crate::tool_media::{TOOL_MEDIA_KEY, TOOL_TEXT_KEY};
 use vm::{Event, Launch, Output, Reply};
 
 pub const CODEMODE_TOOL_NAME: &str = "codemode";
@@ -50,7 +50,6 @@ pub const DEFAULT_OUTPUT_TOKENS: u64 = 2_000;
 pub const MAX_OUTPUT_TOKENS: u64 = 32_000;
 pub const MAX_SOURCE_BYTES: usize = 256 * 1024;
 /// `TOOL_TEXT_KEY` (src/core/media/tool-media.ts).
-const TOOL_TEXT_KEY: &str = "__toolText";
 const MEDIA_TOKEN_KEY: &str = "__codemodeMedia";
 /// `AbortSignal.abort()`'s reason, which the sandbox reports.
 const ABORTED: &str = "This operation was aborted";

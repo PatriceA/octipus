@@ -554,10 +554,15 @@ function wantedModules(a: Answers, s: OnboardingState): Map<string, string> {
   return new Map([...picked.filter((id) => titles.has(id)).map((id): [string, string] => [id, titles.get(id) ?? id]), ...required]);
 }
 
+/** Modules that cannot be turned on yet, by id, with the reason (protection levels without a local model). */
+function blockedModules(s: OnboardingState): Map<string, string> {
+  return new Map((s.modules?.available ?? []).flatMap((m): Array<[string, string]> => m.blocked ? [[m.id, m.blocked]] : []));
+}
+
 /** Module `id` is on once the plan has run: on already, or turned on by its first step. */
 function moduleOnAfter(a: Answers, s: OnboardingState, id: string): boolean {
   if (!s.modules) return true;
-  return s.modules.enabled.includes(id) || (s.isAdmin && wantedModules(a, s).has(id));
+  return s.modules.enabled.includes(id) || (s.isAdmin && wantedModules(a, s).has(id) && !blockedModules(s).has(id));
 }
 
 /**
@@ -571,7 +576,11 @@ function moduleSteps(plan: Plan, a: Answers, s: OnboardingState): void {
   if (!modules) return;
   const wanted = wantedModules(a, s);
   if (wanted.size === 0) return;
-  const missing = [...wanted].filter(([id]) => !modules.enabled.includes(id));
+  const blocked = blockedModules(s);
+  const off = [...wanted].filter(([id]) => !modules.enabled.includes(id));
+  const missing = off.filter(([id]) => !blocked.has(id));
+  if (s.isAdmin) for (const [id, title] of off) if (blocked.has(id)) plan.done(`modules:${id}`, `${title} stays off for now`, blocked.get(id));
+  if (missing.length === 0 && off.length > 0 && s.isAdmin) return;
   if (missing.length === 0) {
     plan.done('modules', `Already on: ${[...wanted.values()].join(', ')}`);
     return;

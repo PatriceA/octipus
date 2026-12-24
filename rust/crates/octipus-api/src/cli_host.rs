@@ -355,6 +355,7 @@ pub(crate) async fn complete(
     row: &ModelConfigRow,
     session: Option<&str>,
     turn: Option<&CliTurn>,
+    media: Option<&crate::chat_media::Scope>,
     req: &Request,
 ) -> Result<Completion, ClassifiedError> {
     let tool = cli_tool_for(&row.model_id)
@@ -428,7 +429,10 @@ pub(crate) async fn complete(
         };
         return Ok(answer(a.content, usage, a.model, started));
     }
-    agent_run(state, row, session, turn, req, binary, started, owner).await
+    agent_run(
+        state, row, session, turn, media, req, binary, started, owner,
+    )
+    .await
 }
 
 /// `toolConfig.buildEnv(settings)` for the z.ai GLM / Kimi variants; empty
@@ -456,6 +460,7 @@ async fn agent_run(
     row: &ModelConfigRow,
     session: Option<&str>,
     turn: Option<&CliTurn>,
+    media: Option<&crate::chat_media::Scope>,
     req: &Request,
     binary: PathBuf,
     started: Instant,
@@ -529,6 +534,9 @@ async fn agent_run(
         profile.as_ref(),
         sess.as_ref(),
     )?;
+    let (images, unsupplied) = crate::chat_media::cli_images(state, media, req)
+        .await
+        .map_err(fatal)?;
     let home = std::env::home_dir().unwrap_or_else(std::env::temp_dir);
     let worker_setup = WorkerSetup {
         agent_id: agent_id.clone(),
@@ -550,7 +558,7 @@ async fn agent_run(
         workspace_cwd: cwd.clone(),
         borrowed_project,
         worktree_cwd: worktree,
-        images: Vec::new(),
+        images,
         connection: None,
         prompt_dumps: false,
         shell_guard: flag("agent.cliShellGuard") != Some(false) && exe.is_some(),
@@ -630,7 +638,12 @@ async fn agent_run(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .pop_if(|m| m.role == "user")
-        .map(|m| m.content);
+        .map(|m| {
+            std::iter::once(m.content)
+                .chain(unsupplied)
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
     // Guidance sent while the vendor CLI runs reaches it as live input
     // (`CliAgentRun.steer`): the agent's loop, a root's or a child's, only
     // drains its queue between calls.

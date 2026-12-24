@@ -819,8 +819,9 @@ impl Dispatcher {
         ) {
             return text("Session not found.");
         }
-        let rows: Vec<(String, String, String, String)> = sqlx::query_as(
-            "SELECT id::text, role::text, content, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') FROM messages
+        let rows: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
+            "SELECT id::text, role::text, content, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
+                    CASE WHEN role = 'user' THEN metadata->>'attachments' END FROM messages
              WHERE session_id = $1::uuid AND role IN ('user', 'assistant')
                AND coalesce(metadata->>'visibility', 'visible') <> 'internal'
              ORDER BY created_at DESC, id DESC LIMIT 50",
@@ -832,8 +833,15 @@ impl Dispatcher {
         let data: Vec<Value> = rows
             .into_iter()
             .rev()
-            .filter(|(_, _, content, _)| !js_trim(content).is_empty())
-            .map(|(id, role, content, at)| json!({"id": id, "role": role, "content": content, "at": at}))
+            .filter(|(_, _, content, _, _)| !js_trim(content).is_empty())
+            .map(|(id, role, content, at, attachments)| {
+                let mut row = json!({"id": id, "role": role, "content": content, "at": at});
+                let files = attachments.and_then(|a| serde_json::from_str::<Value>(&a).ok());
+                if let Some(files) = files.filter(Value::is_array) {
+                    row["attachments"] = files;
+                }
+                row
+            })
             .collect();
         if data.is_empty() {
             return Ok(Out {

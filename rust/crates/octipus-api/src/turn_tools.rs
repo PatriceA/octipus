@@ -2002,6 +2002,10 @@ impl Tools {
                 Some(&self.agent_id()),
             );
         }
+        let out = match out {
+            Ok(value) if group.is_some() => Ok(self.show(value).await),
+            out => out,
+        };
         match out {
             Ok(value) => Ok(match self.spill(group, name, &value).await {
                 Some(spilled) => octipus_tools::format::strip_binary_blobs(&spilled),
@@ -2009,6 +2013,58 @@ impl Tools {
             }),
             Err(error) => Err(model_text(&Err(ToolError::Failed(error)))),
         }
+    }
+
+    /// `takeToolMedia` (tool-executor.ts): the images a native tool's result
+    /// carries go to the calling agent's loop when its model takes images
+    /// after a tool result; the result itself never carries them.
+    async fn show(&self, value: Value) -> Value {
+        use octipus_tools::tool_media::TOOL_MEDIA_KEY;
+        if value.get(TOOL_MEDIA_KEY).is_none() {
+            return value;
+        }
+        let agent_id = self.agent_id();
+        let fs = if self.sees_images().await {
+            Some(self.files(agent_id.clone()).await)
+        } else {
+            None
+        };
+        let (value, media) = crate::chat_media::take_shown(value, fs.as_ref());
+        let asked = media.len();
+        let shown = octipus_agent::shown_media::show(&agent_id, media);
+        if shown < asked {
+            tracing::warn!(
+                asked,
+                shown,
+                "More images than one round of tool calls shows"
+            );
+        }
+        value
+    }
+
+    /// Whether the turn's model is shown a tool's images (`seesToolImages`).
+    async fn sees_images(&self) -> bool {
+        use octipus_tools::vision::VisionToolHost as _;
+        let (Some(state), Some(name)) = (self.state.upgrade(), &self.turn.model_name) else {
+            return false;
+        };
+        match crate::install_host::InstallHost::load(&state).await {
+            Ok(host) => octipus_tools::vision::sees_tool_images(
+                host.agent_row(name).await.as_ref(),
+                host.image_input().as_deref(),
+            ),
+            Err(err) => {
+                tracing::warn!(%err, "A tool's images are not shown to the model");
+                false
+            }
+        }
+    }
+
+    /// The files of the calling agent's vision and browser tools.
+    async fn files(&self, agent_id: String) -> Result<octipus_tools::WorkspaceFs, String> {
+        let selected = self.environment("vision", &agent_id).await?;
+        let ctx = self.context(agent_id, selected).await?;
+        octipus_tools::WorkspaceFs::for_agent(&self.workspace, &ctx)
     }
 
     /// `spillToolOutput` / `spillMcpResult` (tool-executor.ts): an oversized
