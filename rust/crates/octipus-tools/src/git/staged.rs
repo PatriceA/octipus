@@ -133,22 +133,35 @@ impl Staged {
         } else {
             target.to_owned()
         };
-        rustix::fs::mkdirat(folder, ".git", rustix::fs::Mode::from_raw_mode(0o777))
+        // Under another name until it is complete.
+        let part = self.dir.path().file_name().ok_or("no name for the copy")?;
+        rustix::fs::mkdirat(folder, part, rustix::fs::Mode::from_raw_mode(0o777))
             .map_err(|e| e.to_string())?;
-        let out = Command::new("cp")
+        let copied = Command::new("cp")
             .arg("-R")
             .arg(format!("{}/.git/.", self.path()))
-            .arg(".git")
-            .current_dir(here)
+            .arg(Path::new(".").join(part))
+            .current_dir(&here)
             .env_clear()
             .envs(child_env())
             .output()
-            .map_err(|e| format!("cp: {e}"))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-        }
+            .map_err(|e| format!("cp: {e}"))
+            .and_then(|out| {
+                if out.status.success() {
+                    Ok(())
+                } else {
+                    Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+                }
+            })
+            .and_then(|()| {
+                rustix::fs::renameat(folder, part, folder, ".git").map_err(|e| e.to_string())
+            });
+        copied.map_err(
+            |e| match std::fs::remove_dir_all(Path::new(&here).join(part)) {
+                Ok(()) => e,
+                Err(left) => format!("{e}; {} stays there: {left}", part.display()),
+            },
+        )
     }
 }
 
@@ -174,4 +187,34 @@ pub(crate) fn check_out(
     run(&guard, &["read-tree", "-m", "-u", "HEAD"])
         .map(drop)
         .map_err(|e| format!("The clone succeeded, but its files could not be written: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy that breaks off leaves nothing git would take for a repository.
+    #[test]
+    fn a_copy_that_fails_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let target = std::fs::canonicalize(target).unwrap();
+        let folder = open_dir(&target).unwrap();
+        let staged = Staged {
+            dir: Held::new(dir.path(), PREFIX).unwrap(),
+            target: target.to_string_lossy().into_owned(),
+        };
+        let left = || {
+            let names = std::fs::read_dir(&target).unwrap().flatten();
+            names.map(|e| e.file_name()).collect::<Vec<_>>()
+        };
+        assert!(staged.copy(&folder, &staged.target).is_err());
+        assert!(left().is_empty(), "{:?}", left());
+
+        std::fs::create_dir_all(Path::new(&staged.path()).join(".git/refs")).unwrap();
+        staged.copy(&folder, &staged.target).unwrap();
+        assert_eq!(left(), [".git"]);
+        assert!(target.join(".git/refs").is_dir());
+    }
 }
