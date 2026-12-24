@@ -26,6 +26,10 @@ use super::parser::{resolve_path, truthy};
 
 /// Seconds a bridged tool call may run before the CLI gives up on it.
 pub(crate) const CLI_BRIDGE_TOOL_TIMEOUT_SECONDS: u64 = 7200;
+/// How Antigravity names a tool of the `octipus` server it shows in full; the
+/// others go through `call_mcp_tool`.
+pub const AGY_BRIDGED_PREFIX: &str = "mcp_octipus_";
+
 /// Name of Antigravity's managed custom agent.
 pub const AGY_MANAGED_AGENT: &str = "octipus-managed";
 /// Claude's native subagent tools; delegation goes through `spawn_child` only.
@@ -1189,9 +1193,12 @@ pub fn agy_isolation_error(
                 let tool = step
                     .and_then(|s| s.get("tool_name"))
                     .and_then(Value::as_str);
-                if tool != Some("call_mcp_tool")
-                    || server.and_then(Value::as_str) != Some("octipus")
-                {
+                let ours = match tool {
+                    Some("call_mcp_tool") => server.and_then(Value::as_str) == Some("octipus"),
+                    Some(name) => name.starts_with(AGY_BRIDGED_PREFIX),
+                    None => false,
+                };
+                if !ours {
                     return Some("Antigravity attempted a tool outside the scoped Octipus server.");
                 }
             }
@@ -1225,6 +1232,20 @@ mod tests {
                 .contains("Allowed options: none.")
         );
         assert!(validate_scoped_extra_args("Claude Code", &v(&["--effort"])).is_err());
+    }
+
+    #[test]
+    fn antigravity_may_call_only_the_octipus_server() {
+        let error = |tool: &str, server: Value| {
+            let step = json!({ "event": "step_update", "step_update": { "step_type": "tool",
+                "tool_name": tool, "tool_info": { "parameters": { "ServerName": server } } } });
+            agy_isolation_error(&step, Path::new("/w"), None)
+        };
+        assert_eq!(error("call_mcp_tool", json!("octipus")), None);
+        assert_eq!(error("mcp_octipus_shell_exec", Value::Null), None);
+        assert!(error("call_mcp_tool", json!("github")).is_some());
+        assert!(error("mcp_github_search", Value::Null).is_some());
+        assert!(error("run_command", json!("octipus")).is_some());
     }
 
     #[test]

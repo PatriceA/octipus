@@ -1118,7 +1118,12 @@ async fn stateful_commands_match_node() {
     for frame in steps {
         reset_command_state(&pool).await;
         let actual = command(&mut rust, frame.clone()).await;
-        let want = saved::saved("commands", &frame.to_string());
+        let mut want = saved::saved("commands", &frame.to_string());
+        if let Some(text) = want["reply"]["result"].as_str() {
+            // Saved on 2026-12-23: a rejected proposal rests for 90 days.
+            let until = (chrono::Utc::now() + chrono::Duration::days(90)).format("%Y-%m-%d");
+            want["reply"]["result"] = json!(text.replace("2027-03-23", &until.to_string()));
+        }
         assert_eq!(any_order(actual), want["reply"], "reply to {frame}");
         assert_eq!(
             command_state(&pool).await,
