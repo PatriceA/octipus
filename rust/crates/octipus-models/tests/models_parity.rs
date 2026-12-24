@@ -1,15 +1,13 @@
-//! Differential test against Node (tests/models-peer.ts) over
+//! Against Node's saved answers (`node-answers/models.json`) over
 //! tests/fixtures/models-parity.json: `o200k_base` token counts and token
 //! truncation (js-tiktoken), the circuit breaker state machine under a
 //! scripted clock, the `cost_log` row `logUsageWithCost` inserts, and the
 //! capability family table.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -22,25 +20,6 @@ use serde_json::{Map, Value, json};
 
 fn fixture_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/models-parity.json")
-}
-
-fn node_results() -> Value {
-    let root = node_reference();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(in_node_reference(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/models-peer.ts"),
-        ))
-        .arg(fixture_path())
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
 fn build(parts: &Value) -> String {
@@ -72,11 +51,15 @@ fn numbers_as_f64(v: Value) -> Value {
 }
 
 #[test]
-#[allow(clippy::too_many_lines)] // one Node run, five sections
+#[allow(clippy::too_many_lines)] // five sections
 fn rust_matches_node() {
     let fx: Value =
         serde_json::from_str(&std::fs::read_to_string(fixture_path()).unwrap()).unwrap();
-    let node = node_results();
+    let node: Value = ["tokens", "lines", "breaker", "cost", "families"]
+        .into_iter()
+        .map(|section| (section.to_owned(), saved::saved("models", section)))
+        .collect::<Map<_, _>>()
+        .into();
     let mut diffs = Vec::new();
     // Comparisons that must be equal; declared deviations are counted apart.
     let mut compared = 0;

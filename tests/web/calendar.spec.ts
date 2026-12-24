@@ -17,6 +17,9 @@ const TODAY = dayOf(new Date());
 /** An instant today, on the test machine's clock (the browser runs on the same one). */
 const at = (time: string) => new Date(`${TODAY}T${time}:00`).toISOString();
 
+/** Noon in the browser: the grid opens at 07:00, as the clicks and drags here expect. Early at night it opens at 00:00. */
+test.beforeEach(({ authenticatedPage }) => authenticatedPage.clock.setFixedTime(new Date(`${TODAY}T12:00:00`)));
+
 const CALENDARS: CalendarInfo[] = [
   { provider: 'google', id: 'me@x.dev', name: 'Mine', color: '#2f7f79', primary: true, readOnly: false, shared: false, visible: true },
   { provider: 'google', id: 'team@group.calendar.google.com', name: 'Team', color: '#b3672b', primary: false, readOnly: false, shared: true, visible: true },

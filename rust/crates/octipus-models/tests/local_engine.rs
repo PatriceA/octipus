@@ -3,15 +3,14 @@
 //! to end (release API digest, download, extract, probe, start, probe
 //! embedding, register, activate, clean old builds), its busy rule, a
 //! checksum mismatch, a binary that fails `--version`, removal, crashes,
-//! model switches and the idle stop. No network. `node_parity` runs the same
-//! pure parts, downloads and extractions through Node's module
-//! (tests/local-engine-peer.ts) and compares. Every engine started is
+//! model switches and the idle stop. No network. `node_parity` checks the pure
+//! parts, downloads and extractions against Node's saved answers
+//! (`node-answers/local-engine.json`). Every engine started is
 //! stopped before the test ends (and spawned `kill_on_drop`).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -738,11 +737,6 @@ async fn download_resumes_after_a_dropped_connection() {
 
 // ── Node parity ─────────────────────────────────────────────────────
 
-/// The Node reference (its `tsx`, `vitest` and sources).
-fn root() -> PathBuf {
-    node_reference()
-}
-
 fn zip_of(path: &Path, entries: &[(&str, &str)]) {
     let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     for (name, body) in entries {
@@ -777,8 +771,8 @@ fn tree(dir: &Path) -> Vec<String> {
 
 #[tokio::test]
 async fn node_parity() {
-    if !supported() || !root().join("node_modules/.bin/tsx").exists() {
-        eprintln!("skipped: needs linux-x64 and the repository's node_modules");
+    if !supported() {
+        eprintln!("skipped: needs linux-x64");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -837,7 +831,7 @@ async fn node_parity() {
     );
     std::fs::write(t.join("broken.tar.gz"), "not gzip").unwrap();
 
-    let envs = vec![
+    let envs = [
         json!({ "PATH": "/usr/bin", "HOME": "/h", "OCTIPUS_SECRET": "s", "ANTHROPIC_API_KEY": "k", "LC_ALL": "C", "LC_x": "no", "VK_ICD_FILENAMES": "/v", "GGML_X_Y": "1", "LD_LIBRARY_PATH": "/opt/lib" }),
         json!({ "PATH": "/bin", "LLAMA_API_KEY": "old", "TZ": "UTC", "DATABASE_URL": "postgres://x" }),
     ];
@@ -863,56 +857,25 @@ async fn node_parity() {
         .iter()
         .enumerate()
     {
-        for side in ["node", "rust"] {
-            archives.push((side, t.join(a), t.join(format!("x-{side}-{i}"))));
-        }
+        archives.push((t.join(a), t.join(format!("x-{i}"))));
     }
-    let downloads = |side: &str| {
-        vec![
-            json!({ "url": format!("{base}/ok"), "target": t.join(format!("dl-{side}/a")), "sha256": sha(&body) }),
-            json!({ "url": format!("{base}/ok"), "target": t.join(format!("dl-{side}/b")), "sha256": sha(b"other") }),
-            json!({ "url": format!("{base}/big"), "target": t.join(format!("dl-{side}/c")), "sha256": sha(b"x"), "size": 100 }),
-        ]
-    };
-    let models_dir = t.join("models-node");
-    let fixture = json!({
-        "modelsDir": models_dir,
-        "platforms": platforms,
-        "manifests": [Value::Null, broken],
-        "active": actives,
-        "envs": envs,
-        "bin": "/opt/engine/llama-server",
-        "probes": [ok_bin, bad_bin, noversion, t.join("probe/dir/llama-server"), t.join("missing")],
-        "archives": archives.iter().filter(|(s, ..)| *s == "node").map(|(_, a, i)| json!([a, i])).collect::<Vec<_>>(),
-        "downloads": downloads("node"),
-    });
-    let fx_path = t.join("fixture.json");
-    std::fs::write(&fx_path, fixture.to_string()).unwrap();
-    let out = tokio::process::Command::new(root().join("node_modules/.bin/tsx"))
-        .arg(in_node_reference(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/local-engine-peer.ts"),
-        ))
-        .arg(&fx_path)
-        .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
-        .env("LOG_LEVEL", "silent")
-        .current_dir(root())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let node: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    let downloads = [
+        json!({ "url": format!("{base}/ok"), "target": t.join("dl/a"), "sha256": sha(&body) }),
+        json!({ "url": format!("{base}/ok"), "target": t.join("dl/b"), "sha256": sha(b"other") }),
+        json!({ "url": format!("{base}/big"), "target": t.join("dl/c"), "sha256": sha(b"x"), "size": 100 }),
+    ];
+    let probe_bins = [
+        ok_bin,
+        bad_bin,
+        noversion,
+        t.join("probe/dir/llama-server"),
+        t.join("missing"),
+    ];
 
-    // The Rust side of every case.
     let m = manifest();
-    let paths = EnginePaths::new(&models_dir);
+    let paths = EnginePaths::new(t.join("models"));
     let parsed: octipus_models::local_engine::manifest::LocalEngineManifest =
-        serde_json::from_value(fixture["manifests"][1].clone()).unwrap();
+        serde_json::from_value(broken).unwrap();
     let mut rust = serde_json::Map::new();
     rust.insert(
         "platformKey".into(),
@@ -967,17 +930,16 @@ async fn node_parity() {
                 .collect::<Vec<_>>()
         ),
     );
-    let rust_paths = EnginePaths::new(t.join("models-rust"));
-    std::fs::create_dir_all(rust_paths.engines_root()).unwrap();
+    std::fs::create_dir_all(paths.engines_root()).unwrap();
     let active: Vec<Value> = actives
         .iter()
         .map(|raw| {
             std::fs::write(
-                rust_paths.engines_root().join("active.json"),
+                paths.engines_root().join("active.json"),
                 raw.as_str().unwrap_or(""),
             )
             .unwrap();
-            json!(rust_paths.active_engine())
+            json!(paths.active_engine())
         })
         .collect();
     rust.insert("active".into(), json!(active));
@@ -1000,20 +962,20 @@ async fn node_parity() {
         .collect();
     rust.insert("env".into(), json!(env));
     let mut probes = Vec::new();
-    for p in fixture["probes"].as_array().unwrap() {
-        probes.push(probe_engine(Path::new(p.as_str().unwrap())).await);
+    for bin in &probe_bins {
+        probes.push(probe_engine(bin).await);
     }
     rust.insert("probe".into(), json!(probes));
     let mut extract = Vec::new();
-    for (_, archive, into) in archives.iter().filter(|(s, ..)| *s == "rust") {
+    for (archive, into) in &archives {
         extract.push(match extract_archive(archive, into).await {
             Ok(()) => json!({ "ok": tree(into) }),
-            Err(e) => json!({ "error": e.replace("x-rust-", "x-node-") }),
+            Err(e) => json!({ "error": e }),
         });
     }
     rust.insert("extract".into(), json!(extract));
     let mut dl = Vec::new();
-    for c in downloads("rust") {
+    for c in &downloads {
         let target = PathBuf::from(c["target"].as_str().unwrap());
         let r = download_verified(
             &reqwest::Client::new(),
@@ -1032,30 +994,14 @@ async fn node_parity() {
         });
     }
     rust.insert("download".into(), json!(dl));
-    let mut rust = Value::Object(rust);
-    // The tar error names the archive and the system tar's message, alike on both sides.
-    let normalise = |v: &mut Value| {
-        if let Some(e) = v.pointer_mut("/extract/3/error") {
-            *e = json!(e.as_str().unwrap().split(':').next().unwrap());
-        }
-    };
-    let mut node = node;
-    normalise(&mut node);
-    normalise(&mut rust);
-    for key in rust.as_object().unwrap().keys() {
-        assert_eq!(rust[key], node[key], "{key}");
+    let mut rust = saved::stable(&Value::Object(rust), &t.to_string_lossy());
+    // The rest of the tar error is the system tar's message.
+    let tar_error = rust.pointer_mut("/extract/3/error").unwrap();
+    *tar_error = json!(tar_error.as_str().unwrap().split(':').next().unwrap());
+    let rust: Value = serde_json::from_str(&rust.to_string().replace(&base, "<base>")).unwrap();
+    for (key, got) in rust.as_object().unwrap() {
+        assert_eq!(*got, saved::saved("local-engine", key), "{key}");
     }
-}
-
-#[test]
-fn manifest_copy_matches_node() {
-    let node = root().join("src/capabilities/local-engine/manifest.json");
-    let Ok(raw) = std::fs::read_to_string(&node) else {
-        return; // src/ is gone after phase 6: the copy is the manifest then.
-    };
-    let ours: Value =
-        serde_json::from_str(include_str!("../src/local_engine/manifest.json")).unwrap();
-    assert_eq!(ours, serde_json::from_str::<Value>(&raw).unwrap());
 }
 
 #[tokio::test]

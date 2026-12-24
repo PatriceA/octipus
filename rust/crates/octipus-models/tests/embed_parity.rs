@@ -1,18 +1,15 @@
-//! Differential test of `embed.rs` against Node's `LiteLLMClient.embed`
-//! (tests/embed-peer.test.ts, under vitest), each side against its own
-//! scripted provider (`tests/common/fake_provider.rs`): the vectors or the error text, the
-//! `cost_log` rows `recordProviderUsage` writes, and the requests the fake
-//! received, for `openai`, `ollama` (install and personal rows), the `LiteLLM`
-//! proxy, `custom-openai` (no embeddings), a missing binding, a missing key
-//! and a protection refusal. Needs the repository's `node_modules`.
+//! `embed.rs` against the saved answers of Node's `LiteLLMClient.embed`
+//! (`node-answers/embed.json`), with a scripted provider
+//! (`tests/common/fake_provider.rs`): the vectors or the error text, the
+//! `cost_log` rows, and the requests the fake received, for `openai`, `ollama`
+//! (install and personal rows), the `LiteLLM` proxy, `custom-openai` (no
+//! embeddings), a missing binding, a missing key and a protection refusal.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::node_reference;
-use std::path::PathBuf;
 #[path = "common/fake_provider.rs"]
 mod fake_provider;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 use fake_provider::FakeProvider;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -22,15 +19,9 @@ use octipus_models::image_lane::ModelRow;
 use octipus_models::vision::{LiteLlmProxy, default_base_url};
 use octipus_models::{PricingModel, cost_entry, pick_pricing_model};
 use serde_json::{Value, json};
-use tokio::process::Command;
 
 const USER: &str = "11111111-2222-4333-8444-555555555555";
 const SESSION: &str = "22222222-3333-4444-8555-666666666666";
-
-/// The Node reference (its `tsx`, `vitest` and sources).
-fn root() -> PathBuf {
-    node_reference()
-}
 
 async fn fake() -> FakeProvider {
     FakeProvider::start(json!({ "rules": [], "embedding": { "dimension": 8 } })).await
@@ -96,54 +87,19 @@ fn f64s(v: Value) -> Value {
     }
 }
 
-async fn node(cases: &Value) -> (Value, Value) {
-    let fake = fake().await;
-    let dir = tempfile::tempdir().unwrap();
-    let cases_file = dir.path().join("cases.json");
-    let out_file = dir.path().join("answers.json");
-    std::fs::write(&cases_file, bind(cases, &fake.url).to_string()).unwrap();
-    let out = Command::new(root().join("node_modules/.bin/vitest"))
-        .args([
-            "run",
-            "-c",
-            "rust/crates/octipus-models/tests/embed.vitest.config.ts",
-            "--reporter=dot",
-        ])
-        .current_dir(root())
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", dir.path())
-        .env("TMPDIR", std::env::temp_dir())
-        .env("TZ", "UTC")
-        .env("WORKSPACE_PATH", dir.path().join("ws"))
-        .env("LITELLM_URL", format!("{}/litellm", fake.url))
-        .env("FAKE_PROVIDER", &fake.url)
-        .env("EMBED_CASES", &cases_file)
-        .env("EMBED_OUT", &out_file)
-        .env("MASTER_KEY", "test-only-master-key-0123456789abcdef")
-        .env("JWT_SECRET", "test-only-jwt-secret-0123456789abcdef")
-        .env(
-            "SESSION_SECRET",
-            "test-only-session-secret-0123456789abcdef",
-        )
-        .env("NODE_ENV", "test")
-        .env("LOG_LEVEL", "fatal")
-        .kill_on_drop(true)
-        .output()
-        .await
-        .expect("the repository's node_modules (vitest) is required");
-    assert!(
-        out.status.success(),
-        "embed peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let answers: Value =
-        serde_json::from_str(&std::fs::read_to_string(&out_file).unwrap()).unwrap();
-    (answers, requests(fake))
+/// Node's saved answer for each case, and the requests its fake provider received.
+fn node(cases: &Value, answers: &str, requests: &str) -> (Value, Value) {
+    let all = saved::saved("embed", answers);
+    let answers = cases.as_array().unwrap().iter().map(|c| {
+        let name = c["name"].as_str().unwrap();
+        all.get(name)
+            .unwrap_or_else(|| panic!("no saved answer for {name:?}"))
+            .clone()
+    });
+    (answers.collect(), saved::saved("embed", requests))
 }
 
-/// The case's services, as the Node peer mocks them.
+/// The case's services, as the Node peer mocked them.
 struct Host {
     c: Value,
     fake: String,
@@ -206,7 +162,7 @@ impl EmbedHost for Host {
         None
     }
     fn base_url(&self, provider: &str) -> Option<String> {
-        // The fixed host rewritten to the fake, as the Node peer's fetch wrapper does.
+        // The fixed host rewritten to the fake, as the Node peer's fetch wrapper did.
         let url = default_base_url(provider, |n| self.env(n))?;
         let path = url.splitn(4, '/').nth(3).unwrap_or_default();
         Some(format!("{}/{path}", self.fake))
@@ -289,7 +245,7 @@ async fn rust(cases: &Value) -> (Value, Value) {
 #[tokio::test(flavor = "multi_thread")]
 async fn rust_matches_node() {
     let cases = cases();
-    let (node_answers, node_log) = node(&cases).await;
+    let (node_answers, node_log) = node(&cases, "cases", "requests");
     let (rust_answers, rust_log) = rust(&cases).await;
     let names: Vec<&str> = cases
         .as_array()
@@ -339,8 +295,7 @@ async fn rust_matches_node() {
     assert_eq!(node_log.as_array().unwrap().len(), 5, "{node_log}");
 }
 
-/// Each call has fresh billing state; both sides use private fake servers and
-/// ephemeral ports. Timings are informational, never pass/fail thresholds.
+/// Each call has fresh billing state, a private fake server and an ephemeral port.
 #[tokio::test(flavor = "multi_thread")]
 async fn boundary_inputs_selection_and_billing_match_node() {
     let openai =
@@ -364,15 +319,8 @@ async fn boundary_inputs_selection_and_billing_match_node() {
         { "name": "zai missing key", "texts": ["a"], "topic": "z", "rows": [{ "name": "z", "provider": "zai", "modelId": "test-zai" }] },
         { "name": "batch benchmark", "texts": (0..64).map(|i| format!("text {i}")).collect::<Vec<_>>(), "topic": "local", "rows": [ollama] },
     ]);
-    let started = std::time::Instant::now();
-    let (node_answers, node_log) = node(&cases).await;
-    let node_time = started.elapsed();
-    let started = std::time::Instant::now();
+    let (node_answers, node_log) = node(&cases, "boundary cases", "boundary requests");
     let (rust_answers, rust_log) = rust(&cases).await;
-    eprintln!(
-        "embedding boundary/64-text batch benchmark: Node {node_time:?}, Rust {:?} (includes fixture startup)",
-        started.elapsed()
-    );
     assert_eq!(node_answers.as_array().unwrap().len(), 15);
     assert_eq!(f64s(node_answers.clone()), f64s(rust_answers));
     assert_eq!(node_log, rust_log);

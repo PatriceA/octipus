@@ -1,5 +1,5 @@
-//! Differential test of `registry.rs` and `provider_settings.rs` against Node
-//! (tests/registry-peer.ts) over tests/fixtures/registry-parity.json, on a
+//! `registry.rs` and `provider_settings.rs` against Node's saved answers
+//! (`node-answers/registry.json`) over tests/fixtures/registry-parity.json, on a
 //! throwaway Postgres migrated with the repository's migrations:
 //!
 //! - the `cost_log` rows `logUsageWithCost` writes for the scripted turns
@@ -9,11 +9,13 @@
 //! - `applyProviderSettings`, `resolveModelKey` (vault replaced by the
 //!   fixture's map, sponsored turns included) and the providers' install key.
 //!
-//! Needs Docker and the repository's `node_modules`.
+//! Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,23 +35,6 @@ fn fixture_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry-parity.json")
 }
 
-fn node(url: &str, args: &[&str]) -> Value {
-    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/registry-peer.ts");
-    let out = common::node_command(url, &peer)
-        .arg(fixture_path())
-        .args(args)
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "Node peer {args:?} failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 /// Numbers compared as doubles: Node prints `0`, serde `0.0`.
 fn v(x: impl serde::Serialize) -> Value {
     f64s(serde_json::to_value(x).unwrap())
@@ -61,6 +46,17 @@ fn f64s(v: Value) -> Value {
         Value::Array(a) => Value::Array(a.into_iter().map(f64s).collect()),
         Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, f64s(v))).collect()),
         v => v,
+    }
+}
+
+/// The days of a daily usage list as the saved answers hold them: 0 for the
+/// last one, -1 for the day before.
+fn days_before_the_last(daily: &mut Value) {
+    let date = |d: &Value| -> chrono::NaiveDate { d["date"].as_str().unwrap().parse().unwrap() };
+    let days = daily.as_array_mut().unwrap();
+    let last = date(days.last().unwrap());
+    for d in days {
+        d["date"] = f64s(json!((date(d) - last).num_days()));
     }
 }
 
@@ -155,15 +151,11 @@ async fn registry_matches_node() {
     .unwrap();
     seed_rows(&pool, &fx, &owner).await;
     let session = "6f1d1c0e-1111-4222-8333-944455556666";
-    let (node_user, rust_user) = (
-        "00000000-0000-0000-0000-00000000000a",
-        "00000000-0000-0000-0000-00000000000b",
-    );
+    let rust_user = "00000000-0000-0000-0000-00000000000b";
     let registry = ModelRegistry::new(pool.clone());
     let mut diffs = Vec::new();
 
     // ── cost_log rows ──
-    node(&pg.url, &["turns", node_user, &owner, session]);
     for (i, t) in fx["turns"].as_array().unwrap().iter().enumerate() {
         let t = fill(t, session, &owner);
         let o = &t["options"];
@@ -180,10 +172,9 @@ async fn registry_matches_node() {
             .await
             .unwrap();
     }
-    let (n, r) = (
-        logged(&pool, node_user).await,
-        logged(&pool, rust_user).await,
-    );
+    let n = f64s(fill(&saved::saved("registry", "turns"), session, &owner));
+    let n = n.as_array().unwrap();
+    let r = logged(&pool, rust_user).await;
     assert_eq!(n.len(), fx["turns"].as_array().unwrap().len());
     assert_eq!(n.len(), r.len());
     for (i, (n, r)) in n.iter().zip(&r).enumerate() {
@@ -230,8 +221,8 @@ async fn registry_matches_node() {
     let since = (chrono::Utc::now() - chrono::Duration::days(3))
         .format("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string();
-    let node_stats = f64s(node(&pg.url, &["stats", stats_user, session, &since]));
-    let rust_stats = json!({
+    let node_stats = f64s(saved::saved("registry", "stats"));
+    let mut rust_stats = json!({
         "user": v(registry.get_user_stats(stats_user, None).await.unwrap()),
         "userSince": v(registry.get_user_stats(stats_user, Some(&since)).await.unwrap()),
         "byModel": v(registry.get_user_stats_by_model(stats_user, None).await.unwrap()),
@@ -243,6 +234,9 @@ async fn registry_matches_node() {
         "globalSince": v(registry.get_global_stats(Some(&since)).await.unwrap()),
         "nobody": v(registry.get_user_stats("00000000-0000-0000-0000-00000000dead", None).await.unwrap()),
     });
+    for k in ["daily", "daily3"] {
+        days_before_the_last(&mut rust_stats[k]);
+    }
     for (k, n) in node_stats.as_object().unwrap() {
         if &rust_stats[k] != n {
             diffs.push(format!("stats {k}:\n  node {n}\n  rust {}", rust_stats[k]));
@@ -250,13 +244,13 @@ async fn registry_matches_node() {
     }
 
     // ── provider settings and keys ──
-    let node_pure = node(&pg.url, &["pure"]);
     let rust_pure = pure(&fx).await;
     for section in ["settings", "keys", "providerKeys"] {
         let (n, r) = (
-            node_pure[section].as_array().unwrap(),
+            saved::saved("registry", section),
             rust_pure[section].as_array().unwrap(),
         );
+        let n = n.as_array().unwrap();
         assert_eq!(n.len(), r.len(), "{section} count");
         for (i, (n, r)) in n.iter().zip(r).enumerate() {
             if n != r {
