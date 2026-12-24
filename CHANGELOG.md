@@ -79,6 +79,11 @@ labels reflect blast radius, not contract guarantees.
   failure a recurring agent schedule pauses for 15 minutes, growing to 4 hours
   while it keeps failing. See [Hooks](docs/HOOKS.md#watch).
 
+- **The setup guide ends with a first real task.** It offers up to four requests
+  that fit what is set up, such as a briefing on today or explaining one of your
+  projects. Each opens a chat with the text filled in. See
+  [The setup guide](docs/ONBOARDING.md#what-it-asks).
+
 - **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
   turn's root agent on the named model, or answers 400 `model_unavailable`
   before a session is created. `toolsUsed` and `routedRoles` are answered again,
