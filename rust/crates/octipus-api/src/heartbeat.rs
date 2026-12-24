@@ -315,7 +315,7 @@ pub fn within_quiet_hours(start: i64, end: i64, hour: i64) -> bool {
 // ── SQL predicates (db/repositories/scoped.ts) ─────────────────────────────
 
 /// `notInSharedWorkspace(col)`.
-fn personal(col: &str) -> String {
+pub(crate) fn personal(col: &str) -> String {
     format!(
         "({col} IS NULL OR EXISTS (SELECT 1 FROM workspaces pw WHERE pw.id = {col} AND pw.kind = 'personal'))"
     )
@@ -588,6 +588,43 @@ fn parse_prs(v: &Value) -> Vec<Pr> {
         .collect()
 }
 
+/// `pullRequestKey`.
+fn pr_key(p: &Pr) -> String {
+    format!("{}@{}", p.url, p.state)
+}
+
+/// `probeFailingPullRequests`.
+async fn failing_prs(probes: &dyn Probes) -> Result<Vec<Pr>, String> {
+    let args = [
+        "api".to_owned(),
+        "graphql".into(),
+        "-f".into(),
+        format!("query={FAILING_PR_QUERY}"),
+    ];
+    let raw = probes.gh(&args).await?;
+    serde_json::from_str(&raw)
+        .map(|v| parse_prs(&v))
+        .map_err(|e| e.to_string())
+}
+
+/// The failing pull requests a watched schedule compares, sorted.
+pub(crate) async fn failing_pr_keys(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    user: &str,
+) -> Result<Vec<String>, String> {
+    if !github_allowed(state, db, user).await {
+        return Err("GitHub is not readable for this user".into());
+    }
+    let mut keys: Vec<String> = failing_prs(&Live::new(state))
+        .await?
+        .iter()
+        .map(pr_key)
+        .collect();
+    keys.sort();
+    Ok(keys)
+}
+
 #[derive(Debug, Clone)]
 struct Event {
     title: String,
@@ -802,29 +839,26 @@ struct Mail {
 
 const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
-/// `probeNewEmail`: watched inbox mail not handled and not shown recently.
-#[allow(clippy::too_many_lines, clippy::single_match_else)] // list, filter, fetch: one port
-async fn probe_email(
-    db: &PgPool,
-    probes: &dyn Probes,
-    user: &str,
-    now: DateTime<Utc>,
-    since: Option<&str>,
-) -> Result<Vec<Mail>, String> {
-    let mut provider = None;
+/// The user's first connected mailbox and its token.
+async fn mailbox(probes: &dyn Probes, user: &str) -> Option<(&'static str, String)> {
     for p in ["google", "microsoft"] {
         if let Some(t) = probes.token(user, p, None).await {
-            provider = Some((p, t));
-            break;
+            return Some((p, t));
         }
     }
-    let Some((provider, token)) = provider else {
-        return Ok(Vec::new());
-    };
-    let floor = now - chrono::Duration::days(3);
-    let start = since.and_then(instant).map_or(floor, |s| s.max(floor));
+    None
+}
+
+/// The inbox mail since `start`: its id, and its subject where the listing
+/// has it.
+async fn list_inbox(
+    probes: &dyn Probes,
+    provider: &str,
+    token: &str,
+    start: DateTime<Utc>,
+) -> Result<Vec<(String, Option<String>)>, String> {
     let auth = || vec![("Authorization", format!("Bearer {token}"))];
-    let listed: Vec<(String, Option<String>)> = if provider == "google" {
+    Ok(if provider == "google" {
         let q = format!(
             "in:inbox after:{} -category:promotions -category:social -category:forums",
             start.timestamp()
@@ -870,7 +904,57 @@ async fn probe_email(
                 ))
             })
             .collect()
+    })
+}
+
+/// Whether the inbox module is on.
+async fn inbox_on(state: &AppState) -> bool {
+    let snap = match state.native.as_ref() {
+        Some(n) => n.settings().current().await,
+        None => None,
     };
+    snap.is_some_and(|s| {
+        crate::routes::tool_registry::modules_on(&s.modules_enabled).contains("inbox")
+    })
+}
+
+/// The ids of the recent inbox mail a watched schedule compares, sorted: the
+/// heartbeat's window and filters.
+pub(crate) async fn recent_inbox_ids(
+    state: &Arc<AppState>,
+    user: &str,
+    now: DateTime<Utc>,
+) -> Result<Vec<String>, String> {
+    if !inbox_on(state).await {
+        return Err("The inbox module is off".into());
+    }
+    let probes = Live::new(state);
+    let (provider, token) = mailbox(&probes, user).await.ok_or("No mailbox connected")?;
+    let listed = list_inbox(&probes, provider, &token, now - LOOKBACK).await?;
+    let mut ids: Vec<String> = listed.into_iter().map(|(id, _)| id).collect();
+    ids.sort();
+    Ok(ids)
+}
+
+/// `EMAIL_LOOKBACK_MS`: three days.
+const LOOKBACK: chrono::Duration = chrono::Duration::days(3);
+
+/// `probeNewEmail`: watched inbox mail not handled and not shown recently.
+#[allow(clippy::too_many_lines, clippy::single_match_else)] // list, filter, fetch: one port
+async fn probe_email(
+    db: &PgPool,
+    probes: &dyn Probes,
+    user: &str,
+    now: DateTime<Utc>,
+    since: Option<&str>,
+) -> Result<Vec<Mail>, String> {
+    let Some((provider, token)) = mailbox(probes, user).await else {
+        return Ok(Vec::new());
+    };
+    let floor = now - LOOKBACK;
+    let start = since.and_then(instant).map_or(floor, |s| s.max(floor));
+    let auth = || vec![("Authorization", format!("Bearer {token}"))];
+    let listed = list_inbox(probes, provider, &token, start).await?;
     if listed.is_empty() {
         return Ok(Vec::new());
     }
@@ -1248,19 +1332,8 @@ impl Tick<'_> {
         // `None`: the GitHub source could not be read this tick.
         let prs: Option<Vec<Pr>> =
             if self.cfg.probe_github && github_allowed(self.state, self.db, user).await {
-                let args = [
-                    "api".to_owned(),
-                    "graphql".into(),
-                    "-f".into(),
-                    format!("query={FAILING_PR_QUERY}"),
-                ];
-                match self
-                    .probes
-                    .gh(&args)
-                    .await
-                    .and_then(|raw| serde_json::from_str::<Value>(&raw).map_err(|e| e.to_string()))
-                {
-                    Ok(v) => Some(parse_prs(&v)),
+                match failing_prs(self.probes).await {
+                    Ok(prs) => Some(prs),
                     Err(err) => {
                         tracing::debug!(%err, "heartbeat: github probe unavailable (skipping)");
                         None
@@ -1281,13 +1354,9 @@ impl Tick<'_> {
         } else {
             (Vec::new(), false)
         };
-        let inbox_on = async {
-            let snap = self.state.native.as_ref()?.settings().current().await?;
-            Some(crate::routes::tool_registry::modules_on(&snap.modules_enabled).contains("inbox"))
-        };
         let mail = if self.cfg.probe_email
             && hook.trigger_config.get("watchEmail") == Some(&Value::Bool(true))
-            && inbox_on.await == Some(true)
+            && inbox_on(self.state).await
         {
             let since = hook
                 .trigger_config
@@ -1307,7 +1376,6 @@ impl Tick<'_> {
         // source keeps its previous set.
         let prev_prs = strings(prev.get("prs")).unwrap_or_default();
         let prev_events = strings(prev.get("events")).unwrap_or_default();
-        let pr_key = |p: &Pr| format!("{}@{}", p.url, p.state);
         let event_key = |e: &Event| format!("{}|{}|{}", e.provider, e.start, e.title);
         let current_events: Vec<String> = events.iter().map(event_key).collect();
         let mut seen = json!({

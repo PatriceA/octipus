@@ -20,6 +20,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { DesktopPageNav } from '@/components/desktop/page-navigation';
 import { PageHeader } from '@/components/ui/page-header';
@@ -27,6 +28,7 @@ import { Portal } from '@/components/ui/portal';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
+import { trySkillHref } from '@/lib/prompt-link';
 import { cn } from '@/lib/utils';
 
 interface Skill {
@@ -879,6 +881,7 @@ function SkillCard({
               {skill.mounted ? 'mounted' : 'system'}
             </span>
           )}
+          <Link href={trySkillHref(skill.name)} onClick={e => e.stopPropagation()} className="text-xs text-primary underline">Try skill</Link>
           {(skill.canEdit ?? !skill.mounted) && <button
             onClick={(e) => {
               e.stopPropagation();

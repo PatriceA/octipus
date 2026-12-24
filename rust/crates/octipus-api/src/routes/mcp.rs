@@ -170,7 +170,7 @@ fn description_ok(v: &Value) -> bool {
 }
 
 /// `name.toLowerCase().replace(/\s+/g, '-')`.
-fn slug(name: &str) -> String {
+pub(crate) fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in name.to_lowercase().chars() {

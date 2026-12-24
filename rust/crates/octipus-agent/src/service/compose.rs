@@ -879,6 +879,8 @@ pub struct ComposeInput<'a> {
     pub output_mode: &'a str,
     pub output_forced: bool,
     pub spoken: bool,
+    /// How the turn is to end its answer (a scheduled run).
+    pub closing: Option<&'a str>,
     /// The lite prompt tier (`resolvePromptTier`).
     pub lite: bool,
     /// The model runs on the user's own hardware: [`direct_tools`] are shown.
@@ -1035,6 +1037,9 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             "Spoken reply",
             format!("\n\n{SPOKEN_REPLY_DIRECTIVE}"),
         );
+    }
+    if let Some(closing) = input.closing {
+        push("turn", "Closing line", format!("\n\n{closing}"));
     }
 
     // The static tiers: role prompt and delegation (install), persona
@@ -1658,6 +1663,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             output_mode: plan.output_mode,
             output_forced: plan.output_forced,
             spoken: plan.spoken,
+            closing: plan.closing,
             lite: m.lite,
             local: m.local,
             model: &m.model,
@@ -1768,12 +1774,13 @@ mod tests {
     #[test]
     fn the_catalog_matches_nodes_root_turn() {
         // runRootAgent's lite lazy path: 142 role tools, list_tools /
-        // describe_tool, 8 meta-tools, capabilities.
-        assert_eq!(registered_root_tools(true, &[]).len(), 153);
+        // describe_tool, 8 meta-tools, capabilities. And propose_schedule,
+        // which Node did not have: every count here is one more than Node's.
+        assert_eq!(registered_root_tools(true, &[]).len(), 154);
         // 26-mcp-tools enables artifacts, people, inbox and channels: Node
         // then counts 186 (19 + 8 + 0 + 6 module tools more).
         let on = ["artifacts", "people", "inbox", "channels"];
-        assert_eq!(registered_root_tools(true, &on).len(), 186);
+        assert_eq!(registered_root_tools(true, &on).len(), 187);
         // Every module's tools: 198 role tools.
         let all = [
             "artifacts",
@@ -1787,7 +1794,7 @@ mod tests {
             "scan-folders",
             "voice",
         ];
-        assert_eq!(registered_root_tools(true, &all).len(), 209);
+        assert_eq!(registered_root_tools(true, &all).len(), 210);
         // Module tools are scriptable: they never change what is advertised.
         assert_eq!(
             advertised_root_tools(&registered_root_tools(true, &all), &[]).len(),
@@ -1915,14 +1922,15 @@ mod tests {
             without_off_modules("x <!-- cap:typo -->", &[], &["typo"]),
             ""
         );
-        // Node's lite general role prompt on a fresh install: 4147 chars.
+        // Node's lite general role prompt on a fresh install: 4147 chars,
+        // and 84 about propose_schedule.
         let role = role_prompt(ROOT_ROLE, true).unwrap_or_default();
         let parts = split_base_prompt(&role, "r");
         let body = parts
             .last()
             .map(|p| without_off_modules(&p.text, &[], &[]))
             .unwrap_or_default();
-        assert_eq!(js_len(&body), 4147);
+        assert_eq!(js_len(&body), 4147 + 84);
     }
 
     #[test]

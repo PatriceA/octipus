@@ -5,13 +5,16 @@
 #[path = "onboarding_state.rs"]
 pub(crate) mod summary;
 
+#[path = "onboarding_import.rs"]
+mod import;
+
 use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
-use axum::routing::{MethodRouter, get, put};
+use axum::routing::{MethodRouter, get, post, put};
 use octipus_models::js;
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
@@ -64,6 +67,8 @@ pub(crate) fn mount() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             r("PUT", "/api/onboarding/standing-instructions"),
             put(standing_instructions),
         ),
+        (r("GET", "/api/onboarding/import"), get(import::list)),
+        (r("POST", "/api/onboarding/import"), post(import::pasted)),
     ]
 }
 

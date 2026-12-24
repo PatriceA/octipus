@@ -274,6 +274,36 @@ test.describe('onboarding guide', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 
+  test('the end offers first tasks that fit what is set up now', async ({ authenticatedPage: page }) => {
+    state.models.textReady = true;
+    state.models.names = ['main'];
+    await page.goto('/onboarding');
+    const guide = page.getByTestId('onboarding');
+    await guide.getByRole('checkbox', { name: /Build software/ }).click();
+    await guide.getByRole('button', { name: 'Continue' }).click();
+    const plan = guide.getByRole('button', { name: 'See my plan' });
+    while (!(await plan.isVisible())) await guide.getByRole('button', { name: 'Next' }).click();
+    await plan.click();
+    // The run connects the folder; the mailbox stays unconnected.
+    (state as { workspaceRoot: string | null }).workspaceRoot = '/home/me/code';
+    await guide.getByRole('button', { name: /Go, set it up|Finish/ }).click();
+    const tasks = guide.getByRole('list', { name: 'First tasks' });
+    while (!(await tasks.isVisible())) {
+      const skip = guide.getByRole('button', { name: /Skip|Later/ }).first();
+      if (await skip.isVisible()) await skip.click();
+      await page.waitForTimeout(50);
+    }
+    await expect(tasks.getByRole('link')).toHaveCount(4);
+    await expect(tasks).toContainText('Explain one of my projects');
+    await expect(tasks).toContainText('Fix one open issue');
+    await expect(tasks).not.toContainText('Brief me on today');
+    const href = new URL(await tasks.getByRole('link', { name: /Plan my week/ }).getAttribute('href') ?? '', 'http://x');
+    expect(href.pathname).toBe('/chat');
+    expect(href.searchParams.get('new')).toBe('1');
+    expect(href.searchParams.get('prompt')).toMatch(/^Help me plan my week/);
+    await expect(guide.getByRole('link', { name: 'Ask something else' })).toBeVisible();
+  });
+
   test('a failed model check blocks assignment and completion', async ({ authenticatedPage: page }) => {
     await page.route('**/api/models/test', (route) => route.fulfill({ json: { success: false, error: 'Provider rejected the API key. Check your account.' } }));
     await page.goto('/onboarding');

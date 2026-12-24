@@ -31,6 +31,7 @@ use super::args::{
     BuildEnv, BuildRequest, CliConnection, CliImage, CliSettings, McpLaunch, Resume, build,
     stable_first, volatile_marker,
 };
+use super::codex_app::STEER_READ;
 use super::codex_context::CodexContextReader;
 use super::parser::{CliOutputParser, CliSignal};
 use super::run::{
@@ -122,12 +123,12 @@ fn js_regex(pattern: &str) -> regress::Regex {
 
 static PROMPT_TOO_LONG: LazyLock<regress::Regex> = LazyLock::new(|| {
     js_regex(
-        "prompt is too long|context[_ ]length[_ ]exceeded|exceeds? the context window|maximum context length",
+        "prompt is too long|ran out of room in the model.s context window|context[_ ]length[_ ]exceeded|exceeds? the context window|maximum context length",
     )
 });
 static DEAD_SESSION: LazyLock<regress::Regex> = LazyLock::new(|| {
     js_regex(
-        "no conversation found|session not found|sessionNotFound|invalid run configuration: unknown tool names",
+        "no conversation found|session not found|sessionNotFound|no rollout found for thread|invalid run configuration: unknown tool names",
     )
 });
 static BRIDGED_TOOL: LazyLock<regress::Regex> = LazyLock::new(|| {
@@ -155,7 +156,9 @@ pub struct CliTool {
     quota: &'static str,
 }
 
-const CLAUDE_QUOTA: &str = "rate.?limit|quota|exceeded|too many";
+// Claude Code says "You've hit your session limit · resets 3:45pm".
+const CLAUDE_QUOTA: &str =
+    "rate.?limit|quota|exceeded|too many|hit your .{0,20}limit|usage limit|limit reached";
 
 static CLI_TOOLS: [CliTool; 8] = [
     CliTool {
@@ -245,6 +248,13 @@ pub fn cli_tool_for(model_id: &str) -> Option<&'static CliTool> {
 }
 
 impl CliTool {
+    /// The CLI prints its whole result at exit (`bufferOutput`): it takes no
+    /// message while it works.
+    #[must_use]
+    pub fn buffers_output(&self) -> bool {
+        self.name == "Mistral Vibe"
+    }
+
     /// `isQuotaError(output)`.
     #[must_use]
     pub fn is_quota_error(&self, output: &str) -> bool {
@@ -614,14 +624,63 @@ pub fn configured_cli_effort(settings: &CliSettings, adapter: &str) -> Option<St
 #[must_use]
 pub fn provider_reset_at(message: &str) -> Option<String> {
     static AT: LazyLock<regress::Regex> =
-        LazyLock::new(|| js_regex(r"(?:try again at|resets? at)\s+(.+?)(?:\n|$)"));
+        LazyLock::new(|| js_regex(r"(?:try again at|resets?(?: at)?)\s+(.+?)(?:\n|$)"));
     let m = AT.find(message)?;
-    let text = &message[m.group(1)?];
-    // ponytail: RFC 3339 only; Date.parse also reads free-form dates (scheduling.rs has the same ceiling).
-    let text = text.trim_end_matches(['.', '!']);
+    let text = message[m.group(1)?].trim_end_matches(['.', '!']);
     chrono::DateTime::parse_from_rfc3339(text)
         .ok()
-        .map(|d| iso(d.with_timezone(&chrono::Utc)))
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .or_else(|| spoken_reset(text, &chrono::Local::now()))
+        .map(iso)
+}
+
+/// The reset as the CLIs print it for people, in this machine's time:
+/// `3:45pm`, `Mon 12:00am`, `Oct 27th, 2026 9:20 AM`. A named time zone is
+/// not read, so its text gives no time rather than a wrong one.
+fn spoken_reset<Z: chrono::TimeZone>(
+    text: &str,
+    now: &chrono::DateTime<Z>,
+) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::Datelike;
+    static SPOKEN: LazyLock<regress::Regex> = LazyLock::new(|| {
+        js_regex(
+            r"^(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*,?\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(\d{4}),?\s+)?(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*$",
+        )
+    });
+    let m = SPOKEN.find(text)?;
+    let part = |i: usize| m.group(i).map(|r| text[r].to_lowercase());
+    let index = |names: &str, name: &str| {
+        names
+            .split(' ')
+            .position(|n| n == name)
+            .and_then(|i| u32::try_from(i).ok())
+    };
+    let hour: u32 = part(5)?.parse().ok().filter(|h| (1..=12).contains(h))?;
+    let hour = hour % 12 + if part(7)? == "pm" { 12 } else { 0 };
+    let minute = part(6).map_or(Some(0), |t| t.parse().ok())?;
+    let at = |day: chrono::NaiveDate| {
+        now.timezone()
+            .from_local_datetime(&day.and_hms_opt(hour, minute, 0)?)
+            .earliest()
+    };
+    let today = now.date_naive();
+    let found = if let (Some(month), Some(day)) = (part(2), part(3)) {
+        let month = index("jan feb mar apr may jun jul aug sep oct nov dec", &month)? + 1;
+        let day = day.parse().ok()?;
+        let year = part(4).map_or(Some(today.year()), |y| y.parse().ok())?;
+        let dated = |y| at(chrono::NaiveDate::from_ymd_opt(y, month, day)?);
+        dated(year)
+            .filter(|t| t > now || part(4).is_some())
+            .or_else(|| dated(year + 1))
+    } else {
+        let weekday = part(1).and_then(|d| index("sun mon tue wed thu fri sat", &d));
+        today
+            .iter_days()
+            .take(8)
+            .filter(|d| weekday.is_none_or(|w| d.weekday().num_days_from_sunday() == w))
+            .find_map(|d| at(d).filter(|t| t > now))
+    }?;
+    Some(found.with_timezone(&chrono::Utc))
 }
 
 fn iso(at: chrono::DateTime<chrono::Utc>) -> String {
@@ -937,6 +996,9 @@ struct Shared {
     accepting_steering: bool,
     steering_queue: Vec<Message>,
     live_guidance: Vec<(String, Vec<Message>)>,
+    /// The CLI takes messages into the running turn (Codex over its
+    /// app-server): no interrupt, no waiting for a tool boundary.
+    native_steering: bool,
     accepts_live_guidance: bool,
     live_turn_active: bool,
     live_results_pending: u32,
@@ -972,6 +1034,10 @@ impl Shared {
             || self.aborted
             || self.steering_queue.is_empty()
         {
+            return;
+        }
+        if self.native_steering {
+            self.submit(io);
             return;
         }
         if self.active_bridge_calls > 0
@@ -1044,6 +1110,13 @@ impl Shared {
         let guidance: Vec<Message> = self.steering_queue.drain(..).collect();
         let uuid = uuid::Uuid::new_v4().to_string();
         let content: Vec<&str> = guidance.iter().map(|m| m.content.as_str()).collect();
+        if self.native_steering {
+            io.steer(uuid.clone(), content.join("\n\n"));
+            let count = guidance.len();
+            self.live_guidance.push((uuid.clone(), guidance));
+            self.emit("thought", json!({ "type": "steering_submitted", "delivery": "Codex turn", "id": uuid, "count": count }));
+            return;
+        }
         // ponytail: Node restores the batch when the pipe write fails; here a
         // failed write ends the run and the close path returns unacknowledged
         // guidance to the queue, which is where restore would put it.
@@ -1115,12 +1188,15 @@ impl Effects {
 }
 
 /// Per-invocation state the hooks own.
+#[allow(clippy::struct_excessive_bools)] // executeCLI's closure state
 struct Invocation {
     shared: Arc<Mutex<Shared>>,
     host: Arc<dyn WorkerHost>,
     setup: Arc<WorkerSetup>,
     tool: &'static CliTool,
     keep_stdin_open: bool,
+    /// Codex over its app-server.
+    codex_app: bool,
     usage: Usage,
     captured_vendor_id: Option<String>,
     vendor_session_started: bool,
@@ -1450,7 +1526,8 @@ impl RunHooks for Invocation {
         {
             let mut sh = self.lock();
             sh.process_running = true;
-            sh.accepts_live_guidance = self.keep_stdin_open;
+            sh.accepts_live_guidance = self.keep_stdin_open || self.codex_app;
+            sh.native_steering = self.codex_app;
             sh.live_tools.clear();
             sh.seen_live_tools.clear();
             sh.live_turn_active = true;
@@ -1461,6 +1538,21 @@ impl RunHooks for Invocation {
     }
 
     fn before_parse(&mut self, event: &Value, io: &mut RunIo) -> Before {
+        if self.codex_app && event["type"] == STEER_READ {
+            let mut sh = self.lock();
+            if let Some(at) = sh
+                .live_guidance
+                .iter()
+                .position(|(u, _)| event["id"] == **u)
+            {
+                let (id, guidance) = sh.live_guidance.remove(at);
+                sh.turn.messages.extend(guidance);
+                sh.emit("thought", json!({ "type": "steering_delivered", "delivery": "Codex read the message", "id": id }));
+            }
+            drop(sh);
+            self.flush();
+            return Before::Skip;
+        }
         if !self.keep_stdin_open {
             return Before::Parse;
         }
@@ -1546,6 +1638,22 @@ impl RunHooks for Invocation {
     }
 
     fn after_parse(&mut self, event: &Value, io: &mut RunIo) {
+        if self.codex_app {
+            let kind = event["type"].as_str();
+            if matches!(kind, Some("turn.completed" | "turn.failed")) {
+                let mut sh = self.lock();
+                if sh.run_error.is_none() && !sh.steering_queue.is_empty() {
+                    sh.submit(io);
+                } else if sh.run_error.is_some() || sh.live_guidance.is_empty() {
+                    sh.accepts_live_guidance = false;
+                    io.end_stdin();
+                }
+                // Otherwise the next turn has started with what was unread.
+                drop(sh);
+                self.flush();
+            }
+            return;
+        }
         if !self.keep_stdin_open {
             return;
         }
@@ -1864,7 +1972,13 @@ impl CliWorker {
     pub fn present_guidance(&self) -> (Vec<Message>, bool) {
         let mut sh = self.lock();
         if sh.accepts_live_guidance {
-            return (sh.steering_queue.clone(), true);
+            // Native steering puts the message into the turn itself.
+            let shown = if sh.native_steering {
+                Vec::new()
+            } else {
+                sh.steering_queue.clone()
+            };
+            return (shown, true);
         }
         let presented: Vec<Message> = sh.steering_queue.drain(..).collect();
         sh.turn.messages.extend(presented.iter().cloned());
@@ -2739,6 +2853,7 @@ impl CliWorker {
             setup: setup.clone(),
             tool,
             keep_stdin_open: built.keep_stdin_open,
+            codex_app: built.codex_app.is_some(),
             usage: Usage::default(),
             captured_vendor_id: None,
             vendor_session_started: false,
@@ -2814,7 +2929,7 @@ impl CliWorker {
             timeout: (setup.timeout_ms > 0).then(|| Duration::from_millis(setup.timeout_ms)),
             active: self.run_link().map(|l| l.active),
             mask: secrets.clone(),
-            buffer_output: tool.name == "Mistral Vibe",
+            buffer_output: tool.buffers_output(),
         };
         let mut parser =
             CliOutputParser::new(cwd.clone()).with_bridged_tools(|n| matches(&BRIDGED_TOOL, n));
@@ -3187,6 +3302,19 @@ impl Drop for MuseGuard {
 mod tests {
     use super::*;
 
+    /// As Codex 0.180.0 writes it when its session file is gone.
+    #[test]
+    fn a_lost_codex_thread_is_a_dead_session() {
+        let stderr = "Error: thread/resume: thread/resume failed: no rollout found for thread id 01980000-0000-7000-8000-000000000001 (code -32600)";
+        assert!(matches(&DEAD_SESSION, stderr));
+    }
+
+    #[test]
+    fn a_full_codex_context_is_too_long() {
+        let message = "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.";
+        assert!(matches(&PROMPT_TOO_LONG, message));
+    }
+
     #[test]
     fn scratch_rejects_unsafe_bases() {
         let bad = "Managed temporary directory base is not an owned directory";
@@ -3218,6 +3346,35 @@ mod tests {
         assert!(kept[1].contains("2 earlier messages of this conversation are"));
         assert_eq!(kept.last().map(String::as_str), Some("cccc"));
         assert_eq!(bound_cold_history(&parts, 1000), parts);
+    }
+
+    #[test]
+    fn a_limit_in_plain_words_is_read() {
+        let claude = cli_tool_for("cli/claude").unwrap();
+        for text in [
+            "You've hit your session limit · resets 3:45pm",
+            "You've hit your weekly limit · resets Mon 12:00am",
+        ] {
+            assert!(claude.is_quota_error(text), "{text}");
+            assert!(provider_reset_at(text).is_some(), "{text}");
+        }
+        assert!(!claude.is_quota_error("The file hit the size of the screen"));
+        // Wednesday, 14:00 at UTC+1.
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-23T14:00:00+01:00").unwrap();
+        let at = |text: &str| spoken_reset(text, &now).map(iso);
+        for (text, want) in [
+            ("3:45pm", "2026-12-23T14:45:00.000Z"),
+            ("2pm", "2026-12-24T13:00:00.000Z"),
+            ("12am", "2026-12-23T23:00:00.000Z"),
+            ("Mon 12:00am", "2026-12-27T23:00:00.000Z"),
+            ("Oct 27th, 2027 9:20 AM", "2027-10-27T08:20:00.000Z"),
+            ("Jan 2 at 9am", "2027-01-02T08:00:00.000Z"),
+        ] {
+            assert_eq!(at(text).as_deref(), Some(want), "{text}");
+        }
+        for text in ["3pm (America/New_York)", "13pm", "soon", "Feb 30 9am"] {
+            assert_eq!(at(text), None, "{text}");
+        }
     }
 
     #[test]

@@ -44,6 +44,7 @@ The current execution reference is [Agent Architecture](AGENT-ARCHITECTURE.md).
 
 | Doc | What it covers |
 |-----|----------------|
+| [WAYS-TO-WORK.md](WAYS-TO-WORK.md) | Chat, pipeline, to-do, goal or schedule: which one to use for what. |
 | [SPACES.md](SPACES.md) | Personal and shared spaces, access, registration, and personal models. |
 | [MONITORS.md](MONITORS.md) | Scheduled checks and their delivery behavior. |
 | [WORK-PLANS.md](WORK-PLANS.md) | Visible execution plans, proposals, and feedback in web and terminal clients. |

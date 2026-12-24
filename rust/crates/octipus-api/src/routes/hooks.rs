@@ -33,7 +33,7 @@ use crate::schedule_fire::{self, Fire};
 use crate::{AppState, NativeRoute};
 
 #[path = "hooks/rules.rs"]
-pub(super) mod rules;
+pub(crate) mod rules;
 #[path = "hooks/suggestions.rs"]
 mod suggestions;
 #[path = "hooks/webhooks.rs"]
@@ -510,6 +510,9 @@ async fn create_inner(
         return Ok(bad_request(e));
     }
     let tc = Value::Object(trigger_config.clone());
+    if let Some(e) = rules::run_limit_error(&tc) {
+        return Ok(bad_request(e));
+    }
     let watch = rules::check_schedule_watch(&WatchHook {
         trigger,
         trigger_config: &tc,
@@ -571,7 +574,19 @@ async fn update(
         if let Some(e) = rules::role_heartbeat_error(db, owner, trigger, &clean, Some(&id)).await? {
             return Ok(bad_request(e));
         }
-        patch.insert("triggerConfig".into(), Value::Object(clean));
+        let clean = Value::Object(clean);
+        if let Some(e) = rules::run_limit_error(&clean) {
+            return Ok(bad_request(e));
+        }
+        patch.insert("triggerConfig".into(), clean);
+    }
+    if !tc_changed
+        && body.get("isEnabled") == Some(&Value::Bool(true))
+        && let Value::Object(mut config) = existing["triggerConfig"].clone()
+        && config.remove("proposal").is_some()
+    {
+        // Switched on elsewhere: an agent's proposal is accepted with it.
+        patch.insert("triggerConfig".into(), Value::Object(config));
     }
     if tc_changed || body.contains_key("actionConfig") {
         // `after`, with `??` falling back to the stored configs.
@@ -654,7 +669,11 @@ async fn toggle(
         return Ok(not_found());
     }
     let success =
-        sqlx::query("UPDATE hooks SET is_enabled = $1, updated_at = now() WHERE id = $2::uuid")
+        sqlx::query(
+            "UPDATE hooks SET is_enabled = $1, updated_at = now(),
+                trigger_config = CASE WHEN $1 THEN trigger_config - 'proposal' ELSE trigger_config END
+             WHERE id = $2::uuid",
+        )
             .bind(enabled)
             .bind(&id)
             .execute(db)

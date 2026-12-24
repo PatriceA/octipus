@@ -843,7 +843,10 @@ export interface ChatDeliveryMessage {
   outcome: SendOutcome;
   /** Set for `queued`: turns that run before this one (0 = starts now). */
   ahead?: number;
-  /** Why a `refused` was refused, or why `auto`/`restart` queued instead. */
+  /**
+   * Why a `refused` was refused, or why `auto`/`restart` queued instead. On
+   * `steered`: the turn ended as it took the message, which may be unread.
+   */
   reason?: string;
   /** The send's `turnId`, when it carried one. */
   turnId?: string;

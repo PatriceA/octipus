@@ -5,8 +5,11 @@ import { ArrowLeft, ArrowRight, BookOpen, Building2, Check, ClipboardList, Code2
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CompanionState } from '@/components/companion/companion-avatar';
+import { ImportSetup } from '@/components/mcp/import-setup';
 import { api } from '@/lib/api';
+import { promptHref } from '@/lib/prompt-link';
 import type { CompanionAppearance } from '../../../src/shared/companion';
+import { firstTasks } from '../../../src/shared/onboarding/first-tasks';
 import { buildPlan, defaultModulesFor, MODULES_PICKED, requiredModulesFor } from '../../../src/shared/onboarding/plan';
 import { initialAnswers, KEY_PROVIDERS, modelSetupProblem, sectionsFor, storableAnswers, USE_CASES, visibleQuestions } from '../../../src/shared/onboarding/use-cases';
 import type { Answers, AnswerValue, OnboardingProgress, OnboardingState, PlanStep, Question, Section, UseCaseId } from '../../../src/shared/onboarding/types';
@@ -120,6 +123,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const [phase, setPhase] = useState<Phase>('choose');
   const [sectionIndex, setSectionIndex] = useState(0);
   const [useCases, setUseCases] = useState<UseCaseId[]>([]);
+  const [importing, setImporting] = useState(false);
   const [answers, setAnswers] = useState<Answers>({});
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [outcome, setOutcome] = useState<Record<string, { status: StepStatus; message?: string }>>({});
@@ -354,6 +358,13 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
             );
           })}
         </div>
+        {state.isAdmin && (
+          <p className="text-sm text-on-surface-variant">
+            Already using Claude Code, Codex or Cursor?{' '}
+            <button type="button" onClick={() => setImporting(true)} className="text-primary underline">Import your setup</button>
+          </p>
+        )}
+        <ImportSetup open={importing} onClose={() => setImporting(false)} />
         <div className="flex justify-end">
           <button type="button" disabled={useCases.length === 0} onClick={() => start()} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-40">
             Continue <ArrowRight className="w-4 h-4" />
@@ -493,6 +504,8 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const later = Object.values(outcome).filter((r) => r.status === 'skipped').length;
   const revealed = plan.filter((s) => s.kind === 'api' && s.reveal && outcome[s.id]?.status === 'done');
   const ready = USE_CASES.filter((u) => useCases.includes(u.id)).map((u) => READY[u.id]);
+  // From the state read again after the run, so a task only shows once what it needs is there.
+  const tasks = firstTasks(state, useCases);
   const line = failed === 0 && later === 0
     ? `All set! I'm ready to ${ready.length ? ready.join(' and ') : 'help'}. Say hi in the chat whenever you like.`
     : `Mostly done${failed ? `: ${plural(failed, 'step')} didn't work` : ''}${later ? `${failed ? ' and' : ':'} ${later} left for later` : ''}. Run me again any time to finish ${failed + later === 1 ? 'it' : 'them'}.`;
@@ -524,10 +537,26 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
           {revealed.map((s) => <p key={s.id} className="font-mono">{(s as { reveal?: string }).reveal}</p>)}
         </div>
       )}
-      <p className="text-sm text-on-surface-variant">Try asking: “Help me plan my week.” For files and installed programs, choose what Octipus may access in <Link href="/settings?tab=environments" className="text-primary underline">Environments &amp; Access</Link>. Your optional <Link href="/companion" className="text-secondary underline">Companion</Link> can coordinate projects once you choose its model. Background work and permissions stay in <Link href="/settings" className="text-primary underline">Settings</Link>.</p>
+      {tasks.length > 0 && (
+        <div>
+          <h3 className="text-sm font-semibold text-on-surface">Start with a real task</h3>
+          <p className="mt-1 text-xs text-on-surface-variant">Opens a chat with the request filled in. Change it as you like; nothing runs until you send it.</p>
+          <ul aria-label="First tasks" className="mt-2 grid gap-2 @lg:grid-cols-2">
+            {tasks.map((task) => (
+              <li key={task.id}>
+                <Link href={promptHref(task.prompt)} className="block h-full rounded-xl border border-outline-variant/40 p-3 hover:border-primary/60">
+                  <span className="block text-sm font-semibold text-on-surface">{task.title}</span>
+                  <span className="mt-1 block text-xs text-on-surface-variant">{task.prompt}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <p className="text-sm text-on-surface-variant">For files and installed programs, choose what Octipus may access in <Link href="/settings?tab=environments" className="text-primary underline">Environments &amp; Access</Link>. Your optional <Link href="/companion" className="text-secondary underline">Companion</Link> can coordinate projects once you choose its model. Background work and permissions stay in <Link href="/settings" className="text-primary underline">Settings</Link>.</p>
       {answers['models.embedding'] === 'skip' && <p className="text-sm text-on-surface-variant">Document search is left off for now. Add a search model in <Link href="/models" className="text-primary underline">Models</Link> when you need it.</p>}
       <div className="flex flex-wrap gap-3 text-sm">
-        <Link href="/chat" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">Try your first chat</Link>
+        <Link href="/chat" className="rounded-full bg-primary px-4 py-2 font-semibold text-on-primary">{tasks.length > 0 ? 'Ask something else' : 'Try your first chat'}</Link>
         {failed + later > 0 && <button type="button" onClick={() => { setFormProblem(null); setPhase('questions'); setSectionIndex(0); }} className="rounded-full border border-outline-variant px-4 py-2">Change answers</button>}
         {failed + later > 0 && (
           <button type="button" onClick={() => void tryAgain()} className="rounded-full border border-primary/50 px-4 py-2 text-on-surface">Finish the rest</button>

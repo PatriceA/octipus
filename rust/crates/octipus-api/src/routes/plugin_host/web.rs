@@ -36,6 +36,8 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use std::sync::LazyLock;
 
+use crate::AppState;
+
 use super::authz::{Host, Out, run};
 use super::tasks::{body_of, invalid};
 use super::validate as v;
@@ -842,10 +844,14 @@ fn audit_of(url: &str) -> (String, String) {
     (host, super::super::plugin_host::sha256_hex(url))
 }
 
-/// The install's `security.egressPolicy`, judged as `plugin:<name>` on the
+/// The install's `security.egressPolicy`, judged as `subject` on the
 /// `fetch` path; `None` when the policy changes nothing.
-async fn judge_of(h: &Host, plugin: &str, db: sqlx::PgPool) -> Result<Option<PolicyJudge>, ()> {
-    let raw = match h.state.native.as_ref() {
+async fn judge_of(
+    state: &AppState,
+    subject: &str,
+    db: sqlx::PgPool,
+) -> Result<Option<PolicyJudge>, ()> {
+    let raw = match state.native.as_ref() {
         Some(n) => n
             .settings()
             .current()
@@ -859,7 +865,7 @@ async fn judge_of(h: &Host, plugin: &str, db: sqlx::PgPool) -> Result<Option<Pol
     match serde_json::from_value::<EgressPolicy>(raw.clone()) {
         Ok(p) => Ok(PolicyJudge::active(
             p,
-            format!("plugin:{plugin}"),
+            subject.to_owned(),
             "fetch",
             Some(db),
         )),
@@ -868,6 +874,24 @@ async fn judge_of(h: &Host, plugin: &str, db: sqlx::PgPool) -> Result<Option<Pol
         Err(_) if crate::routes::settings_host::egress_policy_active(&raw) => Err(()),
         Err(_) => Ok(None),
     }
+}
+
+/// The hash of a page's article text, for a schedule that watches it: the
+/// same guarded read as `web:read`, without a plugin.
+pub(crate) async fn watched_page(
+    state: &AppState,
+    db: &sqlx::PgPool,
+    user_id: &str,
+    url: &str,
+) -> Result<Value, String> {
+    let judge = judge_of(state, "schedule", db.clone())
+        .await
+        .map_err(|()| "security.egressPolicy does not parse")?;
+    let page = fetch_article(url, judge.as_ref(), user_id, "schedule")
+        .await
+        .map_err(|e| e.message)?;
+    let text = format!("{}\n{}", page.title, page.text_content);
+    Ok(super::sha256_hex(&text).into())
 }
 
 /// `POST /plugin-host/web/read`.
@@ -892,7 +916,7 @@ pub(crate) async fn web_read(h: Host, bytes: Bytes) -> Response {
         details.insert("host".into(), json!(url_host));
         details.insert("urlSha256".into(), json!(sha));
         let plugin = a.grant.plugin.clone();
-        let fetched = match judge_of(&host, &plugin, a.db.clone()).await {
+        let fetched = match judge_of(&host.state, &format!("plugin:{plugin}"), a.db.clone()).await {
             Ok(judge) => {
                 fetch_article(
                     &url,

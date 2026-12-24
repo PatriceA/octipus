@@ -495,7 +495,7 @@ impl CliAgentRun {
     }
 
     fn buffered(&self) -> bool {
-        cli_tool_for(&self.model).is_some_and(|t| t.name == "Mistral Vibe")
+        cli_tool_for(&self.model).is_some_and(super::worker::CliTool::buffers_output)
     }
 
     fn pending_guidance_count(&self) -> usize {

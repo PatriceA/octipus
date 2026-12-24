@@ -8,6 +8,8 @@ export function deliveryActivity(previous: SessionActivity | undefined, message:
   if (message.outcome === 'queued' && (message.ahead ?? 0) > 0) {
     return { ...previous, status: 'queued', ahead: message.ahead, detail: queueDetail(message.ahead!), turnId: message.turnId };
   }
+  // The turn ended just as it took the message: nothing is running to wait for.
+  if (message.outcome === 'steered' && message.reason) return { status: 'stopped', detail: message.reason };
   if (message.outcome === 'steered' && previous?.status === 'queued') return previous;
   return { ...previous, status: 'working', detail: undefined, turnId: message.outcome === 'steered' ? previous?.turnId : message.turnId };
 }

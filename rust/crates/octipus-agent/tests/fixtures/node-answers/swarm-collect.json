@@ -1,0 +1,53 @@
+{
+ "empty and escaped": {
+  "format": [
+   {
+    "collected": "<CollectChildren count=\"0\" />",
+    "single": []
+   },
+   {
+    "collected": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"empty\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n  <output></output>\n</ChildResult>\n</CollectChildren>",
+    "single": [
+     "<ChildResult nodeId=\"empty\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output></output>\n</ChildResult>"
+    ]
+   },
+   {
+    "collected": "<CollectChildren count=\"1\">\n<ChildResult nodeId=\"absent\" status=\"tool_error\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n</ChildResult>\n</CollectChildren>",
+    "single": [
+     "<ChildResult nodeId=\"absent\" status=\"tool_error\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n</ChildResult>"
+    ]
+   },
+   {
+    "collected": {
+     "bytes": 4867,
+     "sha1": "97e9d973899e27df8b6c892cde6d30fd4431093f",
+     "start": "<CollectChildren count=\"20\">\n<ChildResult nodeId=\"unicode-0000\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n  <output>null</output>\n  <notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</no"
+    },
+    "single": [
+     "<ChildResult nodeId=\"unicode-0000\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0001\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0002\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0003\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0004\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0005\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0006\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0007\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0008\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0009\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0010\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0011\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0012\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0013\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0014\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0015\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0016\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0017\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0018\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>",
+     "<ChildResult nodeId=\"unicode-0019\" status=\"ok\" tokens=\"0\" durationMs=\"N\">\n<output>null</output>\n<notes>雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t雪🦀\"\\\n\t</notes>\n</ChildResult>"
+    ]
+   }
+  ],
+  "ledger": [],
+  "detached": []
+ }
+}

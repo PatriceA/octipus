@@ -51,7 +51,7 @@ pub enum CliSignal {
     /// `onVendorReply()`: the vendor answered this run's prompt.
     VendorReply,
     /// `onAllowance({ usedPercent, resetsAt? })`: the vendor's subscription
-    /// allowance (Muse Code); `resetsAt` as `JSON.stringify` prints a `Date`.
+    /// allowance (Muse Code, Claude Code); `resetsAt` as `JSON.stringify` prints a `Date`.
     Allowance(Value),
 }
 
@@ -1018,6 +1018,12 @@ impl CliOutputParser {
                 None
             }
             Some("result") => self.parse_claude_result(event, vendor),
+            Some("rate_limit_event") => {
+                if let Some(a) = event.get("rate_limit_info").and_then(claude_allowance) {
+                    self.signal(CliSignal::Allowance(a));
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -1616,6 +1622,11 @@ impl CliOutputParser {
                     ("isError", Some(json!(false))),
                 ]),
             ),
+            // Codex also reports its own notes here, such as an unknown key in
+            // config.toml; the run goes on.
+            "error" if str_of(item, "severity") == Some("warning") => {
+                self.emit("observation", json!({ "warning": item.get("message") }));
+            }
             "error" => self.codex_error(item.get("message")),
             _ => {}
         }
@@ -1799,6 +1810,24 @@ fn js_number(v: Option<&Value>) -> f64 {
     }
 }
 
+/// A spent subscription from Claude Code's `rate_limit_event`, as
+/// `{ usedPercent, resetsAt? }`. `None` while requests still go through,
+/// also on paid extra usage.
+fn claude_allowance(info: &Value) -> Option<Value> {
+    let status = |k: &str| str_of(info, k);
+    if status("status") != Some("rejected")
+        || status("overageStatus").is_some_and(|s| s.starts_with("allowed"))
+    {
+        return None;
+    }
+    // Unix seconds.
+    let resets = info.get("resetsAt").and_then(Value::as_f64);
+    Some(obj([
+        ("usedPercent", Some(json!(100))),
+        ("resetsAt", resets.map(|s| js_date(s * 1000.0))),
+    ]))
+}
+
 /// `museAllowance`: the fuller of the `window`/`weekly` periods (`snake_case`
 /// from `muse exec`, camelCase from MSP) as `{ usedPercent, resetsAt? }`.
 #[must_use]
@@ -1841,6 +1870,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn claude_reports_a_spent_subscription() {
+        let info = |status: &str, overage: Value| {
+            claude_allowance(&json!({"status": status, "resetsAt": 1_798_040_700,
+                "rateLimitType": "five_hour", "overageStatus": overage}))
+        };
+        assert_eq!(
+            info("rejected", json!("rejected")),
+            Some(json!({"usedPercent": 100, "resetsAt": "2026-12-23T15:45:00.000Z"}))
+        );
+        assert_eq!(info("rejected", json!("allowed")), None);
+        assert_eq!(info("allowed_warning", Value::Null), None);
+    }
+
+    #[test]
     fn hook_trust_warning_matches_both_spellings() {
         assert!(is_codex_hook_trust_warning(
             "WARNING: --dangerously-bypass-hook-trust is enabled. Enabled hooks may run without review for this invocation."
@@ -1878,6 +1921,32 @@ mod tests {
                 json!({"type": "file_change", "path": "/w/a.txt", "action": "edit"})
             );
         }
+    }
+
+    /// As Codex 0.180.0 writes it for an old key in config.toml.
+    #[test]
+    fn a_codex_warning_does_not_fail_the_run() {
+        let note = "Codex is ignoring 1 unrecognized configuration setting. Check for typos or deprecated settings.";
+        let item = |severity: Value| {
+            json!({"type": "item.completed", "item": {
+                "id": "item_0", "type": "error", "message": note, "severity": severity}})
+        };
+        let run = |event: Value| {
+            let mut p = CliOutputParser::new("/w");
+            p.parse(&event, "Codex CLI");
+            p.drain_signals()
+        };
+        let failed = |s: &[CliSignal]| s.iter().any(|s| matches!(s, CliSignal::RunError(_)));
+        let warned = run(item(json!("warning")));
+        assert!(!failed(&warned), "{warned:?}");
+        assert!(
+            warned.iter().any(
+                |s| matches!(s, CliSignal::Emit { kind: "observation", data } if data["warning"] == note)
+            ),
+            "{warned:?}"
+        );
+        assert!(failed(&run(item(json!("error")))));
+        assert!(failed(&run(item(Value::Null))));
     }
 
     #[test]

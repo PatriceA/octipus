@@ -146,15 +146,29 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   // reads the reports (a focus loss ends a drag); everywhere else they are ours.
   const screenReportsFocus = screen === 'alt' && mouse === 'app';
   let attention: Attention | null = null;
+  // The terminal cuts off or reflows what it shows on every size change, but
+  // the renderer draws again only when the size differs from its last frame's.
+  // A window that shrank and grew back before the app looked (a pane zoomed and
+  // unzoomed while it was busy) stayed half blank. So every change draws it all.
+  // Not on the signal `super.start` sends itself to refresh the size: inline,
+  // that would erase what the shell showed before launch.
+  let ownSignal = false;
+  const redraw = (): void => {
+    if (ownSignal) ownSignal = false;
+    else tui.requestRender(true);
+  };
   const terminal = new class extends ProcessTerminal {
     override start(onInput: (data: string) => void, onResize: () => void): void {
       super.start(data => { if (!attention?.observe(data) || screenReportsFocus) onInput(data); }, onResize);
+      ownSignal = process.platform !== 'win32';
+      process.off('SIGWINCH', redraw).on('SIGWINCH', redraw);
       if (!screenReportsFocus) this.write(FOCUS_REPORTING_ON);
       // Inline: wheel reports for the app's own scrolling; Shift+drag stays native selection.
       if (screen === 'inline' && mouse === 'app') setMouseCapture(this, true);
       if (screen === 'alt' && mouse === 'native') this.write(ALTERNATE_SCROLL_ON);
     }
     override stop(): void {
+      process.off('SIGWINCH', redraw);
       if (!screenReportsFocus) this.write(FOCUS_REPORTING_OFF);
       if (screen === 'inline' && mouse === 'app') setMouseCapture(this, false);
       if (screen === 'alt' && mouse === 'native') this.write(ALTERNATE_SCROLL_OFF);

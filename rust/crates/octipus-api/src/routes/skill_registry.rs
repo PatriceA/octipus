@@ -1545,8 +1545,8 @@ mod tests {
         )
     }
 
-    /// Acceptance: the Rust snapshot equals Node's `loadExternalSkills` on
-    /// the same tree (ids, sources, contents), and every source id resolves
+    /// Acceptance: the Rust snapshot equals the one saved from Node's
+    /// `loadExternalSkills` for this tree (ids, sources, contents), and every source id resolves
     /// to its skill.
     #[test]
     fn node_loader_parity() {
@@ -1559,27 +1559,11 @@ mod tests {
             dirs: dirs.clone(),
             enabled: true,
         });
-        // The frozen Node reference (conformance/scripts/node-reference.sh) and its copy of the peer.
-        let root = std::env::var_os("OCTIPUS_NODE_REFERENCE").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../conformance/node-reference"),
-            std::path::PathBuf::from,
+        let node: Value = crate::saved::saved("skills", "mounted folders");
+        assert_eq!(
+            crate::saved::stable(&rust_json(&snap), &dir.path().to_string_lossy()),
+            node
         );
-        let out = std::process::Command::new(root.join("node_modules/.bin/tsx"))
-            .arg(root.join("rust/crates/octipus-api/tests/skills_snapshot_peer.ts"))
-            .args([&cwd, &home, &serde_json::to_string(&dirs).unwrap()])
-            .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-            .env("HOME", &home)
-            .env("LOG_LEVEL", "error")
-            .output()
-            .expect("the repository's node_modules (tsx) is required");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let node: Value = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
-        assert_eq!(rust_json(&snap), node);
 
         let ids: Vec<&str> = snap.skills.iter().map(|s| s.id.as_str()).collect();
         assert!(

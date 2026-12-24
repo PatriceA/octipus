@@ -32,6 +32,7 @@ pub mod gateway;
 mod host_schema;
 mod install_host;
 pub(crate) mod learning;
+mod limit_wait;
 pub mod listen_tick;
 pub(crate) mod meta_tools;
 mod monitor_delivery;
@@ -52,8 +53,15 @@ pub mod reminders;
 pub mod repo_graph;
 mod root_tools;
 mod routes;
+/// Node's saved answers, for the tests in this crate.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 pub mod schedule_actions;
 pub mod schedule_fire;
+mod schedule_guard;
+mod schedule_watch;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;

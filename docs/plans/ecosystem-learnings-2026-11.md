@@ -37,18 +37,19 @@ status in the session list and launcher (#644, #648).
 
 | Item | Status | Where it stands |
 |---|---|---|
-| A1 usage-limit wait | Partial (base) | Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
+| A1 usage-limit wait | Done for conversations; pipelines still resume on approval | A one-shot `time` monitor continues the chat after the reset (`octipus-api/src/limit_wait.rs`, [MONITORS.md](../MONITORS.md#waiting-for-a-usage-limit)). Before: Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
 | A2 cache-timed compaction | Not started | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
-| A3 schedule gates | **Regressed in the port** | `octipus-api/src/schedule_fire.rs:17-18`: a schedule `watch` is not probed and the run always goes ahead. Watch kinds are only validated (`routes/hooks/rules.rs:99`). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
+| A3 schedule gates | Done | Watch probing, `command` checks, closing lines, pause after failures, optional daily limit (`octipus-api/src/schedule_watch.rs`, `schedule_guard.rs`; [HOOKS.md](../HOOKS.md#watch)). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Partial | Studio characters with frames for working, listening and waiting (`web/components/companion/companion-avatar.tsx`, `web/public/desktop-companion/`); reduced motion and hidden tabs honoured; `followPointer` still unused; no beats, blink, shared clock or per-state pictures |
 | B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
 | B3 approvals from the tray | Partial | Animated tray icon (`web/src-tauri/src/companion.rs`), no approvals in its menu; the in-window companion is not always on top |
 | B4–B6 | Not started | Suggestions are still a static list (`octipus-api/src/routes/hooks/suggestions.rs`); the away digest exists (`web/components/dashboard/away-digest.tsx`) |
-| C1–C7 | Not started | MCP clients use static headers (`octipus-tools/src/mcp_client/config.rs:140-255`); inline UI exists for C3 (`web/components/chat/inline-ui/`); no deep links, ICS feed, Discord or Mattermost |
+| C1–C5, C7 | Not started | MCP clients use static headers (`octipus-tools/src/mcp_client/config.rs:140-255`); inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
+| C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
 | E1–E5 | Not started | |
-| F2 Codex app-server | Not started | Root runs use `codex exec --json` (`cli_agent/args.rs:769-773`) |
+| F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
 | F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
@@ -58,8 +59,8 @@ status in the session list and launcher (#644, #648).
 
 Found in the check and not in the known-issues register:
 
-1. **Schedule `watch` probing is gone** (A3 above). Restore it before adding a
-   `command` kind.
+1. **Schedule `watch` probing was gone** (A3 above). Restored; the `command`
+   kind can build on it.
 2. **OpenTelemetry export is gone.** Node 0.8.0 exported OTLP traces
    (`docs/OBSERVABILITY.md` at `v0.8.0`, "Tracing (OpenTelemetry)"); the Rust
    backend has no OTLP code and the doc now covers Prometheus only. The
@@ -98,7 +99,7 @@ server with a web client (Orca #4280, #10687), Telegram/Teams/WhatsApp
 channels (Orca users still ask), Tauri instead of Electron (Orca's memory and
 GPU leaks #19831, #38108, #42961), Docker execution environments, explicit
 and explicit send modes (`auto | queue | steer | restart`). Schedule gates
-for url/file/tasks/inbox/github_prs existed in Node but were not ported (A3).
+for url/file/tasks/inbox/github_prs (A3).
 
 ---
 
@@ -148,6 +149,33 @@ Change:
 3. Record the estimated saving in spend budgets; setting per session and
    global (OpenBot #10521, #9309 ask for a per-agent threshold).
 
+Status, 2026-12-23: step 1 is a query, not new logging. `cost_log` and `agents`
+already hold every turn's start, end and cache tokens, so
+`scripts/measure-cache-expiry.sql` reads up to 90 days back. Only CLI sessions
+can profit: Octipus compacts its own chats at 64k tokens at the latest
+(`COMPACTION_TRIGGER_MAX_TOKENS`), below the 100k threshold.
+
+Decide with the query's output. Compacting a context of `K` tokens before the
+cache expires costs one cached read and a summary, about `0.05 K + 5 S`, counted
+in input tokens. It saves `w (K - R)` if the chat is continued after the expiry,
+where `R` is what remains, and nothing if it is not. `w` is the cache write
+price: 2 for the 1 h cache, 1.25 for 5 min. Claude Code uses the 1 h cache on a
+subscription within its plan, and 5 min with an API key or on extra usage
+([Claude Code](https://code.claude.com/docs/en/prompt-caching),
+[prices](https://platform.claude.com/docs/en/build-with-claude/prompt-caching),
+read 2026-12-23; a cached read costs 0.05 on Opus and Sonnet 5.5 and 5.6, 0.1 on
+most older models). With `S` = 3k and `R` = 10k:
+
+| Context | 1 h cache: pays if continued more often than | 5 min cache |
+|---|---|---|
+| 50k | 22 % | 35 % |
+| 100k | 11 % | 18 % |
+| 200k | 7 % | 11 % |
+
+Build step 2 only if chats writing 100k or more on return are frequent, and
+`percent_continued` is clearly above the limit: a compacted chat also loses
+detail, which the table does not count.
+
 Effort: low.
 
 ### A3. Cheap gates before scheduled AI runs
@@ -157,14 +185,20 @@ Seen in: Orca `--precheck`, OpenMausBot proactive routines, OpenBot
 
 Exists: the Companion report gate and a once-per-streak `schedule_failed`
 notice (`octipus-api/src/schedule_fire.rs:10`). The schedule `watch` sources
-(url, file, tasks, inbox, github_prs) are validated
-(`routes/hooks/rules.rs:99`) but, since the port, never probed
-(`schedule_fire.rs:17-18`).
+(url, file, tasks, inbox, github_prs) skip a run that has nothing new
+(`octipus-api/src/schedule_watch.rs`).
 
 Change:
-0. **Restore watch probing** in `schedule_fire.rs`, so an unchanged source
+0. *Done.* **Restore watch probing** in `schedule_fire.rs`, so an unchanged source
    skips the run again, as it did in Node 0.8.0, and update `docs/HOOKS.md`
    ("Watch") with it.
+As built (2026-12-23): `command` runs through the owner's shell tool instead of the
+task queue's bare `sh`, so permissions and the sandbox apply. Step 2 is a closing
+line (`TASK_FAILED: …`, `NO_UPDATE`) instead of two tools: it works with every model
+and costs no tool definitions. `NO_UPDATE` is opt-in, and so is the daily limit: a
+default of 24 would silently stop a half-hourly schedule. Companion keeps its own
+report gate.
+
 1. New watch kind `command`. Reuse the task queue's `command` wake gate
    (`octipus-api/src/task_queue.rs`) for the evaluation: runs in the schedule's execution environment,
    non-zero exit records `skipped_precheck`, no tokens spent.
@@ -855,7 +889,7 @@ Effort: medium.
 ### G4. One map of the ways to get work done, and promote actions
 
 Change:
-1. A decision table in the docs and in the app's help:
+1. *Done.* A decision table in the docs and in the app's help:
 
    | You want | Use |
    |---|---|

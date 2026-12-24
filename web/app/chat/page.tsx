@@ -39,7 +39,9 @@ import { PaneNavigation } from '@/compat/next/pane-navigation';
 import { launcherSessionsKey, launcherSessionsQuery, useLauncherSessions } from '@/components/desktop/launcher-sessions';
 import MonitorPanel from '@/components/chat/monitor-panel';
 import LearningPanel from '@/components/chat/learning-panel';
+import { HandOver } from '@/components/chat/hand-over';
 import DistillNudge from '@/components/chat/distill-nudge';
+import { ScheduleProposal } from '@/components/chat/schedule-proposal';
 import WorkPlanPanel from '@/components/chat/work-plan-panel';
 import ContextPanel from '@/components/chat/context-panel';
 import { ChatActivityDetails, ChatActivityStrip, type SessionActivity } from '@/components/chat/activity-strip';
@@ -49,6 +51,7 @@ import { GlobalPermissionBanner } from '@/components/global-permission-banner';
 import { useVoiceRealtime } from '@/hooks/useVoiceRealtime';
 import type { VoiceStatus } from '@/lib/types/voice';
 import { fetchPersistedAgentEvents } from '@/hooks/useAgentEvents';
+import { linkDraft } from '@/lib/prompt-link';
 import { api, ApiError, getApiUrl } from '@/lib/api';
 import { mediaFromAttachments, mediaFromResult } from '@/lib/turn-media';
 import { useModuleOn, usePageOn } from '@/lib/modules';
@@ -192,6 +195,8 @@ export default function ChatPage() {
   const sessionParam = search.get('session');
   const newSessionParam = search.get('new');
   const requestedTool = search.get('tool');
+  const linkPrompt = search.get('prompt');
+  const linkSkill = search.get('skill');
   const companionChat = useCompanionChat();
   const [toolSelection, setToolSelection] = useState<{ sessionId: string; tool: SessionTool } | null>(null);
   const toolsButton = useRef<HTMLButtonElement>(null);
@@ -789,6 +794,12 @@ export default function ChatPage() {
       if (message.sessionId === activeSessionId) void loadSessionMessages(message.sessionId);
     } else if (message.type === 'chat.delivery') {
       if (message.sessionId === activeSessionId) changeActivity(message.sessionId, previous => deliveryActivity(previous, message));
+      if (message.outcome === 'steered' && message.reason) {
+        const text = message.reason;
+        if (message.sessionId === activeSessionId) setIsLoading(false);
+        updateSessionState(message.sessionId, prev => ({ ...prev, messages: [...prev.messages,
+          { id: `unconfirmed-${message.turnId ?? Date.now()}`, role: 'system', content: text, timestamp: new Date() }] }));
+      }
       clearPendingDraft(message.sessionId);
       // The server took this tab's send (steered, queued, started): a later
       // error frame is not its refusal. Other events of the session are not
@@ -2019,6 +2030,24 @@ export default function ChatPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSessionId, destinationReady, requestedTool, sessionParam]);
 
+  // A link's text goes into the composer of the conversation it opened, once,
+  // and leaves the address so that a reload does not add it again.
+  const insertedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (linkPrompt === null && linkSkill === null) { insertedLink.current = null; return; }
+    if (!destinationReady || !activeSessionId || activeSessionId !== sessionParam || showNewSessionDialog || !composerRef.current) return;
+    const key = JSON.stringify([activeSessionId, linkPrompt, linkSkill]);
+    if (insertedLink.current === key) return;
+    insertedLink.current = key;
+    const draft = linkDraft(linkPrompt, linkSkill);
+    if (draft) composerRef.current.insertLink(draft);
+    const next = new URLSearchParams(search);
+    next.delete('prompt');
+    next.delete('skill');
+    router.replace(`/chat?${next}`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId, destinationReady, linkPrompt, linkSkill, sessionParam, showNewSessionDialog]);
+
   // Interactive answers of the open conversation (src/shared/inline-ui):
   // how a block is fetched, and what its buttons do. Stable across renders
   // (the handlers read the latest `sendMessage` through a ref).
@@ -2152,6 +2181,9 @@ export default function ChatPage() {
 
         {/* Prompt input */}
         <div className="session-composer order-3 shrink-0">
+          {activeSessionId && !remoteWorkspace && (
+            <ScheduleProposal key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} />
+          )}
           {attachedFiles.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-1.5">
             {attachedFiles.map(file => <span key={file.path} title={file.path}
               className="flex items-center gap-1 rounded-full border border-outline-variant/30 bg-surface-container-high px-2 py-0.5 text-xs text-on-surface-variant">
@@ -2228,6 +2260,8 @@ export default function ChatPage() {
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
+        {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} workspaceKind={activeWorkspace?.kind}
+          running={isLoading} onSend={text => { closeTools(); void sendMessage(text); }} />}
         {tool === 'learning' && <>
           <DistillNudge key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} hidden={isLoading} />
           <LearningPanel sessionId={activeSessionId} />

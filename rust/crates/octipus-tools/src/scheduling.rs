@@ -36,7 +36,16 @@ const PERMISSIONS: &[Permission] = &[
         default_level: Level::Ask,
         dangerous: false,
     },
+    Permission {
+        action: "propose",
+        description: "Offer a schedule in the chat; nothing runs until you accept it",
+        default_level: Level::Allow,
+        dangerous: false,
+    },
 ];
+
+/// Most proposals a user can have open at once.
+const MAX_PROPOSALS: i64 = 10;
 
 /// A hook row as Drizzle hands it to the handler (timestamps as `Date` JSON).
 const ROW: &str = r#"json_build_object(
@@ -50,7 +59,7 @@ const ROW: &str = r#"json_build_object(
 /// `SERVER_TRIGGER_CONFIG_KEYS` (src/db/schema/hooks.ts): kept from the
 /// stored row on an update, never taken from the caller.
 const SERVER_KEYS: &str = "'heartbeatDayKey', 'heartbeatRunsToday', 'heartbeatSeen', \
-    'heartbeatPermissionNotified', 'heartbeatInFlightUntil', 'heartbeatInFlightToken', 'watchState'";
+    'heartbeatPermissionNotified', 'heartbeatInFlightUntil', 'heartbeatInFlightToken', 'watchState', 'runState'";
 
 /// The `scheduling` group on a database pool. Handlers run on the blocking
 /// pool (see `middleware::run_handler`) and block on the runtime there.
@@ -149,6 +158,49 @@ fn handlers() -> Vec<Handler> {
                     "Enable the hook immediately",
                     false,
                     Some(json!(true)),
+                ),
+            ],
+        ),
+        h(
+            "propose_schedule",
+            "Offer the user a schedule they did not ask for, when the conversation shows work that recurs or that they owe someone later. A card in the chat lets them accept, change the time or decline; nothing runs before that. Offer once, and not again after a no. When the user asks for a schedule or reminder, use create_hook.",
+            "propose",
+            &[
+                ("name", "string", "Short name of the job", true, None),
+                (
+                    "kind",
+                    "string",
+                    "reminder (a message to the user) or agent (you do the task and report)",
+                    true,
+                    None,
+                ),
+                (
+                    "text",
+                    "string",
+                    "The reminder's message, or the complete task for the agent, which will not see this conversation",
+                    true,
+                    None,
+                ),
+                (
+                    "reason",
+                    "string",
+                    "One sentence for the user: what in the conversation this is for",
+                    true,
+                    None,
+                ),
+                (
+                    "cron_expression",
+                    "string",
+                    "For recurring work, five fields (e.g. \"0 9 * * 1\")",
+                    false,
+                    None,
+                ),
+                (
+                    "at",
+                    "string",
+                    "For one time: ISO 8601 with offset (e.g. \"2026-12-24T09:00:00+01:00\")",
+                    false,
+                    None,
                 ),
             ],
         ),
@@ -418,6 +470,99 @@ impl Scheduling {
         }))
     }
 
+    /// A schedule that is switched off and carries `triggerConfig.proposal`,
+    /// which the conversation shows as a card. Accepting it is the user's own
+    /// `PATCH /api/hooks/{id}`; there is no way to accept it from here.
+    async fn propose_schedule(
+        &self,
+        args: &Map<String, Value>,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let refuse = |why: &str| Ok(json!({ "error": why }));
+        if !ctx.root || !is_uuid(&ctx.session_id) {
+            return refuse("Only the agent the user is talking to can propose a schedule.");
+        }
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+        };
+        let (Some(name), Some(task), Some(reason)) = (text("name"), text("text"), text("reason"))
+        else {
+            return refuse("name, text and reason are needed.");
+        };
+        let (action, action_config) = match text("kind") {
+            Some("reminder") => (
+                "notify",
+                json!({"notifyOwner": true, "notifyMessage": task}),
+            ),
+            Some("agent") => (
+                "spawn_agent",
+                json!({"agentPrompt": task, "orchestrated": true, "notifyOwner": true}),
+            ),
+            _ => return refuse("kind is reminder or agent."),
+        };
+        let proposal = json!({"sessionId": ctx.session_id, "reason": reason});
+        let (config, next, max) = match (text("cron_expression"), text("at")) {
+            (Some(cron), None) => {
+                let Some(next) = next_cron(cron).filter(|_| cron.split_whitespace().count() == 5)
+                else {
+                    return refuse("cron_expression needs five valid fields.");
+                };
+                let config = json!({"cronExpression": cron, "proposal": proposal});
+                (config, next, None)
+            }
+            (None, Some(at)) => {
+                let Some(next) = js_date(&json!(at)) else {
+                    return refuse("at needs a date and time with an offset.");
+                };
+                if DateTime::parse_from_rfc3339(&next).is_ok_and(|t| t <= Utc::now()) {
+                    return refuse("at is in the past.");
+                }
+                let config = json!({"scheduledAt": next, "proposal": proposal});
+                (config, next, Some(1_i32))
+            }
+            _ => return refuse("Give either cron_expression or at."),
+        };
+        let (here, all): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE trigger_config->'proposal'->>'sessionId' = $2), count(*)
+             FROM hooks WHERE user_id = $1::uuid AND NOT is_enabled AND trigger_config ? 'proposal'",
+        )
+        .bind(&ctx.user_id)
+        .bind(&ctx.session_id)
+        .fetch_one(&self.db)
+        .await
+        .map_err(|e| db_failure(&e))?;
+        if here > 0 {
+            return refuse("The user has not answered the last proposal in this conversation yet.");
+        }
+        if all >= MAX_PROPOSALS {
+            return refuse("The user has too many unanswered proposals.");
+        }
+        sqlx::query(
+            "INSERT INTO hooks (user_id, name, description, trigger, trigger_config, action,
+                action_config, is_enabled, max_executions, next_run_at)
+             VALUES ($1::uuid, $2, $3, 'schedule', $4::jsonb, $5::action_type, $6::jsonb, false, $7,
+                $8::timestamptz)",
+        )
+        .bind(&ctx.user_id)
+        .bind(name)
+        .bind(reason)
+        .bind(config.to_string())
+        .bind(action)
+        .bind(action_config.to_string())
+        .bind(max)
+        .bind(next)
+        .execute(&self.db)
+        .await
+        .map_err(|e| db_failure(&e))?;
+        Ok(json!({
+            "proposed": true,
+            "message": "The user sees a card for this below the conversation. It is not scheduled; do not say that it is.",
+        }))
+    }
+
     #[allow(clippy::too_many_lines)] // one branch per Node field, in Node's order
     async fn update_hook(
         &self,
@@ -502,6 +647,7 @@ impl Scheduling {
                 "heartbeatInFlightUntil",
                 "heartbeatInFlightToken",
                 "watchState",
+                "runState",
             ] {
                 c.remove(key);
             }
@@ -595,7 +741,10 @@ impl Scheduling {
         };
         let enabled = &args["enabled"];
         sqlx::query(
-            "UPDATE hooks SET is_enabled = ($1::jsonb #>> '{}')::boolean, updated_at = now() WHERE id = $2::uuid",
+            "UPDATE hooks SET is_enabled = ($1::jsonb #>> '{}')::boolean, updated_at = now(),
+                trigger_config = CASE WHEN ($1::jsonb #>> '{}')::boolean
+                    THEN trigger_config - 'proposal' ELSE trigger_config END
+             WHERE id = $2::uuid",
         )
         .bind(param(enabled))
         .bind(existing["id"].as_str().unwrap_or_default())
@@ -622,6 +771,7 @@ impl Scheduling {
         match name {
             "list_hooks" => self.list_hooks(ctx).await,
             "create_hook" => self.create_hook(args, ctx).await,
+            "propose_schedule" => self.propose_schedule(args, ctx).await,
             "update_hook" => self.update_hook(args, ctx).await,
             "delete_hook" => self.delete_hook(args, ctx).await,
             "toggle_hook" => self.toggle_hook(args, ctx).await,

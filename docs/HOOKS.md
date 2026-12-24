@@ -302,6 +302,24 @@ The **Calendar tab** in the Hooks & Tasks page shows a weekly grid of scheduled 
 - Navigate weeks with arrow buttons, "Today" resets to current week
 - Server timezone is displayed for reference
 
+### Proposed schedules
+
+When you ask for a schedule or reminder, the agent creates it (with your
+approval, as the `write` action of the Scheduling tool asks by default). When
+you did not ask, but the conversation shows recurring work or something you owe
+later, it may only **offer** one with `propose_schedule`. A card above the
+message box then shows the reason, the time, the full task or message, where
+the result goes and what the job may do:
+
+- **Schedule** switches it on at the time shown. **Change** picks another time.
+- **No thanks** deletes it.
+
+Until then the schedule exists switched off, marked **proposed** in Hooks &
+Tasks, and never runs. An offer gives the agent no way around `write`:
+switching any hook on is that action. Only the agent you talk to can make one, with one open offer per conversation and ten in
+total. To get no offers, set **propose** of the Scheduling tool to deny in the
+tool permissions.
+
 ### Schedule-Specific Fields
 
 | Field | Purpose |
@@ -310,6 +328,8 @@ The **Calendar tab** in the Hooks & Tasks page shows a weekly grid of scheduled 
 | `triggerConfig.scheduledAt` | ISO 8601 datetime (for one-time tasks) |
 | `triggerConfig.timezone` | Timezone (default: UTC) |
 | `triggerConfig.watch` | Sources the run depends on (see [Watch](#watch)) |
+| `triggerConfig.maxRunsPerDay` | At most this many runs in 24 hours (optional; no limit without it) |
+| `actionConfig.quietWhenNothingNew` | The agent may end a run without a message (see [How a run ends](#how-a-run-ends)) |
 | `nextRunAt` | Computed next execution time |
 | `lastError` | Last execution error (null on success) |
 
@@ -345,10 +365,20 @@ starts and fails, that failure notifies as usual.
 ### Watch
 
 A recurring schedule whose action is an orchestrated `spawn_agent` turn may
-name the sources it depends on in `triggerConfig.watch` (at most 5). The API
-validates the list and stores it with the hook. The Rust scheduler does not
-probe these sources: every scheduled run goes ahead, and no run is recorded
-as `skipped`.
+name the sources it depends on in `triggerConfig.watch` (at most 5). Before
+each scheduled run the scheduler reads them **without a model call** and
+hashes what it read, together with the hook's action config, into a
+fingerprint (`rust/crates/octipus-api/src/schedule_watch.rs`). The run is
+**skipped** only when
+
+1. every source was read,
+2. the fingerprint equals the one the previous run recorded, and
+3. that previous run confirmed success (the turn reported `outcome:
+   "success"`; a refusal does not).
+
+A skipped run starts no agent and spends no tokens. The execution log records
+it as `status: "skipped"` with `result.reason: "unchanged"`; it does not touch
+`lastError` and is not a failure.
 
 ```json
 {
@@ -366,17 +396,51 @@ as `skipped`.
 }
 ```
 
-| `kind` | Names |
+| `kind` | Reads |
 |--------|-------|
-| `url` (`url`) | A public http(s) page |
-| `file` (`path`) | A file or directory in the owner's workspace |
-| `tasks` | The owner's personal task board |
-| `inbox` | Recent inbox mail; needs the `inbox` module and a connected mailbox |
-| `github_prs` | Open pull requests by the token's user whose checks are failing |
+| `url` (`url`) | A public HTML page (5 MB at most): the hash of its title and article text, through the SSRF guard and the egress policy |
+| `file` (`path`) | A file or directory in the owner's workspace. A file up to 5 MB by content, a larger one by size and modification time; a directory by its entries' names, sizes and times (not recursive, at most 1000). A missing path is an observation too |
+| `command` (`command`) | Its exit code: 0 runs, 1 to 125 skips. See below |
+| `tasks` | The owner's personal task board: count and latest update |
+| `inbox` | The ids of the inbox mail of the last 3 days (Gmail's bulk tabs excluded); needs the `inbox` module and a connected mailbox |
+| `github_prs` | Open pull requests by the token's user whose checks are failing, through the server's `gh`; admins only, and a DENY on `github/read` wins |
 
 In the web editor this is the **Watch** list of a recurring agent schedule:
-one source per line (`url https://…`, `file reports/today.md`, `tasks`,
-`inbox`, `github_prs`).
+one source per line (`url https://…`, `file reports/today.md`,
+`command test -s inbox.csv`, `tasks`, `inbox`, `github_prs`).
+
+A `command` is a check of its own. It runs before the other sources are read,
+through the owner's shell tool: with the owner's permissions and execution
+environment, unattended, for at most 60 seconds. If it ends with a code from 1
+to 125, the run is skipped and logged with `result.skipped: "precheck"`. With
+code 0 the other sources decide; if there are none, the run goes ahead. A
+command that is refused, not found or killed says nothing about the task, so
+the run goes ahead.
+
+Nobody can answer an approval request at that time. A command that would ask
+first, as shell commands do by default, is therefore refused. Allow it first on
+the **Tools** page or, for one command and a limited time, under **Permissions**
+(tool `shell`, action `execute`, scope **Command pattern**).
+
+**Run now** (the test button) always runs.
+
+- **Unavailable is never unchanged.** A source that fails, takes longer than
+  20 seconds, is switched off or is not connected makes the run go ahead, and
+  that run leaves no fingerprint to compare the next one with.
+- A source that stays unreadable for 10 minutes or more is reported once, as an
+  in-app notification. A single blip is not.
+- The first run, a run after a failed, refused or interrupted one, a run while
+  another is in progress, and a run after an edit of the prompt or the watch
+  list always go ahead.
+- The fingerprint is read again **after** a successful run, so what the run
+  itself wrote to a watched source is no change next time. A change someone
+  else made while it ran is absorbed too.
+- The hook's own gates (cooldown, max executions, conditions, deactivated
+  owner) come first: a hook they decline is not probed.
+- A skip is decided on what is watched. A prompt that also depends on something
+  else, such as the date or another site, misses those changes.
+- A page that builds its content with JavaScript or changes its text on every
+  request is read as such; there is no selector.
 
 Validation (`rust/crates/octipus-api/src/routes/hooks/rules.rs`):
 
@@ -388,8 +452,34 @@ Validation (`rust/crates/octipus-api/src/routes/hooks/rules.rs`):
 - Editing only the action of a hook whose stored watch it can no longer carry
   (turning off "Route through rootAgent", say) is refused; a hook whose stored
   watch was already ineligible stays editable.
-- `triggerConfig.watchState` is written only by the server; the API drops a
-  value sent by a client.
+- `triggerConfig.watchState` (fingerprint, `running` / `success` / `failed` /
+  `unconfirmed`, run id) is written only by the server; the API drops a value
+  sent by a client. Of two overlapping runs only the later one records it.
+
+### How a run ends
+
+A scheduled agent run (`spawn_agent` with `orchestrated: true`) is told how to
+close its answer. The closing line is removed before the answer is sent or
+logged.
+
+- `TASK_FAILED: <why>`: the agent answered but could not do the task. The run
+  counts as failed, with the reason in `lastError`, and you are told once per
+  streak.
+- `NO_UPDATE`: there is nothing new to say, so nothing is sent to your linked
+  channels. Only offered with **Send nothing when there is nothing new**
+  (`actionConfig.quietWhenNothingNew`), which is off by default.
+
+### Pause after failures
+
+A recurring `spawn_agent` schedule that fails waits before it asks a model
+again: 15 minutes after the first failure, then 30 minutes, 1 hour, 2 hours and
+at most 4 hours. Schedules that run less often than that do not notice it. A
+success or an edit of the action ends the pause, and **Run now** ignores it. The
+log shows `result.skipped: "backoff"` with the time it ends.
+
+`triggerConfig.maxRunsPerDay` limits the runs of a recurring schedule in any 24
+hours, if you set it. Runs above it are logged as `result.skipped:
+"daily_limit"`. Several skips in a row for the same reason make one log entry.
 
 ### Cron Expression Format
 

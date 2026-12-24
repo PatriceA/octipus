@@ -480,7 +480,7 @@ async fn model_row(pool: &PgPool, fake: &FakeProvider, name: &str, hosting: &str
     .unwrap();
 }
 
-async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
+pub(super) async fn setting(pool: &PgPool, key: &str, value: &str, kind: &str) {
     sqlx::query(
         "INSERT INTO settings (key, value, value_type, category) VALUES ($1, $2, $3, 'test')
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
@@ -1924,4 +1924,51 @@ async fn a_model_that_cannot_chat_is_refused() {
     drop(fake);
     pool.close().await;
     drop(pg);
+}
+
+/// An agent's offer (`propose_schedule`) ends when its owner switches it on,
+/// through the card, Hooks & Tasks or a plain toggle.
+#[tokio::test]
+async fn switching_a_proposed_schedule_on_accepts_it() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = router(Arc::new(
+        AppState::new(None, None)
+            .unwrap()
+            .with_dark_groups(vec!["hooks".into()])
+            .with_native(Native::new(pool.clone(), Env::default())),
+    ));
+    for (method, path, body) in [
+        ("PATCH", "", json!({"isEnabled": true})),
+        ("POST", "/toggle", json!({"enabled": true})),
+        (
+            "PATCH",
+            "",
+            json!({"isEnabled": true, "triggerConfig": {"cronExpression": "0 9 * * 1"}, "maxExecutions": null}),
+        ),
+    ] {
+        let id: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO hooks (user_id, name, trigger, trigger_config, action, action_config, is_enabled)
+             VALUES ('{ALICE}', 'offer', 'schedule',
+                '{{\"cronExpression\": \"0 9 * * 1\", \"proposal\": {{\"sessionId\": \"s\", \"reason\": \"r\"}}}}',
+                'notify', '{{}}', false) RETURNING id::text"
+        )))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // A stranger can neither accept nor decline it.
+        let url = format!("/api/hooks/{id}{path}");
+        let (_, refused) = send(&app, method, &url, "bob", body.clone()).await;
+        assert_eq!(refused, json!({"error": "Hook not found"}));
+        let (status, answer) = send(&app, method, &url, "alice", body).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let row: (bool, String) = sqlx::query_as(
+            "SELECT is_enabled, trigger_config::text FROM hooks WHERE id = $1::uuid",
+        )
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(row, (true, r#"{"cronExpression": "0 9 * * 1"}"#.into()));
+    }
 }

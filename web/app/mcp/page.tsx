@@ -32,6 +32,7 @@ import { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure } from '../../../
 
 import type { MCPServerSummary as MCPServer } from '../../../src/shared/mcp-config';
 import { ServerEditor } from '@/components/mcp/server-editor';
+import { ImportSetup } from '@/components/mcp/import-setup';
 
 interface MCPTool {
   name: string;
@@ -408,6 +409,7 @@ export default function MCPPage() {
   const pageOn = usePageOn();
   const canManage = !!user?.isAdmin;
   const [showAdd, setShowAdd] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -533,13 +535,21 @@ export default function MCPPage() {
         title="MCP servers"
         description="Connect external tools and services for Octipus agents to use through MCP."
         actions={(
-          <button
-            onClick={() => setShowAdd(true)}
-            className="px-4 py-2 bg-primary text-on-primary cursor-pointer rounded-lg hover:bg-primary-dim flex items-center gap-2"
-          >
-            <Plus className="w-4 h-4" />
-            Add Server
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={() => setShowImport(true)}
+              className="px-4 py-2 border border-outline-variant text-on-surface cursor-pointer rounded-lg hover:bg-surface-container-high"
+            >
+              Import
+            </button>
+            <button
+              onClick={() => setShowAdd(true)}
+              className="px-4 py-2 bg-primary text-on-primary cursor-pointer rounded-lg hover:bg-primary-dim flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              Add Server
+            </button>
+          </div>
         )}
       />
 
@@ -711,6 +721,7 @@ export default function MCPPage() {
       </div>
 
       {editing && <ServerEditor serverId={editing} onClose={() => setEditing(null)} onSaved={() => void queryClient.invalidateQueries({ queryKey: ['mcp-servers'] })} />}
+      <ImportSetup open={showImport} onClose={() => setShowImport(false)} />
       <AddServerModal
         open={showAdd}
         onClose={() => setShowAdd(false)}

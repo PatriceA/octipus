@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
+use octipus_tools::cli_agent::codex_app::CodexLaunch;
 use octipus_tools::cli_agent::{
     BuildEnv, BuildRequest, BuiltCommand, CliConnection, CliOutputParser, CliSettings, McpLaunch,
-    RunResult, RunSpec, build, run_cli,
+    NamedServer, RunResult, RunSpec, build, run_cli,
 };
 
 fn spec(root: &std::path::Path, script: &str) -> RunSpec {
@@ -22,6 +23,7 @@ fn spec(root: &std::path::Path, script: &str) -> RunSpec {
             cwd: None,
             cleanup_paths: vec![],
             muse_turn: None,
+            codex_app: None,
         },
         base_env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         workspace_cwd: root.into(),
@@ -213,8 +215,15 @@ fn benchmark_stream_parser_preserves_every_answer() {
 }
 
 fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String) {
+    launch_with(root, adapter, &|_| None)
+}
+
+fn launch_with(
+    root: &std::path::Path,
+    adapter: &str,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> (BuiltCommand, String) {
     let command = root.join("native bridge/octipus-mcp").display().to_string();
-    let no_var = |_: &str| None;
     let env = BuildEnv {
         tmp_dir: root.join("tmp"),
         home: root.join("home"),
@@ -222,14 +231,17 @@ fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String
             command: command.clone(),
             args: vec![],
         },
-        shell_guard_hook: None,
-        var: &no_var,
+        shell_guard_hook: Some("octipus cli-shell-guard".into()),
+        var,
     };
     std::fs::create_dir_all(&env.home).unwrap();
     let connection = CliConnection {
         url: "http://127.0.0.1:1".into(),
         working_directory: Some(root.display().to_string()),
-        codex_mcp_servers: Some(vec![]),
+        codex_mcp_servers: Some(vec![NamedServer {
+            name: "host tools".into(),
+        }]),
+        shell_guard: true,
         ..CliConnection::default()
     };
     let built = build(
@@ -237,7 +249,11 @@ fn native_launch(root: &std::path::Path, adapter: &str) -> (BuiltCommand, String
         BuildRequest {
             tool_name: adapter,
             prompt: "QA launch config".into(),
-            settings: &CliSettings::default(),
+            settings: &CliSettings {
+                extra_args: (adapter == "Codex CLI")
+                    .then(|| vec!["--strict-config".into(), "--color=never".into()]),
+                ..CliSettings::default()
+            },
             system_messages: &[],
             system_prompt: None,
             agent_id: Some("qa-native"),
@@ -273,7 +289,8 @@ fn claude_bridge_config_launches_native_mcp_without_node_arguments() {
 #[test]
 fn codex_bridge_config_quotes_native_mcp_path_with_spaces() {
     let root = tempfile::tempdir().unwrap();
-    let (built, command) = native_launch(root.path(), "Codex CLI");
+    let exec = |k: &str| (k == "OCTIPUS_CODEX_TRANSPORT").then(|| "exec".to_owned());
+    let (built, command) = launch_with(root.path(), "Codex CLI", &exec);
     let config = built
         .args
         .iter()
@@ -285,6 +302,79 @@ fn codex_bridge_config_quotes_native_mcp_path_with_spaces() {
     )));
     assert!(config.contains("args = []"));
     assert!(config.contains("env_vars = [\"OCTIPUS_AGENT_URL\", \"OCTIPUS_AGENT_KEY\"]"));
+}
+
+/// Over the app-server the same settings go into the thread. The guard hook
+/// needs `bypass_hook_trust` there: without it Codex skips the hook silently.
+#[test]
+fn codex_app_server_launch_carries_the_scope_into_the_thread() {
+    let root = tempfile::tempdir().unwrap();
+    let (built, command) = native_launch(root.path(), "Codex CLI");
+    assert_eq!(built.args, ["app-server", "--strict-config"]);
+    let launch = built.codex_app.unwrap();
+    assert_eq!(launch.thread["approvalPolicy"], "never");
+    assert_eq!(launch.thread["ephemeral"], true);
+    assert_eq!(launch.input[0]["text"], "QA launch config");
+    let config = &launch.thread["config"];
+    assert_eq!(config["features"]["multi_agent"], false);
+    let servers = config["mcp_servers"].as_object().unwrap();
+    assert_eq!(
+        servers["host tools"],
+        serde_json::json!({ "enabled": false })
+    );
+    let (name, bridge) = servers.iter().find(|(n, _)| *n != "host tools").unwrap();
+    assert!(name.starts_with("octipus_run_"), "{name}");
+    assert_eq!(bridge["command"], command);
+    assert_eq!(
+        bridge["env_vars"],
+        serde_json::json!(["OCTIPUS_AGENT_URL", "OCTIPUS_AGENT_KEY"])
+    );
+    assert_eq!(config["bypass_hook_trust"], true);
+    assert_eq!(
+        config["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "octipus cli-shell-guard"
+    );
+}
+
+#[tokio::test]
+async fn a_codex_that_never_answers_ends_with_a_reason() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(root.path(), "exec sleep 600");
+    spec.adapter = "Codex CLI".into();
+    spec.timeout = None;
+    spec.built.codex_app = Some(CodexLaunch {
+        open_limit: Some(Duration::from_millis(200)),
+        ..CodexLaunch::default()
+    });
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(3),
+        run_cli(&spec, &mut parser, None, |_| {}),
+    )
+    .await
+    .expect("an unanswered handshake must end")
+    .unwrap();
+    let error = outcome.run_error.unwrap();
+    assert!(error.starts_with("Codex did not open a session"), "{error}");
+}
+
+/// Exit code 0 is no proof: the turn was still going.
+#[tokio::test]
+async fn a_codex_that_leaves_during_its_turn_has_failed() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = spec(
+        root.path(),
+        r#"printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"thread":{"id":"th"}}}' '{"id":3,"result":{"turn":{"id":"t1"}}}'"#,
+    );
+    spec.adapter = "Codex CLI".into();
+    spec.timeout = None;
+    spec.built.codex_app = Some(CodexLaunch::default());
+    let mut parser = CliOutputParser::new(root.path());
+    let outcome = run_cli(&spec, &mut parser, None, |_| {}).await.unwrap();
+    assert!(
+        matches!(&outcome.result, RunResult::Failed(e) if e.contains("before its turn ended")),
+        "{outcome:?}"
+    );
 }
 
 #[test]

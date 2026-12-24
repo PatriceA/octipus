@@ -8,6 +8,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -1076,7 +1078,7 @@ async fn failed_http_refresh_preserves_snapshot_and_paused_source_status() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn http_and_rss_refresh_store_payloads_and_prune_history() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
     let net = common::PublicNet::create(237);
     let listener = tokio::net::TcpListener::bind((net.gateway, 0))
@@ -1187,22 +1189,8 @@ async fn http_and_rss_refresh_store_payloads_and_prune_history() {
         data["payload"],
         json!({"items": [{"title": "A & B", "link": "https://example.invalid/a", "pubDate": null, "summary": "summary"}]})
     );
-    // Compare the successful guarded fetches with the live Node reference,
-    // not only expected parser shapes. Snapshot IDs are intentionally fresh.
-    let node = common::Node::start(&url, Some("off"));
-    let response = reqwest::Client::new()
-        .post(format!(
-            "http://127.0.0.1:{}/api/artifacts/{id}/refresh",
-            node.port
-        ))
-        .bearer_auth("alice")
-        .send()
-        .await
-        .unwrap();
-    let node_status = response.status();
-    let node_body: Value = response.json().await.unwrap();
-    assert_eq!(node_status, StatusCode::OK, "{node_body}");
-    assert_eq!(node_body["refreshed"], body["refreshed"]);
+    // The successful guarded fetches must also equal Node's saved ones.
+    // Snapshot IDs are intentionally fresh.
     let payloads = |value: &Value| {
         let mut rows: Vec<String> = value["results"]
             .as_array()
@@ -1216,8 +1204,11 @@ async fn http_and_rss_refresh_store_payloads_and_prune_history() {
         rows.sort();
         rows
     };
-    assert_eq!(payloads(&node_body), payloads(&body));
-    drop(node);
+    let want = saved::saved("artifacts", "refresh");
+    assert_eq!(
+        json!({ "refreshed": body["refreshed"], "payloads": payloads(&body) }),
+        want
+    );
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();
     drop(app);
@@ -1227,11 +1218,11 @@ async fn http_and_rss_refresh_store_payloads_and_prune_history() {
 
 /// Review fix: a `jsonpath` that misses (and a JSON `null` body) makes Node's
 /// snapshot insert fail (`payload_json` NOT NULL): a 500, no snapshot and an
-/// unchanged source status. Compared with the live Node reference.
+/// unchanged source status. The answers are saved from Node.
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn null_http_payload_fails_like_node() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, _url, pool) = common::start_pg().await;
     seed(&pool).await;
     let net = common::PublicNet::create(238);
     let listener = tokio::net::TcpListener::bind((net.gateway, 0))
@@ -1258,22 +1249,6 @@ async fn null_http_payload_fails_like_node() {
             .await
     });
     let app = app(&pool, &["artifacts"]);
-    let node = common::Node::start(&url, Some("off"));
-    let node_refresh = |id: String| {
-        let port = node.port;
-        async move {
-            let res = reqwest::Client::new()
-                .post(format!(
-                    "http://127.0.0.1:{port}/api/artifacts/{id}/refresh"
-                ))
-                .bearer_auth("alice")
-                .send()
-                .await
-                .unwrap();
-            let status = res.status();
-            (status, res.json::<Value>().await.unwrap_or(Value::Null))
-        }
-    };
     for (slug, config) in [
         (
             "missing-path",
@@ -1318,23 +1293,19 @@ async fn null_http_payload_fails_like_node() {
             before,
             "{slug}: Rust wrote a snapshot or status"
         );
-        let node = node_refresh(id.clone()).await;
-        assert_eq!(
-            state().await,
-            before,
-            "{slug}: Node wrote a snapshot or status"
-        );
         assert_eq!(
             rust.0,
             StatusCode::INTERNAL_SERVER_ERROR,
             "{slug}: {}",
             rust.1
         );
-        assert_eq!(rust, node, "{slug}");
+        assert_eq!(
+            json!([rust.0.as_u16(), rust.1]),
+            saved::saved("artifacts", slug),
+            "{slug}"
+        );
 
         // A failed snapshot must not short-circuit the remaining sources.
-        // Use the same database and fixture for both runtimes, then compare
-        // the successful sibling's payload and number of appended snapshots.
         let (status, body) = call(
             &app,
             "POST",
@@ -1377,26 +1348,12 @@ async fn null_http_payload_fails_like_node() {
             (Some("ok".to_owned()), 1, true),
             "Rust did not refresh the valid sibling: {slug}"
         );
-        let node = node_refresh(id).await;
-        assert_eq!(rust, node, "mixed source result: {slug}");
-        assert_eq!(state().await, before, "failed source changed: {slug}");
-        // Node's Promise.all rejects before its successful sibling finishes.
-        // Wait for that write rather than depending on request timing.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-        while sibling_state().await.1 < 2 {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "Node did not finish the valid sibling: {slug}"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
         assert_eq!(
-            sibling_state().await,
-            (Some("ok".to_owned()), 2, true),
-            "Node did not refresh the valid sibling: {slug}"
+            json!([rust.0.as_u16(), rust.1]),
+            saved::saved("artifacts", &format!("{slug}, with a valid source")),
+            "{slug}"
         );
     }
-    drop(node);
     let _ = shutdown.send(());
     server.await.unwrap().unwrap();
     drop(app);

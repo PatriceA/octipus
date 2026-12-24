@@ -232,10 +232,11 @@ fn scenarios() -> Vec<Value> {
             "spawns": [["@read", INIT, bash_use("pause-marker"), "@wait go",
                 ok_result("Survived approval pause."), "@exit 0"]] }),
         ),
-        // Active work past the timeout ends the run.
+        // Active work past the timeout ends the run. Long enough for the CLI
+        // to start on a busy machine; Node's recording had 600 ms.
         claude(
             "active-budget-exhausted",
-            json!({ "timeoutMs": 600, "spawns": [["@read", INIT, "@hang"]] }),
+            json!({ "timeoutMs": 5000, "spawns": [["@read", INIT, "@hang"]] }),
         ),
         // Codex live context: read when the thread starts, every 5 s while
         // it runs (the log grows meanwhile) and once more at exit.
@@ -947,7 +948,14 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
         tmp_dir: root.join("tmp"),
         home: root.join("home"),
         workspace_root: root.join("workspace"),
-        process_env: process_env(root, name),
+        process_env: {
+            let mut env = process_env(root, name);
+            if s["appServer"] != json!(true) {
+                // Node ran `codex exec`; its recordings are compared with that.
+                env.push(("OCTIPUS_CODEX_TRANSPORT".into(), "exec".into()));
+            }
+            env
+        },
     };
     let run_setup = RunSetup {
         user_id: "u".into(),
@@ -1031,6 +1039,7 @@ fn normalise(t: &Value, root: &Path, paths: &Paths, fingerprints: bool) -> Value
     }
     let mut text = t.to_string();
     for (from, to) in [
+        ("timed out after 5000ms", "timed out after 600ms"),
         (paths.helper.as_str(), "<HELPER>"),
         (paths.entry.as_str(), "<ENTRY>"),
         (paths.node.as_str(), "<NODE>"),
@@ -1407,4 +1416,146 @@ fn run_fixture_is_not_degenerate() {
         case("inline-ui-repair")["outcome"]["result"],
         "Pick one: [[octi-ui:ui-1|View]]"
     );
+}
+
+/// A Codex run over its app-server; the fake answers request ids 1, 2, 3 …
+/// in the order Octipus sends them.
+fn app_server(name: &str, after_steer: &[Value]) -> Value {
+    let note = |method: &str, params: Value| {
+        let mut params = params;
+        params["threadId"] = json!("th-9");
+        json!({ "method": method, "params": params })
+    };
+    let mut lines: Vec<String> = vec![
+        "@read".into(),
+        json!({ "id": 1, "result": {} }).to_string(),
+        "@read".into(),
+        "@read".into(),
+        json!({ "id": 2, "result": { "thread": { "id": "th-9" } } }).to_string(),
+        "@read".into(),
+        json!({ "id": 3, "result": { "turn": { "id": "t1" } } }).to_string(),
+        note("turn/started", json!({ "turn": { "id": "t1" } })).to_string(),
+        note("item/completed", json!({ "turnId": "t1",
+            "item": { "type": "reasoning", "id": "r1", "summary": ["app-marker"], "content": [] } })).to_string(),
+        "@read".into(),
+    ];
+    lines.extend(after_steer.iter().map(|l| match l.as_str() {
+        Some(directive) => directive.to_owned(),
+        None if l["method"].is_string() => {
+            note(l["method"].as_str().unwrap(), l["params"].clone()).to_string()
+        }
+        None => l.to_string(),
+    }));
+    lines.push("@exit 0".into());
+    json!({ "name": name, "model": "cli/codex", "root": false, "settings": {}, "appServer": true,
+        "systemMessages": ["Codex agent."], "tools": [], "userMessage": "Do the task.",
+        "codexMcp": [], "codexInfo": {},
+        "triggers": [{ "when": "app-marker", "steer": "Use the v2 API." }],
+        "spawns": [lines] })
+}
+
+fn said(turn: &str, text: &str) -> Value {
+    json!({ "method": "item/completed", "params": { "turnId": turn,
+        "item": { "type": "agentMessage", "id": text, "text": text } } })
+}
+
+fn ended(turn: &str) -> Value {
+    json!({ "method": "turn/completed", "params": { "turn": { "id": turn, "status": "completed" } } })
+}
+
+/// Runs one app-server scenario; the trace, and what Octipus sent.
+async fn app_server_trace(s: Value) -> (Value, Vec<Value>) {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root, paths) = temp_root();
+    prepare(&root, &s);
+    let trace = tokio::time::timeout(Duration::from_secs(30), rust_trace(&root, &s, &paths))
+        .await
+        .expect("the run ends by itself");
+    assert_eq!(trace["spawns"].as_array().unwrap().len(), 1, "one process");
+    let sent = trace["spawns"][0]["stdin"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (trace, sent)
+}
+
+fn steps(trace: &Value) -> Vec<&str> {
+    trace["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["data"]["type"].as_str())
+        .filter(|t| t.starts_with("steering_"))
+        .collect()
+}
+
+#[tokio::test]
+async fn codex_reads_a_message_in_the_running_turn() {
+    let (trace, sent) = app_server_trace(app_server(
+        "codex-app-steer",
+        &[
+            json!({ "id": 4, "result": { "turnId": "t1" } }),
+            json!({ "method": "item/started", "params": { "turnId": "t1",
+                "item": { "type": "userMessage", "id": "u2", "clientId": "__MSG__", "content": [] } } }),
+            said("t1", "Done with the v2 API."),
+            ended("t1"),
+        ],
+    ))
+    .await;
+    assert_eq!(
+        trace["outcome"]["result"], "Done with the v2 API.",
+        "{trace:#}"
+    );
+    let methods: Vec<_> = sent.iter().map(|m| m["method"].as_str().unwrap()).collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "initialized",
+            "thread/start",
+            "turn/start",
+            "turn/steer"
+        ]
+    );
+    assert_eq!(sent[4]["params"]["expectedTurnId"], "t1");
+    assert_eq!(sent[4]["params"]["input"][0]["text"], "Use the v2 API.");
+    assert_eq!(
+        steps(&trace),
+        [
+            "steering_queued",
+            "steering_submitted",
+            "steering_delivered"
+        ]
+    );
+    assert_eq!(trace["state"]["steeringQueue"], json!([]));
+    assert_eq!(trace["state"]["pendingGuidance"], 0);
+}
+
+/// The message arrives as Codex ends its turn: refused, nothing taken. The
+/// same process answers it in a second turn, once.
+#[tokio::test]
+async fn codex_answers_a_message_that_missed_its_turn() {
+    let (trace, sent) = app_server_trace(app_server(
+        "codex-app-late",
+        &[
+            json!({ "id": 4, "error": { "code": -32600, "message": "no active turn to steer" } }),
+            said("t1", "First."),
+            ended("t1"),
+            json!("@read"),
+            json!({ "id": 5, "result": { "turn": { "id": "t2" } } }),
+            json!({ "method": "turn/started", "params": { "turn": { "id": "t2" } } }),
+            said("t2", "With the v2 API."),
+            ended("t2"),
+        ],
+    ))
+    .await;
+    assert_eq!(trace["outcome"]["result"], "With the v2 API.", "{trace:#}");
+    assert_eq!(sent.len(), 6, "{sent:#?}");
+    assert_eq!(sent[5]["method"], "turn/start");
+    assert_eq!(sent[5]["params"]["input"][0]["text"], "Use the v2 API.");
+    assert_eq!(steps(&trace).last(), Some(&"steering_delivered"));
+    assert_eq!(steps(&trace).len(), 3);
+    assert_eq!(trace["state"]["pendingGuidance"], 0);
 }

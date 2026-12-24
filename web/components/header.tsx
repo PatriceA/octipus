@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, BookOpen, Brain, Cpu, KeyRound, ListTodo, Loader2, LogOut, MessageSquare, NotebookPen, Search, Settings, User, Webhook, Wrench } from 'lucide-react';
+import { Bell, BookOpen, Brain, Bug, Cpu, KeyRound, ListTodo, Loader2, LogOut, MessageSquare, NotebookPen, Search, Settings, User, Webhook, Wrench } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -9,6 +9,8 @@ import { useAuth } from '@/lib/auth-context';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
 import type { Notification } from '@/lib/types/notifications';
+import { watchPageErrors } from '@/lib/problem-report';
+import { ReportProblem } from './report-problem';
 import { SpacePresence } from './rooms/space-presence';
 import { WorkspacePicker } from './workspace-picker';
 import { useTheme } from '@/lib/theme';
@@ -41,6 +43,8 @@ export function Header() {
   const { dark, setTheme } = useTheme();
   const [themeError, setThemeError] = useState('');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  useEffect(watchPageErrors, []);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -448,6 +452,13 @@ export function Header() {
                     <Settings className="w-3.5 h-3.5" />
                     settings
                   </button>
+                  <button
+                    onClick={() => { setReporting(true); setIsProfileOpen(false); }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-[13px] text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high cursor-pointer transition-colors"
+                  >
+                    <Bug className="w-3.5 h-3.5" />
+                    report a problem
+                  </button>
                   <div className="border-t border-outline-variant/60 mt-1 pt-1">
                     <button
                       onClick={handleLogout}
@@ -476,6 +487,7 @@ export function Header() {
           )}
         </div>
       </div>
+    {reporting && <ReportProblem onClose={() => setReporting(false)} />}
     {captured && (
         <Portal>
           <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 pointer-events-none">

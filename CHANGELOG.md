@@ -128,6 +128,41 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Links that fill in a message.** `/chat?new=1&prompt=…&skill=…` opens a new
+  chat with the text in the message field. Nothing is sent, hidden characters
+  are removed, and a note says that the text came from a link. The Skills page
+  has a **Try skill** button. See
+  [Chat commands](docs/CHAT-COMMANDS.md#links-that-fill-in-a-message).
+
+- **A chat continues by itself after a usage limit.** When Claude Code, Codex
+  or another CLI model reaches its subscription limit during your chat,
+  Octipus waits for the reset and then continues the request. The chat shows
+  the time, and you can cancel the wait. See
+  [Monitors](docs/MONITORS.md#waiting-for-a-usage-limit).
+
+- **Report a problem from the app.** The account menu drafts a GitHub issue with
+  the version, default model, recent errors and failed runs. Keys, addresses
+  and ids are removed, you read and edit the text, and you submit it on GitHub
+  yourself. Octipus sends nothing. See
+  [Troubleshooting](docs/TROUBLESHOOTING.md#report-a-problem).
+
+- **Help with choosing between chat, pipeline, to-do, goal and schedule**, on
+  the Pipelines and Goals pages and in
+  [Which way to get work done](docs/WAYS-TO-WORK.md).
+
+- **More control over scheduled agent runs.** A Watch list can hold a command
+  that decides by its exit code whether a run is needed, with your shell
+  permissions. A run can end without a message when there is nothing new, and a
+  schedule can have a limit of runs in 24 hours; both are off by default. An
+  agent that could not do its task now reports the run as failed. After a
+  failure a recurring agent schedule pauses for 15 minutes, growing to 4 hours
+  while it keeps failing. See [Hooks](docs/HOOKS.md#watch).
+
+- **The setup guide ends with a first real task.** It offers up to four requests
+  that fit what is set up, such as a briefing on today or explaining one of your
+  projects. Each opens a chat with the text filled in. See
+  [The setup guide](docs/ONBOARDING.md#what-it-asks).
+
 - **`POST /api/chat` takes `model` and reports the turn.** `model` runs that one
   turn's root agent on the named model, or answers 400 `model_unavailable`
   before a session is created. `toolsUsed` and `routedRoles` are answered again,
@@ -136,9 +171,21 @@ labels reflect blast radius, not contract guarantees.
   ran the default model whatever X was. The row of a failed tool call carries
   `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
 
+- **Import from Claude Code, Codex and Cursor.** The MCP servers page and the
+  setup guide show an administrator which MCP servers and instructions these
+  programs have on the Octipus machine, or in a pasted configuration, and take
+  over the ones ticked. Keys and passwords are not copied, and imported servers
+  stay switched off until you review them. See
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
+
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,
   no content.
+
+- **Messages reach Codex while it works.** A message you send during a Codex turn
+  goes into that turn; before, it waited for the next Octipus tool call or a
+  second run. The activity shows when Codex has read it. See
+  [CLI agents](docs/CLI-AGENTS.md#plans-feedback-and-delegation).
 
 - **Full traces of agent runs, off by default.** When an admin turns on
   `trajectories.fullTrace` and the owner of a personal workspace opts in
@@ -147,6 +194,12 @@ labels reflect blast radius, not contract guarantees.
   retention time and a size limit per workspace. An admin impersonating the
   owner cannot opt in for them, and deleting the session or workspace deletes
   its traces. See [Full traces](docs/OBSERVABILITY.md#full-traces).
+
+- **The agent can offer a schedule.** When a conversation shows recurring work,
+  or something you owe later, a card asks "Schedule this job?" with the time,
+  the task and what it may do. Nothing runs before you press **Schedule**. Turn
+  offers off by denying the `propose` action of the Scheduling tool. See
+  [Hooks](docs/HOOKS.md#proposed-schedules).
 
 - **Evals that judge the work, not the answer** (`octipus eval`). A test can
   name a fixture repository; with `--integration --workspace-dir <folder>` each
@@ -168,6 +221,11 @@ labels reflect blast radius, not contract guarantees.
   `--verified`, `--model` and `--dir`. A `--to` date now includes that whole day.
   See [Observability](docs/OBSERVABILITY.md#trajectory-export).
 
+- **Turn a chat into a to-do, a goal or a pipeline.** **Session tools → Turn
+  into…** fills in your request. A to-do keeps the last answer and a link to
+  the chat in its notes, a goal takes the chat over as its work, and a pipeline
+  starts in the same chat. See [Chat commands](docs/CHAT-COMMANDS.md#turn-a-chat-into-other-work-web).
+
 - **Plugin manifests accept `runtime: "wasm"`.** A wasm plugin names its
   `wasm32-wasip2` component in `entry` (a `.wasm` file), declares `tools`, and
   has no `server`. This server installs such a package but never starts it
@@ -185,6 +243,43 @@ labels reflect blast radius, not contract guarantees.
 
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.
+
+- **A message sent as a turn ends runs exactly once.** It could run twice, or,
+  while an agent at its step limit wrote its closing summary, be shown as
+  delivered and never read. Now it waits as the next turn, and if the turn
+  ended just as it took the message, the chat says so.
+
+- Terminal chat and editor: the screen could stay half blank when the window
+  shrank and grew back while the app was busy, such as a pane zoomed and
+  unzoomed. Every size change now draws the whole screen again.
+
+- **Claude Code's usage limit is recognised.** Its current message ("You've hit
+  your session limit · resets 3:45pm") was treated as an ordinary error, and
+  the reset time it reports was ignored. Reset times in plain words are read
+  for the other CLIs too.
+
+- **A Codex warning no longer fails the run.** Current Codex versions send notes
+  such as "ignoring 1 unrecognized configuration setting" as error items. A
+  correct answer after one was reported as a failed run.
+
+- **A lost Codex session starts fresh.** When Codex no longer had the session of a
+  chat, every further message in that chat failed. Octipus now starts a new
+  session with the chat's history, as it does for Claude Code. The same goes for a
+  session that no longer fits the model's context window.
+
+- When several work items were postponed to the same time, the run named a
+  random one as the reason for the pause. It now names the first in the plan.
+
+- `octipus plugin build` gave a WebAssembly plugin different bytes depending on
+  the folder of the Octipus checkout, so a store could refuse an honest build.
+
+- Temporary folders of finished commands could be left behind half deleted.
+
+- **A schedule with a Watch list skips unchanged runs again.** Since the Rust
+  port every run went ahead, whatever the list said. Now a recurring agent
+  schedule whose watched pages, files, tasks, mail or pull requests did not
+  change since its last successful run starts no agent and spends no tokens.
+  See [Watch](docs/HOOKS.md#watch).
 
 - Session monitors now check full tool results and events before shortening
   large observations. Three consecutive identical probe errors wake the
@@ -2086,7 +2181,6 @@ The detailed notes below preserve the implementation and operator history.
 The curated release notes above are used for the GitHub release.
 
 ### Changed
-
 
 - **Learned skills can be repaired, owner-edited skills are locked.** A
   learning check may propose a patch to a learned skill the session used: one
@@ -4130,7 +4224,6 @@ test files.
 - Custom Anthropic endpoint discovery, vault secrets with surrounding
   whitespace, and the Voyage model list.
 
-
 ## Earlier — the backlog these releases drew from (2026-05 – 2026-08)
 
 ### The orchestrator hop is gone — one agent loop per turn (2026-08-23)
@@ -4186,7 +4279,6 @@ write filter in the product, meaning the read-only `qa`, `review` and
 `architecture` roles regained file-writing tools after startup — along with
 `coreToolIds`, which disabled lazy tool discovery everywhere. Both are now
 preserved, pinned by a database-backed test.
-
 
 ### Hermes v0.18 adoption — learning loop, verification, Vertex (2026-07-16/17, PRs #237–#245)
 
@@ -5215,8 +5307,6 @@ session 404 status leak, missing `multiuser.orgWorkspaces` registry
 entry, env-var fallback dead in `settings-service.warmCache`, admin
 sidebar nav, impersonation banner placement, and `session.token`
 splicing for `/admin/impersonate/*`.
-
-
 
 ### TUI rewrite on pi-tui
 
