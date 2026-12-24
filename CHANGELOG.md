@@ -83,6 +83,10 @@ labels reflect blast radius, not contract guarantees.
   another folder fails with the reason instead of waiting, and the folders of other
   chats no longer hold it up. Update installs with several users.
 
+- A file attached to a goal is available only while it lies in a folder its owner
+  may use. This is checked again each time, also for goals from earlier versions.
+  Update installs with several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host

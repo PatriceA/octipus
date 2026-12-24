@@ -420,6 +420,36 @@ async fn own_folders(
     Ok(out)
 }
 
+/// The files among `files`, canonical when they were stored, that `user` may
+/// still read in the personal workspace `ws`.
+///
+/// # Errors
+/// The folders cannot be read.
+pub(crate) async fn still_allowed(
+    state: &AppState,
+    user: &str,
+    ws: Option<&str>,
+    files: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if files.is_empty() {
+        return Ok(files);
+    }
+    let folders = own_folders(state, user, ws).await?;
+    let (kept, lost): (Vec<_>, Vec<_>) = files.into_iter().partition(|file| {
+        folders
+            .iter()
+            .any(|f| f.resolve(file).is_ok_and(|real| real == *file))
+    });
+    if !lost.is_empty() {
+        tracing::warn!(
+            user,
+            files = ?lost,
+            "Attachments outside the folders their owner may use now are not available"
+        );
+    }
+    Ok(kept)
+}
+
 /// The folders the owner of a pipeline in `session` may have a repository
 /// in: those of the session's space, else [`own_folders`].
 async fn run_folders(

@@ -187,7 +187,14 @@ pub(crate) async fn session_fs(
             .map(|files| files.with_extra(extra))
             .map_err(refused);
     }
-    let attachments = goal_attachments(sp.db, s).await?;
+    let attachments = crate::project_folder::still_allowed(
+        state,
+        s.user_id(),
+        s.workspace_id(),
+        goal_attachments(sp.db, s).await?,
+    )
+    .await
+    .map_err(|why| Refusal::Fail(Failure::internal(why)))?;
     if let Some(project) = crate::project_folder::named(&ctx) {
         let folder = crate::project_folder::resolve(state, s.user_id(), s.workspace_id(), project)
             .await
