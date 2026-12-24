@@ -2808,7 +2808,7 @@ pub(crate) mod idempotent {
             let claim =
                 json!({ "s": "p", "t": uuid::Uuid::new_v4().to_string(), "f": print }).to_string();
             if octipus_db::kv::set_if_absent(db, &k, &claim, IN_PROGRESS_TTL).await? {
-                let res = match held(db, &k, handler()).await {
+                let res = match held(db, &k, Box::pin(handler())).await {
                     Ok(reply) => reply.into_response(),
                     Err(failure) => {
                         octipus_db::kv::delete(db, &k).await?;
