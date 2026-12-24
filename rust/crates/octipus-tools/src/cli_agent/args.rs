@@ -149,6 +149,8 @@ pub struct BuiltCommand {
     pub muse_turn: Option<String>,
     /// Codex over its app-server: what to open and send (`CodexApp`).
     pub codex_app: Option<super::codex_app::CodexLaunch>,
+    /// An agent over the Agent Client Protocol (`AcpClient`).
+    pub acp: Option<super::acp::AcpLaunch>,
 }
 
 /// `CLI_SPACE_MODES`: the locked mode of an adapter, if it has one.
@@ -230,6 +232,15 @@ fn scoped_policy(adapter: &str) -> Option<ScopedPolicy> {
         "Antigravity" => (&["--disable-slash-commands"], &[("--effort", EFFORT)]),
         _ => return None,
     })
+}
+
+/// The value of `--flag value` or `--flag=value`.
+fn extra_value(args: &[String], flag: &str) -> Option<String> {
+    let at = args.iter().rposition(|a| a.starts_with(flag))?;
+    match args[at].split_once('=') {
+        Some((_, value)) => Some(value.to_owned()),
+        None => args.get(at + 1).cloned(),
+    }
 }
 
 /// `validateScopedExtraArgs`: only additive options may accompany a managed run.
@@ -1066,8 +1077,16 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         .map_err(prepare_error)?;
     let gemini = home.path().join(".gemini");
     let model = env.model(settings, &["ANTIGRAVITY_MODEL", "GEMINI_MODEL"]);
-    let mcp_servers = json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
-        "env": {}, "timeoutSeconds": CLI_BRIDGE_TOOL_TIMEOUT_SECONDS }]);
+    // Not the default: over ACP Antigravity ends every tool call after 3
+    // minutes, so long ones cost extra model requests (see `CALL_LIMIT`).
+    let acp = (env.var)("OCTIPUS_ANTIGRAVITY_TRANSPORT").as_deref() == Some("acp");
+    // Over ACP the server comes with the session; one named here is not offered.
+    let mcp_servers = if acp {
+        json!([])
+    } else {
+        json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
+            "env": {}, "timeoutSeconds": CLI_BRIDGE_TOOL_TIMEOUT_SECONDS }])
+    };
     // Native tools empty: no shell, no native spawning; MCP tools only.
     let definition = json!({ "name": AGY_MANAGED_AGENT, "description": "Execute work using the scoped Octipus tools",
         "mainAgent": true, "subagent": false, "tools": [], "mcpServers": mcp_servers });
@@ -1092,6 +1111,56 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
         .and_then(|()| write_private(&settings_path, &stringify(&agent_settings)));
     written.map_err(prepare_error)?;
     let home = home.keep();
+    let home_str = home.to_string_lossy().into_owned();
+    let launch_env = vec![
+        ("HOME".into(), home_str.clone()),
+        ("USERPROFILE".into(), home_str),
+        (
+            "XDG_CONFIG_HOME".into(),
+            home.join(".config").to_string_lossy().into_owned(),
+        ),
+        (
+            "ANTIGRAVITY_GEMINI_DIR".into(),
+            gemini.to_string_lossy().into_owned(),
+        ),
+        ("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "1".into()),
+        ("OCTIPUS_AGENT_URL".into(), c.url.clone()),
+        ("OCTIPUS_AGENT_KEY".into(), c.key.clone()),
+    ];
+    if acp {
+        let has_key = settings.inherit_api_keys == Some(true)
+            && (env.var)("GEMINI_API_KEY").is_some_and(|k| !k.is_empty());
+        let server = json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
+            "env": [{ "name": "OCTIPUS_AGENT_URL", "value": c.url },
+                { "name": "OCTIPUS_AGENT_KEY", "value": c.key },
+                { "name": "OCTIPUS_AGENT_CALL_LIMIT_SECONDS",
+                    "value": super::acp::CALL_LIMIT.as_secs().to_string() }] }]);
+        return Ok(BuiltCommand {
+            binary: "agy".into(),
+            args: ["acp", "--agent", AGY_MANAGED_AGENT]
+                .map(String::from)
+                .to_vec(),
+            env: launch_env,
+            cwd: Some(cwd.clone()),
+            cleanup_paths: vec![home],
+            acp: Some(super::acp::AcpLaunch {
+                flavor: &super::acp::ANTIGRAVITY,
+                resume: resume.filter(|r| !r.is_first_run).map(|r| r.id.clone()),
+                session: [
+                    ("cwd".to_owned(), json!(cwd)),
+                    ("mcpServers".to_owned(), server),
+                ]
+                .into_iter()
+                .collect(),
+                auth_method: has_key.then_some("gemini-api-key"),
+                model,
+                effort: extra_value(&extra, "--effort"),
+                prompt,
+                open_limit: Some(super::codex_app::OPEN_LIMIT),
+            }),
+            ..BuiltCommand::default()
+        });
+    }
     let mut args: Vec<String> = [
         "--settings",
         &settings_path.to_string_lossy(),
@@ -1117,7 +1186,6 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
             .into_iter()
             .filter(|a| a != "--disable-slash-commands"),
     );
-    let home_str = home.to_string_lossy().into_owned();
     Ok(BuiltCommand {
         binary: "agy".into(),
         args,
@@ -1125,26 +1193,23 @@ fn build_antigravity(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltC
             stringify(&json!({ "event": "user", "message": { "content": prompt } })) + "\n",
         ),
         keep_stdin_open: false,
-        env: vec![
-            ("HOME".into(), home_str.clone()),
-            ("USERPROFILE".into(), home_str),
-            (
-                "XDG_CONFIG_HOME".into(),
-                home.join(".config").to_string_lossy().into_owned(),
-            ),
-            (
-                "ANTIGRAVITY_GEMINI_DIR".into(),
-                gemini.to_string_lossy().into_owned(),
-            ),
-            ("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "1".into()),
-            ("OCTIPUS_AGENT_URL".into(), c.url.clone()),
-            ("OCTIPUS_AGENT_KEY".into(), c.key.clone()),
-        ],
+        env: launch_env,
         cwd: Some(cwd),
         cleanup_paths: vec![home],
-        muse_turn: None,
-        codex_app: None,
+        ..BuiltCommand::default()
     })
+}
+
+/// Whether Antigravity's tool `name` reaches nothing but Octipus's server.
+/// `manage_task` cannot be switched off; it lists and stops the background
+/// commands of the run, which cannot start any.
+#[must_use]
+pub fn agy_octipus_tool(name: &str, server: &Value) -> bool {
+    match name {
+        "call_mcp_tool" | "list_resources" | "read_resource" => server == "octipus",
+        "manage_task" => true,
+        _ => name.starts_with(AGY_BRIDGED_PREFIX),
+    }
 }
 
 /// `agyIsolationError`: Antigravity must run the isolated agent in its own
@@ -1186,19 +1251,14 @@ pub fn agy_isolation_error(
                 .and_then(Value::as_str)
                 == Some("tool")
             {
-                let server = step
-                    .and_then(|s| s.get("tool_info"))
-                    .and_then(|i| i.get("parameters"))
-                    .and_then(|p| p.get("ServerName"));
+                let server = step.map_or(
+                    &Value::Null,
+                    |s| &s["tool_info"]["parameters"]["ServerName"],
+                );
                 let tool = step
                     .and_then(|s| s.get("tool_name"))
                     .and_then(Value::as_str);
-                let ours = match tool {
-                    Some("call_mcp_tool") => server.and_then(Value::as_str) == Some("octipus"),
-                    Some(name) => name.starts_with(AGY_BRIDGED_PREFIX),
-                    None => false,
-                };
-                if !ours {
+                if !tool.is_some_and(|name| agy_octipus_tool(name, server)) {
                     return Some("Antigravity attempted a tool outside the scoped Octipus server.");
                 }
             }
@@ -1246,6 +1306,9 @@ mod tests {
         assert!(error("call_mcp_tool", json!("github")).is_some());
         assert!(error("mcp_github_search", Value::Null).is_some());
         assert!(error("run_command", json!("octipus")).is_some());
+        assert_eq!(error("list_resources", json!("octipus")), None);
+        assert!(error("read_resource", json!("github")).is_some());
+        assert_eq!(error("manage_task", Value::Null), None);
     }
 
     #[test]

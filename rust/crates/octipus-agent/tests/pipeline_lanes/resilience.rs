@@ -961,3 +961,47 @@ async fn a_review_on_the_builders_model_is_announced_once() {
         }
     }
 }
+
+/// Two lanes run the same stages. B completes Implement while A records the
+/// model of Review; it must not write back the entries from before that.
+#[tokio::test]
+async fn parallel_lanes_keep_each_others_stage_models() {
+    let (_pg, pool) = migrated().await;
+    // Recording a stage's first model takes long enough to overlap.
+    sqlx::raw_sql(
+        "CREATE TABLE lost (entry text);
+         CREATE FUNCTION slow_entry() RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE
+           before jsonb := COALESCE(OLD.metadata->'stageProviders', '{}');
+           after jsonb := COALESCE(NEW.metadata->'stageProviders', '{}');
+         BEGIN
+           IF before <> '{}' AND EXISTS (SELECT 1 FROM jsonb_object_keys(after) k WHERE NOT before ? k) THEN
+             PERFORM pg_sleep(2);
+           END IF;
+           INSERT INTO lost SELECT k FROM jsonb_object_keys(before) k WHERE NOT after ? k;
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER slow_entry BEFORE UPDATE ON pipelines
+           FOR EACH ROW EXECUTE FUNCTION slow_entry();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut b = item("B", lane(&["b"]));
+    b.implement_ms = 1000;
+    let (_m, id, _dir) = rwalk_specs(
+        &pool,
+        vec![item("A", lane(&["a"])), b],
+        json!({ "maxParallelItems": 2 }),
+        &specs(&["Implement", "Review"]),
+        Arc::default(),
+        Box::new(|_, _| None),
+    )
+    .await;
+    assert_eq!(outcome(&pool, &id).await.status, "completed");
+    let lost: Vec<String> = sqlx::query_scalar("SELECT entry FROM lost")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert!(lost.is_empty(), "{lost:?}");
+}

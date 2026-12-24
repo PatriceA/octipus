@@ -31,14 +31,12 @@ lower than ideas several projects converged on. Section G adds Hermes Agent
 
 ## Where it stands on the Rust backend (2026-12-23)
 
-No item is done. Two commits moved items partway: the Studio mascots and the
-draggable in-window companion (#643, refreshed in #660), and the "Needs you"
-status in the session list and launcher (#644, #648).
+Updated 2026-12-24. The table says per item what is built and what is open.
 
 | Item | Status | Where it stands |
 |---|---|---|
 | A1 usage-limit wait | Done for conversations; pipelines still resume on approval | A one-shot `time` monitor continues the chat after the reset (`octipus-api/src/limit_wait.rs`, [MONITORS.md](../MONITORS.md#waiting-for-a-usage-limit)). Before: Quota `resetsAt` in `octipus-api/src/cli_host.rs:1078-1125`; a CLI run refuses while exhausted (`octipus-tools/src/cli_agent/worker.rs:2148-2160`); a pipeline pauses with `providerBlock.resetsAt` (`octipus-agent/src/pipeline_walk.rs:4818-4890`) and resumes only on approval. No wake at the reset |
-| A2 cache-timed compaction | Not started | Cache TTLs in `octipus-models/src/prompt_cache.rs:30-50`; the `octipus_prompt_cache_breaks_total` metric (`octipus-api/src/native.rs:124`) can serve the measuring step |
+| A2 cache-timed compaction | Measuring query ready, waiting for real data | `scripts/measure-cache-expiry.sql`; cache TTLs in `octipus-models/src/prompt_cache.rs:30-50` |
 | A3 schedule gates | Done | Watch probing, `command` checks, closing lines, pause after failures, optional daily limit (`octipus-api/src/schedule_watch.rs`, `schedule_guard.rs`; [HOOKS.md](../HOOKS.md#watch)). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Partial | Studio characters with frames for working, listening and waiting (`web/components/companion/companion-avatar.tsx`, `web/public/desktop-companion/`); reduced motion and hidden tabs honoured; `followPointer` still unused; no beats, blink, shared clock or per-state pictures |
 | B2 quick-ask panel | Not started | No `global-shortcut` in `web/src-tauri/Cargo.toml`; an in-window chat dialog exists (`web/components/desktop/companion.tsx`) |
@@ -48,14 +46,19 @@ status in the session list and launcher (#644, #648).
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
 | D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
-| E1–E5 | Not started | |
+| E1, E2, E3, E5 | Not started | |
+| E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
-| F3 ACP, F4 Antigravity on ACP | Not started | Antigravity still runs stream-json with a managed agent (`args.rs:882-1018`) |
+| F3 generic ACP adapter | Built, with one agent | `octipus-tools/src/cli_agent/acp.rs`: session, resume, model and effort, tokens, live messages, permission answers. Differs from the scope below: a request for a tool that is not from Octipus is refused, not shown as an approval, because the agents run without native tools. Open: Cursor, Copilot, OpenCode; a version check at start |
+| F4 Antigravity on ACP | Built, off by default | `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp`. `agy` 1.6.3 ends every tool call after 3 minutes over ACP, with no setting against it, so stream-json stays the default and step 6 waits. Open: the sign-in picker (step 4), a run with a real Google account |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
 | F7, F8 | Built, except the Antigravity sign-in picker (F4) | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
-| G1, G2, G4–G6 | Not started | Onboarding still ends at "Try your first chat" (`docs/ONBOARDING.md:14`) |
-| G3 import | Partial (incidental) | The skill registry reads `~/.claude/skills` and `~/.codex/skills` on the server (`octipus-api/src/routes/skill_registry.rs:352-354`); no import plan or dry run |
+| G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The tool permission `propose` turns offers off |
+| G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts |
+| G4 which way to work | Done, except one status vocabulary (waits for D1) | `docs/WAYS-TO-WORK.md`, also on the Pipelines and Goals pages (`web/components/ui/which-one.tsx`); actions in `web/components/chat/hand-over.tsx` |
+| G5, G6 | Not started | |
+| G3 import | Done for Claude Code, Codex and Cursor | `octipus-api/src/routes/onboarding_import.rs` lists MCP servers and instructions (admins, no credentials); **Import** creates the ticked ones, switched off. Not covered: OpenClaw, and `octipus setup` in the terminal |
 
 Found in the check and not in the known-issues register:
 

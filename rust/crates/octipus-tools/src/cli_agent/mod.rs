@@ -12,6 +12,7 @@
 //! events. [`worker::CliWorker`] is the worker layer around one invocation;
 //! wiring it into the gateway's agent manager belongs to the gateway item.
 
+pub mod acp;
 pub mod agent_run;
 pub mod args;
 pub mod bridge;

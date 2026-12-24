@@ -95,8 +95,9 @@ pub fn auth_remediation(provider: &str) -> String {
     }
 }
 
-/// Sets `metadata[key][entry]` in SQL: parallel lanes write their own entries.
-async fn merge_entry(
+/// Sets `metadata[key][entry]` in SQL: parallel lanes write their own entries,
+/// so a map read before must never be written back whole.
+pub(super) async fn merge_entry(
     db: &sqlx::PgPool,
     id: &str,
     key: &str,

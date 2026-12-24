@@ -17,7 +17,7 @@ use std::time::Duration;
 use octipus_models::js::stringify;
 use serde_json::{Map, Value, json};
 
-/// The event for a message Codex has read: `{ "type": STEER_READ, "id": … }`.
+/// The event for a message the agent has read: `{ "type": STEER_READ, "id": … }`.
 pub const STEER_READ: &str = "octipus.steer_read";
 
 /// How long Codex may take to open the thread. A binary that never answers
@@ -42,10 +42,11 @@ pub struct CodexLaunch {
 
 /// What the runner does after a server message.
 #[derive(Debug, Default, PartialEq)]
-pub struct CodexStep {
+pub struct Step {
     /// Lines for the server's stdin.
     pub write: Vec<String>,
-    /// `codex exec --json` events (and [`STEER_READ`]).
+    /// Events for the parser (and [`STEER_READ`]): those of `codex exec --json`,
+    /// or of Antigravity's stream-json for an ACP agent.
     pub events: Vec<Value>,
 }
 
@@ -192,21 +193,21 @@ impl CodexApp {
     }
 
     /// Handles one line of the server.
-    pub fn step(&mut self, message: &Value) -> CodexStep {
+    pub fn step(&mut self, message: &Value) -> Step {
         let id = message.get("id").filter(|i| !i.is_null());
         match (message["method"].as_str(), id) {
-            (Some(method), Some(id)) => CodexStep {
+            (Some(method), Some(id)) => Step {
                 write: vec![answer(method, id)],
                 events: Vec::new(),
             },
             (Some(method), None) => self.notification(method, &message["params"]),
             (None, Some(id)) => self.response(id.as_u64(), message),
-            (None, None) => CodexStep::default(),
+            (None, None) => Step::default(),
         }
     }
 
-    fn response(&mut self, id: Option<u64>, message: &Value) -> CodexStep {
-        let mut step = CodexStep::default();
+    fn response(&mut self, id: Option<u64>, message: &Value) -> Step {
+        let mut step = Step::default();
         let error = message.get("error").filter(|e| !e.is_null());
         if let Some(m) = self
             .unread
@@ -273,8 +274,8 @@ impl CodexApp {
         }
     }
 
-    fn notification(&mut self, method: &str, params: &Value) -> CodexStep {
-        let mut step = CodexStep::default();
+    fn notification(&mut self, method: &str, params: &Value) -> Step {
+        let mut step = Step::default();
         // Other threads (a sub-agent's) are not this run's conversation.
         if params["threadId"].is_string() && params["threadId"].as_str() != self.thread.as_deref() {
             return step;
@@ -638,7 +639,7 @@ mod tests {
             &json!({ "method": "turn/completed", "params": { "threadId": "sub",
             "turn": { "id": "x", "status": "completed" } } }),
         );
-        assert_eq!(step, CodexStep::default());
+        assert_eq!(step, Step::default());
         assert!(!app.finished());
         let step = app.step(&json!({ "id": "q", "method": "item/tool/call", "params": {} }));
         assert_eq!(sent(&step.write)[0]["error"]["code"], -32601);

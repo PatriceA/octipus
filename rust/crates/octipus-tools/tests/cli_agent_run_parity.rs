@@ -268,7 +268,7 @@ fn prepare(root: &Path, s: &Value) {
         fs::create_dir_all(dir.join(d)).unwrap();
     }
     let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-cli-worker.sh");
-    for b in ["claude", "codex"] {
+    for b in ["claude", "codex", "agy"] {
         std::os::unix::fs::symlink(&fake, dir.join("bin").join(b)).unwrap();
     }
     for (i, spawn) in s["spawns"].as_array().unwrap().iter().enumerate() {
@@ -954,6 +954,7 @@ async fn rust_trace(root: &Path, s: &Value, paths: &Paths) -> Value {
                 // Node ran `codex exec`; its recordings are compared with that.
                 env.push(("OCTIPUS_CODEX_TRANSPORT".into(), "exec".into()));
             }
+            env.push(("OCTIPUS_ANTIGRAVITY_TRANSPORT".into(), "acp".into()));
             env
         },
     };
@@ -1558,4 +1559,119 @@ async fn codex_answers_a_message_that_missed_its_turn() {
     assert_eq!(steps(&trace).last(), Some(&"steering_delivered"));
     assert_eq!(steps(&trace).len(), 3);
     assert_eq!(trace["state"]["pendingGuidance"], 0);
+}
+
+/// Antigravity over ACP: a message joins the running turn; the tool call, the
+/// tokens and the answer reach the run as from its own output format.
+#[tokio::test]
+async fn antigravity_over_acp_reads_a_message_in_the_running_turn() {
+    let update = |update: Value| {
+        json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": "s-1", "update": update } })
+        .to_string()
+    };
+    let tool = |kind: &str, status: &str| {
+        update(json!({ "sessionUpdate": kind, "toolCallId": "t",
+            "name": "mcp_octipus_create_note", "status": status, "rawInput": { "text": "a" } }))
+    };
+    let lines = [
+        "@read".to_owned(),
+        json!({ "id": 1, "result": {} }).to_string(),
+        "@read".into(),
+        json!({ "id": 3, "result": { "sessionId": "s-1" } }).to_string(),
+        "@read".into(),
+        update(
+            json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m1",
+            "content": { "type": "text", "text": "acp-marker" } }),
+        ),
+        tool("tool_call", "in_progress"),
+        "@read".into(),
+        json!({ "id": 4, "result": { "stopReason": "end_turn" } }).to_string(),
+        tool("tool_call_update", "completed"),
+        update(
+            json!({ "sessionUpdate": "agent_message_chunk", "messageId": "m2",
+            "content": { "type": "text", "text": "Done with the v2 API." } }),
+        ),
+        json!({ "id": 5, "result": { "stopReason": "end_turn", "usage": { "inputTokens": 60,
+            "outputTokens": 10, "cachedReadTokens": 40 } } })
+        .to_string(),
+        "@exit 0".into(),
+    ];
+    let (trace, sent) =
+        app_server_trace(json!({ "name": "agy-acp-steer", "model": "cli/antigravity",
+        "root": false, "settings": {}, "systemMessages": ["Agent."], "tools": [],
+        "userMessage": "Do the task.", "codexMcp": [], "codexInfo": {},
+        "triggers": [{ "when": "cli_tool_use", "steer": "Use the v2 API." }],
+        "spawns": [lines] }))
+        .await;
+    assert_eq!(
+        trace["outcome"]["result"], "Done with the v2 API.",
+        "{trace:#}"
+    );
+    let methods: Vec<_> = sent.iter().map(|m| m["method"].as_str().unwrap()).collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "session/new",
+            "session/prompt",
+            "session/prompt"
+        ]
+    );
+    assert_eq!(sent[1]["params"]["mcpServers"][0]["name"], "octipus");
+    assert_eq!(sent[3]["params"]["prompt"][0]["text"], "Use the v2 API.");
+    assert_eq!(
+        steps(&trace),
+        [
+            "steering_queued",
+            "steering_submitted",
+            "steering_delivered"
+        ]
+    );
+    assert_eq!(trace["state"]["pendingGuidance"], 0);
+    let events = trace["events"].to_string();
+    assert!(
+        events.contains(r#""toolName":"octipus.create_note""#),
+        "{trace:#}"
+    );
+    assert!(events.contains(r#""inputTokens":100"#), "{trace:#}");
+}
+
+/// Over ACP Antigravity does not say which agent it loaded. A tool that is not
+/// from Octipus is refused when it asks and ends the run when it does not.
+#[tokio::test]
+async fn antigravity_over_acp_may_not_use_its_own_tools() {
+    let call =
+        json!({ "toolCallId": "t", "name": "run_command", "rawInput": { "CommandLine": "id" } });
+    let mut started = call.clone();
+    started["sessionUpdate"] = json!("tool_call");
+    started["status"] = json!("in_progress");
+    let ask = json!({ "id": "p", "method": "session/request_permission", "params": { "sessionId": "s-1",
+        "toolCall": call, "options": [{ "optionId": "y", "kind": "allow_once" },
+            { "optionId": "n", "kind": "reject_once" }] } });
+    let lines = [
+        "@read".to_owned(),
+        json!({ "id": 1, "result": {} }).to_string(),
+        "@read".into(),
+        json!({ "id": 3, "result": { "sessionId": "s-1" } }).to_string(),
+        "@read".into(),
+        ask.to_string(),
+        "@read".into(),
+        json!({ "method": "session/update", "params": { "sessionId": "s-1", "update": started } })
+            .to_string(),
+        "@read".into(),
+    ];
+    let (trace, sent) = app_server_trace(
+        json!({ "name": "agy-acp-breach", "model": "cli/antigravity",
+        "root": false, "settings": {}, "systemMessages": ["Agent."], "tools": [],
+        "userMessage": "Do the task.", "codexMcp": [], "codexInfo": {}, "triggers": [],
+        "spawns": [lines] }),
+    )
+    .await;
+    assert_eq!(sent[3]["result"]["outcome"]["optionId"], "n", "{sent:#?}");
+    let error = trace["outcome"]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("outside the scoped Octipus server"),
+        "{trace:#}"
+    );
 }
