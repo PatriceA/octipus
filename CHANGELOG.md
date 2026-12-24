@@ -326,6 +326,10 @@ labels reflect blast radius, not contract guarantees.
   of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
   your message. Before, it was told that the file is binary.
 
+- **The terminal app asks how sensitive an attached image is.** While protection
+  levels are on, a picker opens when you send the message and says which model
+  will read the image. Before, the server refused images from the terminal app.
+
 ### Fixed
 
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.

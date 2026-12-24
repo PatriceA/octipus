@@ -1,5 +1,8 @@
 import { readClipboardImage, readImageFile } from './image-attachments';
+import { lacksLocalModel } from '@/shared/attachment-sensitivity';
 import type { ChatAttachment } from '@/shared/chat-attachments';
+import type { ModulesResponse } from '@/shared/modules';
+import type { ProtectionLevel } from '@/shared/protection';
 import { handleTerminalCommand } from '@/tui-pi/terminal-actions';
 import { ChatFooter, renderChatFrame } from './components/chat-frame';
 import { createTranscriptView, type TranscriptScroll } from './components/transcript-view';
@@ -19,7 +22,7 @@ import { configureLinks } from './links';
 import { hyperlinksEnabled } from '@/tui-kit/hyperlinks';
 import { isHistoryRow, OlderTurns, toChatMessage } from './older-turns';
 import { MentionSource } from './mentions';
-import { isModelList, modelCommand, modelItems, type ModelPick } from './pickers';
+import { isModelList, modelCommand, modelItems, type ModelPick, sensitivityItems, sensitivityPreview } from './pickers';
 import { isSessionRow, parseSkillList, SKILL_MODES, type SessionRow, sessionItems, sessionPreview, skillCommand, skillItems, type SkillRow } from './pickers';
 /**
  * OctipusTuiApp.
@@ -101,7 +104,8 @@ function newSessionId(): string {
 /** Keybindings the chat shell actually handles (the rest of `app.*` belongs to the editor). */
 const CHAT_HOTKEYS = ['app.palette.open', 'app.help.open', 'app.subagents.toggle', 'app.subagents.scrollUp', 'app.subagents.scrollDown', 'app.voice.talk', 'app.transcript.dump', 'app.queue.edit', 'app.tools.toggle', 'app.history.search', 'app.copy.code', 'app.quit'] as const;
 
-type PendingImage = { marker: string; attachment: ChatAttachment };
+/** `level`: its sensitivity; null when protection levels were off, absent while nobody was asked. */
+type PendingImage = { marker: string; attachment: ChatAttachment; level?: ProtectionLevel | null };
 /** How long after the root agent finished the turn waits for its answer before it ends anyway. */
 const ANSWER_GRACE_MS = 5000;
 
@@ -200,6 +204,8 @@ export class OctipusTuiApp {
   private themeSetting: ThemeSetting;
   private readonly settingsPath: string;
   private imageBusy = false;
+  /** A message with images waits for their sensitivity. */
+  private askingSensitivity = false;
   private imageCounter = 0;
 
   constructor(tui: TUI, options: OctipusTuiAppOptions) {
@@ -469,6 +475,8 @@ export class OctipusTuiApp {
   }
 
   private sendNextQueued(): void {
+    // Not past the message whose images are being asked about; `askSensitivity` goes on with the queue.
+    if (this.askingSensitivity) return;
     this.queue.waitingFor = this.adapter.isConnected() ? 'turn' : 'connection';
     const next = this.queue.shift();
     if (!next) return;
@@ -850,8 +858,25 @@ export class OctipusTuiApp {
       this.handleCommand(text.slice(1));
       return;
     }
+    // One message waits for its answer: this one must not overtake it.
+    if (this.askingSensitivity) {
+      this.backToComposer(rawText, []);
+      this.queue.setHint('The message before this one is still being sent', 3000);
+      this.tui.requestRender();
+      return;
+    }
     const images = this.pendingImages.filter(image => text.includes(image.marker));
     this.pendingImages = [];
+    // Not connected: asked when it goes out (`sendNow`).
+    if (images.length && this.adapter.isConnected()) {
+      void this.askSensitivity(text, images, asked => this.deliver(text, asked));
+      return;
+    }
+    this.deliver(text, images);
+  }
+
+  /** Send a chat message, or hold it until the running turn ends or the connection is back. */
+  private deliver(text: string, images: PendingImage[]): void {
     // A turn is running: hold the message, visibly, until it ends.
     if (this.turn) {
       this.queue.push({ text, extra: images });
@@ -872,6 +897,14 @@ export class OctipusTuiApp {
 
   /** Send a chat message now; it starts the turn this client waits on. `queue` never steers a turn another tab started. */
   private sendNow(text: string, images: PendingImage[], mode?: 'queue'): void {
+    if (images.some(image => image.level === undefined)) {
+      // A turn another tab started meanwhile does not hold it: `mode` says what to do then.
+      void this.askSensitivity(text, images, asked => {
+        if (this.adapter.isConnected()) this.sendNow(text, asked, mode);
+        else this.holdForConnection(text, asked);
+      });
+      return;
+    }
     const turnId = randomUUID();
     if (images.length) {
       this.startTurn(text, turnId);
@@ -896,10 +929,53 @@ export class OctipusTuiApp {
    */
   private notSent(text: string, images: PendingImage[]): void {
     if (!this.adapter.isConnected()) { this.holdForConnection(text, images); return; }
+    this.backToComposer(text, images);
+  }
+
+  /** Put an unsent message back into the composer, ahead of what is typed there. */
+  private backToComposer(text: string, images: PendingImage[]): void {
     const draft = this.composer.getText();
     this.composer.setText(draft ? `${text}\n${draft}` : text);
     this.pendingImages.push(...images);
     this.tui.requestRender();
+  }
+
+  /**
+   * How sensitive the message's images are, asked while protection levels are
+   * on, as the web composer does: the server refuses files without a level.
+   * `send` gets the images with the answer. Without one (Esc, a level that
+   * needs a missing local model, the server not answering) the message goes
+   * back to the composer.
+   */
+  private async askSensitivity(text: string, images: PendingImage[], send: (asked: PendingImage[]) => void): Promise<void> {
+    this.askingSensitivity = true;
+    const from = this.sessionId;
+    const answer = (level: ProtectionLevel | null) => {
+      this.askingSensitivity = false;
+      send(images.map(image => ({ ...image, level })));
+    };
+    const unsent = (why?: string) => {
+      this.askingSensitivity = false;
+      if (why) this.pushMessage('system', `Message not sent: ${why}`);
+      this.backToComposer(text, images);
+      if (!this.turn && this.adapter.isConnected()) this.sendNextQueued();
+    };
+    let modules: ModulesResponse;
+    try {
+      modules = await this.adapter.getJson<ModulesResponse>('/modules');
+    } catch (error) {
+      unsent(`whether protection levels are on could not be checked (${error instanceof Error ? error.message : String(error)}). It is back in the composer.`);
+      return;
+    }
+    if (this.sessionId !== from) { unsent('you switched to another session. It is back in the composer.'); return; }
+    if (!modules.enabled.includes('protection')) { answer(null); return; }
+    const status = modules.protection;
+    const picker = this.openPicker<ProtectionLevel>(
+      images.length === 1 ? 'How sensitive is the image?' : 'How sensitive are the images? Choose by the most sensitive one',
+      sensitivityItems(status),
+      level => { if (lacksLocalModel(level, status)) unsent(status?.missing ?? undefined); else answer(level); },
+      level => sensitivityPreview(level, status), undefined, () => unsent());
+    if (!picker) unsent('another list was open, so the sensitivity of the image could not be asked. Send it again.');
   }
 
   /**
@@ -920,7 +996,8 @@ export class OctipusTuiApp {
     }
     if (this.sessionId !== from) return; // switched sessions while uploading
     this.sessionId = prepared.sessionId;
-    const refs = prepared.uploaded.map(file => ({ path: file.path }));
+    const level = images[0]?.level;
+    const refs = prepared.uploaded.map(file => ({ path: file.path, ...(level && { protectionLevel: level }) }));
     if (this.adapter.sendChat(prepared.sessionId, text, this.projectPath, refs, mode, turnId)) return;
     // The connection went while uploading: the turn never started here.
     if (this.turn?.turnId === turnId) { this.turn = null; this.showState(); }
@@ -1096,8 +1173,8 @@ export class OctipusTuiApp {
     this.inputHistory = [entry, ...this.inputHistory.filter(item => item !== entry)].slice(0, HISTORY_MAX);
   }
 
-  /** Open a picker; one at a time. `onChoose` runs after it closed. */
-  private openPicker<T>(title: string, items: Array<{ value: T; label: string; description?: string }>, onChoose: (value: T) => void, preview?: (value: T) => string, emptyText?: string): FuzzyList<T> | null {
+  /** Open a picker; one at a time. `onChoose` or `onCancel` runs after it closed. */
+  private openPicker<T>(title: string, items: Array<{ value: T; label: string; description?: string }>, onChoose: (value: T) => void, preview?: (value: T) => string, emptyText?: string, onCancel?: () => void): FuzzyList<T> | null {
     if (this.pickerHandle) return null;
     const close = () => {
       this.pickerHandle?.hide();
@@ -1112,7 +1189,7 @@ export class OctipusTuiApp {
       title, items, emptyText, theme: getFuzzyListTheme(),
       preview: preview ? item => preview(item.value) : undefined,
       onSelect: item => { close(); onChoose(item.value); },
-      onCancel: close,
+      onCancel: () => { close(); onCancel?.(); },
     });
     this.pickerHandle = this.overlays.showPicker(list);
     return list;
