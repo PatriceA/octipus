@@ -20,13 +20,12 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { APIClient } from '../node-reference/scripts/e2e/client.ts';
 import { fixtures } from '../node-reference/scripts/e2e/fixtures.ts';
 import type { TestRunner } from '../node-reference/scripts/e2e/runner.ts';
-import { seedSql } from './db.ts';
+import { scenarioPsql, seedSql } from './db.ts';
 import { BOB, BOB_TOKEN } from './notifications-scenario.ts';
 
 type Body = Record<string, unknown>;
@@ -426,9 +425,15 @@ export async function testArtifactsRecording(runner: TestRunner, _client: APICli
   await step('DELETE /pipelines/:id/plan/:itemId pending', 'DELETE', `${P}/${PIPE_PAUSED}/plan/${item(1)}`, undefined, is(200));
   await step('GET /pipelines/:id/plan paused after edits', 'GET', `${P}/${PIPE_PAUSED}/plan`, undefined, is(200));
   // Lanes need the run's repository on Rust (known issue #32, an accepted deviation: Node raises the count without
-  // one and fails the lanes later). The paused run gets a disposable repository for this one raise only, set and
-  // removed outside the recording; Node never reads it, and no later response shows it.
-  const repo = mkdtempSync(join(tmpdir(), 'conf-lanes-'));
+  // one and fails the lanes later). The paused run gets a disposable repository in its owner's workspace files for
+  // this one raise only, set and removed outside the recording; Node never reads it, and no later response shows it.
+  const work = process.env.CONFORMANCE_WORK ?? '';
+  const owner = scenarioPsql(['-At', '-F', '/', '-c', `SELECT p.user_id, 'workspaces', w.files_dir FROM pipelines p JOIN workspaces w
+    ON w.user_id = p.user_id AND (w.id = p.workspace_id OR (p.workspace_id IS NULL AND w.is_default)) WHERE p.id = '${PIPE_PAUSED}'`]).trim();
+  if (!work || !owner) throw new Error('CONFORMANCE_WORK is not set, or the paused run has no owner with a workspace');
+  const files = join(work, 'workspace', 'users', owner, 'files');
+  mkdirSync(files, { recursive: true });
+  const repo = mkdtempSync(join(files, 'conf-lanes-'));
   try {
     execFileSync('git', ['init', '-q', repo], { stdio: 'ignore' });
     seedSql(`UPDATE pipelines SET metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('repoPath', '${repo.replaceAll("'", "''")}') WHERE id = '${PIPE_PAUSED}'`);
