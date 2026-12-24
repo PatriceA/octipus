@@ -1,8 +1,8 @@
 # Remove Node from the backend tests
 
 Status: steps 0 to 2 are done (2026-12-22). Step 3 is done for `octipus-tools`,
-`octipus-agent` and `octipus-api` (2026-12-23). The smaller crates, 22 test files,
-and step 4 are not started.
+`octipus-agent` and `octipus-api` (2026-12-23) and `octipus-models` (2026-12-24).
+The other crates, 15 test files, and step 4 are not started.
 
 **Goal:** `cargo nextest run --workspace` passes on a machine without Node, and
 CI no longer prepares the frozen Node backend. Afterwards the Rust tests define
@@ -179,7 +179,20 @@ Three tests and one part of a test are gone:
 it. It runs now. Five of its 108 scenarios keep Rust's answer on purpose: a decision
 or a deferral holds only its own item (known issues #3, #7 and #43).
 
-**Still to do:** `octipus-db`, `octipus-models`, `octipus-memory`, `octipus-rag`,
+**`octipus-models` (done 2026-12-24).** The 9 tests that started Node, in seven test
+files and `src/js.rs`, now check saved answers. Both recordings were equal, the second
+in another time zone and temporary folder. The crate passes with a trap in place of
+`node`, and every saved file was corrupted on purpose to see its test fail.
+
+- `resolve.json` holds the answers to 20,774 cases as 48 tables, because many users
+  get the same answers.
+- `numbers.json` holds the 345 boundary numbers as text and the 200,000 seeded ones
+  as one SHA-1 per 1,000.
+
+One test is gone: `local_engine::manifest_copy_matches_node`. It compared the list of
+local models with the old backend's copy, and the Rust list is now the only one.
+
+**Still to do:** `octipus-db`, `octipus-memory`, `octipus-rag`,
 `octipus-plugins`, `octipus-artifacts`, `octipus-core`, `octipus-collab`,
 `octipus-cli` and the `octipus` binary.
 

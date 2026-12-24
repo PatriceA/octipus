@@ -1,20 +1,16 @@
-//! Differential test against Node's `RateLimitManager` (tests/rate-limiter-peer.ts)
+//! `RateLimitManager` against Node's saved answers (`node-answers/rate-limiter.json`)
 //! over tests/fixtures/rate-limiter-parity.json: queue order by priority
 //! (explicit and from the request type), adaptive concurrency, the TPM
 //! window, the global cap, backoff refusals, config overrides and stats.
-//! Both sides pin the clock to each op's `t` and settle pending acquires
+//! The clock is pinned to each op's `t` and pending acquires are settled
 //! after every op; each case's log (grants, refusals, budgets, stats) must
 //! be equal.
-//!
-//! Needs the repository's `node_modules`. Deleted with src/ in phase 6.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::Command;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -25,25 +21,6 @@ use serde_json::{Value, json};
 
 fn fixture_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rate-limiter-parity.json")
-}
-
-fn node_results() -> Value {
-    let root = node_reference();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(in_node_reference(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rate-limiter-peer.ts"),
-        ))
-        .arg(fixture_path())
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
 }
 
 fn overrides(c: &Value) -> RateLimitOverrides {
@@ -165,11 +142,11 @@ async fn run(case: &Value) -> Vec<Value> {
 async fn rate_limiter_matches_node() {
     let fixture: Value =
         serde_json::from_str(&std::fs::read_to_string(fixture_path()).unwrap()).unwrap();
-    let node = node_results();
     let cases = fixture["cases"].as_array().unwrap();
-    assert_eq!(node.as_array().unwrap().len(), cases.len());
-    for (case, expected) in cases.iter().zip(node.as_array().unwrap()) {
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let expected = saved::saved("rate-limiter", name);
         let got = Value::Array(run(case).await);
-        assert_eq!(&got, expected, "case: {}", case["name"]);
+        assert_eq!(got, expected, "case: {name}");
     }
 }

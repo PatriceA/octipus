@@ -1,5 +1,5 @@
-//! Differential test against the Node providers (tests/provider-peer.ts) over
-//! the shared cases in tests/fixtures/provider-parity.json:
+//! The providers against Node's saved answers (`node-answers/providers.json`)
+//! over the cases in tests/fixtures/provider-parity.json:
 //!
 //! - `body`: the URL, provider headers and JSON body each provider sends for
 //!   the same `CompletionOptions`, whole and streamed (JSON compared
@@ -14,15 +14,9 @@
 //! A case with `rustDeviation` is a Node defect the port fixes (numbered in
 //! docs/plans/octipus-known-issues.md): Rust must give the fixed result and
 //! Node must still give another.
-//!
-//! Needs the repository's `node_modules`. Deleted with src/ in phase 6.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
 use std::path::Path;
-use std::process::Command;
 
 use octipus_models::{
     CachePacing, CachePolicy, ChunkStream, ClassifiedError, Completion, CustomEndpoint, Dialect,
@@ -34,27 +28,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 fn fixture() -> Value {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/provider-parity.json");
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    fixture_file("provider-parity.json")
 }
 
-fn node_results() -> Vec<Value> {
-    let root = node_reference();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(in_node_reference(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/provider-peer.ts"),
-        ))
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/provider-parity.json"))
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+fn fixture_file(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
 // ── Node CompletionOptions → Request ────────────────────────────────────
@@ -423,13 +404,14 @@ fn headers_of(prepared: &octipus_models::PreparedRequest, case: &Value) -> Value
 #[tokio::test]
 async fn providers_match_node() {
     let fx = fixture();
-    let node = node_results();
+    let answers = fixture_file("node-answers/providers.json");
     let cases = fx["cases"].as_array().unwrap();
-    assert_eq!(node.len(), cases.len());
     let mut failures = Vec::new();
-    for (case, node) in cases.iter().zip(&node) {
+    for case in cases {
         let name = case["name"].as_str().unwrap();
-        assert_eq!(node["name"], name);
+        let node = answers
+            .get(name)
+            .unwrap_or_else(|| panic!("no saved answer for {name:?}"));
         if case["kind"] == "body" {
             let req = request(&case["options"], &fx);
             let p = provider(case, None);

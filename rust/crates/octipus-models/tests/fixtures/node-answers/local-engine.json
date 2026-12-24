@@ -1,0 +1,13 @@
+{
+  "platformKey": ["linux-x64", "linux-arm64", "darwin-arm64", "win32-arm64", null, null],
+  "problems": [[], ["engine tag main is not a llama.cpp build tag", "linux-x64: pattern is not a regular expression", "win32-x64: sha256 is not a SHA-256", "vulkan linux-x64: sha256 is not a SHA-256", "duplicate model embeddinggemma-2", "qwen3-embedding-0.6b: revision is not a commit", "qwen3-embedding-0.6b: sha256 is not a SHA-256", "qwen3-embedding-0.6b: not a GGUF file", "qwen3-embedding-0.6b: size and dims must be positive", "default model gone is not listed"]],
+  "modelUrl": ["https://huggingface.co/ggml-org/embeddinggemma-2-GGUF/resolve/6ea3e3a309d12a4779cfda98b8c19800d2d5da71/embeddinggemma-2-Q8_0.gguf", "https://huggingface.co/ggml-org/embeddinggemma-300M-GGUF/resolve/0f741b5a6585bd53aeb15cd1372c56f2a0f65e12/embeddinggemma-300M-Q8_0.gguf", "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf"],
+  "rowName": ["local embeddinggemma-2", "local embeddinggemma-300m", "local qwen3-embedding-0.6b"],
+  "engineDir": ["<root>/models/engines/llama.cpp/b1/linux-x64", "<root>/models/engines/llama.cpp/b2/win32-x64-vulkan"],
+  "modelFile": ["<root>/models/embeddings/embeddinggemma-2/embeddinggemma-2-Q8_0.gguf", "<root>/models/embeddings/embeddinggemma-300m/embeddinggemma-300M-Q8_0.gguf", "<root>/models/embeddings/qwen3-embedding-0.6b/Qwen3-Embedding-0.6B-Q8_0.gguf"],
+  "active": [{"tag": "b12", "variant": "vulkan"}, {"tag": "b12", "variant": "cpu"}, null, null, null, null, null],
+  "env": [[["GGML_X_Y", "1"], ["HOME", "/h"], ["LC_ALL", "C"], ["LD_LIBRARY_PATH", "/opt/engine:/opt/lib"], ["LLAMA_API_KEY", "k"], ["PATH", "/usr/bin"], ["VK_ICD_FILENAMES", "/v"]], [["LD_LIBRARY_PATH", "/opt/engine"], ["LLAMA_API_KEY", "k"], ["PATH", "/bin"], ["TZ", "UTC"]]],
+  "probe": [true, false, false, false, false],
+  "extract": [{"ok": ["bin/lib/a.so", "bin/llama-server"]}, {"error": "Unsafe path in the release archive: ../evil.txt"}, {"ok": ["build/bin/llama-server"]}, {"error": "Could not extract <root>/broken.tar.gz"}],
+  "download": [{"ok": "the release"}, {"error": "Checksum mismatch for <base>/ok: expected d9298a10d1b0735837dc4bd85dac641b0f3cef27a47e5d53a54f2f3f5b2fcffa, got 4251021511d429b74a9ffbefe55a150fb67af307a3ea6e2c0b6c6f6b97a0e7be"}, {"error": "<base>/big is larger than the pinned 100 bytes"}]
+}

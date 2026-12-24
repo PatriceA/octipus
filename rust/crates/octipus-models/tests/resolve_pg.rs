@@ -1,5 +1,5 @@
-//! Differential test of `resolve.rs` and the registry's visibility queries
-//! against Node (tests/resolve-peer.ts) on a throwaway Postgres migrated with
+//! `resolve.rs` and the registry's visibility queries against Node's saved
+//! answers (`node-answers/resolve.json`) on a throwaway Postgres migrated with
 //! the repository's migrations.
 //!
 //! Seeds admins, install-access members (allowed, refused, inactive), a
@@ -10,14 +10,13 @@
 //! commenter, sponsor), by name and model id, `getModelVisibleTo`,
 //! `getModelByModelIdVisibleTo`, `getModelsForUser` and `isRegisteredModel`.
 //!
-//! Needs Docker and the repository's `node_modules`.
+//! Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
 mod common;
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use octipus_models::registry::{ModelConfigRow, ModelRegistry, Sponsor};
 use octipus_models::resolve::{
@@ -530,42 +529,77 @@ async fn rust(registry: &ModelRegistry, c: &Value) -> Value {
     }
 }
 
+/// Node's saved answers. Many callers get the same answers, so `who` names
+/// the table each one shares: for `topic` the row per topic (plain, backup,
+/// default fallback, both), for `name` the row per asked name.
+struct Node(Value);
+
+impl Node {
+    fn load() -> Self {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/node-answers/resolve.json"
+        );
+        Self(serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap())
+    }
+
+    /// The answer to case `c`, its ids replaced by the users' names.
+    fn answer(&self, c: &Value) -> Value {
+        let s = |v: &Value, or: &str| v.as_str().unwrap_or(or).to_owned();
+        let (op, user) = (s(&c["op"], ""), s(&c["userId"], "none"));
+        let found = match op.as_str() {
+            "topic" | "name" => {
+                let sponsor = s(&c["sponsor"]["userId"], "none");
+                let space = if c["inSpace"] == true {
+                    s(&c["spaceRole"], "yes")
+                } else {
+                    "no".to_owned()
+                };
+                let who = format!("{op}: user {user}, sponsor {sponsor}, space {space}");
+                let table = self.0["who"][&who].as_str();
+                let table = &self.0[table.unwrap_or_else(|| panic!("no saved answers: {who}"))];
+                if op == "topic" {
+                    let nth = usize::from(c["backup"] == true)
+                        + 2 * usize::from(c["fallbackToDefault"] == true);
+                    table[s(&c["topic"], "")].get(nth)
+                } else {
+                    table.get(s(&c["name"], ""))
+                }
+            }
+            "forUser" => self.0.get(format!("forUser: {user}")),
+            _ => self.0[format!("{op}: {user}")].get(s(&c["name"], "")),
+        };
+        found
+            .unwrap_or_else(|| panic!("no saved answer: {c}"))
+            .clone()
+    }
+}
+
 #[tokio::test]
 async fn resolve_matches_node() {
     let (pg, pool) = start().await;
     let ids = seed(&pool).await;
     let cases = cases(&ids);
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), serde_json::to_string(&cases).unwrap()).unwrap();
-
-    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/resolve-peer.ts");
-    let out = common::node_command(&pg.url, &peer)
-        .arg(file.path())
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "Node peer failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let node: Vec<Value> = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
-    assert_eq!(node.len(), cases.len());
-
     let registry = ModelRegistry::new(pool.clone());
     let names: HashMap<&str, &str> = ids.iter().map(|(k, v)| (v.as_str(), *k)).collect();
     let mut diffs = Vec::new();
     let mut resolved = 0;
-    for (c, want) in cases.iter().zip(&node) {
-        let got = rust(&registry, c).await;
+    let node = Node::load();
+    for c in &cases {
+        let readable = names
+            .iter()
+            .fold(c.to_string(), |s, (id, k)| s.replace(id, k));
+        let want = node.answer(&serde_json::from_str(&readable).unwrap());
+        let got = names
+            .iter()
+            .fold(rust(&registry, c).await.to_string(), |s, (id, k)| {
+                s.replace(id, k)
+            });
+        let got: Value = serde_json::from_str(&got).unwrap();
         if want.is_string() && want != "error" {
             resolved += 1;
         }
-        if &got != want {
-            let readable = names
-                .iter()
-                .fold(c.to_string(), |s, (id, k)| s.replace(id, k));
+        if got != want {
             diffs.push(format!("{readable}\n  node {want}\n  rust {got}"));
         }
     }

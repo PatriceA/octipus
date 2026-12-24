@@ -380,13 +380,14 @@ mod tests {
         assert_eq!(utf16_to_byte("ab", 9), 2);
     }
 
-    /// Fixed seed, exact IEEE bits, independent Node oracle. Exercise both
-    /// shortest-digit ties and notation boundaries without decimal parsing
-    /// accidentally rounding the oracle's input before comparison.
+    /// Fixed seed, exact IEEE bits, against what Node's `JSON.stringify` gave for
+    /// them. Exercise both shortest-digit ties and notation boundaries without
+    /// decimal parsing accidentally rounding the input before comparison. The
+    /// boundaries are saved as text, the 200,000 seeded numbers as one SHA-1
+    /// for every 1,000 lines.
     #[test]
     fn numeric_json_matches_node_for_seeded_bits_and_boundaries() {
-        use std::io::Write;
-        use std::process::{Command, Stdio};
+        use sha1::Digest as _;
 
         let mut bits = vec![0, 1, u64::MAX, f64::INFINITY.to_bits(), f64::NAN.to_bits()];
         for value in [
@@ -406,6 +407,7 @@ mod tests {
                 bits.extend([raw, raw | (1 << 63)]);
             }
         }
+        let boundaries = bits.len();
         let mut seed = 0x9376_fd12_3456_789a_u64;
         for i in 1..=100_000_u32 {
             seed ^= seed << 13;
@@ -415,44 +417,21 @@ mod tests {
             // Dyadic fractions densely cover shortest-digit halfway cases.
             bits.push((f64::from(i) / 524_288.0).to_bits());
         }
-        let input =
-            serde_json::to_vec(&bits.iter().map(|b| format!("{b:016x}")).collect::<Vec<_>>())
+        let saved: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/node-answers/numbers.json"))
                 .unwrap();
-        let mut child = Command::new("node")
-            .args([
-                "--input-type=module",
-                "-e",
-                r"
-                import { readFileSync } from 'node:fs';
-                const bits = JSON.parse(readFileSync(0, 'utf8'));
-                const out = bits.map(hex => {
-                    const b = Buffer.from(hex, 'hex');
-                    return JSON.stringify(b.readDoubleBE());
-                });
-                process.stdout.write(JSON.stringify(out));
-            ",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("Node required for numeric differential test");
-        child.stdin.take().unwrap().write_all(&input).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let expected: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(expected.len(), bits.len());
-        for (raw, expected) in bits.iter().zip(expected) {
-            let value = f64::from_bits(*raw);
-            assert_eq!(stringify(&number(value)), expected, "bits {raw:016x}");
+        let text = |raw: &u64| stringify(&number(f64::from_bits(*raw)));
+        for raw in &bits[..boundaries] {
+            let expected = saved["boundaries"][format!("{raw:016x}")].as_str();
+            assert_eq!(Some(text(raw).as_str()), expected, "bits {raw:016x}");
         }
-        eprintln!(
-            "numeric JSON: {} exact-bit Node comparisons matched",
-            bits.len()
-        );
+        let blocks = saved["seeded sha1 per 1000"].as_array().unwrap();
+        let seeded = &bits[boundaries..];
+        assert_eq!(seeded.len(), blocks.len() * 1000);
+        for (i, (block, expected)) in seeded.chunks(1000).zip(blocks).enumerate() {
+            let lines = block.iter().map(text).collect::<Vec<_>>().join("\n");
+            let sha1 = format!("{:x}", sha1::Sha1::digest(lines.as_bytes()));
+            assert_eq!(sha1, expected.as_str().unwrap(), "seeded block {i}");
+        }
     }
 }
