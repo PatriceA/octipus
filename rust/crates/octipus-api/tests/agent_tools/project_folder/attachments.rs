@@ -2,6 +2,7 @@
 //! is sent, what is stored with the message and what later turns replay.
 use super::*;
 use base64::Engine as _;
+use std::fmt::Write as _;
 
 /// A solid image, `edge` pixels square.
 fn image(edge: u32, format: image::ImageFormat) -> Vec<u8> {
@@ -30,14 +31,18 @@ fn pdf(text: &str) -> Vec<u8> {
     let mut offsets = Vec::new();
     for (i, object) in objects.iter().enumerate() {
         offsets.push(out.len());
-        out += &format!("{} 0 obj{object}endobj\n", i + 1);
+        write!(out, "{} 0 obj{object}endobj\n", i + 1).unwrap();
     }
     let start = out.len();
     out += "xref\n0 6\n0000000000 65535 f \n";
     for offset in offsets {
-        out += &format!("{offset:010} 00000 n \n");
+        write!(out, "{offset:010} 00000 n \n").unwrap();
     }
-    out += &format!("trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF");
+    write!(
+        out,
+        "trailer<</Size 6/Root 1 0 R>>\nstartxref\n{start}\n%%EOF"
+    )
+    .unwrap();
     out.into_bytes()
 }
 
