@@ -1271,11 +1271,10 @@ async fn run_child(
             let child = &child;
             let attempt = attempt.clone();
             async move {
-                child
-                    .attempt(node, &attempt, |agent_id, handle, steering| {
-                        detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
-                    })
-                    .await
+                Box::pin(child.attempt(node, &attempt, |agent_id, handle, steering| {
+                    detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
+                }))
+                .await
             }
         },
     )

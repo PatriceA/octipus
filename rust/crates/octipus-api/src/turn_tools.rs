@@ -1983,7 +1983,7 @@ impl Tools {
             );
         }
         let out = match out {
-            Ok(value) if group.is_some() => Ok(Box::pin(self.show(value)).await),
+            Ok(value) if group.is_some() => Ok(self.show(value).await),
             out => out,
         };
         match out {

@@ -2188,7 +2188,7 @@ async fn spawn_agent(
         .and_then(Value::as_str)
         .filter(|t| !t.is_empty())
         .map(str::to_owned);
-    run_worker(
+    Box::pin(run_worker(
         state,
         db,
         &role,
@@ -2198,7 +2198,7 @@ async fn spawn_agent(
         &task,
         topic,
         cancel,
-    )
+    ))
     .await
 }
 
@@ -2664,7 +2664,7 @@ async fn run_task(
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
-                let r = run_worker(state, db, role, &session, user, workspace, &message, None, lost.clone()).await;
+                let r = Box::pin(run_worker(state, db, role, &session, user, workspace, &message, None, lost.clone())).await;
                 let response = r
                     .data
                     .as_ref()
