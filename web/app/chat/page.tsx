@@ -723,10 +723,11 @@ export default function ChatPage() {
 
   useEffect(() => {
     const timers = monitorHistoryTimersRef.current;
+    const pending = monitorHistoryRefreshRef.current;
     return () => {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
-      monitorHistoryRefreshRef.current.clear();
+      pending.clear();
     };
   }, [workspaceId, activeSessionId]);
 
