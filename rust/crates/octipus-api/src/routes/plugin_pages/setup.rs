@@ -300,44 +300,15 @@ pub(super) fn remote_path(remote: &str) -> Option<String> {
     body.split('/').all(seg_ok).then_some(path)
 }
 
-/// `runGit` on the host: fixed executable, no hooks, no config, no prompt.
+/// `runGit` on the host, in a repository whose parts all lie in `roots`.
 async fn run_git(
-    env: &Value,
+    roots: &[String],
     cwd: &str,
     args: &[&str],
     ok_codes: &[i32],
 ) -> Result<String, SetupError> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.args([
-        "--no-replace-objects",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.pager=cat",
-    ])
-    .args(args)
-    .current_dir(cwd)
-    .env_clear()
-    .env("GIT_CONFIG_NOSYSTEM", "1")
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_TERMINAL_PROMPT", "0")
-    .env("GIT_OPTIONAL_LOCKS", "0")
-    .env("GIT_NO_LAZY_FETCH", "1")
-    .env(
-        "PATH",
-        str_list(env.get("pathDirectories"))
-            .into_iter()
-            .map(str::to_owned)
-            .chain(std::env::var("PATH").ok())
-            .collect::<Vec<_>>()
-            .join(":"),
-    )
-    .kill_on_drop(true);
-    let out = tokio::time::timeout(Duration::from_secs(10), cmd.output())
+    let out = crate::plugin_git::run(roots, cwd, args, None, Duration::from_secs(10))
         .await
-        .map_err(|_| SetupError::Other(format!("git {} failed: cancelled or timed out", args[0])))?
         .map_err(|e| SetupError::Other(format!("git {} failed: {e}", args[0])))?;
     let code = out.status.code().unwrap_or(-1);
     if code == 0 || ok_codes.contains(&code) {
@@ -475,7 +446,7 @@ async fn setup_repositories(
         return pkg("Your rules deny reads of the selected repository.");
     }
     let git =
-        |args: &'static [&'static str], codes: &'static [i32]| run_git(&env, &cwd, args, codes);
+        |args: &'static [&'static str], codes: &'static [i32]| run_git(&roots, &cwd, args, codes);
     let common = match git(
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         &[],

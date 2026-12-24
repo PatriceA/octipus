@@ -526,9 +526,8 @@ impl Picker<'_> {
                 "Your rules deny reads of the selected repository.",
             )));
         }
-        let dirs = env_dirs(environment);
         let git =
-            |args: &'static [&'static str], ok: &'static [i32]| run_git(&dirs, &cwd, args, ok);
+            |args: &'static [&'static str], ok: &'static [i32]| run_git(&roots, &cwd, args, ok);
         let common = match git(
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
             &[0],
@@ -645,20 +644,20 @@ fn env_dirs(e: &Value) -> Vec<String> {
         .collect()
 }
 
-/// `runGit`: one fixed Git read with no hooks, no system or global config and
-/// no prompts; exit codes in `ok` are answers, anything else is `git_failed`.
+/// `runGit`: one fixed Git read in a repository whose parts all lie in
+/// `roots`; exit codes in `ok` are answers, anything else is `git_failed`.
 async fn run_git(
-    dirs: &[String],
+    roots: &[String],
     cwd: &str,
     args: &[&str],
     ok: &[i32],
 ) -> Result<(i32, String), Refusal> {
-    run_git_within(dirs, cwd, args, ok, PICKER_TIMEOUT).await
+    run_git_within(roots, cwd, args, ok, PICKER_TIMEOUT).await
 }
 
 /// [`run_git`] with its own deadline (`COLLECTOR_GIT_OP_TIMEOUT_MS` for a run).
 async fn run_git_within(
-    dirs: &[String],
+    roots: &[String],
     cwd: &str,
     args: &[&str],
     ok: &[i32],
@@ -666,40 +665,9 @@ async fn run_git_within(
 ) -> Result<(i32, String), Refusal> {
     let fail =
         |why: &str| Refusal::new(502, "git_failed", format!("git {} failed: {why}", args[0]));
-    let path = dirs
-        .iter()
-        .cloned()
-        .chain(std::env::var("PATH").ok())
-        .collect::<Vec<_>>()
-        .join(":");
-    let child = tokio::process::Command::new("git")
-        .args([
-            "--no-replace-objects",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.pager=cat",
-        ])
-        .args(args)
-        .current_dir(cwd)
-        .env_clear()
-        .envs([
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_TERMINAL_PROMPT", "0"),
-            ("GIT_OPTIONAL_LOCKS", "0"),
-            ("GIT_NO_LAZY_FETCH", "1"),
-            ("PATH", path.as_str()),
-        ])
-        .kill_on_drop(true)
-        .output();
-    let out = match tokio::time::timeout(timeout, child).await {
-        Err(_) => return Err(fail("cancelled or timed out")),
-        Ok(Err(e)) => return Err(fail(&e.to_string())),
-        Ok(Ok(out)) => out,
-    };
+    let out = crate::plugin_git::run(roots, cwd, args, None, timeout)
+        .await
+        .map_err(|e| fail(&e))?;
     if out.stdout.len() > MAX_GIT_OUTPUT {
         return Err(fail("output exceeded the collector bound"));
     }

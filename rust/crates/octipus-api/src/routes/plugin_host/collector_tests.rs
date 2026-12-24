@@ -218,7 +218,22 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
     git(&repo, &["checkout", "-q", "-b", "release", "main"]);
     std::fs::write(repo.join("d.txt"), "d\n").unwrap();
     git(&repo, &["add", "."]);
-    git(&repo, &["commit", "-q", "-m", "release prep"]);
+    // A signed commit: showing its signature starts the repository's program.
+    let (signer, marker) = (dir.join("signer"), dir.join("ran"));
+    std::fs::write(
+        &signer,
+        format!(
+            "#!/bin/sh\necho \"$@\" >>'{}'\necho SIGNATURE\necho '[GNUPG:] SIG_CREATED ' >&2\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&signer, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git(&repo, &["config", "gpg.format", "openpgp"]);
+    git(&repo, &["config", "gpg.program", signer.to_str().unwrap()]);
+    git(&repo, &["config", "log.showSignature", "true"]);
+    git(&repo, &["commit", "-q", "-S", "-m", "release prep"]);
+    std::fs::remove_file(&marker).unwrap();
     git(&repo, &["cherry-pick", &picked]);
     let root = std::fs::canonicalize(&dir)
         .unwrap()
@@ -484,6 +499,7 @@ async fn collector_runs_collect_git_and_paginated_connection_evidence() {
             .await
             .unwrap();
     assert_eq!(jobs, 1);
+    assert!(!marker.exists(), "nothing the repository names ran");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&upstream);
 }

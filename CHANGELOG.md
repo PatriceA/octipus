@@ -87,6 +87,12 @@ labels reflect blast radius, not contract guarantees.
   may use. This is checked again each time, also for goals from earlier versions.
   Update installs with several users.
 
+- Repository setup for plugins, the evidence collector and Git over credential
+  connections now read a repository with the same checks as the git tool: programs
+  that its configuration names do not run, and the whole repository must lie in the
+  approved folders. They use the server's own `git`, not one from the environment's
+  `pathDirectories`. Update installs with several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host
