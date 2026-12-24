@@ -728,11 +728,10 @@ async fn build_groups(
     }
     let browser = browser(&workspace, policy, &host, &db);
     let browser_group = Arc::clone(&browser);
-    let search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
-    let search = match judge(policy, "websearch", "search", &db) {
-        Some(judge) => search.with_egress(judge),
-        None => search,
-    };
+    let mut search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
+    if let Some(judge) = judge(policy, "websearch", "search", &db) {
+        search = search.with_egress(judge);
+    }
     let (knowledge_group, query) =
         knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await;
     let mut groups: Vec<Arc<dyn ToolGroup>> = vec![
