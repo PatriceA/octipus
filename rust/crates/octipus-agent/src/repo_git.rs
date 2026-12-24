@@ -613,7 +613,7 @@ mod tests {
             "[credential]\n\thelper = \"!echo username=u; echo password=own #\"\n",
         )
         .unwrap();
-        let run = |args: &[String], request: &[u8]| {
+        let run = |args: &[String]| {
             let mut child = Command::new("git")
                 .args(args)
                 .current_dir(&repo)
@@ -623,15 +623,18 @@ mod tests {
                 .spawn()
                 .unwrap();
             let mut input = child.stdin.take().unwrap();
-            std::io::Write::write_all(&mut input, request).unwrap();
+            // `git config` reads no input and may be gone before it is written.
+            match std::io::Write::write_all(&mut input, b"protocol=https\nhost=h\n\n") {
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+                written => written.unwrap(),
+            }
             drop(input);
             let out = child.wait_with_output().unwrap();
             Ok::<_, String>(String::from_utf8(out.stdout).unwrap())
         };
-        // `git config` reads no request and may have ended before it is written.
-        let mut args = hardened(judge(&read_config(|a| run(a, b"")).unwrap(), true).unwrap());
+        let mut args = hardened(judge(&read_config(|a| run(a)).unwrap(), true).unwrap());
         args.extend(["credential", "fill"].map(String::from));
-        let answer = run(&args, b"protocol=https\nhost=h\n\n").unwrap();
+        let answer = run(&args).unwrap();
         assert!(answer.contains("password=own"), "{answer}");
     }
 }

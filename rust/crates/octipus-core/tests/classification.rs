@@ -1,14 +1,10 @@
 //! The error mapping table: every classification rule, its edge cases and
-//! precedence, checked against the expected reason and against Node's
-//! `classifyError` (tests/classification-peer.ts). Needs the repository's
-//! `node_modules`.
+//! precedence, checked against the expected reason and against the saved
+//! answers of Node's `classifyError`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
-use std::path::Path;
-use std::process::Command;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
 use octipus_core::classification::parse_retry_after;
 use octipus_core::{FailoverReason as F, RawError, classify};
@@ -306,28 +302,10 @@ fn retry_after_reads_like_node() {
 
 #[test]
 fn table_matches_node() {
-    let root = node_reference();
-    let vectors: Vec<Value> = TABLE
-        .iter()
-        .map(|&(message, code, status, retry, _)| json!({ "message": message, "code": code, "status": status, "retryAfter": retry }))
-        .collect();
-    let out = Command::new(root.join("node_modules/.bin/tsx"))
-        .arg(in_node_reference(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/classification-peer.ts"),
-        ))
-        .arg(Value::Array(vectors).to_string())
-        .env("TSX_TSCONFIG_PATH", root.join("tsconfig.json"))
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let node: Vec<Value> =
-        serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap();
-    for (i, (rust, node)) in rust_side().iter().zip(&node).enumerate() {
-        assert_eq!(rust, node, "vector {i}: {:?}", TABLE[i].0);
+    let want = saved::saved("classification", "table");
+    let rust = rust_side();
+    assert_eq!(want.as_array().unwrap().len(), rust.len());
+    for (i, got) in rust.iter().enumerate() {
+        assert_eq!(got, &want[i], "vector {i}: {:?}", TABLE[i].0);
     }
-    assert_eq!(node.len(), TABLE.len());
 }

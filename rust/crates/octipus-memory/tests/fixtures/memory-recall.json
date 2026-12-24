@@ -18,9 +18,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 12.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-48h",
+      "createdAt": "-2424h",
+      "updatedAt": "-2400h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000005",
@@ -40,9 +40,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 8.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-120h",
+      "createdAt": "-504h",
+      "updatedAt": "-480h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000015",
@@ -62,9 +62,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 4.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-240h",
+      "createdAt": "-384h",
+      "updatedAt": "-360h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000003",
@@ -84,9 +84,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 5.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-960h",
+      "createdAt": "-1464h",
+      "updatedAt": "-1440h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000004",
@@ -106,9 +106,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 3.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-24h",
+      "createdAt": "-264h",
+      "updatedAt": "-240h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000013",
@@ -128,9 +128,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 2.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-7200h",
+      "createdAt": "-7224h",
+      "updatedAt": "-7200h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000011",
@@ -144,15 +144,15 @@
       "sourceQuote": null,
       "kind": "event",
       "status": null,
-      "expiresAt": "<set>",
+      "expiresAt": "+240h",
       "archiveReason": null,
       "confidence": 0.625,
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "createdAt": "-120h",
+      "updatedAt": "-96h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000014",
@@ -173,8 +173,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "createdAt": "-744h",
+      "updatedAt": "-720h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000001",
@@ -195,8 +195,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "createdAt": "-744h",
+      "updatedAt": "-720h"
     }
   ],
   [
@@ -218,9 +218,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 12.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-48h",
+      "createdAt": "-2424h",
+      "updatedAt": "-2400h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000015",
@@ -240,9 +240,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 4.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-240h",
+      "createdAt": "-384h",
+      "updatedAt": "-360h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000003",
@@ -262,9 +262,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 5.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-960h",
+      "createdAt": "-1464h",
+      "updatedAt": "-1440h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000004",
@@ -284,9 +284,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 3.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-24h",
+      "createdAt": "-264h",
+      "updatedAt": "-240h"
     },
     {
       "id": "00000000-0000-4000-8000-000000000006",
@@ -307,8 +307,8 @@
       "supersededBy": null,
       "accessCount": 1.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "createdAt": "-96h",
+      "updatedAt": "-72h"
     }
   ],
   [
@@ -330,9 +330,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 99.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>"
+      "lastAccessedAt": "-24h",
+      "createdAt": "-48h",
+      "updatedAt": "-24h"
     }
   ],
   [
@@ -354,9 +354,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 4.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-240h",
+      "createdAt": "-384h",
+      "updatedAt": "-360h",
       "similarity": 1.0
     },
     {
@@ -378,8 +378,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-744h",
+      "updatedAt": "-720h",
       "similarity": 1.0
     },
     {
@@ -401,8 +401,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-744h",
+      "updatedAt": "-720h",
       "similarity": 0.49999998975545235
     },
     {
@@ -423,9 +423,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 5.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-960h",
+      "createdAt": "-1464h",
+      "updatedAt": "-1440h",
       "similarity": 0.11043153221558755
     },
     {
@@ -440,15 +440,15 @@
       "sourceQuote": null,
       "kind": "event",
       "status": null,
-      "expiresAt": "<set>",
+      "expiresAt": "+240h",
       "archiveReason": null,
       "confidence": 0.625,
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-120h",
+      "updatedAt": "-96h",
       "similarity": 0.0
     },
     {
@@ -469,9 +469,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 8.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-120h",
+      "createdAt": "-504h",
+      "updatedAt": "-480h",
       "similarity": 0.0
     },
     {
@@ -492,9 +492,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 3.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-24h",
+      "createdAt": "-264h",
+      "updatedAt": "-240h",
       "similarity": 0.0
     },
     {
@@ -515,9 +515,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 12.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-48h",
+      "createdAt": "-2424h",
+      "updatedAt": "-2400h",
       "similarity": 0.0
     }
   ],
@@ -540,9 +540,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 8.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-120h",
+      "createdAt": "-504h",
+      "updatedAt": "-480h",
       "similarity": 0.9557442145136785
     },
     {
@@ -563,9 +563,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 20.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-24h",
+      "createdAt": "-48h",
+      "updatedAt": "-24h",
       "similarity": 0.8647471069148541
     },
     {
@@ -587,8 +587,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-744h",
+      "updatedAt": "-720h",
       "similarity": 0.7055406558427187
     },
     {
@@ -609,9 +609,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 4.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-240h",
+      "createdAt": "-384h",
+      "updatedAt": "-360h",
       "similarity": 0.2822162723247936
     },
     {
@@ -633,8 +633,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-744h",
+      "updatedAt": "-720h",
       "similarity": 0.2822162723247936
     },
     {
@@ -649,15 +649,15 @@
       "sourceQuote": null,
       "kind": "event",
       "status": null,
-      "expiresAt": "<set>",
+      "expiresAt": "+240h",
       "archiveReason": null,
       "confidence": 0.625,
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-120h",
+      "updatedAt": "-96h",
       "similarity": 0.18814417687725138
     },
     {
@@ -678,9 +678,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 5.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-960h",
+      "createdAt": "-1464h",
+      "updatedAt": "-1440h",
       "similarity": 0.03116557490459526
     },
     {
@@ -701,9 +701,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 12.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-48h",
+      "createdAt": "-2424h",
+      "updatedAt": "-2400h",
       "similarity": 0.0
     },
     {
@@ -724,9 +724,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 2.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-7200h",
+      "createdAt": "-7224h",
+      "updatedAt": "-7200h",
       "similarity": 0.0
     }
   ],
@@ -749,9 +749,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 4.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-240h",
+      "createdAt": "-384h",
+      "updatedAt": "-360h",
       "similarity": 0.0
     },
     {
@@ -773,8 +773,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-744h",
+      "updatedAt": "-720h",
       "similarity": 0.0
     },
     {
@@ -795,9 +795,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 2.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-7200h",
+      "createdAt": "-7224h",
+      "updatedAt": "-7200h",
       "similarity": 0.0
     },
     {
@@ -812,15 +812,15 @@
       "sourceQuote": null,
       "kind": "event",
       "status": null,
-      "expiresAt": "<set>",
+      "expiresAt": "+240h",
       "archiveReason": null,
       "confidence": 0.625,
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-120h",
+      "updatedAt": "-96h",
       "similarity": 0.0
     }
   ],
@@ -844,9 +844,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 12.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-48h",
+      "createdAt": "-2424h",
+      "updatedAt": "-2400h",
       "similarity": 1.0
     },
     {
@@ -867,9 +867,9 @@
       "validUntil": null,
       "supersededBy": null,
       "accessCount": 5.0,
-      "lastAccessedAt": "<set>",
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "lastAccessedAt": "-960h",
+      "createdAt": "-1464h",
+      "updatedAt": "-1440h",
       "similarity": 0.9938837488013375
     },
     {
@@ -891,8 +891,8 @@
       "supersededBy": null,
       "accessCount": 0.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-744h",
+      "updatedAt": "-720h",
       "similarity": 0.49999998975545235
     }
   ],
@@ -916,8 +916,8 @@
       "supersededBy": null,
       "accessCount": 1.0,
       "lastAccessedAt": null,
-      "createdAt": "<set>",
-      "updatedAt": "<set>",
+      "createdAt": "-96h",
+      "updatedAt": "-72h",
       "similarity": 0.9805806374754699
     }
   ],

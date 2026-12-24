@@ -1,28 +1,21 @@
-//! Node/Rust parity of the runtime part of the plugin manifest: every
-//! manifest below is accepted or refused by `runtime_problems` exactly as
-//! Node's `parseManifest` (upstream #626) does, with the same messages
-//! (tests/plugin-runtime-peer.ts). The manifests vary only the runtime
-//! fields of Node's echo-plugin fixture, so every Node problem is a runtime
-//! problem. Needs the repository's `node_modules`.
+//! The runtime part of the plugin manifest: every manifest below is accepted
+//! or refused by `runtime_problems` exactly as Node's `parseManifest`
+//! (upstream #626) did, with the same messages (saved answers). The manifests
+//! vary only the runtime fields of the echo-plugin sample, so every problem
+//! is a runtime problem.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-#[path = "../../octipus-db/tests/common/node_reference.rs"]
-mod node_reference;
-use node_reference::{in_node_reference, node_reference};
-use std::path::{Path, PathBuf};
-use std::process::Command;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
+use std::path::Path;
 
 use octipus_core::plugin_runtime::runtime_problems;
 use serde_json::{Value, json};
 
-/// The Node reference: its plugin fixtures and `tsx`.
-fn root() -> PathBuf {
-    node_reference()
-}
-
-/// Node's test fixture: a valid `package` manifest.
+/// The echo-plugin sample: a valid `package` manifest.
 fn fixture() -> Value {
-    let path = root().join("src/plugins/packages/fixtures/echo-plugin/octipus-plugin.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../octipus-plugins/tests/fixtures/echo-plugin/octipus-plugin.json");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -132,7 +125,7 @@ fn vectors() -> Vec<Value> {
 #[test]
 fn rust_and_node_accept_and_refuse_the_same_runtime_manifests() {
     let vectors = vectors();
-    assert_node_parity(&vectors);
+    assert_node_parity("runtimes", &vectors);
     // The original set exercises both outcomes.
     assert!(vectors.iter().any(|m| runtime_problems(m).is_empty()));
     assert!(vectors.iter().any(|m| !runtime_problems(m).is_empty()));
@@ -168,7 +161,7 @@ fn path_boundaries_match_node_for_every_runtime() {
             cases.push(with(base.clone(), &[("entry", json!(entry))]));
         }
     }
-    assert_node_parity(&cases);
+    assert_node_parity("paths", &cases);
 }
 
 #[test]
@@ -194,25 +187,12 @@ fn multiple_invalid_runtime_fields_keep_all_node_errors_in_order() {
             cases.push(m);
         }
     }
-    assert_node_parity(&cases);
+    assert_node_parity("several problems", &cases);
 }
 
-fn assert_node_parity(vectors: &[Value]) {
-    let out = Command::new(root().join("node_modules/.bin/tsx"))
-        .arg(in_node_reference(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugin-runtime-peer.ts"),
-        ))
-        .arg(serde_json::to_string(vectors).unwrap())
-        .env("TSX_TSCONFIG_PATH", root().join("tsconfig.json"))
-        .output()
-        .expect("the repository's node_modules (tsx) is required");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+fn assert_node_parity(key: &str, vectors: &[Value]) {
     let node: Vec<Vec<String>> =
-        serde_json::from_str(String::from_utf8_lossy(&out.stdout).lines().last().unwrap()).unwrap();
+        serde_json::from_value(saved::saved("plugin-runtime", key)).unwrap();
     assert_eq!(node.len(), vectors.len());
     let mut diffs = Vec::new();
     for (i, (m, node)) in vectors.iter().zip(&node).enumerate() {
@@ -225,8 +205,4 @@ fn assert_node_parity(vectors: &[Value]) {
         }
     }
     assert!(diffs.is_empty(), "{}", diffs.join("\n"));
-    eprintln!(
-        "{} manifest vectors: zero Node/Rust differences",
-        vectors.len()
-    );
 }

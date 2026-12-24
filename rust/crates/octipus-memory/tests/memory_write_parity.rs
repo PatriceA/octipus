@@ -1,13 +1,11 @@
 //! Memory write parity: the judge (`judgeAndApply`), the repair sweep
 //! (`repairMemories`) and the extractor end to end (`extractFacts`), run by
-//! Node's src/core/memory (tests/memory-write-peer.ts) and by this crate on
-//! two identically seeded databases, with the same fake embeddings, fake
+//! this crate on a seeded database, with fake embeddings, fake
 //! decision model and scripted completions. Each op's result and model calls
-//! must be equal, and so must every `memories` row afterwards (new row ids
+//! must be Node's, and so must every `memories` row afterwards (new row ids
 //! named by their content, times as offsets from the seed's anchor).
-//! `fixtures/memory-write.json` is Node's answer, recorded with
-//! `RECORD_MEMORY_WRITE_FIXTURE=1`; it keeps the check alive once src/ is gone.
-//! Needs Docker and, for the live comparison, the repository's `node_modules`.
+//! `fixtures/memory-write.json` holds the answers, recorded from the old Node
+//! backend. Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -18,7 +16,7 @@ use std::future::{Future, ready};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_memory::background::BackgroundCall;
 use octipus_memory::extractor::{
     CandidateFact, ExtractorInput, MEMORY_KINDS, OwnerTurn, extract_facts_from_owner,
@@ -175,7 +173,7 @@ fn cand(fact_type: &str, content: &str, confidence: f64, quote: &str, sources: &
     })
 }
 
-/// The ops, in the peer's format. `t0` dates the PII candidate's expiry.
+/// The ops. `t0` dates the PII candidate's expiry.
 #[allow(clippy::too_many_lines)]
 fn ops(t0: i64) -> Vec<Value> {
     let mut pii = cand(
@@ -507,34 +505,6 @@ async fn rust(db: &PgPool, op: &Value) -> Value {
     }
 }
 
-fn node(pg: &Pg, ops: &[Value]) -> Vec<Value> {
-    // The peer takes an extract op's reply from `replies`.
-    let ops: Vec<Value> = ops
-        .iter()
-        .map(|op| {
-            let mut op = op.clone();
-            if op["fn"] == "extract" {
-                op["replies"] = json!([op["reply"]]);
-            }
-            op
-        })
-        .collect();
-    let out = node_command(
-        &pg.url,
-        &repo_root().join("rust/crates/octipus-memory/tests/memory-write-peer.ts"),
-    )
-    .arg(Value::Array(ops).to_string())
-    .output()
-    .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "memory write peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
-}
-
 /// Every `memories` row: ids as written, times as offsets from `t0`.
 async fn dump(db: &PgPool, t0: i64) -> Vec<Value> {
     let rows: Vec<(String,)> = sqlx::query_as(
@@ -637,41 +607,11 @@ async fn rust_run(t0: i64) -> Value {
 }
 
 fn recorded() -> Value {
-    let text = std::fs::read_to_string(fixture())
-        .expect("fixtures/memory-write.json (record with RECORD_MEMORY_WRITE_FIXTURE=1)");
+    let text = std::fs::read_to_string(fixture()).expect("fixtures/memory-write.json");
     serde_json::from_str(&text).unwrap()
 }
 
-/// Node and Rust on identical databases: equal results, calls and rows; and
-/// Node's answer is still the recorded fixture.
-#[tokio::test]
-async fn rust_writes_like_node() {
-    let t0 = anchor();
-    let (pg, db) = seeded(t0).await;
-    let mut from_node = Value::Array(node(&pg, &ops(t0)));
-    let mut node_rows = dump(&db, t0).await;
-    normalise(&mut from_node, &mut node_rows);
-    let node = json!({ "results": from_node, "rows": node_rows });
-    drop((db, pg));
-    let got = rust_run(t0).await;
-    assert!(
-        got == node,
-        "Rust differs from Node at {:?}",
-        first_diff(&got, &node, "")
-    );
-    if std::env::var_os("RECORD_MEMORY_WRITE_FIXTURE").is_some() {
-        let mut text = serde_json::to_string_pretty(&node).unwrap();
-        text.push('\n');
-        std::fs::write(fixture(), text).unwrap();
-    }
-    assert_eq!(
-        node,
-        recorded(),
-        "Node's writes moved away from the recorded fixture"
-    );
-}
-
-/// Rust alone against the recorded Node answer (survives the removal of src/).
+/// Rust against the recorded Node answer.
 #[tokio::test]
 async fn rust_writes_like_the_recorded_fixture() {
     let got = rust_run(anchor()).await;

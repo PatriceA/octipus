@@ -529,15 +529,20 @@ async fn stops_zombies_and_cascades_over_swarm_nodes() {
             true
         )
     );
-    let pending: (String,) =
-        sqlx::query_as("SELECT status FROM permission_requests WHERE agent_id = 'zombie'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        pending.0, "expired",
-        "a zombie's pending request is released"
-    );
+    // The stop releases the request in a task of its own, which `flush` does not wait for.
+    let mut request = String::new();
+    for _ in 0..200 {
+        request =
+            sqlx::query_scalar("SELECT status FROM permission_requests WHERE agent_id = 'zombie'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        if request != "pending" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(request, "expired", "a zombie's pending request is released");
     // In memory: the root stopped by the user, the child by the cascade;
     // the worker's terminal update has no error and no audit row.
     assert_eq!(root.status(), AgentStatus::Stopped);

@@ -1,13 +1,14 @@
-//! `ensure_vector_indexes` against Node's `ensureVectorIndexes`
-//! (src/db/vector-indexes.ts, run by tests/vector-index-peer.ts): the same
-//! migrated database and rows on both sides must end with the same index
-//! definitions, pinned dimensions and view definitions. Needs Docker and the
-//! repository's `node_modules`.
+//! `ensure_vector_indexes` against Node's `ensureVectorIndexes`: on the same
+//! migrated database and rows it must report the same outcomes and make the
+//! same changes to index definitions, pinned dimensions and views (saved
+//! answers). Needs Docker.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
+#[path = "../../octipus-tools/tests/common/saved.rs"]
+mod saved;
 
-use common::{Pg, node_command, repo_root};
+use common::{Pg, repo_root};
 use octipus_db::kv;
 use octipus_db::vector_indexes::{CLAIM_KEY, Outcome, ensure_vector_indexes};
 use serde_json::{Value, json};
@@ -86,16 +87,29 @@ async fn schema(db: &PgPool) -> Value {
     json!({ "indexes": indexes, "valid": valid, "dims": dims, "views": views })
 }
 
-fn node_ensure(url: &str) -> Value {
-    let peer = repo_root().join("rust/crates/octipus-db/tests/vector-index-peer.ts");
-    let out = node_command(url, &peer).output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "vector index peer failed:\n{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    serde_json::from_str(stdout.lines().last().unwrap()).unwrap()
+/// What a step changed in the schema: per part, the entries it added and removed.
+/// Only this is saved, so a later migration does not change the answers.
+fn changes(before: &Value, after: &Value) -> Value {
+    let missing_in = |other: &Value, all: &Value| -> Value {
+        let other = other.as_array().unwrap();
+        all.as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| !other.contains(x))
+            .cloned()
+            .collect()
+    };
+    before
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(part, old)| {
+            let new = &after[part];
+            let change = json!({ "added": missing_in(old, new), "removed": missing_in(new, old) });
+            (part.clone(), change)
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 async fn rust_ensure(db: &PgPool) -> Value {
@@ -109,68 +123,53 @@ async fn rust_ensure(db: &PgPool) -> Value {
     }
 }
 
-/// Same rows, one database per side: empty, then `embeddings` pinned and
-/// indexed while `memories` drifts, then a second pass. Every step must give
-/// Node's outcome and leave Node's schema.
+/// Runs the crate once: its outcome and what it changed.
+async fn rust_step(db: &PgPool) -> Value {
+    let before = schema(db).await;
+    let result = rust_ensure(db).await;
+    json!({ "result": result, "changes": changes(&before, &schema(db).await) })
+}
+
+/// Empty, then `embeddings` pinned and indexed while `memories` drifts, then
+/// a second pass, then both once the memories agree (the memories view
+/// survives the pin). Every step must give Node's outcome and changes.
 #[tokio::test]
 async fn rust_matches_node_on_a_migrated_database() {
     let pg = Pg::start();
-    let admin = PgPool::connect(&pg.url).await.unwrap();
-    sqlx::query("CREATE DATABASE octipus_rust")
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
-    let node_url = pg.url.clone();
-    let rust_url = pg.url.replace("/octipus", "/octipus_rust");
-    let node_db = migrate(&node_url).await;
-    let rust_db = migrate(&rust_url).await;
-    assert_eq!(
-        schema(&node_db).await,
-        schema(&rust_db).await,
-        "migrated schemas differ"
-    );
+    let db = migrate(&pg.url).await;
+    let want = saved::saved("vector-indexes", "steps");
 
     let empty = json!({"embeddings": "empty", "memories": "empty"});
-    assert_eq!(node_ensure(&node_url), empty);
-    assert_eq!(rust_ensure(&rust_db).await, empty);
+    assert_eq!(want[0]["result"], empty);
+    assert_eq!(rust_step(&db).await, want[0], "empty");
 
-    for db in [&node_db, &rust_db] {
-        insert_embedding(db, 1, "[0.1,0.2,0.3]").await;
-        insert_embedding(db, 2, "[0.3,0.2,0.1]").await;
-        insert_memory(db, "[0.1,0.2,0.3]").await;
-        insert_memory(db, "[0.1,0.2]").await;
-    }
+    insert_embedding(&db, 1, "[0.1,0.2,0.3]").await;
+    insert_embedding(&db, 2, "[0.3,0.2,0.1]").await;
+    insert_memory(&db, "[0.1,0.2,0.3]").await;
+    insert_memory(&db, "[0.1,0.2]").await;
     let built = json!({"embeddings": "created", "memories": "drift"});
-    assert_eq!(node_ensure(&node_url), built);
-    assert_eq!(rust_ensure(&rust_db).await, built);
-    let after = schema(&rust_db).await;
-    assert_eq!(schema(&node_db).await, after);
+    assert_eq!(want[1]["result"], built);
+    assert_eq!(rust_step(&db).await, want[1], "built");
     assert!(
-        after.to_string().contains("embeddings_vector_idx"),
-        "{after}"
+        want[1]["changes"]["indexes"]["added"]
+            .to_string()
+            .contains("embeddings_vector_idx"),
+        "{}",
+        want[1]
     );
 
     let again = json!({"embeddings": "exists", "memories": "drift"});
-    assert_eq!(node_ensure(&node_url), again);
-    assert_eq!(rust_ensure(&rust_db).await, again);
+    assert_eq!(want[2]["result"], again);
+    assert_eq!(rust_step(&db).await, want[2], "again");
 
-    // Rust after Node on the same database: Node's index counts as Rust's.
-    assert_eq!(rust_ensure(&node_db).await, again);
-    // The memories view survives the pin: once memories agree, both build it.
-    for db in [&node_db, &rust_db] {
-        sqlx::query("DELETE FROM memories WHERE vector_dims(embedding) = 2")
-            .execute(db)
-            .await
-            .unwrap();
-    }
+    sqlx::query("DELETE FROM memories WHERE vector_dims(embedding) = 2")
+        .execute(&db)
+        .await
+        .unwrap();
     let both = json!({"embeddings": "exists", "memories": "created"});
-    assert_eq!(node_ensure(&node_url), both);
-    assert_eq!(rust_ensure(&rust_db).await, both);
-    assert_eq!(schema(&node_db).await, schema(&rust_db).await);
-
-    node_db.close().await;
-    rust_db.close().await;
+    assert_eq!(want[3]["result"], both);
+    assert_eq!(rust_step(&db).await, want[3], "both");
+    db.close().await;
 }
 
 /// Claim held by another instance: a no-op that leaves the claim alone; an
@@ -262,8 +261,8 @@ async fn database_error_releases_claim_and_next_call_recovers() {
     db.close().await;
 }
 
-/// Minimum dimension, pinned empty column and rejected NULL memories keep the
-/// same schema as Node. Timings are observations, never flaky pass criteria.
+/// Minimum dimension, pinned empty column and rejected NULL memories change
+/// the schema as Node did. Timings are observations, never flaky pass criteria.
 #[tokio::test]
 async fn minimum_dimension_invalid_null_and_pinned_empty_match_node() {
     let pg = Pg::start();
@@ -286,16 +285,11 @@ async fn minimum_dimension_invalid_null_and_pinned_empty_match_node() {
     insert_embedding(&db, 1, "[1]").await;
     let started = std::time::Instant::now();
     assert_eq!(
-        rust_ensure(&db).await,
-        json!({"embeddings": "created", "memories": "empty"})
+        rust_step(&db).await,
+        saved::saved("vector-indexes", "one dimension")
     );
     eprintln!("one-row HNSW ensure: {:?}", started.elapsed());
     let indexed = schema(&db).await;
-    assert_eq!(
-        node_ensure(&pg.url),
-        json!({"embeddings": "exists", "memories": "empty"})
-    );
-    assert_eq!(schema(&db).await, indexed);
     // Drop only the test-owned index: a pinned empty column still gets one.
     sqlx::query("DELETE FROM embeddings")
         .execute(&db)
@@ -305,21 +299,12 @@ async fn minimum_dimension_invalid_null_and_pinned_empty_match_node() {
         .execute(&db)
         .await
         .unwrap();
-    let pinned_empty = schema(&db).await;
+    let want = saved::saved("vector-indexes", "pinned and empty");
     assert_eq!(
-        rust_ensure(&db).await,
+        want["result"],
         json!({"embeddings": "created", "memories": "empty"})
     );
-    assert_eq!(schema(&db).await, indexed);
-    sqlx::query("DROP INDEX embeddings_vector_idx")
-        .execute(&db)
-        .await
-        .unwrap();
-    assert_eq!(schema(&db).await, pinned_empty);
-    assert_eq!(
-        node_ensure(&pg.url),
-        json!({"embeddings": "created", "memories": "empty"})
-    );
+    assert_eq!(rust_step(&db).await, want);
     assert_eq!(schema(&db).await, indexed);
     db.close().await;
 }
@@ -334,16 +319,10 @@ async fn hnsw_dimension_limit_preserves_rows_and_releases_claim() {
     insert_embedding(&db, 1, &vector).await;
     let started = std::time::Instant::now();
     assert_eq!(
-        rust_ensure(&db).await,
-        json!({"embeddings": "created", "memories": "empty"})
+        rust_step(&db).await,
+        saved::saved("vector-indexes", "2000 dimensions")
     );
     eprintln!("2000-dimension HNSW ensure: {:?}", started.elapsed());
-    let expected = schema(&db).await;
-    assert_eq!(
-        node_ensure(&pg.url),
-        json!({"embeddings": "exists", "memories": "empty"})
-    );
-    assert_eq!(schema(&db).await, expected);
 
     sqlx::query("CREATE DATABASE oversized_vectors")
         .execute(&db)

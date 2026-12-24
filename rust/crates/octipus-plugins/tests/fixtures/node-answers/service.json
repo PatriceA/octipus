@@ -1,0 +1,3121 @@
+{
+  "results": [
+    {
+      "step": "install reader",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "view",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "install reader again",
+      "code": "exists",
+      "message": "Plugin package \"reader\" is already installed (version 1.0.0); upgrade it instead",
+      "problems": [
+        "Plugin package \"reader\" is already installed (version 1.0.0); upgrade it instead"
+      ],
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "install echo",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "enable without settings",
+      "code": "incomplete",
+      "message": "Set Region, Echo token before enabling echo-plugin",
+      "problems": [
+        "Region: required",
+        "Echo token: required"
+      ],
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "bad settings",
+      "code": "invalid",
+      "message": "The settings do not fit the package",
+      "problems": [
+        "Region: must be one of: eu, us",
+        "Region: required"
+      ],
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "settings",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "secret",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "undeclared secret",
+      "code": "invalid",
+      "message": "echo-plugin declares no secret NOPE",
+      "problems": [
+        "echo-plugin declares no secret NOPE"
+      ],
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "enable",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": true,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "remove required secret while enabled",
+      "code": "incomplete",
+      "message": "Echo token is required while echo-plugin is enabled; disable it first",
+      "problems": [
+        "Echo token is required while echo-plugin is enabled; disable it first"
+      ],
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": true,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "disable",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "upgrade",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "approve content true",
+      "code": "invalid",
+      "message": "approveContent takes the content hash you reviewed (\"sha256:<64 hex>\", shown as actualHash), not true: the files are approved only while they still hash to it",
+      "problems": [
+        "approveContent takes the content hash you reviewed (\"sha256:<64 hex>\", shown as actualHash), not true: the files are approved only while they still hash to it"
+      ],
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "remove secret",
+      "ok": true,
+      "packages": [
+        {
+          "name": "echo-plugin",
+          "origin": {
+            "source": "directory"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "name": "echo-plugin",
+            "title": "Echo (test fixture)",
+            "tools": {
+              "echo": {
+                "effect": "read",
+                "description": "Echo the text back"
+              },
+              "env_report": {
+                "effect": "read",
+                "description": "Which environment variables the server sees"
+              },
+              "send_letter": {
+                "effect": "external",
+                "description": "Pretend to send a letter"
+              }
+            },
+            "server": {
+              "args": [
+                "server.py"
+              ],
+              "command": "python3"
+            },
+            "network": [
+              "api.example.com"
+            ],
+            "secrets": [
+              {
+                "key": "ECHO_TOKEN",
+                "label": "Echo token",
+                "required": true
+              }
+            ],
+            "version": "1.0.0",
+            "settings": [
+              {
+                "key": "region",
+                "type": "select",
+                "label": "Region",
+                "options": [
+                  "eu",
+                  "us"
+                ],
+                "required": true
+              }
+            ],
+            "apiVersion": "1.0.0",
+            "description": "A minimal plugin package for the tests: echoes, reports its environment, and offers one undeclared tool.",
+            "maxProtection": 2
+          },
+          "settings": {
+            "region": "eu"
+          },
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        },
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "uninstall echo",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "undeclared scope",
+      "code": "invalid",
+      "message": "reader does not declare the host API scopes mail:send",
+      "problems": [
+        "reader does not declare the host API scopes mail:send"
+      ],
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "approve scopes",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "reader settings",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "reader undeclared setting",
+      "code": "invalid",
+      "message": "The settings do not fit the package",
+      "problems": [
+        "Unknown field \"mode\""
+      ],
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "reader undeclared secret",
+      "code": "invalid",
+      "message": "reader declares no secret TOKEN",
+      "problems": [
+        "reader declares no secret TOKEN"
+      ],
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "enable reader",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": true,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "disable reader",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": [
+            "web:read",
+            "model:complete",
+            "notes:write",
+            "tasks:write"
+          ],
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "upgrade reader",
+      "ok": true,
+      "packages": [
+        {
+          "name": "reader",
+          "origin": {
+            "source": "bundled"
+          },
+          "enabled": false,
+          "version": "1.0.0",
+          "manifest": {
+            "ui": {
+              "pages": [
+                {
+                  "icon": "newspaper",
+                  "path": "read",
+                  "entry": "index.html",
+                  "title": "Reader"
+                }
+              ]
+            },
+            "host": [
+              "web:read",
+              "model:complete",
+              "notes:write",
+              "tasks:write"
+            ],
+            "name": "reader",
+            "title": "Reader",
+            "tools": {
+              "read_url": {
+                "effect": "read",
+                "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+              },
+              "save_note": {
+                "effect": "write",
+                "description": "Save an article, or what the reader made of it, as a note of the user's"
+              },
+              "create_tasks": {
+                "effect": "write",
+                "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+              },
+              "reader_action": {
+                "effect": "read",
+                "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+              }
+            },
+            "server": {
+              "args": [
+                "server.mjs"
+              ],
+              "command": "node",
+              "requestTimeoutMs": 120000
+            },
+            "version": "1.0.0",
+            "publisher": "Octipus",
+            "apiVersion": "1.0.0",
+            "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+          },
+          "settings": {},
+          "signed_by": null,
+          "updated_at": "<time>",
+          "content_hash": "<reader hash>",
+          "installed_at": "<time>",
+          "installed_by": "11111111-1111-4111-8111-111111111111",
+          "signature_hash": null,
+          "approved_host_scopes": null,
+          "in_process_approved_at": null,
+          "in_process_approved_by": null,
+          "in_process_approved_hash": null,
+          "approved_contributions_hash": null
+        }
+      ]
+    },
+    {
+      "step": "uninstall reader",
+      "ok": true,
+      "packages": []
+    }
+  ],
+  "packages": [],
+  "audit": [
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "installed",
+        "from": null,
+        "keyId": null,
+        "origin": {
+          "source": "bundled"
+        },
+        "source": "bundled:reader",
+        "runtime": "package",
+        "version": "1.0.0",
+        "signedBy": null,
+        "contentHash": "<reader hash>"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "installed",
+        "from": null,
+        "keyId": null,
+        "origin": {
+          "source": "directory"
+        },
+        "runtime": "package",
+        "version": "1.0.0",
+        "signedBy": null,
+        "contentHash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "settings_changed",
+        "keys": [
+          "region"
+        ]
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "secret_set",
+        "key": "ECHO_TOKEN"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "enabled",
+        "version": "1.0.0"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "disabled",
+        "version": "1.0.0"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "upgraded",
+        "from": "1.0.0",
+        "keyId": null,
+        "origin": {
+          "source": "directory"
+        },
+        "runtime": "package",
+        "version": "1.0.0",
+        "signedBy": null,
+        "contentHash": "sha256:c9bbbf1827ef52bb8ffd57eca8ab1181c9c52713b5f878ed8ee3f8976a77662b"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "secret_removed",
+        "key": "ECHO_TOKEN"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "uninstalled",
+        "version": "1.0.0",
+        "storeEntriesDeleted": 0
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "echo-plugin",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "host_scopes_approved",
+        "scopes": [
+          "web:read",
+          "model:complete",
+          "notes:write",
+          "tasks:write"
+        ],
+        "version": "1.0.0",
+        "previous": null
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "settings_changed",
+        "keys": []
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "enabled",
+        "version": "1.0.0"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "disabled",
+        "version": "1.0.0"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "upgraded",
+        "from": "1.0.0",
+        "keyId": null,
+        "origin": {
+          "source": "bundled"
+        },
+        "source": "bundled:reader",
+        "runtime": "package",
+        "version": "1.0.0",
+        "signedBy": null,
+        "contentHash": "<reader hash>"
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    },
+    {
+      "action": "settings_changed",
+      "details": {
+        "op": "uninstalled",
+        "version": "1.0.0",
+        "storeEntriesDeleted": 0
+      },
+      "user_id": "11111111-1111-4111-8111-111111111111",
+      "resource_id": "reader",
+      "resource_type": "plugin_package"
+    }
+  ],
+  "vaultSeen": [
+    {
+      "name": "plugin:echo-plugin:ECHO_TOKEN",
+      "tags": [
+        "system",
+        "plugin"
+      ],
+      "description": "Secret ECHO_TOKEN of plugin package echo-plugin"
+    }
+  ],
+  "vault": [],
+  "readerView": {
+    "name": "reader",
+    "version": "1.0.0",
+    "manifest": {
+      "ui": {
+        "pages": [
+          {
+            "icon": "newspaper",
+            "path": "read",
+            "entry": "index.html",
+            "title": "Reader"
+          }
+        ]
+      },
+      "host": [
+        "web:read",
+        "model:complete",
+        "notes:write",
+        "tasks:write"
+      ],
+      "name": "reader",
+      "title": "Reader",
+      "tools": {
+        "read_url": {
+          "effect": "read",
+          "description": "Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+        },
+        "save_note": {
+          "effect": "write",
+          "description": "Save an article, or what the reader made of it, as a note of the user's"
+        },
+        "create_tasks": {
+          "effect": "write",
+          "description": "Add action items to the user's to-do list, filed under Reading and linked to the article"
+        },
+        "reader_action": {
+          "effect": "read",
+          "description": "Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+        }
+      },
+      "server": {
+        "args": [
+          "server.mjs"
+        ],
+        "command": "node",
+        "requestTimeoutMs": 120000
+      },
+      "version": "1.0.0",
+      "publisher": "Octipus",
+      "apiVersion": "1.0.0",
+      "description": "Read a web page or article in a clean view, and turn what it says into notes and tasks: summarize, simplify, translate, list action items or ask a question about it."
+    },
+    "enabled": false,
+    "settings": {},
+    "secretsSet": [],
+    "problem": null,
+    "network": {
+      "state": "restricted",
+      "detail": "Only the Octipus host API: the sandbox (bwrap) has no direct network, and the egress proxy allows only the declared hosts."
+    },
+    "connected": false,
+    "contentHash": "<reader hash>",
+    "actualHash": null,
+    "signedBy": null,
+    "signature": {
+      "status": "unsigned",
+      "keyId": null,
+      "publisher": null,
+      "detail": "Not signed"
+    },
+    "runtime": "package",
+    "inProcess": null,
+    "contributions": {
+      "hash": null,
+      "approvedHash": null,
+      "approved": false,
+      "commands": [],
+      "schedules": [],
+      "events": [],
+      "prompt": null,
+      "context": null,
+      "roles": [],
+      "problems": []
+    },
+    "approvedHostScopes": null,
+    "modelCliTools": null,
+    "authoredBy": null,
+    "origin": {
+      "source": "bundled"
+    },
+    "revocation": null,
+    "declarations": [
+      {
+        "id": "runtime",
+        "kind": "runtime",
+        "label": "Runs as a separate program in a sandbox (bwrap)",
+        "detail": "runtime: package"
+      },
+      {
+        "id": "network:none",
+        "kind": "network",
+        "label": "No network access of its own",
+        "detail": "network: []"
+      },
+      {
+        "id": "host:model:complete",
+        "kind": "host",
+        "label": "Uses your AI model",
+        "detail": "model:complete"
+      },
+      {
+        "id": "host:notes:write",
+        "kind": "host",
+        "label": "Writes notes",
+        "detail": "notes:write"
+      },
+      {
+        "id": "host:tasks:write",
+        "kind": "host",
+        "label": "Creates tasks",
+        "detail": "tasks:write"
+      },
+      {
+        "id": "host:web:read",
+        "kind": "host",
+        "label": "Fetches web pages through Octipus",
+        "detail": "web:read"
+      },
+      {
+        "id": "tool:create_tasks",
+        "kind": "tool",
+        "label": "Tool create_tasks (write)",
+        "detail": "write: Add action items to the user's to-do list, filed under Reading and linked to the article"
+      },
+      {
+        "id": "tool:read_url",
+        "kind": "tool",
+        "label": "Tool read_url (read)",
+        "detail": "read: Fetch a web page through Octipus and return it as a clean article: title, byline, site, reading time and text"
+      },
+      {
+        "id": "tool:reader_action",
+        "kind": "tool",
+        "label": "Tool reader_action (read)",
+        "detail": "read: Summarize, simplify, translate, list the action items of, or answer a question about an article (a URL or its text)"
+      },
+      {
+        "id": "tool:save_note",
+        "kind": "tool",
+        "label": "Tool save_note (write)",
+        "detail": "write: Save an article, or what the reader made of it, as a note of the user's"
+      },
+      {
+        "id": "page:read",
+        "kind": "page",
+        "label": "Adds the page \"Reader\"",
+        "detail": "/read → index.html",
+        "guidance": "A page can send what it shows to any website: it can navigate to any address with that data in the URL. Custom plugin pages receive Public data only. Owner-approved higher levels use chat or the Octipus protected view."
+      },
+      {
+        "id": "ui",
+        "kind": "page",
+        "label": "Serves its page files",
+        "detail": "ui/, sha256 <hex>"
+      },
+      {
+        "id": "protection",
+        "kind": "protection",
+        "label": "Sees data up to protection level 1",
+        "detail": "maxProtection 1",
+        "guidance": "Level 1 at most, whatever it declares: its pages can send what they show to any website."
+      }
+    ],
+    "installedBy": "11111111-1111-4111-8111-111111111111",
+    "installedAt": "<time>",
+    "updatedAt": "<time>"
+  }
+}
