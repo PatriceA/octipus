@@ -45,6 +45,16 @@ During your Companion quiet hours a report that passes the gate is held and sent
 
 A sent report appears as a Companion message and triggers the usual presence notification. Reports that were held back stay under **Reports** on the Companion page (per goal, or at the top for reports about no goal) with the reason. Status updates from background check-ins are not sent. Matters are identified by the key Companion gives them; a different key for the same thing can still produce a second report. The deterministic notices for completed goals, verified repairs, failed pipelines and stalled handoffs are separate and unchanged.
 
+## Look-around suggestions
+
+Turn on **Look around twice a day and suggest things to ask** on the supervision view of the Companion page. It is off until you do, and works only while background supervision is enabled.
+
+At most once in twelve hours, outside your quiet hours, the supervisor model gets one call with a short list: your open Companion goals, open to-dos and the titles of the week's conversations. Anything with a protection level or a private, secret or suspicious label is left out, including to-dos made in such a conversation, as are group chats and email conversations. The call has no tools, so it can change nothing. It answers with at most five cards, each with a title, why it matters now, and the request it would send.
+
+The cards appear on **Today**, and in your linked chats as a list when **Also send notices and decisions to my linked chats** is on. **Ask this** sends the request shown on the card to your Companion conversation as your own message, so read it first: the model wrote it, from titles that may hold other people's words. **Never suggest this** drops it, and dismissed titles are given to the next look-around as ones not to repeat. New cards replace undecided ones.
+
+Each look-around is paid like your own chats, counts toward the Companion daily token budget and your spend budgets, and says on the settings view why it failed when it did. A failed one is tried again twelve hours later.
+
 ## Notices and decisions away from the app
 
 Companion's notices (a goal passed its checks, a repair passed its runtime check, a supervised pipeline failed, a queued handoff has not started) go through the regular notification service: they appear in the bell and live in every open tab, once per event. Turn on **Also send notices and decisions to my linked chats** under **Background supervision** to have them, and sent reports, delivered to your linked Telegram, Slack, Teams or WhatsApp chats as well.

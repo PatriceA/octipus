@@ -94,6 +94,10 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     if let Err(err) = crate::companion_supervisor::activation::tick(state).await {
         tracing::error!(%err, "Companion activation failed");
     }
+    // Sweeps run on their own tasks: a model call never holds up dispatch.
+    if let Err(err) = crate::companion_supervisor::lookaround::tick(state).await {
+        tracing::error!(%err, "Companion look-around failed");
+    }
     let launched: Option<String> = sqlx::query_scalar(
         "SELECT id::text FROM companion_activations WHERE status = 'launched' LIMIT 1",
     )

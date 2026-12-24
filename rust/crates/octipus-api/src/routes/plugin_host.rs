@@ -14,7 +14,7 @@ pub(crate) mod credential_connections;
 mod documents;
 mod handlers;
 mod mail;
-mod model;
+pub(crate) mod model;
 mod notes;
 mod store;
 mod tasks;

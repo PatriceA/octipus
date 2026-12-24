@@ -1352,6 +1352,18 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             put(routes::companion::put_settings),
         ),
         (
+            route("GET", "/api/companion/suggestions", companion),
+            get(routes::companion::suggestions),
+        ),
+        (
+            route("PUT", "/api/companion/suggestions", companion),
+            put(routes::companion::put_suggestions),
+        ),
+        (
+            route("POST", "/api/companion/suggestions/{id}", companion),
+            post(routes::companion::decide_suggestion),
+        ),
+        (
             route("GET", "/api/companion/goals", companion),
             get(routes::companion::list_goals),
         ),

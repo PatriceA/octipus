@@ -1429,6 +1429,19 @@ CREATE TABLE public.companion_instructions (
 
 
 --
+-- Name: companion_lookaround; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.companion_lookaround (
+    user_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    enabled boolean DEFAULT false NOT NULL,
+    last_run_at timestamp with time zone,
+    last_error text
+);
+
+
+--
 -- Name: companion_reports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1506,6 +1519,25 @@ CREATE TABLE public.companion_stage_reservations (
     goal_id uuid NOT NULL,
     tokens integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: companion_suggestions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.companion_suggestions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    title text NOT NULL,
+    why text NOT NULL,
+    ask text NOT NULL,
+    link text,
+    state text DEFAULT 'open'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT companion_suggestions_state_check CHECK ((state = ANY (ARRAY['open'::text, 'accepted'::text, 'dismissed'::text, 'expired'::text])))
 );
 
 
@@ -4229,6 +4261,14 @@ ALTER TABLE ONLY public.companion_instructions
 
 
 --
+-- Name: companion_lookaround companion_lookaround_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.companion_lookaround
+    ADD CONSTRAINT companion_lookaround_pkey PRIMARY KEY (user_id, workspace_id);
+
+
+--
 -- Name: companion_reports companion_reports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4258,6 +4298,14 @@ ALTER TABLE ONLY public.companion_settings
 
 ALTER TABLE ONLY public.companion_stage_reservations
     ADD CONSTRAINT companion_stage_reservations_pkey PRIMARY KEY (pipeline_id);
+
+
+--
+-- Name: companion_suggestions companion_suggestions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.companion_suggestions
+    ADD CONSTRAINT companion_suggestions_pkey PRIMARY KEY (id);
 
 
 --
@@ -5770,6 +5818,13 @@ CREATE INDEX companion_reports_matter_idx ON public.companion_reports USING btre
 --
 
 CREATE UNIQUE INDEX companion_settings_scope_idx ON public.companion_settings USING btree (user_id, workspace_id);
+
+
+--
+-- Name: companion_suggestions_scope_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX companion_suggestions_scope_idx ON public.companion_suggestions USING btree (user_id, workspace_id, state, created_at DESC);
 
 
 --
@@ -8010,6 +8065,22 @@ ALTER TABLE ONLY public.companion_instructions
 
 
 --
+-- Name: companion_lookaround companion_lookaround_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.companion_lookaround
+    ADD CONSTRAINT companion_lookaround_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: companion_lookaround companion_lookaround_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.companion_lookaround
+    ADD CONSTRAINT companion_lookaround_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: companion_reports companion_reports_goal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -8103,6 +8174,22 @@ ALTER TABLE ONLY public.companion_stage_reservations
 
 ALTER TABLE ONLY public.companion_stage_reservations
     ADD CONSTRAINT companion_stage_reservations_pipeline_id_fkey FOREIGN KEY (pipeline_id) REFERENCES public.pipelines(id) ON DELETE CASCADE;
+
+
+--
+-- Name: companion_suggestions companion_suggestions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.companion_suggestions
+    ADD CONSTRAINT companion_suggestions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: companion_suggestions companion_suggestions_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.companion_suggestions
+    ADD CONSTRAINT companion_suggestions_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --
