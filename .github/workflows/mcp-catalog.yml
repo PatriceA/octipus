@@ -1,0 +1,44 @@
+name: MCP catalog
+
+# Asks every hosted MCP server in src/shared/mcp-catalog.json whether it still
+# answers as the catalog says. A vendor can change that at any time, so this
+# is not part of the required checks.
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  pull_request:
+    paths:
+      - src/shared/mcp-catalog.json
+      - .github/workflows/mcp-catalog.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcp-catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Probe the vendors
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@1.96
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: mcp-catalog
+
+      - name: Probe
+        run: cargo test -p octipus-api --lib the_catalog_answers -- --ignored
+        working-directory: rust

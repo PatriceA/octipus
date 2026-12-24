@@ -36,6 +36,29 @@ step above. The API setup screen stores only connection settings alongside the
 credential metadata. It does not read the token or reset its access restrictions.
 Removing an API connection leaves the secret in the vault.
 
+### An agent asks for a key
+
+An agent that lacks a key can ask for it with `request_secret`. The web app then
+shows a card with the entry's name and the reason. What you enter goes into your
+vault with a request of its own: it is not part of the chat, the agent's
+context, the notification or the audit log. The agent only learns that the entry
+is there.
+
+The request can name the API that the key is for. The card shows its address and
+the allowed methods, and you choose:
+
+- **Save and allow this API** also stores the connection, as in the steps above
+  and with the same checks. The key is sent to the address on the card, so read
+  it: an agent can be misled by what it has read.
+- **Only save** stores the key without a connection.
+- **Decline** tells the agent that you said no.
+
+The value can only be entered in the web app. Chat channels and the terminal app
+say that an agent waits for a secret; in a channel you can answer **no**. Never
+send a key in a chat. Entries that exist are not asked for again, except when the
+agent says that the service refused the value; the new one then replaces it. A
+request ends after an hour. Agents of an unattended monitor cannot ask.
+
 ### Self-signed or expired HTTPS certificates
 
 Normal certificate verification is the default. For a device such as OPNsense,
@@ -59,6 +82,38 @@ existing public-address validation and pinned DNS transport, including after DNS
 changes. Administrators can approve internal/LAN servers. This permission is
 recorded by the server and cannot be supplied in a setup request. Personal API
 connections cannot be used in shared-space sessions.
+
+## Keep the value in 1Password or Bitwarden
+
+A secret can hold a reference instead of a value. Octipus then reads the value
+when it is used, wherever it uses a secret: providers, channels, API connections
+and MCP servers.
+
+| Service | Enter as the value | Access token, saved as a secret named | Program on the server |
+|---|---|---|---|
+| 1Password | `op://vault/item/field` | `OP_SERVICE_ACCOUNT_TOKEN` | [`op`](https://developer.1password.com/docs/cli/get-started/) 2.18 or later |
+| Bitwarden Secrets Manager | `bws://secret-id`, for another server `bws://vault.bitwarden.eu/secret-id` | `BWS_ACCESS_TOKEN` | [`bws`](https://bitwarden.com/help/secrets-manager-cli/) |
+
+1. Install the program on the machine that runs Octipus. The Octipus image does
+   not contain it.
+2. Create a service account (1Password) or a machine account (Bitwarden) that can
+   read only what agents need, and save its token on the Secrets page.
+3. Save the reference as a secret. Octipus tries it at once and says what is
+   wrong if it cannot be read.
+
+The token always comes from the vault of the person who owns the entry; entries
+of the system use a system secret. A login of `op` or `bws` on the server is
+never used, because everybody with an account here could read through it.
+
+A value is kept in memory for 15 minutes, then read again. After a change in the
+password manager it takes that long until Octipus uses the new value. 1Password
+limits the reads of a service account per day (1,000 on personal and family
+accounts, and one value takes three), so agents cannot ask for every use. If the
+service does not answer after that time, the secret cannot be used until it does.
+
+Bitwarden means Secrets Manager, not the password vault, and its server must have
+a public address. Website Logins and the secrets of a shared space cannot be
+references.
 
 ## Advanced operator configuration (Git and MCP)
 

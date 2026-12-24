@@ -54,6 +54,7 @@ serde_urlencoded.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 subtle.workspace = true
+tempfile.workspace = true
 # The web:read article extraction of the plugin host API (src/core/web-read).
 html5ever = "0.40"
 markup5ever_rcdom = "=0.40.1"
@@ -78,7 +79,6 @@ yaml-rust2 = "0.13"
 [dev-dependencies]
 # Test images of attachments, with the decoders octipus-models uses.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-tempfile.workspace = true
 tokio = { workspace = true, features = ["process", "test-util"] }
 tokio-tungstenite.workspace = true
 

@@ -546,7 +546,7 @@ pub(crate) async fn approve(
         .await?;
     Ok(Reply::ok(match answer {
         Decision::Resolved(_) => json!({"resolved":true}),
-        Decision::Expired(reason) => json!({"error":reason}),
+        Decision::Refused(reason) => json!({"error":reason}),
         Decision::Missing | Decision::Settled => json!({"error":NOT_FOUND}),
     }))
 }

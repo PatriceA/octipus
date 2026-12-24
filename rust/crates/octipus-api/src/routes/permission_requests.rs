@@ -280,7 +280,7 @@ pub(crate) async fn approval_resolve(
         }
         Decision::Missing => error(StatusCode::NOT_FOUND, APPROVAL_NOT_FOUND),
         Decision::Settled => error(StatusCode::CONFLICT, APPROVAL_NOT_FOUND),
-        Decision::Expired(msg) => error(StatusCode::CONFLICT, &msg),
+        Decision::Refused(msg) => error(StatusCode::CONFLICT, &msg),
     })
 }
 

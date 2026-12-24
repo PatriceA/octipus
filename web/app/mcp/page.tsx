@@ -31,6 +31,7 @@ import { DESCRIPTION_HELP, ServerDescriptionControl } from '@/components/mcp/ser
 import { DEFAULT_MCP_EXPOSURE, MCP_EXPOSURES, type McpExposure } from '../../../src/shared/mcp-exposure';
 
 import type { MCPServerSummary as MCPServer } from '../../../src/shared/mcp-config';
+import { CatalogPrompts, McpCatalog } from '@/components/mcp/catalog';
 import { McpSignIn } from '@/components/mcp/sign-in';
 import { ServerEditor } from '@/components/mcp/server-editor';
 import { ImportSetup } from '@/components/mcp/import-setup';
@@ -411,6 +412,7 @@ export default function MCPPage() {
   const canManage = !!user?.isAdmin;
   const [showAdd, setShowAdd] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -536,7 +538,13 @@ export default function MCPPage() {
         title="MCP servers"
         description="Connect external tools and services for Octipus agents to use through MCP."
         actions={(
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={() => setShowCatalog(true)}
+              className="px-4 py-2 border border-outline-variant text-on-surface cursor-pointer rounded-lg hover:bg-surface-container-high"
+            >
+              Browse
+            </button>
             <button
               onClick={() => setShowImport(true)}
               className="px-4 py-2 border border-outline-variant text-on-surface cursor-pointer rounded-lg hover:bg-surface-container-high"
@@ -580,7 +588,7 @@ export default function MCPPage() {
           <div className="bg-surface-container rounded-2xl ring-1 ring-outline-variant/10 p-8 text-center">
             <p className="text-on-surface-variant">No MCP servers configured</p>
             <p className="text-sm text-on-surface-variant mt-1">
-              Click &quot;Add Server&quot; to connect an MCP-compatible service like n8n, Brave Search, or any custom MCP server.
+              Choose &quot;Browse&quot; for services like Notion, Linear or GitHub, or &quot;Add Server&quot; for any other MCP server.
             </p>
           </div>
         ) : (
@@ -709,6 +717,7 @@ export default function MCPPage() {
 
               {expanded.has(server.id) && server.status === 'connected' && (
                 <div className="border-t border-outline-variant/10">
+                  <CatalogPrompts server={server} />
                   <ServerToolList server={server} />
                 </div>
               )}
@@ -724,6 +733,7 @@ export default function MCPPage() {
 
       {editing && <ServerEditor serverId={editing} onClose={() => setEditing(null)} onSaved={() => void queryClient.invalidateQueries({ queryKey: ['mcp-servers'] })} />}
       <ImportSetup open={showImport} onClose={() => setShowImport(false)} />
+      {showCatalog && <McpCatalog servers={servers} onClose={() => setShowCatalog(false)} onAdded={() => void queryClient.invalidateQueries({ queryKey: ['mcp-servers'] })} />}
       <AddServerModal
         open={showAdd}
         onClose={() => setShowAdd(false)}

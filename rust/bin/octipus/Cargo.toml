@@ -36,5 +36,9 @@ tracing-subscriber.workspace = true
 [build-dependencies]
 sha2.workspace = true
 
+[dev-dependencies]
+regex = "1"
+sha1.workspace = true
+
 [lints]
 workspace = true

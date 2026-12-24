@@ -880,6 +880,10 @@ monitor's wake-up, a resumed pipeline) and on Teams:
 - anywhere else not at all: the approval waits in the web app, which shows
   every approval along with notifications and push.
 
+An agent's request for a key (`request_secret`) is announced the same way, but
+the key itself is only entered on the card in the web app. In the chat you can
+answer `no`. Do not send the key there.
+
 A reply answers an approval posted in that chat, or one waiting in that chat's
 own conversation; a "yes" typed somewhere else does not release it. A reply
 that only starts with "cancel" or "stop" ("Cancel my 3pm with Bob") is a
