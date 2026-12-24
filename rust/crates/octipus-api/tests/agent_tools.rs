@@ -887,8 +887,13 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
     assert!(results["s"].contains("native-worker"), "{}", results["s"]);
     assert!(results["t"].contains("tasks"), "{}", results["t"]);
     assert!(!results["k"].contains(STUB), "{}", results["k"]);
-    assert_eq!(results["g"], "Tool not found: git__status");
-    assert_eq!(results["im"], "Tool not found: imagegen__generate_image");
+    for (id, name) in [("g", "git__status"), ("im", "imagegen__generate_image")] {
+        let text = &results[id];
+        assert!(
+            text.starts_with(&format!("Tool not found: {name}. ")),
+            "{text}"
+        );
+    }
     let embeds = fake.embeds.lock().unwrap().clone();
     assert_eq!(embeds.len(), 1, "{embeds:?}");
     assert_eq!(
