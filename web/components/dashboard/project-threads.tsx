@@ -1,7 +1,7 @@
 import { useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { ArrowRight, Check, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { THREAD_GROUPS, type CompanionThread, type CompanionThreads } from '../../../src/shared/companion-threads';
 import { openSessionsLauncher } from '@/components/desktop/launcher-navigation';
 import { SessionLink } from '@/components/desktop/session-link';
@@ -9,6 +9,18 @@ import { api } from '@/lib/api';
 
 const time = (at: string) => new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const goalHref = (id: string) => `/companion?goal=${encodeURIComponent(id)}`;
+
+/** The list refreshes every 30 seconds; this old, it has missed several. */
+const OLD_MS = 90_000;
+/** By this browser's clock: the server's may differ by more than that. */
+function useOutdated({ data, dataUpdatedAt, fetchStatus, isPlaceholderData }: UseQueryResult<CompanionThreads>) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  return !!data && (fetchStatus === 'paused' || (!isPlaceholderData && now - dataUpdatedAt > OLD_MS));
+}
 
 export function ProjectThreads({ workspaceId, threads, onMore }: {
   workspaceId: string; threads: UseQueryResult<CompanionThreads>; onMore?: () => void;
@@ -19,6 +31,8 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const { data } = threads;
+  const outdated = useOutdated(threads);
+  const offline = threads.fetchStatus === 'paused';
 
   async function markReviewed(thread: CompanionThread) {
     if (pending) return;
@@ -42,7 +56,7 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
         {thread.queued && <span className="project-count">Queued</span>}</h4>
       <p>{thread.activity}</p>
       <p className="project-meta">
-        {thread.kind === 'goal' && <><Link href={goalHref(thread.id)} aria-label={`Goal details: ${thread.title}`}>Goal</Link>{thread.sessions.length !== 1 && ` · ${thread.sessions.length || 'no'} sessions`} · </>}
+        {thread.kind === 'goal' && <>{thread.sessionId ? <Link href={goalHref(thread.id)} aria-label={`Goal details: ${thread.title}`}>Goal</Link> : 'Goal'}{thread.sessions.length !== 1 && ` · ${thread.sessions.length || 'no'} sessions`} · </>}
         <time dateTime={thread.updatedAt}>{time(thread.updatedAt)}</time>
       </p>
     </div>
@@ -53,10 +67,10 @@ export function ProjectThreads({ workspaceId, threads, onMore }: {
   return <section className="project-threads" aria-label="Threads">
     <header><h2 ref={heading} tabIndex={-1}>Threads</h2>
       {data && <span>{data.total > data.threads.length ? `Showing ${data.threads.length} of ${data.total}` : data.total}</span>}</header>
-    {threads.isPending && <p role="status" className="project-empty">Loading your threads…</p>}
-    {(threads.isError || !!data?.warnings.length) && <div role="status" className="project-note">
-      <strong>{!threads.isError ? 'Some status could not be confirmed.' : data ? `This list is from ${time(data.observedAt)} and may be out of date.` : 'Your threads could not be loaded.'}</strong>
-      {threads.error && <p>{threads.error.message}</p>}
+    {threads.isPending && !offline && <p role="status" className="project-empty">Loading your threads…</p>}
+    {(threads.isError || outdated || offline || !!data?.warnings.length) && <div role="status" className="project-note">
+      <strong>{!data ? 'Your threads could not be loaded.' : threads.isError || outdated ? `This list is from ${time(data.observedAt)} and may be out of date.` : 'Some status could not be confirmed.'}</strong>
+      {offline ? <p>This device is offline.</p> : threads.error && <p>{threads.error.message}</p>}
       {data?.warnings.map(warning => <p key={warning}>{warning}</p>)}
       <button type="button" className="project-link" onClick={() => void threads.refetch()}>Retry <RefreshCw size={13} aria-hidden /></button>
     </div>}

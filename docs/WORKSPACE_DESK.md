@@ -54,16 +54,25 @@ Idle. A finished run never means that the work is done; only you or a verified
 goal decide that.
 
 Write to Companion in the box under the conversation. Enter sends, Shift+Enter
-starts a new line. **Save for later** makes a to-do of the text instead. If
-saving fails, the text stays. With Companion off, choose a model and
-**Coordinate** to start; see [Companion supervision](COMPANION-SUPERVISION.md).
+starts a new line. The message leaves the box at once. If Companion could not
+take it, the text comes back with the reason. After a lost connection you can
+send the same text again; it does not run twice. **Save for later** makes a to-do
+of the text instead. If saving fails, the text stays.
+
+With Companion off, choose a model and **Coordinate** to start. Companion then
+also checks in the background, within the daily token limit that the card shows. A
+permission to repair that you gave before is kept. See
+[Companion supervision](COMPANION-SUPERVISION.md).
+
+A thread's title opens the session that put it in its group. When the goal itself
+decided, such as a decision it needs, the title opens the goal.
 
 The list refreshes every 30 seconds and when work changes. If a refresh fails,
-the last list stays with its time and a **Retry**. It first shows up to 50 goals
-and 50 chats. Goals that need you come first, then results to review, work under
-way and the latest activity. **Show more
-threads**, **View all sessions** and **All goals** lead to the rest. Technical
-details are in the [API reference](API.md#companion-threads).
+the device is offline or the list is older than 90 seconds, the last list stays
+with its time and a **Retry**. It first shows up to 50 goals and 50 chats. Goals
+that need you come first, then results to review, work under way and the latest
+activity. **Show more threads**, **View all sessions** and **All goals** lead to
+the rest. Technical details are in the [API reference](API.md#companion-threads).
 
 Shared spaces have no project home; they link to their rooms and to-dos.
 

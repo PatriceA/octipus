@@ -697,8 +697,7 @@ fn view(
         "group": placed.group.key(),
         "queued": placed.queued,
         "activity": placed.text,
-        "sessionId": placed.session.clone().map_or_else(
-            || sessions.first().map_or(Value::Null, |s| s["id"].clone()), Value::from),
+        "sessionId": if kind == "chat" { Some(id) } else { placed.session.as_deref() },
         "sessions": sessions,
         "finishedAt": placed.finished.map_or(Value::Null, iso),
         "updatedAt": iso(updated),

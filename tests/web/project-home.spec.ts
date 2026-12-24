@@ -7,6 +7,7 @@ import { openProject, thread, threadList } from './fixtures/threads';
 
 const all = [
   thread('Pay the invoice', 'needs_you', { activity: 'A pending request needs your answer.' }),
+  thread('goal-4', 'needs_you', { kind: 'goal', title: 'Choose a supplier', activity: 'Companion needs your decision.', sessionId: null }),
   thread('goal-1', 'review', { kind: 'goal', title: 'Release notes', activity: 'The last run finished. Its result is in the session.', finishedAt: '2026-12-20T09:30:00.000Z', sessions: [{ id: 'a', title: 'Draft' }, { id: 'b', title: 'Review' }] }),
   thread('Roof model', 'working', { activity: 'Measure the south side' }),
   thread('goal-2', 'working', { kind: 'goal', title: 'Import the map', queued: true, activity: 'Waiting: supervised concurrency limit' }),
@@ -36,7 +37,7 @@ test('a project opens on its conversation and its threads; the default workspace
   await expect(page.getByRole('tablist')).toHaveCount(0);
   await expect(page.getByRole('log', { name: 'Conversation with Companion' })).toContainText('I started two sessions.');
   const list = page.getByRole('region', { name: 'Threads' });
-  await expect(list.getByRole('heading', { level: 3 })).toHaveText(['Needs you1', 'Ready for review1', 'Working2', 'Paused1', 'Idle1', 'Done1']);
+  await expect(list.getByRole('heading', { level: 3 })).toHaveText(['Needs you2', 'Ready for review1', 'Working2', 'Paused1', 'Idle1', 'Done1']);
   await expect(list.getByRole('region', { name: 'Working' }).getByRole('listitem').filter({ hasText: 'Import the map' })).toContainText('Queued');
   await expect(list.getByRole('link', { name: 'Roof model' })).toHaveAttribute('href', '/chat?session=session-Roof%20model');
   await expect(list.getByRole('link', { name: 'Later idea', exact: true })).toHaveAttribute('href', '/companion?goal=goal-3');
@@ -44,6 +45,8 @@ test('a project opens on its conversation and its threads; the default workspace
   await expect(list.getByRole('link', { name: 'Old plan' })).toBeHidden();
   await list.locator('summary').press('Enter');
   await expect(list.getByRole('link', { name: 'Old plan' })).toBeVisible();
+  // A decision is made on the goal's page.
+  await expect(list.getByRole('link', { name: 'Choose a supplier', exact: true })).toHaveAttribute('href', '/companion?goal=goal-4');
   // This is the start page: nothing to close it to.
   await expect(page.getByRole('button', { name: /^Close Project home/ })).toHaveCount(0);
 
@@ -55,43 +58,213 @@ test('a project opens on its conversation and its threads; the default workspace
   await expect(page.getByRole('region', { name: 'Threads' })).toBeVisible();
 });
 
-test('a message goes to Companion and saving for later keeps the draft on failure', async ({ authenticatedPage: page }) => {
-  await open(page);
-  let reply!: () => void;
-  const gate = new Promise<void>(resolve => { reply = resolve; });
-  const sent: unknown[] = [];
-  await page.route('**/api/chat', async route => { sent.push(route.request().postDataJSON()); await gate; return json(route, 200, { response: 'ok' }); });
-  const box = page.getByRole('textbox', { name: 'Message Companion' });
-  await box.fill('Look into slow search');
-  await box.press('Shift+Enter');
-  expect(sent).toHaveLength(0);
-  await box.fill('Look into slow search');
-  await box.press('Enter');
-  const log = page.getByRole('log', { name: 'Conversation with Companion' });
-  await expect(log).toContainText('Look into slow search');
-  await expect(log).toContainText('Companion is working on a reply…');
-  await expect(page.getByRole('button', { name: 'Waiting for reply…' })).toBeDisabled();
-  expect(sent).toEqual([{ sessionId: 'controller', message: 'Look into slow search', outputMode: 'inline' }]);
-  reply();
-  await expect(box).toHaveValue('');
+const box = (page: Page) => page.getByRole('textbox', { name: 'Message Companion' });
+const log = (page: Page) => page.getByRole('log', { name: 'Conversation with Companion' });
+const sendButton = (page: Page) => page.getByRole('button', { name: 'Send to Companion' });
+function held() {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  return { gate, release };
+}
+/** The stored conversation, which a test extends as the server would. */
+async function conversation(page: Page) {
+  const stored = [...messages];
+  await page.route('**/api/sessions/controller/messages?*', route => json(route, 200, { messages: stored }));
+  return (role: 'user' | 'assistant', content: string) => { stored.push({ id: `s${stored.length}`, role, content }); };
+}
 
-  let failing = true;
+test('a message goes to Companion and leaves the box at once', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const store = await conversation(page);
+  const { gate, release } = held();
+  const sent: unknown[] = [];
   const saved: { title: string }[] = [];
-  await page.route('**/api/tasks', route => {
-    if (failing) return json(route, 500, { error: 'Could not save it' });
-    saved.push(route.request().postDataJSON());
-    return json(route, 200, { id: 'todo' });
+  await page.route('**/api/chat', async route => {
+    sent.push(route.request().postDataJSON());
+    await gate;
+    store('user', 'Look into slow search'); store('assistant', 'On it.');
+    return json(route, 200, { response: 'On it.' });
   });
-  await box.fill('Buy more panels');
-  await page.getByRole('button', { name: 'Save for later' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Could not save it');
-  await expect(box).toHaveValue('Buy more panels');
-  failing = false;
+  await page.route('**/api/tasks', route => { saved.push(route.request().postDataJSON()); return json(route, 200, { id: 'todo' }); });
+  await box(page).fill('Look into slow search');
+  await box(page).press('Shift+Enter');
+  expect(sent).toHaveLength(0);
+  await box(page).fill('Look into slow search');
+  await box(page).press('Enter');
+  await expect(box(page)).toHaveValue('');
+  await expect(log(page)).toContainText('Look into slow search');
+  await expect(log(page)).toContainText('Companion is working on a reply…');
+  await expect(page.getByRole('button', { name: 'Waiting for reply…' })).toBeDisabled();
+  // What was sent cannot be saved as well; the next thought can.
+  await expect(page.getByRole('button', { name: 'Save for later' })).toBeDisabled();
+  await box(page).fill('Buy more panels');
   await page.getByRole('button', { name: 'Save for later' }).click();
   await expect(page.getByText('Saved for later.')).toBeVisible();
-  await expect(box).toHaveValue('');
-  expect(saved[0].title).toBe('Buy more panels');
-  expect(sent).toHaveLength(1);
+  expect(saved.map(todo => todo.title)).toEqual(['Buy more panels']);
+  await box(page).fill('A next thought');
+  release();
+  await expect(sendButton(page)).toBeEnabled();
+  await expect(box(page)).toHaveValue('A next thought');
+  await expect(log(page).getByText('Look into slow search')).toHaveCount(1);
+  expect(sent).toEqual([{ sessionId: 'controller', message: 'Look into slow search', outputMode: 'inline' }]);
+});
+
+test('a refused message comes back with the reason, in front of what was typed since', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const { gate, release } = held();
+  await page.route('**/api/chat', async route => { await gate; return json(route, 200, { response: 'This session used up its token budget.', outcome: 'failed' }); });
+  await box(page).fill('Prepare the invoice');
+  await sendButton(page).click();
+  await box(page).fill('and the offer');
+  release();
+  await expect(page.getByRole('alert')).toHaveText('This session used up its token budget.');
+  await expect(box(page)).toHaveValue('Prepare the invoice\nand the offer');
+  await expect(log(page)).not.toContainText('Prepare the invoice');
+});
+
+test('a failed turn that is in the conversation is not shown twice', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const store = await conversation(page);
+  const reply = 'I encountered an error while processing your request: the model is away';
+  const keys: string[] = [];
+  await page.route('**/api/chat', route => {
+    keys.push(route.request().headers()['idempotency-key']);
+    store('user', 'Draw the map'); store('assistant', reply);
+    return json(route, 200, { response: reply, outcome: 'failed' });
+  });
+  for (const round of [1, 2]) {
+    await box(page).fill('Draw the map');
+    await sendButton(page).click();
+    await expect(log(page).getByText(reply)).toHaveCount(round);
+    await expect(box(page)).toHaveValue('');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  }
+  // It was answered, so asking again is a new request.
+  expect(new Set(keys).size).toBe(2);
+});
+
+test('sending again after a lost connection asks for the same turn', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const store = await conversation(page);
+  const keys: (string | undefined)[] = [];
+  let answer: 'lost' | 'error' | 'done' = 'lost';
+  await page.route('**/api/chat', route => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (answer === 'lost') return route.abort('connectionreset');
+    if (answer === 'error') return json(route, 502, { error: 'Bad gateway' });
+    return json(route, 200, { response: 'ok' });
+  });
+  await box(page).fill('Order the inverter');
+  await sendButton(page).click();
+  await expect(page.getByRole('alert')).toContainText('The connection was lost');
+  await expect(box(page)).toHaveValue('Order the inverter');
+  answer = 'error';
+  await sendButton(page).click();
+  await expect.poll(() => keys.length).toBe(2);
+  await expect(box(page)).toHaveValue('Order the inverter');
+  // Another message has a key of its own and does not take this one's.
+  answer = 'done';
+  await box(page).fill('Something else');
+  await sendButton(page).click();
+  await expect(box(page)).toHaveValue('');
+  await box(page).fill('Order the inverter');
+  await sendButton(page).click();
+  await expect.poll(() => keys.length).toBe(4);
+  expect(keys[0]).toBeTruthy();
+  expect([keys[1], keys[3]]).toEqual([keys[0], keys[0]]);
+  expect(keys[2]).not.toBe(keys[0]);
+  await expect(sendButton(page)).toBeVisible();
+
+  // Lost again, but this time the answer turns up in the conversation: the
+  // text leaves the box, and the same words are a new request.
+  answer = 'lost';
+  await box(page).fill('Order the inverter');
+  await sendButton(page).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  store('user', 'Order the inverter'); store('assistant', 'Ordered.');
+  await expect(log(page)).toContainText('Ordered.', { timeout: 20_000 });
+  await expect(box(page)).toHaveValue('');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  answer = 'done';
+  await box(page).fill('Order the inverter');
+  await sendButton(page).click();
+  await expect.poll(() => keys.length).toBe(6);
+  expect(new Set([keys[0], keys[4], keys[5]]).size).toBe(3);
+});
+
+test('a turn that still runs is waited for, not reported as an error', async ({ authenticatedPage: page }) => {
+  await page.clock.install();
+  await open(page);
+  const store = await conversation(page);
+  await page.route('**/api/chat', route => json(route, 409, { error: 'A request with this Idempotency-Key is still running; retry with the same key for its result', code: 'idempotency_in_progress' }));
+  await box(page).fill('Survey the roof');
+  await sendButton(page).click();
+  await expect(log(page)).toContainText('Companion is still working on this message. Its reply will appear here.');
+  await expect(log(page)).toContainText('Survey the roof');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(box(page)).toHaveValue('');
+  store('user', 'Survey the roof'); store('assistant', 'The roof is fine.');
+  await page.clock.fastForward(15_000);
+  await expect(log(page)).toContainText('The roof is fine.');
+  await expect(log(page).getByText('Survey the roof')).toHaveCount(1);
+  await expect(log(page)).not.toContainText('still working');
+});
+
+test('a slow save holds the text and a failed one keeps it', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const { gate, release } = held();
+  let failing = true;
+  await page.route('**/api/tasks', async route => {
+    if (failing) return json(route, 500, { error: 'Could not save it' });
+    await gate;
+    return json(route, 200, { id: 'todo' });
+  });
+  const save = page.getByRole('button', { name: 'Save for later' });
+  await box(page).fill('Buy more panels');
+  await save.click();
+  await expect(page.getByRole('alert')).toHaveText('Could not save it');
+  await expect(box(page)).toHaveValue('Buy more panels');
+  failing = false;
+  await save.click();
+  await expect(box(page)).toBeDisabled();
+  await expect(save).toBeDisabled();
+  await expect(sendButton(page)).toBeDisabled();
+  release();
+  await expect(page.getByText('Saved for later.')).toBeVisible();
+  await expect(box(page)).toBeEnabled();
+  await expect(box(page)).toHaveValue('');
+});
+
+test('a message under way stays with the workspace it was sent in', async ({ authenticatedPage: page }) => {
+  await open(page);
+  const { gate, release } = held();
+  const reads: (string | undefined)[] = [];
+  const sent: (string | undefined)[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/api/sessions/controller/messages')) reads.push(request.headers()['x-octipus-workspace']);
+  });
+  await page.route('**/api/chat', async route => {
+    sent.push(route.request().headers()['x-octipus-workspace']);
+    await gate;
+    return json(route, 200, { response: 'No budget.', outcome: 'failed' });
+  });
+  await box(page).fill('Only for the solar map');
+  await sendButton(page).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.route('**/api/companion/settings', route => json(route, 200, { ...on, supervisorSessionId: 'other' }));
+  await page.route('**/api/sessions/other/messages?*', route => json(route, 200, { messages: [] }));
+  await page.getByRole('button', { name: /Switch workspace/ }).click();
+  await page.getByText('Garden', { exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Garden', level: 1 })).toBeVisible();
+  const before = reads.length;
+  release();
+  await expect(sendButton(page)).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(box(page)).toHaveValue('');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(log(page)).not.toContainText('Only for the solar map');
+  expect(sent).toEqual(['ws-solar']);
+  expect(reads).toHaveLength(before);
 });
 
 test('a reviewed goal leaves its group and the keyboard stays in the list', async ({ authenticatedPage: page }) => {
@@ -111,7 +284,7 @@ test('on a phone the conversation and the threads are two tabs', async ({ authen
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
   const companion = page.getByRole('tab', { name: 'Companion' });
-  const threads = page.getByRole('tab', { name: 'Threads 1 need you' });
+  const threads = page.getByRole('tab', { name: 'Threads 2 need you' });
   await expect(companion).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel', { name: 'Companion' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Threads' })).toBeHidden();
@@ -128,8 +301,29 @@ test('on a phone the conversation and the threads are two tabs', async ({ authen
   expect(await fits(page)).toBe(true);
 });
 
+test('on a phone the conversation comes back where the reader left it', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.clock.install();
+  await open(page);
+  const long = Array.from({ length: 24 }, (_, n) => ({ id: `l${n}`, role: n % 2 ? 'assistant' : 'user', content: `Message ${n}` }));
+  await page.route('**/api/sessions/controller/messages?*', route => json(route, 200, { messages: long }));
+  await page.reload();
+  await expect(log(page)).toContainText('Message 23');
+  const place = () => log(page).evaluate(el => ({ top: Math.round(el.scrollTop), rest: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop) }));
+  // Something new comes in while the other tab is open.
+  const roundTrip = async () => { await page.getByRole('tab', { name: /^Threads/ }).click(); await expect(page.locator('.project-log')).toBeHidden(); long.push({ id: `l${long.length}`, role: 'assistant', content: `Message ${long.length}` }); await page.clock.fastForward(15_000); await expect(page.locator('.project-log')).toContainText(`Message ${long.length - 1}`); await page.getByRole('tab', { name: 'Companion' }).click(); };
+  await expect.poll(async () => (await place()).rest).toBeLessThan(2);
+  await roundTrip();
+  await expect.poll(async () => (await place()).rest).toBeLessThan(2);
+  await log(page).evaluate(el => { el.scrollTop = 40; });
+  await expect.poll(async () => (await place()).top).toBe(40);
+  await page.clock.runFor(100);
+  await roundTrip();
+  await expect.poll(async () => (await place()).top).toBe(40);
+});
+
 test('with Companion off one card sets it up and the threads still work', async ({ authenticatedPage: page }) => {
-  let settings: Record<string, unknown> = { ...on, enabled: false, supervisorSessionId: null, modelName: '', autonomy: 'observe', revision: 0, settingsId: null };
+  let settings: Record<string, unknown> = { ...on, enabled: false, supervisorSessionId: null, modelName: '', autonomy: 'observe', dailyTokenBudget: 750_000, revision: 0, settingsId: null };
   let write: unknown;
   await open(page);
   await page.route('**/api/companion/settings', route => {
@@ -148,12 +342,28 @@ test('with Companion off one card sets it up and the threads still work', async 
   await expect(page.getByRole('textbox', { name: 'Idea for later' })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Coordinate' })).toBeDisabled();
   await expect(card.getByRole('option')).toHaveText(['Choose an API or local model', 'Steady']);
+  await expect(card).toContainText('also checks in the background, within its limit of 750,000 tokens a day');
   await card.getByLabel('Companion model').selectOption('Steady');
   await card.getByRole('button', { name: 'Coordinate' }).click();
   await expect(page.getByRole('textbox', { name: 'Message Companion' })).toBeVisible();
   await expect(card).toHaveCount(0);
   expect(write).toMatchObject({ expectedRevision: 0, settings: { enabled: true, modelName: 'Steady', autonomy: 'coordinate' } });
   expect((write as { settings: object }).settings).not.toHaveProperty('revision');
+});
+
+test('the setup card keeps a saved permission to repair', async ({ authenticatedPage: page }) => {
+  let write: unknown;
+  await open(page);
+  await page.route('**/api/models', route => json(route, 200, { models: [{ name: 'Steady', modelId: 'steady', provider: 'openai', supportsTools: true, isEnabled: true }] }));
+  await page.route('**/api/companion/settings', route => {
+    if (route.request().method() === 'PUT') write = route.request().postDataJSON();
+    return json(route, 200, { ...on, enabled: false, autonomy: 'repair', dailyTokenBudget: 2_000_000 });
+  });
+  await page.reload();
+  const card = page.getByRole('form', { name: 'Let Companion coordinate' });
+  await expect(card).toContainText('It may also repair, as you allowed before.');
+  await card.getByRole('button', { name: 'Coordinate and repair' }).click();
+  await expect.poll(() => write).toMatchObject({ settings: { enabled: true, autonomy: 'repair' } });
 });
 
 test('loading, empty and failing lists say what they are', async ({ authenticatedPage: page }) => {
@@ -193,6 +403,34 @@ test('a failed refresh keeps the list and says how old it is', async ({ authenti
   await expect(list.getByRole('link', { name: 'Roof model' })).toBeVisible();
 });
 
+test('without a connection the list says that it may be out of date', async ({ authenticatedPage: page }) => {
+  await page.clock.install();
+  await open(page);
+  const list = page.getByRole('region', { name: 'Threads' });
+  await expect(list.getByRole('link', { name: 'Roof model' })).toBeVisible();
+  const note = list.getByText(/^This list is from .* and may be out of date\.$/);
+  await expect(note).toHaveCount(0);
+  await page.context().setOffline(true);
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+  await page.clock.fastForward(30_000);
+  await expect(note).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(note).toHaveCount(0);
+});
+
+test('a refresh that hangs makes the list old', async ({ authenticatedPage: page }) => {
+  await page.clock.install();
+  await open(page);
+  const list = page.getByRole('region', { name: 'Threads' });
+  await expect(list.getByRole('link', { name: 'Roof model' })).toBeVisible();
+  await page.route('**/api/companion/threads?*', () => new Promise(() => {}));
+  await page.clock.fastForward(60_000);
+  const note = list.getByText(/may be out of date/);
+  await expect(note).toHaveCount(0);
+  await page.clock.fastForward(45_000);
+  await expect(note).toBeVisible();
+});
+
 test('a long list says how much it shows and leads to the rest', async ({ authenticatedPage: page }) => {
   await open(page);
   const asked: string[] = [];
@@ -206,7 +444,7 @@ test('a long list says how much it shows and leads to the rest', async ({ authen
   await expect(list.getByText('Showing 3 of 320')).toBeVisible();
   await expect(list.getByText('Plan unavailable for Roof model.')).toBeVisible();
   await list.getByRole('button', { name: 'Show more threads' }).click();
-  await expect(list.getByText('Showing 7 of 320')).toBeVisible();
+  await expect(list.getByText('Showing 8 of 320')).toBeVisible();
   await expect(list.getByRole('button', { name: 'Show more threads' })).toHaveCount(0);
   expect(asked.at(-1)).toBe('200');
   await expect(list.getByRole('link', { name: 'All goals' })).toHaveAttribute('href', '/companion');

@@ -19,7 +19,7 @@ export async function openProject(page: Page) {
   const own = (id: string, name: string, isDefault: boolean) => ({
     id, name, slug: name.toLowerCase(), isDefault, userId: 'e2e-user-id', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
   });
-  await page.route('**/api/me/workspaces', route => json(route, 200, { workspaces: [own('ws-1', 'Default', true), own('ws-solar', 'Solar map', false)] }));
+  await page.route('**/api/me/workspaces', route => json(route, 200, { workspaces: [own('ws-1', 'Default', true), own('ws-solar', 'Solar map', false), own('ws-garden', 'Garden', false)] }));
   await page.addInitScript(() => {
     if (!localStorage.getItem('octipus.activeWorkspace')) localStorage.setItem('octipus.activeWorkspace', 'ws-solar');
   });

@@ -341,7 +341,7 @@ listed.
 | `group` | `needs_you`, `review`, `working`, `paused`, `idle` or `done`. The [first rule that matches](WORKSPACE_DESK.md#project-home) decides; threads come sorted in this order, newest first |
 | `queued` | Accepted, but waiting to start. The group is `working` |
 | `activity` | One sentence on why it is in this group |
-| `sessionId`, `sessions` | The session that decided it, and all of them (`{ id, title }`) |
+| `sessionId`, `sessions` | The session that decided it, and all of them (`{ id, title }`). `sessionId` is `null` when the goal itself decided, such as a decision it needs: open the goal (`/companion?goal=<id>`) |
 | `finishedAt`, `updatedAt` | The end of the last finished run, and the last change |
 
 `warnings` name what could not be read, such as pending requests.

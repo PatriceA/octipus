@@ -449,6 +449,18 @@ async fn every_group_and_the_first_match_wins() {
             "finishedAt": "2026-01-02T01:30:00.000Z", "updatedAt": "2026-01-02T01:30:00.000Z",
         })
     );
+    // Only the session that decided the group: a decision is on the goal's page,
+    // where its other sessions are too. A chat is its own session.
+    let session = |n: u32| {
+        let all = body["threads"].as_array().unwrap();
+        all.iter().find(|t| t["id"] == id(n)).unwrap()["sessionId"].clone()
+    };
+    for n in [1, 3, 10, 13] {
+        assert_eq!(session(n), Value::Null, "goal {n}");
+    }
+    for n in [4, 12, 31, 38] {
+        assert_eq!(session(n), id(n), "thread {n}");
+    }
     // What needs the owner comes first, done last.
     let mut order: Vec<&str> = body["threads"]
         .as_array()

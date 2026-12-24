@@ -62,6 +62,7 @@ export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const choices = (models.data?.models ?? []).filter(canSupervise);
   const saved = settings.data?.modelName ?? '';
+  const repair = settings.data?.autonomy === 'repair';
   const modelName = choice ?? (choices.some(model => model.name === saved) ? saved : '');
 
   async function coordinate() {
@@ -69,7 +70,7 @@ export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
     const { settingsId: _settingsId, revision, supervisorSessionId: _session, ...options } = settings.data;
     setBusy(true); setError('');
     try {
-      await api.put<SettingsView>('/companion/settings', { expectedRevision: revision, settings: { ...options, modelName, enabled: true, autonomy: 'coordinate' } });
+      await api.put<SettingsView>('/companion/settings', { expectedRevision: revision, settings: { ...options, modelName, enabled: true, autonomy: repair ? 'repair' : 'coordinate' } });
       await cache.invalidateQueries({ queryKey: ['companion-settings', workspaceId] });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -80,7 +81,8 @@ export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
 
   return <form className="m-4 space-y-3 rounded-xl border border-outline-variant p-4" aria-labelledby="companion-setup-title" onSubmit={event => { event.preventDefault(); void coordinate(); }}>
     <h3 id="companion-setup-title" className="font-semibold">Let Companion coordinate</h3>
-    <p className="text-sm text-on-surface-variant">Companion starts sessions in this workspace for what you ask, follows them and reports back. Your threads work without it.</p>
+    <p className="text-sm text-on-surface-variant">Companion starts sessions in this workspace for what you ask, follows them and reports back. Your threads work without it.{repair && ' It may also repair, as you allowed before.'}</p>
+    {settings.data && <p className="text-sm text-on-surface-variant">Companion also checks in the background, within its limit of {settings.data.dailyTokenBudget.toLocaleString()} tokens a day.</p>}
     {models.isPending && <p role="status" className="text-sm">Loading models…</p>}
     {models.isError && <p role="alert" className="text-sm text-error">Models could not be loaded. {models.error.message} <button type="button" className="underline" onClick={() => void models.refetch()}>Retry</button></p>}
     {models.isSuccess && !choices.length && <p className="text-sm">Companion needs an API or local model that can use tools. <Link className="text-primary underline" href="/models">Add a model</Link></p>}
@@ -90,7 +92,7 @@ export function CompanionSetup({ workspaceId }: { workspaceId: string }) {
       </select></label>}
     {error && <p role="alert" className="text-sm text-error">{error}</p>}
     <div className="flex flex-wrap items-center gap-3">
-      <button className="desk-primary" disabled={busy || !modelName}>{busy ? 'Saving…' : 'Coordinate'}</button>
+      <button className="desk-primary" disabled={busy || !modelName}>{busy ? 'Saving…' : repair ? 'Coordinate and repair' : 'Coordinate'}</button>
       <Link className="text-sm text-primary" href="/companion?view=supervision">All supervision settings</Link>
     </div>
   </form>;

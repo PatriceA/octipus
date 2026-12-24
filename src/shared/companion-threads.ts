@@ -21,7 +21,7 @@ const threadSchema = z.object({
   /** Accepted, waiting to start. */
   queued: z.boolean(),
   activity: z.string(),
-  /** The session that decided the group; null for a goal without a session. */
+  /** The session that decided the group; null when the goal itself did, such as a decision it needs. */
   sessionId: z.string().nullable(),
   sessions: z.array(z.object({ id: z.string(), title: z.string() })),
   /** When the last finished run ended. Send it back to mark a goal reviewed. */
