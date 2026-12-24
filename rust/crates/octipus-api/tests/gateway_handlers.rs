@@ -1117,7 +1117,21 @@ async fn stateful_commands_match_node() {
     .into();
     for frame in steps {
         reset_command_state(&pool).await;
-        let actual = command(&mut rust, frame.clone()).await;
+        let before = chrono::Utc::now();
+        let mut actual = command(&mut rust, frame.clone()).await;
+        // The one date in these replies counts from today; midnight may pass while the command runs.
+        if let Some(text) = actual["result"].as_str() {
+            let text = [before, chrono::Utc::now()]
+                .iter()
+                .fold(text.to_owned(), |t, now| {
+                    let until = (*now + chrono::Duration::days(90)).format("%Y-%m-%d");
+                    t.replace(
+                        &format!("Suppressed until {until}."),
+                        "Suppressed until <in 90 days>.",
+                    )
+                });
+            actual["result"] = text.into();
+        }
         let want = saved::saved("commands", &frame.to_string());
         assert_eq!(any_order(actual), want["reply"], "reply to {frame}");
         assert_eq!(
