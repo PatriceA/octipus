@@ -65,6 +65,12 @@ labels reflect blast radius, not contract guarantees.
   lie in them. With account authority, every folder stays allowed. Update installs
   with several users.
 
+- `github repo_clone` follows the rules of the git tool for its destination: a
+  relative path starts in the chat's project or workspace files instead of the
+  server's own directory, and the folder must be an allowed one. A clone that you
+  want elsewhere needs that place in `workspace.additionalPaths` or in the
+  execution environment. Update installs with several users.
+
 ### Changed
 
 - **A vendor CLI works in the project of its execution environment.** With a host

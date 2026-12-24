@@ -233,6 +233,7 @@ the proxy, so a policy is applied before git starts:
     boundary.
   - **A clone** is made in a private folder and moved to its destination, then
     its files are checked out.
+    `gh repo clone` works in the same way, with the same destinations.
   - **Accepted**: the settings listed in `repo_git/policy.rs`
     (`octipus-agent`). They describe the repository (`core.*` file
     handling, `extensions.*`), its remotes' URLs and refspecs, branches,

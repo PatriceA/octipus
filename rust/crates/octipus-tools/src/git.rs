@@ -1741,8 +1741,18 @@ pub(crate) fn clone_target(
         .map_err(|_| not_executed(fs.refusal_message(&target)))
 }
 
+/// [`finish_clone`] for a tool that made the clone in another way.
+pub(crate) fn place_clone(
+    ctx: &ToolContext,
+    fs: &WorkspaceFs,
+    staged: staged::Staged,
+) -> Result<(), ToolError> {
+    let _caller = CallerScope::enter(ctx);
+    finish_clone(fs, staged)
+}
+
 /// Puts a finished clone in its folder and writes its files there.
-pub(crate) fn finish_clone(fs: &WorkspaceFs, staged: staged::Staged) -> Result<(), ToolError> {
+fn finish_clone(fs: &WorkspaceFs, staged: staged::Staged) -> Result<(), ToolError> {
     let target = staged.settle(fs).map_err(ToolError::Failed)?;
     let allowed = |repo: &repository::Repository| repository::allowed(fs, repo);
     staged::check_out(&target, &allowed, &ask, &|guard, args| {

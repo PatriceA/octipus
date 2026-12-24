@@ -715,8 +715,9 @@ async fn build_groups(
     let git = judge(policy, "git", "git", &db)
         .map_or_else(Git::new, Git::with_egress)
         .in_workspace(workspace.clone());
-    let github =
-        judge(policy, "github", "github", &db).map_or_else(Github::new, Github::with_egress);
+    let github = judge(policy, "github", "github", &db)
+        .map_or_else(Github::new, Github::with_egress)
+        .in_workspace(workspace.clone());
     let mut imagegen = ImageGen::new(host.clone(), workspace.clone());
     if let Some(j) = judge(policy, "imagegen", "fetch", &db) {
         imagegen = imagegen.with_egress(j);
