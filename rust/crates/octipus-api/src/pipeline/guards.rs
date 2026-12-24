@@ -59,6 +59,10 @@ pub fn is_public_path(path: &str) -> bool {
         if word > 0 && rest[word..].starts_with("/callback") {
             return true;
         }
+        // What sign-in services read about Octipus; it holds only its address.
+        if rest.starts_with("mcp_") && &rest[word..] == "/client.json" {
+            return true;
+        }
     }
     if PUBLIC_HEALTH_PATHS.contains(&path) {
         return true;

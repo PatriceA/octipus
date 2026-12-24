@@ -128,6 +128,12 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Sign in to remote MCP servers.** Hosted MCP servers that use OAuth now get a
+  **Sign in** button on the MCP page. Octipus finds the sign-in service,
+  registers itself, stores the tokens encrypted and renews them. If a service
+  does not register clients, enter a client ID. See
+  [Sign in to a remote server](docs/MCP-INTEGRATION.md#sign-in-to-a-remote-server).
+
 - **Messages can reach Antigravity while it works.** Set
   `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp` to run it over the Agent Client Protocol.
   Off by default: Antigravity ends tool calls after 3 minutes in this mode, which

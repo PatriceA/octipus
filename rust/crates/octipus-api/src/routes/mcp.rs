@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use octipus_models::js;
 use octipus_tools::mcp_client::config::{
@@ -19,6 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::notes::body_object;
 use crate::AppState;
+use crate::mcp_oauth;
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::{Failure, Principal, Reply};
 
@@ -100,12 +102,11 @@ impl Storage for Store {
 /// Register the bridge deadline before the caller spawns package startup.
 pub(crate) fn start(state: Arc<AppState>) -> impl std::future::Future<Output = ()> {
     // `credentialConnection` servers open only through the operator bindings.
-    if bridge()
-        .set_trusted_connector(super::plugin_host::credential_connections::mcp::connector(
-            Arc::clone(&state),
-        ))
-        .is_err()
-    {
+    let connector = Arc::new(mcp_oauth::Connector {
+        state: Arc::clone(&state),
+        bound: super::plugin_host::credential_connections::mcp::connector(Arc::clone(&state)),
+    });
+    if bridge().set_trusted_connector(connector).is_err() {
         tracing::warn!("MCP trusted connector was already installed");
     }
     bridge().start_connect_all(Arc::new(Store(Arc::clone(&state))));
@@ -271,10 +272,18 @@ fn new_server(b: &Map<String, Value>) -> Result<Value, Failure> {
 // ── handlers ─────────────────────────────────────────────────────────────
 
 /// `GET /api/mcp/servers`.
-pub(crate) async fn list(Extension(principal): Extension<Principal>) -> Result<Reply, Failure> {
+pub(crate) async fn list(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+) -> Result<Reply, Failure> {
     if let Some(r) = denied(&principal) {
         return Ok(r);
     }
+    // The servers are shown also when their sign-ins cannot be read.
+    let signed_in = mcp_oauth::signed_in(&state).await.unwrap_or_else(|e| {
+        tracing::warn!(%e, "MCP sign-ins cannot be read");
+        std::collections::HashMap::new()
+    });
     let b = bridge();
     let connections = b.connections();
     let servers: Vec<Value> = b
@@ -314,6 +323,9 @@ pub(crate) async fn list(Extension(principal): Extension<Principal>) -> Result<R
                     m.insert(k.into(), v.clone());
                 }
             }
+            if let Some(sign_in) = sign_in_state(cfg, &signed_in) {
+                m.insert("signIn".into(), sign_in.into());
+            }
             let or = |k: &str, d: Value| cfg.get(k).filter(|v| !v.is_null()).cloned().unwrap_or(d);
             m.insert("description".into(), or("description", json!("")));
             m.insert("exposure".into(), or("exposure", json!(DEFAULT_EXPOSURE)));
@@ -341,6 +353,112 @@ pub(crate) async fn list(Extension(principal): Extension<Principal>) -> Result<R
         })
         .collect();
     Ok(Reply::ok(json!({ "servers": servers })))
+}
+
+/// The OAuth sign-in of a remote server: a state of [`mcp_oauth::signed_in`],
+/// or `none` where one is possible because the server has no `Authorization`
+/// header of its own.
+fn sign_in_state(
+    server: &config::Server,
+    signed_in: &std::collections::HashMap<String, (String, String)>,
+) -> Option<String> {
+    let text = |k: &str| server.get(k).and_then(Value::as_str).unwrap_or_default();
+    if !matches!(text("transport"), "sse" | "streamable-http")
+        || server.contains_key("credentialConnection")
+    {
+        return None;
+    }
+    match signed_in.get(text("id")) {
+        Some((url, state)) if url == text("sseUrl") => Some(state.clone()),
+        _ => (!mcp_oauth::own_authorization(server)).then(|| "none".to_owned()),
+    }
+}
+
+/// `POST /api/mcp/servers/{id}/oauth` `{ clientId?, clientSecret?, scope? }`:
+/// the address where the administrator signs in. `needsClient` says that a
+/// client ID has to be entered, `redirectUri` what to allow for it.
+pub(crate) async fn sign_in(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, Failure> {
+    let body = if bytes.is_empty() {
+        Map::new()
+    } else {
+        body_object(&bytes)?
+    };
+    let text = |k: &str| -> Result<Option<String>, Failure> {
+        match body.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.len() <= 4096 => {
+                Ok(Some(s.trim().to_owned()).filter(|s| !s.is_empty()))
+            }
+            Some(_) => Err(invalid()),
+        }
+    };
+    let entered = mcp_oauth::Entered {
+        client_id: text("clientId")?,
+        client_secret: text("clientSecret")?,
+        scope: text("scope")?,
+    };
+    if let Some(r) = denied(&principal) {
+        return Ok(r.into_response());
+    }
+    let server = bridge()
+        .server_configs()
+        .into_iter()
+        .filter_map(|s| s.as_object().cloned())
+        .find(|s| s.get("id").and_then(Value::as_str) == Some(id.as_str()));
+    let Some(server) = server else {
+        return Ok(error(StatusCode::NOT_FOUND, "Server not found").into_response());
+    };
+    let native = state
+        .native
+        .as_ref()
+        .ok_or_else(|| Failure::internal("native route without a database"))?;
+    let (base, public) = match super::oauth_rest::return_address(native, &headers).await? {
+        Ok(address) => address,
+        Err(message) => return Ok(error(StatusCode::BAD_REQUEST, &message).into_response()),
+    };
+    let (binding, cookie) = super::oauth_rest::bind_browser(&headers)?;
+    Ok(
+        match mcp_oauth::start(&state, &server, &entered, &base, public, &binding).await {
+            Ok(started) => (
+                [(
+                    header::SET_COOKIE,
+                    HeaderValue::from_str(&cookie).map_err(|e| Failure::internal(e.to_string()))?,
+                )],
+                Reply::ok(json!({ "url": started.url, "redirectUri": started.redirect })),
+            )
+                .into_response(),
+            Err(refused) => Reply::status(
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "error": refused.message,
+                    "needsClient": refused.needs_client,
+                    "redirectUri": refused.redirect,
+                }),
+            )
+            .into_response(),
+        },
+    )
+}
+
+/// `DELETE /api/mcp/servers/{id}/oauth`: disconnect and forget the sign-in.
+pub(crate) async fn sign_out(
+    State(state): State<Arc<AppState>>,
+    Extension(principal): Extension<Principal>,
+    Path(id): Path<String>,
+) -> Result<Reply, Failure> {
+    if let Some(r) = denied(&principal) {
+        return Ok(r);
+    }
+    // In this order no new connection can still get the token.
+    mcp_oauth::forget(&state, &id).await?;
+    bridge().disconnect(&id).await;
+    Ok(Reply::ok(json!({ "success": true })))
 }
 
 /// `POST /api/mcp/servers`: save, then connect when enabled (a failure is
@@ -573,9 +691,13 @@ pub(crate) async fn delete(
         return Ok(r);
     }
     let deleted = bridge()
-        .remove_server(&Store(state), &id)
+        .remove_server(&Store(Arc::clone(&state)), &id)
         .await
         .map_err(|e| internal(&e))?;
+    // Also for a server that is gone: an earlier attempt may have failed here.
+    if let Err(e) = mcp_oauth::forget(&state, &id).await {
+        tracing::error!(server_id = id, %e, "The sign-in of a deleted MCP server is still stored");
+    }
     Ok(Reply::ok(json!({ "deleted": deleted })))
 }
 
