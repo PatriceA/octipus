@@ -56,8 +56,9 @@ labels reflect blast radius, not contract guarantees.
 
 - Git commands that may start a program or connect to a remote now work with
   exactly the repository configuration the server checked. For them, a change to
-  `.git/config` while an action runs counts from the next action, in the git tool, the Changes and diff views, child worktrees, pipeline lanes and
-  stage evidence, and for submodules too. A clone is made in a private folder and
+  `.git/config` while an action runs counts from the next action, in the git tool,
+  the Changes and diff views, child worktrees, pipeline lanes and stage evidence,
+  and for submodules too. A clone is made in a private folder and
   then moved to its destination. The server needs a temporary folder or a
   `~/.octipus` that is not mounted `noexec`. Private folders that a killed server
   leaves behind are removed when it starts again. Update installs with several
