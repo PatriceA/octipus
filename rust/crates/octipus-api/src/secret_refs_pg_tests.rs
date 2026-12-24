@@ -47,6 +47,31 @@ fn principal(id: &str) -> Principal {
     }
 }
 
+/// Past the check that saving over the API makes.
+async fn make_the_token_a_reference(db: &PgPool, keys: &VaultKeys, user: &str) {
+    sqlx::query("UPDATE vault SET is_active = false WHERE name = 'OP_SERVICE_ACCOUNT_TOKEN'")
+        .execute(db)
+        .await
+        .unwrap();
+    vault::store(
+        db,
+        keys,
+        vault::Owner {
+            user,
+            scope: "user",
+            workspace: None,
+        },
+        "OP_SERVICE_ACCOUNT_TOKEN",
+        "op://a/b/c",
+        "api_key",
+        None,
+        [None, None, None],
+        vault::Expiry::Unset,
+    )
+    .await
+    .unwrap();
+}
+
 /// The tools are found on the path, which a running test must not change: this
 /// starts [`scenario`] in a process of its own.
 #[test]
@@ -141,27 +166,7 @@ async fn scenario() {
     assert!(!mask("got wk-from-1password").contains("wk-from-1password"));
 
     // A token that is a reference itself is an error, not a wait for itself.
-    sqlx::query("UPDATE vault SET is_active = false WHERE name = 'OP_SERVICE_ACCOUNT_TOKEN'")
-        .execute(&db)
-        .await
-        .unwrap();
-    vault::store(
-        &db,
-        &keys,
-        vault::Owner {
-            user: ALICE,
-            scope: "user",
-            workspace: None,
-        },
-        "OP_SERVICE_ACCOUNT_TOKEN",
-        "op://a/b/c",
-        "api_key",
-        None,
-        [None, None, None],
-        vault::Expiry::Unset,
-    )
-    .await
-    .unwrap();
+    make_the_token_a_reference(&db, &keys, ALICE).await;
     let refused = error(&save(ALICE, "other", REFERENCE).await);
     assert!(refused.contains("must be the token itself"), "{refused}");
     let stuck = vault::get_by_name(&db, &keys, ALICE, "OP_SERVICE_ACCOUNT_TOKEN");
