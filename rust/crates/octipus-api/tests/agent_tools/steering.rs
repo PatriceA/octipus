@@ -3,12 +3,12 @@
 use super::*;
 use futures_util::{SinkExt as _, StreamExt as _};
 use std::os::unix::fs::PermissionsExt as _;
-use std::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
 
 /// A `claude` that takes live input. As a root it starts a child and waits for
 /// it through the bridge, as a child it is busy with a command. It answers with
-/// what it was given: the wait's result, then the message.
+/// what it was given: the wait's result, then the message. Asked to merge its
+/// child's result, it repeats that answer and what it was asked.
 const CLAUDE: &str = r#"#!/usr/bin/env python3
 import json, os, sys, urllib.request
 def out(**e): print(json.dumps(e), flush=True)
@@ -23,6 +23,11 @@ def done(id): out(type="user", message={"content": [{"type": "tool_result", "too
 task = sys.stdin.readline()
 out(type="system", subtype="init", session_id="v", model="claude-x", claude_code_version="2.1.358")
 seen = ""
+def result(text):
+    out(type="result", subtype="success", result=text, session_id="v", num_turns=1, usage={"input_tokens": 1, "output_tokens": 1})
+    sys.exit()
+if "subagents reported" in task:
+    result(open(sys.argv[0] + ".answer").read() + " MERGED " + task)
 if "MARK-CHILD" in task:
     tool("t1", "Bash")
 else:
@@ -34,7 +39,9 @@ else:
 frame = json.loads(sys.stdin.readline())
 out(type="user", uuid=frame["uuid"], message={"content": "read"})
 text = seen + " READ " + json.dumps(frame)
-out(type="result", subtype="success", result=text, session_id="v", num_turns=1, usage={"input_tokens": 1, "output_tokens": 1})
+with open(sys.argv[0] + ".part", "w") as f: f.write(text)
+os.rename(sys.argv[0] + ".part", sys.argv[0] + ".answer")
+result(text)
 "#;
 
 type Socket =
@@ -161,14 +168,29 @@ async fn child_status(pool: &PgPool) -> String {
         .unwrap()
 }
 
-/// The child would take 40 s. A message to its waiting parent ends the wait at
-/// once, the parent's next request holds it, and the child keeps running.
+/// Children whose result nobody took.
+async fn uncollected(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM swarm_nodes WHERE parent_node_id IS NOT NULL AND collected_at IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// What the child of a waiting root reports in the end.
+const LATE: &str = "LATE-FINDINGS lighthouse opens tuesday after the storm season";
+
+/// A message to a parent that waits for its child ends the wait at once, the
+/// parent's next request holds it, and the child keeps running. The parent
+/// then answers without collecting: the turn still waits for the child, and
+/// its result is in the answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_ends_a_native_roots_wait_for_its_child() {
     let (pg, _url, pool) = common::start_pg().await;
     let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let fake = Fake::start(vec![
-        json!({"when": "MARK-CHILD", "delay_ms": 40_000, "content": "late"}),
+        json!({"when": "MARK-CHILD", "delay_ms": 15_000, "content": LATE}),
         json!({"when": "WAIT-RUN", "content": "", "tool_calls": [
             call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD wait"})),
         ]}),
@@ -186,19 +208,62 @@ async fn a_message_ends_a_native_roots_wait_for_its_child() {
     until("the wait", async || fake.chats.lock().unwrap().len() >= 3).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    let sent = Instant::now();
     live.steer("STEER-MARK new plan").await;
-    let (status, body) = turn.await.unwrap();
-    assert!(sent.elapsed() < Duration::from_secs(10), "{body}");
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let answer = body["response"].as_str().unwrap();
-    assert!(answer.starts_with("ROOT-READ-IT"), "{body}");
-    let chats = fake.chats.lock().unwrap().clone();
-    let last = chats.last().unwrap();
-    let waited = &tool_results(last)["col"];
-    assert!(waited.contains("guidance"), "{waited}");
-    assert!(!waited.contains("late"), "{waited}");
+    until("the message", async || {
+        fake.chats.lock().unwrap().len() >= 4
+    })
+    .await;
     assert_eq!(child_status(&pool).await, "running");
+    let read = fake.chats.lock().unwrap()[3].clone();
+    assert!(read["messages"].to_string().contains("STEER-MARK"));
+    let waited = &tool_results(&read)["col"];
+    assert!(waited.contains("guidance"), "{waited}");
+    assert!(!waited.contains(LATE), "{waited}");
+
+    let (status, body) = turn.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(child_status(&pool).await, "completed");
+    // The model was given the result, said "done", and the user still sees it.
+    let merge = fake.chats.lock().unwrap().last().unwrap().clone();
+    let given = merge["messages"].as_array().unwrap().last().unwrap();
+    assert!(given.to_string().contains(LATE), "{given}");
+    let answer = body["response"].as_str().unwrap();
+    assert!(answer.starts_with("done"), "{answer}");
+    assert!(answer.contains(LATE), "{answer}");
+    assert_eq!(uncollected(&pool).await, 0);
+    drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A parent whose run fails leaves no child at work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_root_stops_its_child() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let refused = json!({"when": SPAWNED, "delay_ms": 2000, "status": 400});
+    let fake = Fake::start(vec![
+        json!({"when": "MARK-CHILD", "delay_ms": 60_000, "content": LATE}),
+        json!({"when": "FAIL-RUN", "content": "", "tool_calls": [
+            call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD wait"})),
+        ]}),
+        refused.clone(),
+        refused.clone(),
+        refused.clone(),
+        refused,
+    ])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    rows(&pool, bin.path(), "none").await;
+    let live = Live::start(&pool).await;
+    let (status, body) = live.turn("FAIL-RUN delegate it").await.unwrap();
+    assert!(!body.to_string().contains(LATE), "{status} {body}");
+    until("the child's end", async || {
+        child_status(&pool).await != "running"
+    })
+    .await;
+    assert_eq!(child_status(&pool).await, "stopped", "{status} {body}");
     drop(live);
     drop(fake);
     pool.close().await;
@@ -206,13 +271,14 @@ async fn a_message_ends_a_native_roots_wait_for_its_child() {
 }
 
 /// The same for a root in a vendor CLI: the wait's answer already carries the
-/// message, and the CLI gets it as a person's urgent input too.
+/// message, and the CLI gets it as a person's urgent input too. Its child's
+/// result reaches it in one more turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_message_ends_a_cli_roots_wait_for_its_child() {
     let (pg, _url, pool) = common::start_pg().await;
     let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let fake = Fake::start(vec![
-        json!({"when": "MARK-CHILD", "delay_ms": 40_000, "content": "late"}),
+        json!({"when": "MARK-CHILD", "delay_ms": 15_000, "content": LATE}),
     ])
     .await;
     seed(&pool, &fake, root.path()).await;
@@ -223,16 +289,23 @@ async fn a_message_ends_a_cli_roots_wait_for_its_child() {
     until("the wait", async || waits.exists()).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
 
-    let sent = Instant::now();
     live.steer("STEER-MARK new plan").await;
+    let first = claude.with_extension("answer");
+    until("the first answer", async || first.exists()).await;
+    assert_eq!(child_status(&pool).await, "running");
     let (status, body) = turn.await.unwrap();
-    assert!(sent.elapsed() < Duration::from_secs(10), "{body}");
     assert_eq!(status, StatusCode::OK, "{body}");
-    let answer = body["response"].as_str().unwrap();
+    assert_eq!(child_status(&pool).await, "completed");
+    assert_eq!(uncollected(&pool).await, 0);
+    let (answer, merge) = body["response"]
+        .as_str()
+        .unwrap()
+        .split_once(" MERGED ")
+        .expect("a merge turn");
+    assert!(merge.contains(LATE), "{merge}");
     let (waited, read) = answer.split_once(" READ ").expect(answer);
     assert!(waited.contains("STEER-MARK new plan"), "{waited}");
-    assert!(!waited.contains("late"), "{waited}");
-    // The answer ends with Octipus's own source line.
+    assert!(!waited.contains(LATE), "{waited}");
     let frame = serde_json::Deserializer::from_str(read)
         .into_iter::<Value>()
         .next()

@@ -1794,6 +1794,10 @@ impl AgentHost {
         bridge_agent_events(&manager, &hub);
         close_tabs_when_agents_end(&manager);
         let persistence = AgentPersistence::attach(db.clone(), &manager);
+        let of = Arc::downgrade(state);
+        manager.set_children(Arc::new(move |id| {
+            of.upgrade()?.agents.get()?.swarm.children_of(id)
+        }));
         let runner = RootTurnRunner::new(hub, manager)
             .with_pool(db.clone())
             .with_admission(Arc::new(Admission {

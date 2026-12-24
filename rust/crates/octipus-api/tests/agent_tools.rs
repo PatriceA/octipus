@@ -79,7 +79,8 @@ impl Fake {
                     async move {
                         rec.lock().unwrap().push(body.clone());
                         // The first entry whose `when` (if any) is in the
-                        // request's last message; `delay_ms` holds the reply.
+                        // request's last message; `delay_ms` holds the reply,
+                        // `status` is an error instead of one.
                         let last = body["messages"]
                             .as_array()
                             .and_then(|m| m.last())
@@ -99,6 +100,11 @@ impl Fake {
                         .unwrap_or_else(|| json!({"content": "done"}));
                         if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
                             tokio::time::sleep(Duration::from_millis(ms)).await;
+                        }
+                        if let Some(code) = msg.get("status").and_then(Value::as_u64) {
+                            let code = StatusCode::from_u16(code.try_into().unwrap()).unwrap();
+                            return (code, axum::Json(json!({"error": {"message": "scripted"}})))
+                                .into_response();
                         }
                         let mut calls = msg.get("tool_calls").cloned();
                         // `$CHILD`: the id in the spawn reply just received.
@@ -887,8 +893,13 @@ async fn rest_worker_runs_native_tools_and_query_embedding() {
     assert!(results["s"].contains("native-worker"), "{}", results["s"]);
     assert!(results["t"].contains("tasks"), "{}", results["t"]);
     assert!(!results["k"].contains(STUB), "{}", results["k"]);
-    assert_eq!(results["g"], "Tool not found: git__status");
-    assert_eq!(results["im"], "Tool not found: imagegen__generate_image");
+    for (id, name) in [("g", "git__status"), ("im", "imagegen__generate_image")] {
+        let text = &results[id];
+        assert!(
+            text.starts_with(&format!("Tool not found: {name}. ")),
+            "{text}"
+        );
+    }
     let embeds = fake.embeds.lock().unwrap().clone();
     assert_eq!(embeds.len(), 1, "{embeds:?}");
     assert_eq!(

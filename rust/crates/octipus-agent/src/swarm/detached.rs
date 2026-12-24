@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, watch};
+use tokio::task::AbortHandle;
 // tokio's clock: the collect wait credited to the parent is measured on it.
 use tokio::time::Instant;
 
@@ -22,6 +23,8 @@ use super::{ChildKind, ChildResult, ChildStatus, LevelDefaults, SwarmNode};
 use crate::text::{js_len, js_slice};
 
 const GUIDANCE_INTERRUPT: &str = "collect_children interrupted by new guidance; child is still running. Review guidance and decide whether to steer_child or handle it after collection.";
+/// A cancelled child records its own end; one that has not by then is dropped.
+const CANCEL_GRACE: Duration = Duration::from_secs(30);
 const USER_REQUEST_PAUSE: &str =
     "collect_children paused: a child is waiting on the user; this one is still running.";
 
@@ -190,6 +193,7 @@ struct Pending {
     info: PendingInfo,
     agent_id: Option<String>,
     steer: Option<SteerFn>,
+    task: AbortHandle,
     result: watch::Receiver<Option<ChildResult>>,
     /// Requests to the user the child's current attempt has open.
     user_requests: Vec<ChildUserRequest>,
@@ -202,6 +206,7 @@ pub struct PendingSummary {
     pub agent_id: Option<String>,
     pub info: PendingInfo,
     pub settled: bool,
+    pub running_ms: u64,
 }
 
 #[derive(Default)]
@@ -246,6 +251,8 @@ pub struct DetachedChildren {
     requested: Notify,
     has_guidance: Box<dyn Fn() -> bool + Send + Sync>,
     hooks: RequestHooks,
+    /// For [`Self::collect_before_answer`].
+    finalize: Option<(LevelDefaults, Arc<dyn SwarmStore>)>,
 }
 
 impl DetachedChildren {
@@ -267,7 +274,16 @@ impl DetachedChildren {
             requested: Notify::new(),
             has_guidance: Box::new(has_guidance),
             hooks: RequestHooks::default(),
+            finalize: None,
         }
+    }
+
+    /// Let the parent's run collect what is pending when it answers, waiting
+    /// by `levels` and marking the results in `store`.
+    #[must_use]
+    pub fn with_finalize(mut self, levels: LevelDefaults, store: Arc<dyn SwarmStore>) -> Self {
+        self.finalize = Some((levels, store));
+        self
     }
 
     /// Attribute and describe children's requests with the runtime's spawn
@@ -396,10 +412,13 @@ impl DetachedChildren {
         }
         let (tx, rx) = watch::channel(None);
         let task = tokio::spawn(spawn);
+        let abort = task.abort_handle();
         let handle = child_id.to_owned();
         tokio::spawn(async move {
             let result = task.await.unwrap_or_else(|e| {
-                tracing::error!(child_id = %handle, error = %e, "Detached spawn_child execution threw");
+                if e.is_panic() {
+                    tracing::error!(child_id = %handle, error = %e, "Detached spawn_child execution threw");
+                }
                 ChildResult::new(
                     handle,
                     ChildKind::Subagent,
@@ -423,6 +442,7 @@ impl DetachedChildren {
                 info,
                 agent_id: None,
                 steer: None,
+                task: abort,
                 result: rx,
                 user_requests: Vec::new(),
             },
@@ -463,6 +483,7 @@ impl DetachedChildren {
                 agent_id: p.agent_id.clone(),
                 info: p.info.clone(),
                 settled: p.result.borrow().is_some(),
+                running_ms: running_ms(p.started),
             })
             .collect();
         v.sort_by(|a, b| a.child_id.cmp(&b.child_id));
@@ -483,7 +504,7 @@ impl DetachedChildren {
             0,
             Some(notes),
         );
-        r.duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        r.duration_ms = running_ms(started);
         r
     }
 
@@ -653,16 +674,28 @@ impl DetachedChildren {
         n
     }
 
-    /// `cancelAll` (parent failing or aborting): forget every pending child.
-    /// The children stop through the parent's cancellation.
+    /// `cancelAll` (the parent ends): stop and forget every pending child.
     pub fn cancel_all(&self, reason: &str) {
         let mut inner = self.lock();
         if inner.pending.is_empty() {
             return;
         }
         tracing::warn!(parent = %self.parent.id, pending = inner.pending.len(), %reason, "Cancelling pending detached children (parent worker terminating)");
-        inner.pending.clear();
+        let pending: Vec<Pending> = inner.pending.drain().map(|(_, p)| p).collect();
         inner.forget_if_idle();
+        drop(inner);
+        self.parent.cancel_children();
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        for mut p in pending {
+            rt.spawn(async move {
+                let ended = p.result.wait_for(Option::is_some);
+                if tokio::time::timeout(CANCEL_GRACE, ended).await.is_err() {
+                    p.task.abort();
+                }
+            });
+        }
     }
 
     /// `computeAutoCollectTimeoutMs`: up to the child's wall plus 5 s, never
@@ -678,6 +711,24 @@ impl DetachedChildren {
         (child_wall + Duration::from_secs(5))
             .min(wall)
             .max(Duration::from_secs(10))
+    }
+
+    /// How long the parent's run waits for its children before it answers.
+    pub fn finalize_timeout(&self) -> Duration {
+        let levels = self.finalize.as_ref().map(|(levels, _)| *levels);
+        Self::auto_collect_timeout(&levels.unwrap_or_default(), self.parent.budget().wall_cap)
+    }
+
+    /// What a parent that answers without `collect_children` still gets: the
+    /// results of its pending children, marked collected.
+    pub async fn collect_before_answer(&self) -> Vec<ChildResult> {
+        let mut undelivered = Undelivered(Some(self));
+        let results = self.collect_all(self.finalize_timeout()).await;
+        if let Some((_, store)) = &self.finalize {
+            mark_collected(store.as_ref(), &results).await;
+        }
+        undelivered.0 = None;
+        results
     }
 
     /// The `collect_children` tool: wait for every pending child (an explicit
@@ -722,12 +773,7 @@ impl DetachedChildren {
         // parent learns it is blocked on the user (auto-collect does not).
         let results = self.collect_all_with(timeout, true).await;
         if let Some(store) = store {
-            for r in results.iter().filter(|r| r.status != ChildStatus::Timeout) {
-                // Best effort: the reaper is the safety net.
-                if let Err(err) = store.mark_collected(&r.node_id).await {
-                    tracing::debug!(%err, node_id = %r.node_id, "markCollected failed");
-                }
-            }
+            mark_collected(store, &results).await;
         }
         undelivered.0 = None;
         format_collected_results(&results)
@@ -772,6 +818,19 @@ impl DetachedChildren {
             );
         }
         "Guidance queued for the selected child. Delivery occurs at its next supported input boundary; this is not confirmation that it has applied the change.".to_owned()
+    }
+}
+
+fn running_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+async fn mark_collected(store: &dyn SwarmStore, results: &[ChildResult]) {
+    for r in results.iter().filter(|r| r.status != ChildStatus::Timeout) {
+        // Best effort: the reaper is the safety net.
+        if let Err(err) = store.mark_collected(&r.node_id).await {
+            tracing::debug!(%err, node_id = %r.node_id, "markCollected failed");
+        }
     }
 }
 
