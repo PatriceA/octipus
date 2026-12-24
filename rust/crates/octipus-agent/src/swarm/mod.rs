@@ -250,6 +250,8 @@ pub struct SwarmNode {
     budget: Mutex<NodeBudget>,
     own_spend: AtomicU64,
     cancel: CancellationToken,
+    /// What this node's children stop on: `cancel`, or [`Self::cancel_children`].
+    children: Mutex<CancellationToken>,
     cancel_reason: OnceLock<String>,
     clock: ActiveClock,
 }
@@ -273,6 +275,7 @@ impl SwarmNode {
         topic_path: impl Into<String>,
         defaults: &LevelDefaults,
     ) -> Arc<Self> {
+        let cancel = CancellationToken::new();
         Arc::new(Self {
             id: id.into(),
             role: role.into(),
@@ -281,7 +284,8 @@ impl SwarmNode {
             parent: None,
             budget: Mutex::new(NodeBudget::root(defaults)),
             own_spend: AtomicU64::new(0),
-            cancel: CancellationToken::new(),
+            children: Mutex::new(cancel.child_token()),
+            cancel,
             cancel_reason: OnceLock::new(),
             clock: ActiveClock::new(),
         })
@@ -322,6 +326,21 @@ impl SwarmNode {
     pub fn cancel(&self, reason: &str) {
         let _ = self.cancel_reason.set(reason.to_owned());
         self.cancel.cancel();
+    }
+
+    /// Stop the children started so far; this node goes on and may start others.
+    pub fn cancel_children(&self) {
+        let next = self.cancel.child_token();
+        let mut children = self.children.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *children, next).cancel();
+    }
+
+    /// The cancellation of a new child.
+    fn child_token(&self) -> CancellationToken {
+        self.children
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .child_token()
     }
 
     #[must_use]
@@ -484,6 +503,7 @@ impl Slot<'_> {
         tokens_cap: u64,
         wall_cap: std::time::Duration,
     ) -> Arc<SwarmNode> {
+        let cancel = self.parent.child_token();
         let node = Arc::new(SwarmNode {
             id,
             role: self.child.role.clone(),
@@ -497,7 +517,8 @@ impl Slot<'_> {
                 ..self.template.clone()
             }),
             own_spend: AtomicU64::new(0),
-            cancel: self.parent.cancel.child_token(),
+            children: Mutex::new(cancel.child_token()),
+            cancel,
             cancel_reason: OnceLock::new(),
             clock: ActiveClock::new(),
         });
@@ -708,6 +729,7 @@ fn reserve<'a>(
     b.fan_out_used += 1;
     drop(b);
 
+    let cancel = parent.child_token();
     let child = Arc::new(SwarmNode {
         id: req.id.clone(),
         role: req.role.clone(),
@@ -716,7 +738,8 @@ fn reserve<'a>(
         parent: Some(Arc::clone(parent)),
         budget: Mutex::new(budget.clone()),
         own_spend: AtomicU64::new(0),
-        cancel: parent.cancel.child_token(),
+        children: Mutex::new(cancel.child_token()),
+        cancel,
         cancel_reason: OnceLock::new(),
         clock: ActiveClock::new(),
     });

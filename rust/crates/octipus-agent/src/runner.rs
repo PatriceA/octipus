@@ -7,11 +7,12 @@
 //! compact-and-retry, transient-error retries with backoff, the pre-flight
 //! token budget, the tool failure streak, and the graceful no-tools summary
 //! at the iteration limit. Not yet: wall-clock races, quotas and spend
-//! budgets, persistence, plan/inline-UI/toolshim recoveries and delegation;
-//! they arrive with the items that own them. With an [`AgentHandle`]
+//! budgets, persistence and plan/inline-UI/toolshim recoveries; they arrive
+//! with the items that own them. With an [`AgentHandle`]
 //! attached ([`Agent::with_handle`]) the loop reports iterations, streamed
 //! text and tool calls through it and stops when the handle is stopped.
 
+use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -31,12 +32,13 @@ use crate::compaction::{
     truncate_oldest_tool_outputs, truncate_tool_outputs_for_overflow,
 };
 use crate::guards::{
-    FailureStreak, GuardAction, RepeatedFailures, StreakVerdict, block_response, guard_input,
-    guard_output, strip_swarm_scaffolding,
+    FailureStreak, GuardAction, RepeatedFailures, StreakVerdict, block_response,
+    ensure_child_relay, guard_input, guard_output, strip_swarm_scaffolding,
 };
 use crate::model::ChatModel;
 use crate::prompt::{assemble_system_prompt, build_pre_hook_volatile_parts};
 use crate::steering::Steering;
+use crate::swarm::{ChildResult, ChildStatus, DetachedChildren};
 use crate::tool_events;
 use crate::trajectories::RunLog;
 
@@ -290,6 +292,56 @@ pub struct Agent<M> {
     /// This turn's messages a compaction took out of `messages`.
     turn_compacted: Vec<Message>,
     log: Option<RunLog>,
+}
+
+/// How far a turn is, across its answers.
+struct Progress {
+    max_iterations: usize,
+    iteration: usize,
+    /// What children reported that were collected before the answer; it must
+    /// be in there.
+    reported: Vec<String>,
+}
+
+/// Stops the agent's pending children when its run ends, however it ends.
+struct CancelChildren(Option<Arc<AgentHandle>>);
+
+impl Drop for CancelChildren {
+    fn drop(&mut self) {
+        if let Some(children) = self.0.as_ref().and_then(|h| h.children()) {
+            children.cancel_all("the parent's run ended");
+        }
+    }
+}
+
+/// The children's results for a parent that did not ask for them: each gets
+/// 2000 to 12000 characters, together at most half the context window.
+fn children_report(collected: &[ChildResult], context_window: usize) -> String {
+    let total = (context_window * 3 / 2).clamp(12_000, 48_000);
+    let each = (total / collected.len().max(1)).clamp(2_000, 12_000);
+    let results: Vec<String> = collected
+        .iter()
+        .map(|r| {
+            let output = r.output.as_deref().unwrap_or("(no output)");
+            let mut text: String = output.chars().take(each).collect();
+            let left = output.chars().count().saturating_sub(each);
+            if left > 0 {
+                let _ = write!(text, "\n…[truncated {left} chars]");
+            }
+            let notes = r.notes.as_deref().filter(|n| !n.is_empty());
+            let notes = notes.map(|n| format!("\n(notes: {n})")).unwrap_or_default();
+            format!(
+                "<child status=\"{}\" node=\"{}\">\n{text}{notes}\n</child>",
+                r.status.as_str(),
+                r.node_id
+            )
+        })
+        .collect();
+    format!(
+        "[SYSTEM] {} detached subagent(s) reported, but you did not call collect_children. A collection interrupted by guidance leaves the child running; decide whether to steer_child or handle the change after collection. Their results are below:\n\n{}\n\nWrite ONE unified final answer that merges these results into a single coherent reply for the user. Do NOT reproduce each child separately, label them (\"Child 1…\") or repeat the same point once per child — deduplicate and combine. Include all substantive findings, code and data (the user sees only your reply, not the child output). If the children DISAGREE on any fact, say so and give the differing values. If a child failed or did not finish, say what is missing. Do NOT answer with a meta-summary that merely states you have the results; deliver the actual content.",
+        collected.len(),
+        results.join("\n\n")
+    )
 }
 
 impl<M> std::fmt::Debug for Agent<M> {
@@ -934,28 +986,105 @@ impl<M: ChatModel> Agent<M> {
         }
     }
 
+    /// The children this agent started in the background, while some of them
+    /// are not collected.
+    fn pending_children(&self) -> Option<Arc<DetachedChildren>> {
+        let children = self.handle.as_ref()?.children()?;
+        (children.count() > 0).then_some(children)
+    }
+
+    /// Wait for `children`, until they end or guidance arrives.
+    async fn collect_children(
+        &self,
+        children: &DetachedChildren,
+    ) -> Result<Vec<ChildResult>, AgentError> {
+        tracing::warn!(
+            pending = children.count(),
+            "Collecting the children that the agent did not collect before it answered"
+        );
+        if let Some(handle) = &self.handle {
+            handle.set_blocked(true);
+        }
+        let collected = self
+            .unless_stopped(async {
+                let collect = children.collect_before_answer();
+                tokio::pin!(collect);
+                tokio::select! {
+                    biased;
+                    out = &mut collect => out,
+                    () = self.steering.arrived() => {
+                        children.interrupt_waits();
+                        collect.await
+                    }
+                }
+            })
+            .await;
+        if let Some(handle) = &self.handle {
+            handle.set_blocked(false);
+        }
+        collected
+    }
+
+    /// Node's forgotten-collect step: the agent answered while children it
+    /// had started were pending. Their results go to the model, which answers
+    /// once more. False when there are children left to wait for: guidance
+    /// ended the wait, or the new answer started some. Those that ran out of
+    /// time are not waited for again.
+    async fn merge_children(
+        &mut self,
+        children: &DetachedChildren,
+        progress: &mut Progress,
+        done: &mut RunOutcome,
+    ) -> Result<bool, AgentError> {
+        let collected = self.collect_children(children).await?;
+        let interrupted = self.steering.pending();
+        if collected.is_empty() {
+            return Ok(!interrupted);
+        }
+        self.messages.push(Message::user(children_report(
+            &collected,
+            self.config.context_window,
+        )));
+        match self.answer(progress, &done.guard_flags).await {
+            Ok(merged) if !merged.empty && !merged.text.trim().is_empty() => *done = merged,
+            Ok(_) => {}
+            Err(AgentError::Stopped) => return Err(AgentError::Stopped),
+            Err(e) => {
+                tracing::error!(error = %e, "The turn that merges the children's results failed; answering without it");
+            }
+        }
+        if interrupted {
+            // The answer is about the guidance now.
+            progress.reported.clear();
+        } else {
+            let results = collected.iter().filter_map(|r| r.output.as_deref());
+            let results = results.map(str::trim).filter(|t| !t.is_empty());
+            progress.reported.extend(results.map(str::to_owned));
+        }
+        let late = collected.iter().any(|r| r.status == ChildStatus::Timeout);
+        Ok(!interrupted && (late || children.count() == 0))
+    }
+
+    /// Whether the run may end now: no guidance waits. The queue closes with
+    /// the answer, but not while children are pending: guidance sent during
+    /// the wait for them still counts.
+    fn may_end(&self) -> bool {
+        if self.pending_children().is_some() {
+            return !self.steering.pending();
+        }
+        self.steering.close_if_empty()
+    }
+
     /// One turn for `user_message`.
     ///
     /// # Errors
     /// A model error that is neither a context overflow nor a transient
     /// failure within its retries, or a call that would cross the token budget.
-    #[allow(clippy::too_many_lines)] // one port of `AgentWorker.run`'s loop
     pub async fn run(&mut self, user_message: &str) -> Result<RunOutcome, AgentError> {
         // A kept agent's next message is a new run: no stale streak or refusals.
         self.failures.reset();
         self.repeats.clear();
         let guard = guard_input(user_message);
-        let flags = guard.flags.clone();
-        let outcome = |text: String, end, iterations, billable, replaced| RunOutcome {
-            text,
-            end,
-            iterations,
-            guard_flags: flags.clone(),
-            output_replaced: replaced,
-            billable_tokens: billable,
-            empty: false,
-            answer_tokens: 0,
-        };
         if guard.action == GuardAction::Block {
             tracing::warn!(flags = ?guard.flags, "Input guard blocked message");
             let text = block_response(guard.block_reason.unwrap_or_default());
@@ -964,7 +1093,16 @@ impl<M: ChatModel> Agent<M> {
             self.turn_compacted.clear();
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
-            return Ok(outcome(text, RunEnd::Blocked, 0, 0, None));
+            return Ok(RunOutcome {
+                text,
+                end: RunEnd::Blocked,
+                iterations: 0,
+                guard_flags: guard.flags,
+                output_replaced: None,
+                billable_tokens: 0,
+                empty: false,
+                answer_tokens: 0,
+            });
         }
         self.set_system(&guard.flags);
         let content = match self.prompt_context.as_deref().map(crate::text::js_trim) {
@@ -976,21 +1114,70 @@ impl<M: ChatModel> Agent<M> {
         self.turn_compacted.clear();
 
         self.steering.open();
-        let mut max_iterations = self.config.max_iterations;
-        let mut iteration = 0;
+        // However the run ends: nobody can collect its children any more.
+        let _children = CancelChildren(self.handle.clone());
+        let mut progress = Progress {
+            max_iterations: self.config.max_iterations,
+            iteration: 0,
+            reported: Vec::new(),
+        };
+        let mut done = self.answer(&mut progress, &guard.flags).await?;
+        let mut merged = false;
+        loop {
+            if let Some(children) = self.pending_children().filter(|_| !merged) {
+                merged = self
+                    .merge_children(&children, &mut progress, &mut done)
+                    .await?;
+            } else if self.steering.close_if_empty() {
+                done.text = ensure_child_relay(&done.text, &progress.reported.join("\n\n"));
+                done.empty = done.empty && progress.reported.is_empty();
+                done.iterations = progress.iteration;
+                done.billable_tokens = self.billable;
+                return Ok(done);
+            } else {
+                merged = false;
+                progress.reported.clear();
+                done = self.answer(&mut progress, &guard.flags).await?;
+            }
+        }
+    }
+
+    /// Node's `loop()`: model calls and their tools until the model answers in
+    /// text or the iterations are spent.
+    #[allow(clippy::too_many_lines)] // one port of `AgentWorker.loop`
+    async fn answer(
+        &mut self,
+        progress: &mut Progress,
+        flags: &[&'static str],
+    ) -> Result<RunOutcome, AgentError> {
+        let outcome = |text: String, end, iterations, billable, replaced| RunOutcome {
+            text,
+            end,
+            iterations,
+            guard_flags: flags.to_vec(),
+            output_replaced: replaced,
+            billable_tokens: billable,
+            empty: false,
+            answer_tokens: 0,
+        };
+        let Progress {
+            max_iterations,
+            iteration,
+            ..
+        } = progress;
         let mut retries = 0;
         loop {
-            max_iterations = max_iterations.saturating_add(self.steering.take_grants());
-            if iteration >= max_iterations {
+            *max_iterations = max_iterations.saturating_add(self.steering.take_grants());
+            if *iteration >= *max_iterations {
                 // Guidance that just arrived brought an iteration with it.
-                if !self.steering.close_if_empty() {
+                if !self.may_end() {
                     continue;
                 }
                 let text = self.finalize_gracefully().await;
                 return Ok(outcome(
                     text,
                     RunEnd::IterationLimit,
-                    iteration,
+                    *iteration,
                     self.billable,
                     None,
                 ));
@@ -1003,7 +1190,7 @@ impl<M: ChatModel> Agent<M> {
                 return Err(AgentError::Stopped);
             }
             self.drain_steering();
-            iteration += 1;
+            *iteration += 1;
             if let Some(handle) = &self.handle {
                 handle.next_iteration();
             }
@@ -1020,7 +1207,7 @@ impl<M: ChatModel> Agent<M> {
             // calls are not accounted yet (Node accounts every provider call).
             if let Some(sink) = &self.usage_sink {
                 sink(ModelCall {
-                    iteration,
+                    iteration: *iteration,
                     usage: completion.usage.clone(),
                     model: completion.model.clone(),
                     request_id: completion.request_id.clone(),
@@ -1062,7 +1249,7 @@ impl<M: ChatModel> Agent<M> {
                 }
                 continue;
             }
-            if !self.steering.close_if_empty() {
+            if !self.may_end() {
                 continue;
             }
 
@@ -1072,7 +1259,7 @@ impl<M: ChatModel> Agent<M> {
             } else {
                 completion.content.as_str()
             };
-            let guarded = guard_output(raw, &guard.flags);
+            let guarded = guard_output(raw, flags);
             let text = strip_swarm_scaffolding(&guarded.response);
             self.messages
                 .push(Message::assistant(text.clone(), Vec::new()));
@@ -1081,7 +1268,7 @@ impl<M: ChatModel> Agent<M> {
             } else {
                 RunEnd::Answered
             };
-            let done = outcome(text, end, iteration, self.billable, guarded.replaced);
+            let done = outcome(text, end, *iteration, self.billable, guarded.replaced);
             return Ok(RunOutcome {
                 empty,
                 answer_tokens: spent,

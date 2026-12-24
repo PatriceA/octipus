@@ -226,7 +226,7 @@ pub(crate) async fn deliver(state: &Arc<AppState>, row: &monitors::Monitor) -> R
         "rootAgent",
         Some(&row.user_id),
         Some(&row.session_id),
-        json!({"response": event}),
+        json!({"response": event, "monitorWake": true}),
     ));
     host.service
         .publish_session_stats(&row.user_id, &row.session_id)

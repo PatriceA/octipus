@@ -487,6 +487,13 @@ impl Swarm {
         }
     }
 
+    /// The background children of `agent_id`, once it has started some.
+    pub(crate) fn children_of(&self, agent_id: &str) -> Option<Arc<DetachedChildren>> {
+        self.parents()
+            .get(agent_id)
+            .map(|p| Arc::clone(&p.detached))
+    }
+
     /// `agent_id` ended: it neither spawns nor takes guidance.
     fn forget(&self, agent_id: &str) {
         self.parents().remove(agent_id);
@@ -495,12 +502,18 @@ impl Swarm {
 
     /// The root of a turn: created on its first spawn, its id the root
     /// agent's (`parentNode.id = agentId`).
-    fn root(&self, state: &Arc<AppState>, agent_id: &str, levels: &LevelDefaults) -> Arc<Parent> {
+    fn root(
+        &self,
+        state: &Arc<AppState>,
+        db: &PgPool,
+        agent_id: &str,
+        levels: &LevelDefaults,
+    ) -> Arc<Parent> {
         let mut parents = self.parents();
         Arc::clone(parents.entry(agent_id.to_owned()).or_insert_with(|| {
             let node = SwarmNode::root_on(agent_id, "general", "root", levels);
             Arc::new(Parent {
-                detached: detached(state, &node),
+                detached: detached(state, db, &node, levels),
                 node,
                 ancestry: Vec::new(),
                 allowed: None,
@@ -523,12 +536,17 @@ impl Swarm {
 }
 
 /// The children of `node`, whose waits end when guidance for it arrives.
-fn detached(state: &Arc<AppState>, node: &Arc<SwarmNode>) -> Arc<DetachedChildren> {
+fn detached(
+    state: &Arc<AppState>,
+    db: &PgPool,
+    node: &Arc<SwarmNode>,
+    levels: &LevelDefaults,
+) -> Arc<DetachedChildren> {
     let (state, id) = (Arc::downgrade(state), node.id.clone());
-    Arc::new(DetachedChildren::with_guidance(
-        Arc::clone(node),
-        move || has_guidance(&state, &id),
-    ))
+    Arc::new(
+        DetachedChildren::with_guidance(Arc::clone(node), move || has_guidance(&state, &id))
+            .with_finalize(*levels, Arc::new(PgSwarmStore::new(db.clone()))),
+    )
 }
 
 /// Publishes `swarm.*` events on the hub as the turn's user.
@@ -698,7 +716,7 @@ async fn parent_of(caller: &Caller) -> Result<(Arc<AppState>, Arc<Parent>, Level
         Some(p) => p,
         None if matches!(caller.parent, crate::turn_tools::AgentRef::RootOf(_)) => {
             host.swarm.sweep(&state);
-            host.swarm.root(&state, &id, &levels)
+            host.swarm.root(&state, &caller.db, &id, &levels)
         }
         None => return Err("spawn_child: this agent cannot delegate".into()),
     };
@@ -1352,11 +1370,11 @@ async fn run_child(
             let child = &child;
             let attempt = attempt.clone();
             async move {
-                child
-                    .attempt(node, &attempt, |agent_id, handle, steering| {
-                        detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
-                    })
-                    .await
+                // The child's whole run: too large to sit in its caller.
+                Box::pin(child.attempt(node, &attempt, |agent_id, handle, steering| {
+                    detached.worker_started(&dispatch, agent_id, steer_into(handle, steering));
+                }))
+                .await
             }
         },
     )
@@ -1809,7 +1827,12 @@ impl ChildRun<'_> {
             host.swarm.parents().insert(
                 id.clone(),
                 Arc::new(Parent {
-                    detached: detached(self.state, &node),
+                    detached: detached(
+                        self.state,
+                        &self.caller.db,
+                        &node,
+                        &self.cfg.level_defaults,
+                    ),
                     node: Arc::clone(&node),
                     ancestry: self.ancestry.to_vec(),
                     allowed: Some(self.allowed.clone()),

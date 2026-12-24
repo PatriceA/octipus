@@ -332,7 +332,17 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
-- Web and desktop chat show monitor wake-ups as a single expandable line.
+- Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
+
+- **Results of subagents are no longer lost when an agent answers too early.** An
+  agent that wrote its answer while subagents it had started were still working
+  ended its turn there: their results never reached the answer, and they went on
+  using tokens with nobody to report to. The turn now waits for them, within the
+  time limits of subagents, and the agent writes one answer with their results. If
+  that answer leaves the results out, they are added below it. Your messages are
+  still read during the wait. Subagents that are left when the turn ends, fails or
+  is stopped are stopped too. This applies to API models and to vendor CLIs, and
+  turns that delegate can take longer than before.
 
 - **A message no longer waits for a long command or for subagents.** Claude Code
   (2.1.286 or later) now reads your message within a few seconds, also during a
