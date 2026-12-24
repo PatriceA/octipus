@@ -177,6 +177,10 @@ async fn stdio_bridge_lists_and_calls_through_the_rust_bridge() {
         .collect();
     assert_eq!(names, ["create_note", "fail"]);
     assert_eq!(
+        replies[&2]["result"]["tools"][0]["_meta"],
+        json!({ "antigravity/alwaysLoad": true })
+    );
+    assert_eq!(
         replies[&3]["result"]["content"][0]["text"],
         r#"create_note {"text":"x"}"#
     );

@@ -20,6 +20,27 @@ use crate::tools::error;
 /// Claude Code drops a call with no response or progress for 1800 s; `collect_children` can wait an hour.
 const HEARTBEAT: Duration = Duration::from_secs(15);
 
+/// Antigravity shows its model only the names of MCP tools and leaves the
+/// parameters in files, which a run without file tools cannot read. A tool with
+/// this key arrives in full; other clients ignore it.
+const ALWAYS_LOAD: &str = "antigravity/alwaysLoad";
+
+/// Antigravity drops tools without a word once the full ones pass about 60 KB.
+/// The rest stay callable by name, and `describe_tool` has their parameters.
+const ALWAYS_LOAD_BYTES: usize = 40_000;
+
+/// Marks the tools to show in full, first come first served, up to [`ALWAYS_LOAD_BYTES`].
+fn mark_always_load(listed: &mut Value) {
+    let mut used = 0;
+    for tool in listed["tools"].as_array_mut().into_iter().flatten() {
+        let size = tool.to_string().len();
+        if used + size <= ALWAYS_LOAD_BYTES {
+            used += size;
+            tool["_meta"] = json!({ ALWAYS_LOAD: true });
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AgentBridge {
     url: Url,
@@ -116,10 +137,11 @@ impl ServerHandler for AgentBridge {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let tools = self
+        let mut tools = self
             .request("/tools", None)
             .await
             .map_err(|e| ErrorData::internal_error(e, None))?;
+        mark_always_load(&mut tools);
         serde_json::from_value(tools).map_err(|e| ErrorData::internal_error(e.to_string(), None))
     }
 
@@ -158,5 +180,26 @@ impl ServerHandler for AgentBridge {
             .and_then(|r| serde_json::from_value::<CallToolResult>(r).map_err(|e| e.to_string()))
             .unwrap_or_else(error);
         Ok(result.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tools_are_shown_in_full_up_to_the_limit() {
+        let tool = |name: &str, size: usize| json!({ "name": name, "description": "d".repeat(size), "inputSchema": {} });
+        let mut listed = json!({ "tools": [tool("a", 10), tool("b", 30_000), tool("c", 30_000), tool("d", 10)] });
+        mark_always_load(&mut listed);
+        let marked: Vec<bool> = listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["_meta"][ALWAYS_LOAD] == true)
+            .collect();
+        assert_eq!(marked, [true, true, false, true]);
+        let mut none = json!({});
+        mark_always_load(&mut none);
     }
 }
