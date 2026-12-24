@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use octipus_models::Message;
+use tokio::sync::Notify;
 
 #[derive(Debug, Default)]
 struct State {
@@ -22,7 +23,7 @@ struct State {
 
 /// A cloneable handle to one agent's steering queue.
 #[derive(Debug, Clone, Default)]
-pub struct Steering(Arc<Mutex<State>>);
+pub struct Steering(Arc<Mutex<State>>, Arc<Notify>);
 
 impl Steering {
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -41,7 +42,22 @@ impl Steering {
         let ticket = s.last;
         s.queue.push((ticket, message));
         s.granted += 1;
+        drop(s);
+        self.1.notify_waiters();
         Some(ticket)
+    }
+
+    /// Resolves once guidance is waiting: at once when some already is.
+    pub async fn arrived(&self) {
+        loop {
+            let next = self.1.notified();
+            tokio::pin!(next);
+            next.as_mut().enable();
+            if self.pending() {
+                return;
+            }
+            next.await;
+        }
     }
 
     /// Take a message out again. False: the run already read it.

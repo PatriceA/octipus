@@ -197,6 +197,8 @@ pub trait RunHooks {
     fn signal(&mut self, signal: CliSignal, io: &mut RunIo);
     /// After each handled stdout line, a control message or the timer.
     fn settle(&mut self, _io: &mut RunIo) {}
+    /// A permission request was answered on stdin.
+    fn answered(&mut self, _io: &mut RunIo) {}
     /// The timer set through [`RunIo::set_timer`] fired.
     fn timer(&mut self, _io: &mut RunIo) {}
     /// Every 5 s while the CLI runs (Codex's live context reading).
@@ -867,6 +869,7 @@ pub async fn run_cli_hooked<H: RunHooks>(
                         if st.stdin_open {
                             st.stdin.send(serde_json::to_string(&response).unwrap_or_default() + "\n");
                         }
+                        st.with_hooks(|h, io| { h.answered(io); h.settle(io); });
                     }
                     Err(e) => {
                         let reason = format!("CLI permission protocol failed: {e}");

@@ -116,6 +116,18 @@ const TOOL_DISCOVERY_TOOL_ID: &str = "tool_discovery";
 /// How long Claude has to acknowledge a steering interrupt (Node's fixed
 /// 30 s; [`WorkerSetup::interrupt_ack`] overrides it in tests).
 pub const INTERRUPT_ACK: Duration = Duration::from_secs(30);
+/// From this version Claude Code moves running work to the background for a
+/// person's message with `priority: "now"`
+/// (<https://code.claude.com/docs/en/agent-sdk/typescript>, `SDKUserMessage`).
+const CLAUDE_LIVE_INPUT: [u32; 3] = [2, 1, 286];
+/// How long a message waits for the running tools to end by themselves before
+/// they move to the background. Most calls are over by then.
+const TOOL_GRACE: Duration = Duration::from_secs(3);
+/// How long the input stays open after a turn for work a message moved to the
+/// background: Claude Code's own limit for such work at the end of a run.
+const MOVED_WORK_WAIT: Duration = Duration::from_mins(10);
+/// Moved work has ended: how long Claude has to start the turn about it.
+const MOVED_WORK_REPORT: Duration = Duration::from_secs(30);
 
 fn js_regex(pattern: &str) -> regress::Regex {
     regress::Regex::with_flags(pattern, "i").unwrap_or_else(|e| unreachable!("static pattern: {e}"))
@@ -979,6 +991,25 @@ struct Interrupt {
     cancellation_reported: bool,
 }
 
+/// What the run's timer is for, once Claude takes live input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Alarm {
+    /// [`TOOL_GRACE`] is over: a queued message goes out now.
+    Submit,
+    /// [`TOOL_GRACE`] is over: a parent's message is still unread behind a tool.
+    MoveTools,
+    /// Nothing more to wait for: the input closes.
+    Close,
+}
+
+/// Whether `version` (`2.1.358`) is at least `min`.
+fn at_least(version: &str, min: [u32; 3]) -> bool {
+    let mut parts = version
+        .split(|c: char| !c.is_ascii_digit())
+        .map(|p| p.parse().unwrap_or(0));
+    [(); 3].map(|()| parts.next().unwrap_or(0)) >= min
+}
+
 /// Worker state shared between the run loop and [`CliWorker::steer`]/[`CliWorker::stop`].
 #[derive(Debug, Default)]
 #[allow(clippy::struct_excessive_bools)] // the worker's flags
@@ -1006,6 +1037,18 @@ struct Shared {
     seen_live_tools: HashSet<String>,
     interrupt: Option<Interrupt>,
     interrupt_ack: Duration,
+    /// This Claude Code reads a message during a turn without an interrupt.
+    live_input: bool,
+    /// Messages come from a person (a root run), not from a parent agent.
+    from_person: bool,
+    /// Permission requests Claude waits on. An urgent message would withdraw them.
+    open_permissions: u32,
+    alarm: Option<Alarm>,
+    /// The tools Claude was already asked to move to the background.
+    asked_to_move: HashSet<String>,
+    /// Background work of this run, and the part a message moved there.
+    background: HashSet<String>,
+    moved: HashSet<String>,
     wake_pending: bool,
     process_running: bool,
     control: Option<mpsc::UnboundedSender<Control>>,
@@ -1040,6 +1083,10 @@ impl Shared {
             self.submit(io);
             return;
         }
+        if self.live_input && self.interrupt.is_none() {
+            self.wake_live(io);
+            return;
+        }
         if self.active_bridge_calls > 0
             || !self.live_tools.is_empty()
             || self.interrupt.is_some()
@@ -1065,6 +1112,142 @@ impl Shared {
             json!({ "type": "steering_wakeup", "delivery": "CLI interrupt at tool boundary" }),
         );
         io.set_timer(Some(self.interrupt_ack));
+    }
+
+    /// Hands the queue to a Claude Code that takes live input. A person's
+    /// message is urgent: Claude moves its running work to the background and
+    /// reads it at once. That ends an unanswered permission request, so the
+    /// message waits for the answer. A parent agent's message is an ordinary
+    /// one, read when the running tools end or move to the background.
+    fn wake_live(&mut self, io: &mut RunIo) {
+        if !self.from_person {
+            self.submit(io);
+            return;
+        }
+        if self.open_permissions > 0 {
+            return;
+        }
+        if self.live_tools.is_empty() {
+            self.submit(io);
+        } else if self.alarm != Some(Alarm::Submit) {
+            self.set_alarm(Alarm::Submit, TOOL_GRACE, io);
+        }
+    }
+
+    /// A parent's message is unread behind a tool, which may also have started
+    /// after it was sent: that tool gets [`TOOL_GRACE`], and one request to move.
+    fn watch_unread(&mut self, io: &mut RunIo) {
+        if self.live_input
+            && !self.from_person
+            && !self.live_guidance.is_empty()
+            && self.alarm.is_none()
+            && !self.live_tools.is_subset(&self.asked_to_move)
+        {
+            self.set_alarm(Alarm::MoveTools, TOOL_GRACE, io);
+        }
+    }
+
+    fn set_alarm(&mut self, alarm: Alarm, after: Duration, io: &mut RunIo) {
+        self.alarm = Some(alarm);
+        io.set_timer(Some(after));
+    }
+
+    fn clear_alarm(&mut self, io: &mut RunIo) {
+        if self.alarm.take().is_some() {
+            io.set_timer(None);
+        }
+    }
+
+    fn close_input(&mut self, io: &mut RunIo) {
+        self.accepts_live_guidance = false;
+        io.end_stdin();
+    }
+
+    fn on_alarm(&mut self, alarm: Alarm, io: &mut RunIo) {
+        match alarm {
+            Alarm::Submit if self.open_permissions == 0 => self.submit(io),
+            // The answer to the permission request wakes the queue again.
+            Alarm::Submit => {}
+            Alarm::MoveTools => {
+                if !self.live_guidance.is_empty() && !self.live_tools.is_empty() {
+                    self.asked_to_move.clone_from(&self.live_tools);
+                    let id = uuid::Uuid::new_v4().to_string();
+                    io.write(stringify(&json!({ "type": "control_request", "request_id": id, "request": { "subtype": "background_tasks" } })) + "\n");
+                }
+            }
+            Alarm::Close => {
+                if !self.live_turn_active && self.live_guidance.is_empty() {
+                    self.close_input(io);
+                }
+            }
+        }
+    }
+
+    /// What live input needs to know from Claude's events.
+    fn observe(&mut self, kind: Option<&str>, event: &Value, io: &mut RunIo) {
+        match kind {
+            Some("system") => self.on_claude_system(event, io),
+            Some("control_request") => self.open_permissions += 1,
+            Some("assistant") => self.turn_runs(io),
+            _ => {}
+        }
+    }
+
+    /// `system` events of a Claude Code: its version, a turn's start and the
+    /// list of its background work.
+    fn on_claude_system(&mut self, event: &Value, io: &mut RunIo) {
+        match event.get("subtype").and_then(Value::as_str) {
+            Some("init") => {
+                self.live_input = event
+                    .get("claude_code_version")
+                    .and_then(Value::as_str)
+                    .is_some_and(|v| at_least(v, CLAUDE_LIVE_INPUT));
+                self.turn_runs(io);
+            }
+            Some("background_tasks_changed") => {
+                let now: HashSet<String> = event
+                    .get("tasks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t.get("task_id")?.as_str().map(str::to_owned))
+                    .collect();
+                // While a message is unread Claude starts nothing new: what
+                // appears now made room for it.
+                if !self.live_guidance.is_empty() {
+                    self.moved.extend(now.difference(&self.background).cloned());
+                }
+                let had = !self.moved.is_empty();
+                self.moved.retain(|t| now.contains(t));
+                self.background = now;
+                if had && self.moved.is_empty() && self.alarm == Some(Alarm::Close) {
+                    self.set_alarm(Alarm::Close, MOVED_WORK_REPORT, io);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Claude works on a turn, also one it started for finished background work.
+    fn turn_runs(&mut self, io: &mut RunIo) {
+        if !self.live_input {
+            return;
+        }
+        self.live_turn_active = true;
+        if self.alarm == Some(Alarm::Close) {
+            self.clear_alarm(io);
+        }
+    }
+
+    /// A turn ended and no message waits: the input closes, unless work that a
+    /// message moved to the background still runs. The next message must not
+    /// have to wait for that.
+    fn turn_over(&mut self, io: &mut RunIo) {
+        if self.moved.is_empty() {
+            self.close_input(io);
+        } else {
+            self.set_alarm(Alarm::Close, MOVED_WORK_WAIT, io);
+        }
     }
 
     /// `failUnacknowledgedCancellation`.
@@ -1120,7 +1303,15 @@ impl Shared {
         // ponytail: Node restores the batch when the pipe write fails; here a
         // failed write ends the run and the close path returns unacknowledged
         // guidance to the queue, which is where restore would put it.
-        io.write(stringify(&json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content.join("\n\n") } })) + "\n");
+        let mut frame = json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": content.join("\n\n") } });
+        if self.live_input {
+            self.clear_alarm(io);
+            if self.from_person {
+                frame["priority"] = json!("now");
+                frame["origin"] = json!({ "kind": "human" });
+            }
+        }
+        io.write(stringify(&frame) + "\n");
         let count = guidance.len();
         self.live_guidance.push((uuid.clone(), guidance));
         self.live_results_pending += 1;
@@ -1533,6 +1724,12 @@ impl RunHooks for Invocation {
             sh.seen_live_tools.clear();
             sh.live_turn_active = true;
             sh.live_results_pending = 1;
+            sh.live_input = false;
+            sh.open_permissions = 0;
+            sh.alarm = None;
+            sh.asked_to_move.clear();
+            sh.background.clear();
+            sh.moved.clear();
             sh.wake(io);
         }
         self.flush();
@@ -1560,6 +1757,7 @@ impl RunHooks for Invocation {
         let kind = event.get("type").and_then(Value::as_str);
         let mut sh = self.lock();
         let mut out = Before::Parse;
+        sh.observe(kind, event, io);
         if kind == Some("control_response")
             && let Some(interrupt) = sh.interrupt.clone()
             && event
@@ -1665,7 +1863,13 @@ impl RunHooks for Invocation {
         let mut sh = self.lock();
         if kind == Some("result") {
             sh.live_results_pending = sh.live_results_pending.saturating_sub(1);
-            sh.live_turn_active = sh.live_results_pending > 0;
+            // With live input one turn may answer several messages, so what
+            // is still unread says whether another turn follows.
+            sh.live_turn_active = if sh.live_input {
+                !sh.live_guidance.is_empty()
+            } else {
+                sh.live_results_pending > 0
+            };
             sh.live_tools.clear();
             if sh.run_error.is_some() {
                 io.set_timer(None);
@@ -1677,8 +1881,7 @@ impl RunHooks for Invocation {
             } else if !sh.steering_queue.is_empty() && !sh.live_turn_active {
                 sh.submit(io);
             } else if sh.live_guidance.is_empty() && !sh.live_turn_active {
-                sh.accepts_live_guidance = false;
-                io.end_stdin();
+                sh.turn_over(io);
             }
             sh.wake_pending = true;
         }
@@ -1712,11 +1915,24 @@ impl RunHooks for Invocation {
             if std::mem::take(&mut sh.wake_pending) {
                 sh.wake(io);
             }
+            sh.watch_unread(io);
         }
         self.flush();
     }
 
+    fn answered(&mut self, _io: &mut RunIo) {
+        let mut sh = self.lock();
+        sh.open_permissions = sh.open_permissions.saturating_sub(1);
+        sh.wake_pending = true;
+    }
+
     fn timer(&mut self, io: &mut RunIo) {
+        let alarm = self.lock().alarm.take();
+        if let Some(alarm) = alarm {
+            self.lock().on_alarm(alarm, io);
+            self.flush();
+            return;
+        }
         {
             let mut sh = self.lock();
             let failed = sh.fail_unacknowledged("interrupt acknowledgement timed out", Some(io));
@@ -1867,6 +2083,7 @@ impl CliWorker {
         let shared = Shared {
             max_iterations: setup.max_iterations,
             interrupt_ack: setup.interrupt_ack,
+            from_person: setup.root,
             accepting_steering: true,
             ..Shared::default()
         };
@@ -2067,7 +2284,7 @@ impl CliWorker {
     }
 
     /// `steer(message)`: queue user guidance; a live Claude run is woken at
-    /// its next tool boundary.
+    /// once (see [`Shared::wake`]).
     #[must_use = "false: the worker no longer takes guidance"]
     pub fn steer(&self, message: Message) -> bool {
         {
@@ -3000,6 +3217,7 @@ impl CliWorker {
             sh.seen_live_tools.clear();
             sh.live_turn_active = false;
             sh.live_results_pending = 0;
+            sh.live_input = false;
             let returned: Vec<Message> = sh.live_guidance.drain(..).flat_map(|(_, g)| g).collect();
             sh.steering_queue.splice(0..0, returned);
             if let Some(e) = outcome.run_error.clone() {

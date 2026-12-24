@@ -247,9 +247,18 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **A message no longer waits for a long command or for subagents.** Claude Code
+  (2.1.286 or later) now reads your message within a few seconds, also during a
+  long shell command, which continues in the background. An agent that waits for
+  its subagents is woken by your message, on every model, and its subagents keep
+  running. A message an agent sends to its subagent reaches a subagent on a vendor
+  CLI during its run, not after it. See
+  [CLI agents](docs/CLI-AGENTS.md).
+
 - A message to a running agent no longer ends its work when no turn limit is set
   (`agent.maxIterations` 0, the default). It turned the missing limit into a limit
-  of zero, so a vendor CLI was stopped with "CLI agent exceeded its turn limit".
+  of zero: a vendor CLI was stopped with "CLI agent exceeded its turn limit", and
+  a turn on an API model hung.
 
 - `/compact` works in a chat that runs on a vendor CLI. It always failed with a
   database error.
