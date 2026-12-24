@@ -87,6 +87,13 @@ labels reflect blast radius, not contract guarantees.
   ran the default model whatever X was. The row of a failed tool call carries
   `metadata.isError: true`, also in `GET /api/sessions/{id}/messages`.
 
+- **Import from Claude Code, Codex and Cursor.** The MCP servers page and the
+  setup guide show an administrator which MCP servers and instructions these
+  programs have on the Octipus machine, or in a pasted configuration, and take
+  over the ones ticked. Keys and passwords are not copied, and imported servers
+  stay switched off until you review them. See
+  [MCP](docs/MCP-INTEGRATION.md#import-from-claude-code-codex-or-cursor).
+
 - **Trajectory records list the turn's steps, tokens and models.** They were
   empty before. Each step has the model or tool, tokens, duration and outcome,
   no content.

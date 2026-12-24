@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, BookOpen, Building2, Check, ClipboardList, Code2
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CompanionState } from '@/components/companion/companion-avatar';
+import { ImportSetup } from '@/components/mcp/import-setup';
 import { api } from '@/lib/api';
 import type { CompanionAppearance } from '../../../src/shared/companion';
 import { buildPlan, defaultModulesFor, MODULES_PICKED, requiredModulesFor } from '../../../src/shared/onboarding/plan';
@@ -120,6 +121,7 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
   const [phase, setPhase] = useState<Phase>('choose');
   const [sectionIndex, setSectionIndex] = useState(0);
   const [useCases, setUseCases] = useState<UseCaseId[]>([]);
+  const [importing, setImporting] = useState(false);
   const [answers, setAnswers] = useState<Answers>({});
   const [plan, setPlan] = useState<PlanStep[]>([]);
   const [outcome, setOutcome] = useState<Record<string, { status: StepStatus; message?: string }>>({});
@@ -354,6 +356,13 @@ export function OnboardingGuide({ variant }: { variant: 'home' | 'page' }) {
             );
           })}
         </div>
+        {state.isAdmin && (
+          <p className="text-sm text-on-surface-variant">
+            Already using Claude Code, Codex or Cursor?{' '}
+            <button type="button" onClick={() => setImporting(true)} className="text-primary underline">Import your setup</button>
+          </p>
+        )}
+        <ImportSetup open={importing} onClose={() => setImporting(false)} />
         <div className="flex justify-end">
           <button type="button" disabled={useCases.length === 0} onClick={() => start()} className="inline-flex items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-on-primary disabled:opacity-40">
             Continue <ArrowRight className="w-4 h-4" />

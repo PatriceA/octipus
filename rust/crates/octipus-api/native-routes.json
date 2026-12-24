@@ -2022,6 +2022,16 @@
     },
     {
       "method": "GET",
+      "path": "/api/onboarding/import",
+      "group": "onboarding"
+    },
+    {
+      "method": "POST",
+      "path": "/api/onboarding/import",
+      "group": "onboarding"
+    },
+    {
+      "method": "GET",
       "path": "/api/models/presets",
       "group": "models"
     },
