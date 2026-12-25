@@ -48,6 +48,8 @@ struct Fake {
     chats: Arc<Mutex<Vec<Value>>>,
     embeds: Arc<Mutex<Vec<Value>>>,
     images: Arc<Mutex<Vec<Value>>>,
+    /// One permit lets one reply with `hold` go.
+    release: Arc<tokio::sync::Semaphore>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -71,16 +73,20 @@ impl Fake {
         let script = Arc::new(Mutex::new(VecDeque::from(script)));
         let (rec, erec) = (Arc::clone(&chats), Arc::clone(&embeds));
         let irec = Arc::clone(&images);
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let held = Arc::clone(&release);
         let app = Router::new()
             .route(
                 "/v1/chat/completions",
                 axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
                     let (rec, script) = (Arc::clone(&rec), Arc::clone(&script));
+                    let held = Arc::clone(&held);
                     async move {
                         rec.lock().unwrap().push(body.clone());
                         // The first entry whose `when` (if any) is in the
                         // request's last message; `delay_ms` holds the reply,
-                        // `status` is an error instead of one.
+                        // `hold` holds it until the test releases it, `status`
+                        // is an error instead of one.
                         let last = body["messages"]
                             .as_array()
                             .and_then(|m| m.last())
@@ -100,6 +106,9 @@ impl Fake {
                         .unwrap_or_else(|| json!({"content": "done"}));
                         if let Some(ms) = msg.get("delay_ms").and_then(Value::as_u64) {
                             tokio::time::sleep(Duration::from_millis(ms)).await;
+                        }
+                        if msg["hold"] == true {
+                            held.acquire().await.unwrap().forget();
                         }
                         if let Some(code) = msg.get("status").and_then(Value::as_u64) {
                             let code = StatusCode::from_u16(code.try_into().unwrap()).unwrap();
@@ -229,6 +238,7 @@ impl Fake {
             chats,
             embeds,
             images,
+            release,
             stop: Some(stop),
         }
     }

@@ -356,8 +356,8 @@ async fn only_a_turn_with_both_opt_ins_and_a_readable_vault_is_traced() {
     drop(pg);
 }
 
-/// A turn whose reply takes a while; what `during` does meanwhile happens
-/// after the model was asked.
+/// A turn whose reply is held; what `during` does meanwhile happens after the
+/// model was asked and before it answers, however slow the machine is.
 async fn slow_chat(app: &Router, fake: &Fake, during: impl Future<Output = ()>) {
     let asked = fake.chats.lock().unwrap().len();
     let turn = tokio::spawn({
@@ -370,6 +370,7 @@ async fn slow_chat(app: &Router, fake: &Fake, during: impl Future<Output = ()>) 
     tokio::time::sleep(Duration::from_millis(300)).await;
     during.await;
     assert!(!turn.is_finished(), "the reply came too early");
+    fake.release.add_permits(1);
     let (status, body) = turn.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
 }
@@ -380,14 +381,14 @@ async fn slow_chat(app: &Router, fake: &Fake, during: impl Future<Output = ()>) 
 async fn what_changes_during_a_turn_counts() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
-    let slow = |text: &str| json!({"when": "SLOW-RUN", "content": text, "delay_ms": 2000});
+    let slow = |text: &str| json!({"when": "SLOW-RUN", "content": text, "hold": true});
     let fake = Fake::start(vec![
         slow("old-secret-value new-secret-value"),
         slow("not traced"),
         json!({"when": "SLOW-RUN", "content": "", "tool_calls": [
             call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": "MARK-CHILD"})),
         ]}),
-        json!({"when": SPAWNED, "content": "cleared", "delay_ms": 4000}),
+        json!({"when": SPAWNED, "content": "cleared", "hold": true}),
     ])
     .await;
     seed(&pool, &fake, root.path()).await;
