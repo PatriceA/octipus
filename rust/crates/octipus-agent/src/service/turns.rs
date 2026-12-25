@@ -41,6 +41,8 @@ pub struct TurnOptions {
     /// The user the turn is for: a cancel by owner drops only their turns.
     pub owner: Option<String>,
     pub kind: TurnKind,
+    /// Not the owner's to see: [`SessionTurns::activity_for`] leaves it out.
+    pub private: bool,
 }
 
 type Grant = Result<(), TurnCancelled>;
@@ -52,12 +54,14 @@ struct Waiter {
     front: bool,
     owner: Option<String>,
     kind: TurnKind,
+    private: bool,
 }
 
 #[derive(Debug, Default)]
 struct Lane {
     running: bool,
     running_owner: Option<String>,
+    running_private: bool,
     waiters: Vec<Waiter>,
 }
 
@@ -101,6 +105,7 @@ impl SessionTurns {
         let place = if !lane.running && lane.waiters.is_empty() {
             lane.running = true;
             lane.running_owner = opts.owner;
+            lane.running_private = opts.private;
             Place::Running
         } else {
             let (tx, rx) = oneshot::channel();
@@ -110,6 +115,7 @@ impl SessionTurns {
                 front: opts.front,
                 owner: opts.owner,
                 kind: opts.kind,
+                private: opts.private,
             };
             if waiter.front {
                 let at = lane
@@ -143,6 +149,7 @@ impl SessionTurns {
             // gone: pass the lane on to the one after it.
             if next.tx.send(Ok(())).is_ok() {
                 lane.running_owner = next.owner;
+                lane.running_private = next.private;
                 return;
             }
         }
@@ -198,18 +205,19 @@ impl SessionTurns {
             .map_or(0, |l| l.waiters.len())
     }
 
-    /// A snapshot of this user's (running turn, waiting turns), keyed by session.
+    /// A snapshot of this user's (running turn, waiting turns), keyed by
+    /// session, without private turns.
     #[must_use]
     pub fn activity_for(&self, user: &str) -> HashMap<String, (bool, usize)> {
         self.state()
             .lanes
             .iter()
             .filter_map(|(id, lane)| {
-                let running = lane.running_owner.as_deref() == Some(user);
+                let running = !lane.running_private && lane.running_owner.as_deref() == Some(user);
                 let queued = lane
                     .waiters
                     .iter()
-                    .filter(|waiter| waiter.owner.as_deref() == Some(user))
+                    .filter(|waiter| !waiter.private && waiter.owner.as_deref() == Some(user))
                     .count();
                 (running || queued > 0).then(|| (id.clone(), (running, queued)))
             })

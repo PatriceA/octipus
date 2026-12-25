@@ -1373,6 +1373,7 @@ CREATE TABLE public.companion_goals (
     dependencies jsonb DEFAULT '[]'::jsonb NOT NULL,
     attachments jsonb DEFAULT '[]'::jsonb NOT NULL,
     owner_inputs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    reviewed_at timestamp with time zone,
     CONSTRAINT companion_goals_budget_chk CHECK (((token_budget IS NULL) OR ((token_budget >= 1) AND (token_budget <= 1000000000)))),
     CONSTRAINT companion_goals_priority_chk CHECK (((priority >= 0) AND (priority <= 3))),
     CONSTRAINT companion_goals_protection_chk CHECK (((protection_level >= 1) AND (protection_level <= 4))),

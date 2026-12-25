@@ -71,7 +71,9 @@ function WorkspaceWork({ workspaceId }: { workspaceId: string }) {
     timer.current = window.setTimeout(() => {
       timer.current = null;
       void refetch({ cancelRefetch: false });
-      void queryClient.invalidateQueries({ queryKey: ['workspace-desk', workspaceId] }, { cancelRefetch: false });
+      for (const key of ['workspace-desk', 'companion-threads', 'companion-messages']) {
+        void queryClient.invalidateQueries({ queryKey: [key, workspaceId] }, { cancelRefetch: false });
+      }
     }, 350);
   }
 

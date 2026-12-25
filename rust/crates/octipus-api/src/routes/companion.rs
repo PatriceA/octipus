@@ -32,6 +32,8 @@ use crate::host_schema::{self as z, Field, Issue, Parsed, S};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
 use crate::routes::notes_write;
 
+pub(crate) mod threads;
+
 type Tx<'a> = Transaction<'a, Postgres>;
 
 const GOAL_STATES: [&str; 7] = [
@@ -590,6 +592,15 @@ fn row(text: &str) -> R<Value> {
         .map_err(|e| internal(&e.to_string()))
 }
 
+/// A goal's row. When its results were reviewed is the thread list's.
+fn goal_row(text: &str) -> R<Value> {
+    let mut g = row(text)?;
+    if let Some(g) = g.as_object_mut() {
+        g.remove("reviewedAt");
+    }
+    Ok(g)
+}
+
 fn rows(texts: &[String]) -> R<Vec<Value>> {
     texts.iter().map(|t| row(t)).collect()
 }
@@ -682,7 +693,7 @@ async fn goal(tx: &mut Tx<'_>, s: &Scope, id: &str, lock: bool) -> R<Value> {
         .fetch_optional(&mut **tx)
         .await?;
     match found {
-        Some(t) => row(&t),
+        Some(t) => goal_row(&t),
         None => Err(fail("not_found", "Companion goal not found")),
     }
 }
@@ -733,7 +744,7 @@ async fn protect(tx: &mut Tx<'_>, s: &Scope, id: &str) -> R<Value> {
     .bind(&s.ws)
     .fetch_one(&mut **tx)
     .await?;
-    row(&t)
+    goal_row(&t)
 }
 
 /// `readSettings` (after `assertScope`).
@@ -1230,7 +1241,7 @@ pub(crate) async fn create_goal(
             .bind(st(&data, "requestKey"))
             .fetch_one(&mut *tx)
             .await?;
-            let existing = row(&t)?;
+            let existing = goal_row(&t)?;
             // Mutable priority is excluded: a retry must not undo later prioritization.
             let differs = [
                 "title",
@@ -1314,7 +1325,7 @@ pub(crate) async fn create_goal(
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        row(&t)
+        goal_row(&t)
     }
     .await)
 }
@@ -1513,7 +1524,7 @@ pub(crate) async fn update_goal(
         .bind(data.get("evidence").map(Value::to_string))
         .fetch_one(&mut *tx)
         .await?;
-        let updated = row(&t)?;
+        let updated = goal_row(&t)?;
         if terminal(&updated) {
             sqlx::query(
                 "UPDATE companion_session_links SET active = false, released_at = now()
@@ -1863,7 +1874,7 @@ pub(crate) async fn authorize(
         .fetch_one(&mut *tx)
         .await?;
             tx.commit().await?;
-            row(&t)
+            goal_row(&t)
         }
         .await,
     )

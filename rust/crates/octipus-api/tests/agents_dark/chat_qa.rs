@@ -2066,3 +2066,121 @@ async fn switching_a_proposed_schedule_on_accepts_it() {
         assert_eq!(row, (true, r#"{"cronExpression": "0 9 * * 1"}"#.into()));
     }
 }
+
+/// The answer of a turn that did not succeed says so; a success is answered
+/// as before.
+#[tokio::test]
+async fn a_chat_answer_says_when_its_turn_did_not_succeed() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "good-model", "cloud", true).await;
+    setting(&pool, "agent.maxTokenBudget", "1000000", "number").await;
+    let app = chat_app(&pool);
+    let ask = || json!({"message": "hello there", "sessionId": CHAT});
+
+    let reply = turn(&app, ask()).await;
+    let keys: Vec<&String> = reply.as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        [
+            "response",
+            "sessionId",
+            "agentId",
+            "metadata",
+            "classification"
+        ],
+        "{reply}"
+    );
+
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET token_count = 1000000 WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let stored = counts(&pool).await;
+    let refused = turn(&app, ask()).await;
+    assert_eq!(refused["outcome"], "failed", "{refused}");
+    assert!(
+        refused["response"].as_str().unwrap().contains("budget"),
+        "{refused}"
+    );
+    assert_eq!(counts(&pool).await, stored, "a refusal leaves no message");
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A client that lost its connection asks again with the same key: the turn
+/// it started goes on, runs once, and its answer is there.
+#[tokio::test]
+async fn a_lost_connection_neither_loses_the_answer_nor_repeats_the_turn() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (held, count) = (Arc::clone(&gate), Arc::clone(&asked));
+    let slow = Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let (held, count) = (Arc::clone(&held), Arc::clone(&count));
+            async move {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                held.acquire().await.unwrap().forget();
+                axum::Json(json!({"id": "c", "object": "chat.completion", "created": 0, "model": "m",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Done once."}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fake = FakeProvider {
+        v1: format!("http://{}/v1", listener.local_addr().unwrap()),
+        seen: Arc::default(),
+        stop: None,
+    };
+    let provider = tokio::spawn(async move { axum::serve(listener, slow).await });
+    model_row(&pool, &fake, "slow-model", "cloud", true).await;
+    let app = chat_app(&pool);
+    let body = json!({"message": "hello there", "sessionId": CHAT});
+
+    let calls = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    tokio::select! {
+        r = keyed(&app, "alice", body.clone()) => panic!("answered early: {r:?}"),
+        () = async {
+            while calls() == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        } => {}
+    }
+    gate.add_permits(9);
+    let (status, reply) = keyed(&app, "alice", body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["response"], "Done once.", "{reply}");
+    let said: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM messages WHERE content = 'hello there'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((calls(), said), (1, 1));
+    provider.abort();
+    pool.close().await;
+    drop(pg);
+}
+
+/// A request that broke off with a server error leaves its key free.
+#[tokio::test]
+async fn a_server_error_frees_the_retry_key() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["agents", "chat"]);
+    let body = json!({"message": "/unknown", "sessionId": CHAT});
+    exec(&pool, "ALTER TABLE sessions RENAME TO sessions_away").await;
+    let broken = keyed(&app, "alice", body.clone()).await;
+    assert!(broken.0.is_server_error(), "{broken:?}");
+    exec(&pool, "ALTER TABLE sessions_away RENAME TO sessions").await;
+    let (status, reply) = keyed(&app, "alice", body).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    pool.close().await;
+    drop(pg);
+}
