@@ -1,4 +1,4 @@
-//! Client message validation parity: a corpus generated from the 26 client →
+//! Client message validation parity: a corpus generated from the client →
 //! server schemas of `contract/ws-messages.schema.json` (a valid full and
 //! minimal message of each type, and for every field: removal, each wrong JSON
 //! type, length, enum, format, integer and array-size boundaries, unknown
@@ -6,7 +6,9 @@
 //! Node's `parseClientMessage` and through `octipus_api::gateway::protocol`.
 //! Accept/reject, the `INVALID_MESSAGE` text and the parsed message must be
 //! equal. `gateway_protocol_fixture.json` is Node's answer, recorded from the
-//! pinned reference.
+//! pinned reference, for the 26 types Node had. Frames added since (the
+//! `chat.queue.*` of steering v2) are recorded from Rust with
+//! `RECORD_GATEWAY_PROTOCOL=1`, once the earlier answers are unchanged.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 #[path = "../../octipus-db/tests/common/mod.rs"]
@@ -336,12 +338,18 @@ fn assert_equal(got: &[Value], want: &[Value], frames: &[String], what: &str) {
 #[test]
 fn rust_matches_the_recorded_fixture() {
     let frames = corpus();
-    assert_equal(&run_rust(&frames), &recorded(), &frames, "fixture");
+    let got = run_rust(&frames);
+    if std::env::var_os("RECORD_GATEWAY_PROTOCOL").is_some_and(|v| v == "1") {
+        let mut text = serde_json::to_string_pretty(&got).unwrap();
+        text.push('\n');
+        std::fs::write(fixture(), text).unwrap();
+    }
+    assert_equal(&got, &recorded(), &frames, "fixture");
 }
 
 /// The corpus reaches every message type, accepted and refused.
 #[test]
-fn corpus_covers_all_26_types_both_ways() {
+fn corpus_covers_every_type_both_ways() {
     let frames = corpus();
     let results = run_rust(&frames);
     for kind in CLIENT_MESSAGE_TYPES {

@@ -522,6 +522,63 @@ export const PingSchema = z.object({
   type: z.literal('ping'),
 });
 
+// ── Queued messages (steering v2, S6) ──
+// The caller's own messages waiting for a session's turn. The server keeps
+// them in `session_followups`, so a restart neither loses nor repeats one.
+// Each answer is a `chat.queue.result`; each change is also published as a
+// `chat.queue.updated` event with the caller's list.
+
+const QueueRequestIdSchema = z.string().min(1).max(64);
+
+/** `chat.queue.list` — the caller's queued, running and interrupted messages. */
+export const ChatQueueListSchema = z.object({
+  type: z.literal('chat.queue.list'),
+  sessionId: z.string().uuid(),
+  requestId: QueueRequestIdSchema.optional(),
+});
+
+/**
+ * `chat.queue.edit` — `hold` keeps a queued message from starting while it is
+ * edited (about two minutes; it lapses with the old text), `save` replaces
+ * its text and ends the hold, `release` ends the hold and keeps the text.
+ */
+export const ChatQueueEditSchema = z.object({
+  type: z.literal('chat.queue.edit'),
+  sessionId: z.string().uuid(),
+  id: z.string().uuid(),
+  action: z.enum(['hold', 'save', 'release']),
+  content: z.string().min(1).max(CHAT_MESSAGE_MAX_CHARS).optional(),
+  requestId: QueueRequestIdSchema.optional(),
+});
+
+/** `chat.queue.cancel` — drop one queued (or interrupted) message. */
+export const ChatQueueCancelSchema = z.object({
+  type: z.literal('chat.queue.cancel'),
+  sessionId: z.string().uuid(),
+  id: z.string().uuid(),
+  requestId: QueueRequestIdSchema.optional(),
+});
+
+/** `chat.queue.reorder` — the named messages first, the others after them. */
+export const ChatQueueReorderSchema = z.object({
+  type: z.literal('chat.queue.reorder'),
+  sessionId: z.string().uuid(),
+  ids: z.array(z.string().uuid()).max(200),
+  requestId: QueueRequestIdSchema.optional(),
+});
+
+/**
+ * `chat.queue.promote` — steer a queued message into the running turn now.
+ * Refused (it stays queued) with no running turn, for a command, or for a
+ * message with files.
+ */
+export const ChatQueuePromoteSchema = z.object({
+  type: z.literal('chat.queue.promote'),
+  sessionId: z.string().uuid(),
+  id: z.string().uuid(),
+  requestId: QueueRequestIdSchema.optional(),
+});
+
 // ── Spaces and rooms (coworking §6.6) ──
 // Every frame below is access-checked when it arrives: membership read from
 // the database for subscribe, post, read and cancel (D5); the in-process
@@ -679,6 +736,11 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   ChatSendSchema,
   ChatInterjectSchema,
   ChatSteerSchema,
+  ChatQueueListSchema,
+  ChatQueueEditSchema,
+  ChatQueueCancelSchema,
+  ChatQueueReorderSchema,
+  ChatQueuePromoteSchema,
   CommandSchema,
   SubscribeSchema,
   UnsubscribeSchema,
@@ -867,6 +929,40 @@ export interface ChatDeliveryMessage {
   reason?: string;
   /** The send's `turnId`, when it carried one. */
   turnId?: string;
+  /** Set for `queued` when the server keeps it: its id for `chat.queue.*`. */
+  followupId?: string;
+}
+
+/** A message waiting for its session's turn, as `chat.queue.*` lists it. */
+export interface QueuedChatMessage {
+  id: string;
+  content: string;
+  /** `interrupted`: it was running when the server restarted; never rerun. */
+  status: 'pending' | 'dispatching' | 'interrupted';
+  position: number;
+  mode: string;
+  hasFiles: boolean;
+  createdAt: string;
+  turnId?: string;
+  /** Set while an edit holds it: it does not start before then. */
+  heldUntil?: string;
+}
+
+/**
+ * Answer to a `chat.queue.*` frame. `dispatched`: it already went out and
+ * nothing changed; `missing`: not the caller's, or gone; `refused`: a promote
+ * that could not steer, with `reason`.
+ */
+export interface ChatQueueResultMessage {
+  type: 'chat.queue.result';
+  op: string;
+  sessionId: string;
+  id?: string;
+  result: 'done' | 'dispatched' | 'missing' | 'refused';
+  reason?: string;
+  requestId?: string;
+  /** `chat.queue.list`: in queue order. */
+  items?: QueuedChatMessage[];
 }
 
 /** Answer to a `room.post`: stored (and queued when addressed). */
@@ -1026,6 +1122,7 @@ export type GatewayMessage =
   | RoomCatchupMessage
   | RoomPostedMessage
   | ChatDeliveryMessage
+  | ChatQueueResultMessage
   | DocSyncMessage
   | DocUpdateMessage
   | DocAwarenessMessage

@@ -1285,6 +1285,7 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `auth` | Authentication handshake |
 | `chat.send` | Send chat message (requires `sessionId`, `content`; optional `workspaceId` — one of yours — for a session the server has not seen yet, `fileRefs`, `outputMode`, `attachments`, `mode`, `turnId` — echoed on the turn's `chat.response` / `chat.error` payloads, its `chat.delivery` and the `error` frames that answer it, with `sessionId`). `mode`: `auto` (default — a text message sent while a turn of that session runs steers it, `chat.message` with `injected: true`, when the running agent takes input mid-turn; otherwise it queues), `queue`, `steer` (refused when nothing running takes it) or `restart` (stop the running turn, run this next). Answered with `chat.delivery` `{ outcome: steered \| queued \| restarted \| refused, ahead?, reason? }` |
 | `chat.steer` | Inject a message into the running turn of one of your sessions (with `mode` `auto`, a normal `chat.send` when nothing running takes it; `mode: 'steer'` refuses instead) |
+| `chat.queue.list` / `.edit` / `.cancel` / `.reorder` / `.promote` | Your own queued messages of a session: list them, hold and edit one (`action: hold \| save \| release`), cancel, reorder (`ids`) or steer one into the running turn now. Answered with `chat.queue.result` `{ op, result: done \| dispatched \| missing \| refused, ... }`; see [Queued messages](architecture/gateway.md#queued-messages) |
 | `chat.interject` | A side question answered alongside a running turn |
 | `command` | Execute gateway command (`name`, optional `args`) |
 | `subscribe` | `patterns`: event-type patterns over the connection's own events (e.g., `["agent.*"]`); `resources`: resources to receive events of (e.g., `["artifact:<id>"]`), each access-checked and answered with `subscribed` or a `FORBIDDEN` error |
@@ -1310,7 +1311,8 @@ closed (codes 4001 and 4004) and must re-authenticate.
 | `pong` | Heartbeat response with server time |
 | `permission.pending` | `{ requests, approvals }`: your open permission requests and root-agent approvals, after every `subscribe` with patterns (events raised while it is read follow it) and after a `permission.respond` that found the request already answered |
 | `replay` | `{ sessionId, events, gap }`: answer to `replay`; `gap` means the events cannot bridge what was missed — reload from REST |
-| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message `/stop` drops ends with `error` `CHAT_CANCELLED` and a `chat.error` with `cancelled: true` |
+| `chat.delivery` | `{ sessionId, mode, outcome, ahead?, reason? }`: what became of a `chat.send` / `chat.steer` — `steered`, `queued` (`ahead` turns first), `restarted` or `refused`. A queued message carries `followupId`; one that `/stop` drops ends with a `chat.error` with `cancelled: true` |
+| `chat.queue.result` | Answer to a `chat.queue.*` frame |
 
 Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 `chat.error` (a failed turn, to every connection of the user),
@@ -1472,4 +1474,4 @@ curl https://your-host/v1/chat/completions \
 - Errors use the OpenAI error envelope (`invalid_request_error`,
   `authentication_error`, `server_error`) so SDK error handling works.
 
-**Last updated 2026-12-21.** Checked the published contracts and the Rust references updated here. API requests were not sent.
+**Last updated 2026-12-25.** Checked the published contracts and the Rust references updated here. API requests were not sent.

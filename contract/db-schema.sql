@@ -3277,6 +3277,30 @@ CREATE TABLE public.session_file_products (
 
 
 --
+-- Name: session_followups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.session_followups (
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL,
+    session_id uuid NOT NULL,
+    owner_id uuid NOT NULL,
+    content text NOT NULL,
+    has_files boolean DEFAULT false NOT NULL,
+    mode text DEFAULT 'auto'::text NOT NULL,
+    turn_id text,
+    spoken boolean DEFAULT false NOT NULL,
+    output_mode text,
+    source text NOT NULL,
+    "position" bigint NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    held_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT session_followups_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'dispatched'::text, 'cancelled'::text, 'interrupted'::text])))
+);
+
+
+--
 -- Name: sessions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4996,6 +5020,14 @@ ALTER TABLE ONLY public.self_changes
 
 ALTER TABLE ONLY public.session_file_products
     ADD CONSTRAINT session_file_products_pkey PRIMARY KEY (session_id, path);
+
+
+--
+-- Name: session_followups session_followups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_followups
+    ADD CONSTRAINT session_followups_pkey PRIMARY KEY (id);
 
 
 --
@@ -7078,6 +7110,13 @@ CREATE INDEX self_changes_session_idx ON public.self_changes USING btree (sessio
 --
 
 CREATE INDEX session_file_products_cursor_idx ON public.session_file_products USING btree (session_id, first_event_id DESC);
+
+
+--
+-- Name: session_followups_waiting; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX session_followups_waiting ON public.session_followups USING btree (session_id, owner_id, "position") WHERE (status = ANY (ARRAY['pending'::text, 'dispatching'::text, 'interrupted'::text]));
 
 
 --
@@ -9230,6 +9269,22 @@ ALTER TABLE ONLY public.self_changes
 
 ALTER TABLE ONLY public.session_file_products
     ADD CONSTRAINT session_file_products_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_followups session_followups_owner_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_followups
+    ADD CONSTRAINT session_followups_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
+-- Name: session_followups session_followups_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.session_followups
+    ADD CONSTRAINT session_followups_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
 
 
 --

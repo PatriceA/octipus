@@ -29,19 +29,19 @@
   },
   {
     "ok": false,
-    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
+    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'chat.queue.list' | 'chat.queue.edit' | 'chat.queue.cancel' | 'chat.queue.reorder' | 'chat.queue.promote' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
   },
   {
     "ok": false,
-    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
+    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'chat.queue.list' | 'chat.queue.edit' | 'chat.queue.cancel' | 'chat.queue.reorder' | 'chat.queue.promote' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
   },
   {
     "ok": false,
-    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
+    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'chat.queue.list' | 'chat.queue.edit' | 'chat.queue.cancel' | 'chat.queue.reorder' | 'chat.queue.promote' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
   },
   {
     "ok": false,
-    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
+    "error": "Invalid message: type — Invalid discriminator value. Expected 'auth' | 'chat.send' | 'chat.interject' | 'chat.steer' | 'chat.queue.list' | 'chat.queue.edit' | 'chat.queue.cancel' | 'chat.queue.reorder' | 'chat.queue.promote' | 'command' | 'subscribe' | 'unsubscribe' | 'permission.respond' | 'approval.respond' | 'agent.stop' | 'session.stop' | 'ping' | 'voice.set' | 'replay' | 'space.subscribe' | 'room.subscribe' | 'room.unsubscribe' | 'room.post' | 'room.read' | 'room.typing' | 'room.cancel_queued' | 'doc.join' | 'doc.update' | 'doc.awareness' | 'doc.leave' | 'remote.frame'"
   },
   {
     "ok": false,
@@ -4782,6 +4782,2638 @@
   {
     "ok": false,
     "error": "Invalid message: content — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.list\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"x\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too big: expected string to have <=100000 characters"
+  },
+  {
+    "ok": true,
+    "message": "sha256:2ffa2bd74f98eee58006e1a3eaa161b00ae1340c002d06b20243fe26a6e37bc3"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too big: expected string to have <=100000 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"not-a-uuid\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"123e4567-e89b-02d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"123E4567-E89B-12D3-A456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"00000000-0000-0000-0000-000000000000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a=b\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"QUJD===\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"Ab:x\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"ab:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too big: expected string to have <=100000 characters"
+  },
+  {
+    "ok": true,
+    "message": "sha256:b023e0eb3b1a1bea8975ca13a8c2a9ae301eab1b821f8d67d9c6232a18246cda"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too big: expected string to have <=100000 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"Ab:x\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"content\":\"ab:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\",\"action\":\"hold\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"action\":\"hold\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.edit\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"action\":\"hold\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: action — Invalid option: expected one of \"hold\"|\"save\"|\"release\""
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: content — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.cancel\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"]}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received string"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received string"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received boolean"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123E4567-E89B-12D3-A456-426614174000\"],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"00000000-0000-0000-0000-000000000000\"],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received string"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received string"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received boolean"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[]}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123E4567-E89B-12D3-A456-426614174000\"]}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"00000000-0000-0000-0000-000000000000\"]}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids.0 — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"],\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"]}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"]}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.reorder\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"ids\":[\"123e4567-e89b-12d3-a456-426614174000\"]}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: ids — Invalid input: expected array, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too small: expected string to have >=1 characters"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"not-a-uuid\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123e4567-e89b-02d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"123E4567-E89B-12D3-A456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"00000000-0000-0000-0000-000000000000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"a=b\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"QUJD===\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\",\"requestId\":\"Ab:x\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: requestId — Too big: expected string to have <=64 characters"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received undefined"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received boolean"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received array"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received object"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123E4567-E89B-12D3-A456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"00000000-0000-0000-0000-000000000000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid UUID"
+  },
+  {
+    "ok": true,
+    "message": "{\"type\":\"chat.queue.promote\",\"sessionId\":\"123e4567-e89b-12d3-a456-426614174000\",\"id\":\"123e4567-e89b-12d3-a456-426614174000\"}"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received null"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: sessionId — Invalid input: expected string, received number"
+  },
+  {
+    "ok": false,
+    "error": "Invalid message: id — Invalid input: expected string, received number"
   },
   {
     "ok": false,

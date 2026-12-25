@@ -18,6 +18,10 @@ pub const CHAT_INLINE_ATTACHMENT_MAX_CHARS: usize = 262_144;
 pub const CHAT_INBOX_RESOURCE: &str = "chat:inbox";
 
 const SEND_MODES: &[&str] = &["auto", "queue", "steer", "restart"];
+/// `chat.queue.edit`'s steps: start an edit, save it, or give it up.
+const QUEUE_EDIT_ACTIONS: &[&str] = &["hold", "save", "release"];
+/// Most messages a `chat.queue.reorder` names.
+const QUEUE_REORDER_MAX: usize = 200;
 const INLINE_UI_OUTCOMES: &[&str] = &[
     "script-error",
     "blank",
@@ -51,11 +55,16 @@ const REMOTE_FRAME_TYPES: &[&str] = &[
 ];
 
 /// The discriminator values of `ClientMessageSchema`, in its order.
-pub const CLIENT_MESSAGE_TYPES: [&str; 26] = [
+pub const CLIENT_MESSAGE_TYPES: [&str; 31] = [
     "auth",
     "chat.send",
     "chat.interject",
     "chat.steer",
+    "chat.queue.list",
+    "chat.queue.edit",
+    "chat.queue.cancel",
+    "chat.queue.reorder",
+    "chat.queue.promote",
     "command",
     "subscribe",
     "unsubscribe",
@@ -346,6 +355,32 @@ fn schema(kind: &str) -> Option<Ty> {
             req("sessionId", uuid()),
             req("content", s_len(Some(1), Some(20_000))),
             opt("mode", Ty::Enum(SEND_MODES)),
+        ]),
+        // Steering v2 (S6): the caller's own queued messages of a session.
+        "chat.queue.list" => obj(vec![
+            t(),
+            req("sessionId", uuid()),
+            opt("requestId", s_len(Some(1), Some(64))),
+        ]),
+        "chat.queue.edit" => obj(vec![
+            t(),
+            req("sessionId", uuid()),
+            req("id", uuid()),
+            req("action", Ty::Enum(QUEUE_EDIT_ACTIONS)),
+            opt("content", s_len(Some(1), Some(CHAT_MESSAGE_MAX_CHARS))),
+            opt("requestId", s_len(Some(1), Some(64))),
+        ]),
+        "chat.queue.cancel" | "chat.queue.promote" => obj(vec![
+            t(),
+            req("sessionId", uuid()),
+            req("id", uuid()),
+            opt("requestId", s_len(Some(1), Some(64))),
+        ]),
+        "chat.queue.reorder" => obj(vec![
+            t(),
+            req("sessionId", uuid()),
+            req("ids", arr(uuid(), QUEUE_REORDER_MAX)),
+            opt("requestId", s_len(Some(1), Some(64))),
         ]),
         "ping" => obj(vec![t()]),
         "space.subscribe" => obj(vec![t(), req("spaceId", uuid())]),
