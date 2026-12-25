@@ -28,9 +28,11 @@ export function todoNotes(request: string, answer: string, link: string): string
 }
 
 /** Turns a conversation into a to-do, a goal or a pipeline without retyping it. */
-export function HandOver({ sessionId, messages, workspaceKind, running, onSend }: {
+export function HandOver({ sessionId, messages, hasOlder, workspaceKind, running, onSend }: {
   sessionId: string;
   messages: ChatMessageData[];
+  /** The chat has messages before these; its first request is read from the server. */
+  hasOlder: boolean;
   workspaceKind?: string;
   running: boolean;
   /** Sends a message in this chat and closes the panel. */
@@ -38,7 +40,14 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
 }) {
   const workspaceId = useLocalWorkspaceId();
   const [kind, setKind] = useState<Kind>('todo');
-  const [request, setRequest] = useState(() => messages.find((m) => m.role === 'user')?.content.trim().slice(0, REQUEST_LIMIT) ?? '');
+  const [edited, setRequest] = useState<string | null>(null);
+  const firstAsked = useQuery({
+    queryKey: ['first-request', workspaceId, sessionId],
+    queryFn: () => api.get<{ messages: Array<{ content: string }> }>(`/sessions/${sessionId}/messages?roles=user&limit=1`),
+    enabled: hasOlder,
+  });
+  const asked = hasOlder ? firstAsked.data?.messages[0] : messages.find((m) => m.role === 'user');
+  const request = edited ?? asked?.content.trim().slice(0, REQUEST_LIMIT) ?? '';
   const [outcome, setOutcome] = useState('');
   const [criteria, setCriteria] = useState('');
   const [template, setTemplate] = useState('');
@@ -108,6 +117,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
       <label className="block">What should be done
         <textarea className={field} rows={4} required maxLength={REQUEST_LIMIT} value={request} onChange={(e) => setRequest(e.target.value)} />
       </label>
+      {hasOlder && firstAsked.error && <p role="alert" className="text-error">This chat’s first request could not be loaded: {firstAsked.error.message}</p>}
       {kind === 'todo' && (
         <p className="text-xs text-on-surface-variant">
           The last answer and a link to this chat go into the notes.{!personal && ' Everyone in this space can read them.'}

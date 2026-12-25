@@ -23,7 +23,8 @@ import { cn } from '@/lib/utils';
 // fences route through CodeBlock so the copy button stays consistent.
 // ---------------------------------------------------------------------------
 
-export function CodeBlock({ language, code }: { language: string; code: string }) {
+/** Copies `text` and says whether that worked. */
+export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
 
   useEffect(() => {
@@ -33,25 +34,31 @@ export function CodeBlock({ language, code }: { language: string; code: string }
   }, [copy]);
 
   const handleCopy = useCallback(() => {
-    copyText(code).then(
+    copyText(text).then(
       () => setCopy('copied'),
-      (error: unknown) => { console.error('Copying the code failed', error); setCopy('failed'); },
+      (error: unknown) => { console.error(`${label} failed`, error); setCopy('failed'); },
     );
-  }, [code]);
+  }, [text, label]);
 
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      className={cn('flex items-center gap-1 hover:text-on-surface transition-colors', className)}
+      aria-label={label}
+    >
+      {copy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      <span role="status">{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</span>
+    </button>
+  );
+}
+
+export function CodeBlock({ language, code }: { language: string; code: string }) {
   return (
     <div className="relative my-3 rounded-xs bg-surface-container-lowest text-on-surface overflow-hidden">
       <div className="flex items-center justify-between px-4 py-1.5 bg-surface-container-low text-xs text-on-surface-variant">
         <span>{language || 'text'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="flex items-center gap-1 hover:text-on-surface transition-colors"
-          aria-label="Copy code"
-        >
-          {copy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          <span role="status">{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</span>
-        </button>
+        <CopyButton text={code} label="Copy code" />
       </div>
       <pre className="p-4 overflow-x-auto text-sm leading-relaxed">
         <code>{code}</code>

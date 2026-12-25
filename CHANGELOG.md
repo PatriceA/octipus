@@ -621,6 +621,16 @@ labels reflect blast radius, not contract guarantees.
   other copy buttons did nothing there, without a word. A code block now says
   "Could not copy" when the browser refuses.
 
+- **Long chats open quickly in the web and desktop app.** They load their newest
+  100 messages, and older ones when you scroll up. Before, up to 10,000 messages
+  were loaded at once and again at every refresh, and a longer chat did not show
+  its newest messages.
+
+- **An unsent message survives a reload** in the web and desktop app, per chat, on
+  this device. Signing out removes it. Attached files are not kept.
+
+- Each answer in the web chat has a **Copy** button for all of it, as Markdown.
+
 ### Rust port
 
 - **Pipeline stage roles:** Run each stage as the role its recipe step names in
