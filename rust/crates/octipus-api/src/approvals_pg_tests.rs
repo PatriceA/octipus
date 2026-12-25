@@ -193,6 +193,11 @@ async fn a_qa_escalation_is_pushed_listed_and_answered_over_the_api_issue51() {
     );
     assert_eq!(push["data"]["requestId"], request.as_str());
     assert_eq!(push["data"]["kind"], "approval");
+    // Both say where: the phone may have another workspace open.
+    for told in [&push["data"], prompt] {
+        assert_eq!(told["workspaceId"], WS, "{told}");
+        assert_eq!(told["workspaceName"], "Default", "{told}");
+    }
     assert!(
         push["body"]
             .as_str()
@@ -225,6 +230,129 @@ async fn a_qa_escalation_is_pushed_listed_and_answered_over_the_api_issue51() {
             .unwrap();
     assert_eq!(status, "approved");
 
+    server.abort();
+    db.close().await;
+    drop(pg);
+}
+
+/// The owner of a session in a space they left still gets the request, without
+/// the name of the space.
+#[tokio::test]
+async fn a_request_from_a_space_the_user_left_does_not_name_it() {
+    const SPACE: &str = "51515151-5151-4515-8515-000000000004";
+    let (pg, _url, db) = common::start_pg().await;
+    let (endpoint, seen, server) = fake_appwrite().await;
+    let state = setup(&db, &endpoint).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO workspaces (id, slug, name, files_dir, kind) VALUES ('{SPACE}', 'left', 'Left behind', 'left', 'shared');
+         UPDATE sessions SET workspace_id = '{SPACE}' WHERE id = '{SESSION}'"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let asking = {
+        let (state, cancel) = (Arc::clone(&state), cancel.clone());
+        tokio::spawn(async move {
+            let ask = crate::approvals::Ask {
+                user: OWNER,
+                session: SESSION,
+                agent: "root",
+                summary: "Go on",
+                question: "Go on?",
+                options: None,
+                kind: "gate",
+            };
+            state
+                .approvals
+                .ask(&state, ask, Duration::from_secs(30), cancel)
+                .await
+        })
+    };
+    let list = poll_pending(&state).await;
+    let push = pushed(&seen).await;
+    assert_eq!(push["data"]["sessionId"], SESSION);
+    for told in [&list[0], &push] {
+        assert!(!told.to_string().contains("Left behind"), "{told}");
+        assert!(!told.to_string().contains(SPACE), "{told}");
+    }
+    cancel.cancel();
+    let _ = asking.await.unwrap();
+    server.abort();
+    db.close().await;
+    drop(pg);
+}
+
+/// As `a_permission_request_does_not_wait_for_the_name_of_its_workspace` of
+/// octipus-agent: with `workspaces` locked, or unreadable, the approval goes
+/// out without the name.
+#[tokio::test]
+async fn an_approval_does_not_wait_for_the_name_of_its_workspace() {
+    let (pg, _url, db) = common::start_pg().await;
+    let (endpoint, seen, server) = fake_appwrite().await;
+    let state = setup(&db, &endpoint).await;
+    // The name that the push for one approval has. With a `lock`, that is held
+    // until the approval is there to be answered, however long it takes.
+    let ask = async |lock: Option<sqlx::Transaction<'_, sqlx::Postgres>>| {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let asking = {
+            let (state, cancel) = (Arc::clone(&state), cancel.clone());
+            tokio::spawn(async move {
+                let ask = crate::approvals::Ask {
+                    user: OWNER,
+                    session: SESSION,
+                    agent: "root",
+                    summary: "Go on",
+                    question: "Go on?",
+                    options: None,
+                    kind: "gate",
+                };
+                state
+                    .approvals
+                    .ask(&state, ask, Duration::from_hours(1), cancel)
+                    .await
+            })
+        };
+        if let Some(lock) = lock {
+            while sqlx::query_scalar::<_, i64>("SELECT count(*) FROM agent_approvals")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+                == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            lock.rollback().await.unwrap();
+        }
+        let push = loop {
+            let push = {
+                let mut seen = seen.lock().unwrap();
+                seen.iter()
+                    .position(|(path, _)| path == "/messaging/messages/push")
+                    .map(|at| seen.remove(at).1)
+            };
+            if let Some(push) = push {
+                break push;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        cancel.cancel();
+        let _ = asking.await.unwrap();
+        assert_eq!(push["data"]["sessionId"], SESSION);
+        push["data"]["workspaceName"].clone()
+    };
+    let mut lock = db.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workspaces IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(ask(Some(lock)).await, Value::Null);
+    assert_eq!(ask(None).await, "Default");
+    sqlx::query("ALTER TABLE workspaces RENAME COLUMN name TO gone")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(ask(None).await, Value::Null);
     server.abort();
     db.close().await;
     drop(pg);

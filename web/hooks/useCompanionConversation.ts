@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLayoutEffect } from 'react';
+import { useSessionValue } from '@/components/chat/use-session-value';
 import { api, ApiError } from '@/lib/api';
 
 export type CompanionMessage = { id: string; role: string; content: string };
@@ -7,18 +8,23 @@ type ChatAnswer = { response: string; /** Only on a turn that did not succeed. *
 
 /**
  * A message on its way. `sending`: the request runs. `running`: the server
- * said the turn still runs. `lost`: nobody knows; the text is back in the box.
+ * said the turn still runs. `back`: the text is in the box again, with the
+ * `reason` it is there. `after`: the last message before it, null when there
+ * was none, undefined when they were not loaded.
  */
-type Outgoing = { message: string; key: string; after: string | undefined; state: 'sending' | 'running' | 'lost' };
+type Outgoing = { message: string; key: string; after: string | null | undefined; state: 'sending' | 'running' | 'back'; reason?: string };
 
 export const STILL_RUNNING = 'Companion is still working on this message. Its reply will appear here.';
-const LOST = 'The connection was lost. Companion may be working on it already. Sending the same text again does not run it twice.';
+const LOST = 'The connection was lost. Companion may be working on it already.';
+/** Only while the box holds that text: with a word more it is another message. */
+const NOT_TWICE = ' Sending the same text again does not run it twice.';
 // Not `crypto.randomUUID`: that one needs HTTPS, which an install at home may not have.
 const newKey = () => Array.from(crypto.getRandomValues(new Uint32Array(4)), part => part.toString(36)).join('-');
+const NOTHING: Record<string, Pick<Outgoing, 'message' | 'key' | 'after'>> = {};
 const before = (message: string, typed: string) => typed.trim() ? `${message}\n${typed}` : message;
 
 /** What the conversation holds since `after`. */
-function since(messages: CompanionMessage[], after: string | undefined) {
+function since(messages: CompanionMessage[], after: Outgoing['after']) {
   return messages.slice(messages.findIndex(message => message.id === after) + 1);
 }
 function stored(messages: CompanionMessage[], { message, after }: Pick<Outgoing, 'message' | 'after'>) {
@@ -27,17 +33,22 @@ function stored(messages: CompanionMessage[], { message, after }: Pick<Outgoing,
   return { asked: at >= 0, answered: at >= 0 && news.slice(at).some(entry => entry.role === 'assistant') };
 }
 
-/** The last messages with this workspace's Companion, and sending one to it. */
+/**
+ * The last messages with this workspace's Companion, and sending one to it.
+ * What is typed is a draft like the chat's: kept per user and workspace when
+ * the page is left, together with the message on its way, and the setters stay
+ * with the workspace they came from.
+ */
 export function useCompanionConversation({ workspaceId, sessionId, active, limit }: {
   workspaceId: string; sessionId: string | null | undefined; active: boolean; limit: number;
 }) {
-  const [text, setText] = useState('');
-  const [outgoing, setOutgoing] = useState<Outgoing | null>(null);
-  const [error, setError] = useState('');
+  const session = sessionId ?? null;
+  const [text, setText] = useSessionValue('companion-message', null, '');
+  const [outgoing, setOutgoing] = useSessionValue<Outgoing | null>('companion-outgoing', session, null);
+  const [error, setError] = useSessionValue('companion-error', session, '');
   // Messages whose end is not known: sending one again takes the same key.
-  const unsettled = useRef(new Map<string, Pick<Outgoing, 'message' | 'key' | 'after'>>());
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const [unsettled, setUnsettled] = useSessionValue('companion-unsettled', session, NOTHING);
+  const cache = useQueryClient();
   const conversation = useQuery({
     queryKey: ['companion-messages', workspaceId, sessionId, limit],
     queryFn: () => api.get<{ messages: CompanionMessage[] }>(
@@ -54,58 +65,68 @@ export function useCompanionConversation({ workspaceId, sessionId, active, limit
   const { asked, answered } = outgoing ? stored(messages, outgoing) : { asked: false, answered: false };
 
   // A refresh brought the answer to a message whose request ended without one.
-  if (outgoing && !sending && answered) {
+  // One that is back in the box goes from there too, before anybody can send
+  // it again as a new message.
+  const arrived = !sending && answered && (outgoing?.state === 'running' || outgoing?.after !== undefined) ? outgoing : null;
+  useLayoutEffect(() => {
+    if (!arrived) return;
+    const { message, state, reason } = arrived;
     setOutgoing(null);
-    if (outgoing.state === 'lost') {
-      setError(current => current === LOST ? '' : current);
-      setText(current => current === outgoing.message ? '' : current.startsWith(`${outgoing.message}\n`) ? current.slice(outgoing.message.length + 1) : current);
-    }
+    if (state !== 'back') return;
+    setError(current => current === reason ? '' : current);
+    setText(current => current === message ? '' : current.startsWith(`${message}\n`) ? current.slice(message.length + 1) : current);
+  }, [arrived, setError, setOutgoing, setText]);
+
+  /** What the server has now. A page that was left, or its workspace, reads nothing. */
+  async function refresh() {
+    const queryKey = ['companion-messages', workspaceId, sessionId];
+    await cache.invalidateQueries({ queryKey });
+    return cache.getQueriesData<{ messages: CompanionMessage[] }>({ queryKey }).map(([, data]) => data?.messages ?? []);
   }
 
   async function send() {
     const message = text.trim();
     if (!sessionId || !message || sending) return;
-    const intent = JSON.stringify([sessionId, message]);
-    const earlier = unsettled.current.get(intent);
+    const earlier = unsettled[message];
     // Once answered, the same words are a new message.
-    const mine: Outgoing = { ...(earlier && !stored(messages, earlier).answered ? earlier
-      : { message, key: newKey(), after: messages.at(-1)?.id }), state: 'sending' };
-    unsettled.current.set(intent, mine);
+    const known = !!earlier && earlier.after !== undefined && stored(messages, earlier).answered;
+    const mine: Outgoing = { ...(earlier && !known ? earlier
+      : { message, key: newKey(), after: conversation.data && (messages.at(-1)?.id ?? null) }), state: 'sending' };
+    const settle = () => setUnsettled(({ [message]: _done, ...rest }) => rest);
+    setUnsettled(current => ({ ...current, [message]: mine }));
     setOutgoing(mine);
     setText('');
     setError('');
-    const giveBack = (reason: string, state: Outgoing | null) => {
+    const giveBack = (reason: string) => {
       setError(reason);
       setText(current => before(message, current));
-      setOutgoing(state);
+      setOutgoing({ ...mine, state: 'back', reason });
     };
     try {
       const answer = await api.post<ChatAnswer>('/chat', { sessionId, message, outputMode: 'inline' }, { 'Idempotency-Key': mine.key });
-      unsettled.current.delete(intent);
-      // Its workspace is no longer the selected one: nothing here reads it.
-      if (!mounted.current) return;
-      const { data } = await conversation.refetch();
-      const kept = !answer.outcome
-        || since(data?.messages ?? [], mine.after).some(entry => entry.role === 'assistant' && entry.content.trim() === answer.response.trim());
+      settle();
+      const lists = await refresh();
+      const kept = !answer.outcome || lists.some(list =>
+        since(list, mine.after).some(entry => entry.role === 'assistant' && entry.content.trim() === answer.response.trim()));
       if (kept) setOutgoing(null);
-      else giveBack(answer.response, null);
+      else giveBack(answer.response);
     } catch (reason) {
-      if (!mounted.current) return;
       if (reason instanceof ApiError && reason.body.code === 'idempotency_in_progress') setOutgoing({ ...mine, state: 'running' });
       // Without an answer, or with one from a proxy, the turn may run.
-      else if (!(reason instanceof ApiError) || [502, 503, 504].includes(reason.status)) giveBack(LOST, { ...mine, state: 'lost' });
+      else if (!(reason instanceof ApiError) || [502, 503, 504].includes(reason.status)) giveBack(LOST);
       else {
-        unsettled.current.delete(intent);
-        giveBack(reason.message, null);
+        settle();
+        giveBack(reason.message);
       }
-      void conversation.refetch();
+      void refresh();
     }
   }
 
   return {
-    conversation, messages, text, setText, error, setError, send, sending,
+    conversation, messages, text, setText, send, sending,
+    error: error === LOST && unsettled[text.trim()] ? LOST + NOT_TWICE : error,
     /** Sent, and not in `messages` yet. */
-    unsent: outgoing && outgoing.state !== 'lost' && !asked ? outgoing.message : null,
+    unsent: outgoing && outgoing.state !== 'back' && !asked ? outgoing.message : null,
     /** The request ended before its turn did; the reply comes with a refresh. */
     stillRunning: outgoing?.state === 'running',
   };

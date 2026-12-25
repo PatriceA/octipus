@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import { json } from './fixtures/api-stubs';
 import { expect, test } from './fixtures/auth';
 import { stubGateway } from './fixtures/gateway';
+import { openProject } from './fixtures/threads';
 
 /** The desktop app as the main window sees it: its commands, and the tray's answers. */
 async function desktop(page: Page) {
@@ -12,6 +13,7 @@ async function desktop(page: Page) {
     Object.assign(window, {
       __calls: calls,
       __tray: (payload: unknown) => listeners.get('tray:answer')?.forEach(handler => callbacks[handler]({ payload })),
+      __ask: (payload: unknown) => listeners.get('quick-ask:open')?.forEach(handler => callbacks[handler]({ payload })),
       __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
         transformCallback: (callback: (event: unknown) => void) => callbacks.push(callback) - 1,
@@ -62,6 +64,26 @@ test('the tray lists what is waiting and sends the answers picked there', async 
   gateway.event('permission.resolved', { requestId: 'p1' }, 's1');
   await expect.poll(async () => (await listed(page))?.total).toBe(1);
 
+  await page.route('**/api/me/sessions/s2/workspace', route => json(route, 200, { sessionId: 's2', sessionKind: 'chat', workspace: { id: 'ws-1', name: 'Default', kind: 'personal', isDefault: true } }));
   await pick(page, 'q1', 'open');
   await expect(page).toHaveURL(/\/chat\?session=s2|\/chat/);
+});
+
+test('the tray and quick ask open a session in its own workspace', async ({ authenticatedPage: page }) => {
+  await desktop(page);
+  const gateway = await stubGateway(page);
+  await openProject(page);
+  await page.route('**/api/me/sessions/asked/workspace', route => json(route, 200, { sessionId: 'asked', sessionKind: 'chat', workspace: { id: 'ws-1', name: 'Default', kind: 'personal', isDefault: true } }));
+  await page.route('**/api/sessions/*/messages?*', route => json(route, 200, { messages: [{ id: 'm1', role: 'assistant', content: `In ${route.request().headers()['x-octipus-workspace']}`, createdAt: '2026-12-20T10:00:00Z' }] }));
+  await page.goto('/notifications');
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+  gateway.event('permission.request', { requestId: 'p1', toolId: 'shell', action: 'execute', args: {}, workspaceId: 'ws-garden', workspaceName: 'Garden' }, 'elsewhere');
+  await expect.poll(async () => (await listed(page))?.total).toBe(1);
+  await pick(page, 'p1', 'open');
+  await expect(page.getByText('Switched to Garden to open this session.')).toBeVisible();
+  await expect(page.getByText('In ws-garden')).toBeVisible();
+  // Quick ask knows only the session.
+  await page.evaluate(() => (window as unknown as { __ask: (payload: unknown) => void }).__ask('asked'));
+  await expect(page.getByText('Switched to Default to open this session.')).toBeVisible();
+  await expect(page.getByText('In ws-1')).toBeVisible();
 });

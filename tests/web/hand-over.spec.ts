@@ -26,7 +26,7 @@ test('a chat becomes a to-do with its request, answer and link', async ({ authen
   const dialog = await openPanel(page);
   await expect(dialog.getByLabel('What should be done')).toHaveValue('Find out why the import is slow');
   await dialog.getByRole('button', { name: 'Create to-do' }).click();
-  await expect(dialog.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', '/tasks?task=todo-1');
+  await expect(dialog.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', '/tasks?task=todo-1&workspace=ws-1');
   expect(body.title).toBe('Find out why the import is slow');
   expect(body.notes).toContain('The index on `rows` is missing.');
   expect(body.notes).toContain('/chat?session=sess-1');
@@ -51,7 +51,7 @@ test('a chat becomes a goal that owns this session, and a failed link is said', 
   await dialog.getByLabel('Desired outcome').fill('Import under a minute');
   await dialog.getByLabel('How to tell it is done').fill('Timed run\n\nTests pass');
   await create.click();
-  await expect(dialog.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `/companion?goal=${GOAL}`);
+  await expect(dialog.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `/companion?goal=${GOAL}&workspace=ws-1`);
   await expect(dialog.getByText('This chat could not be linked to it', { exact: false })).toBeVisible();
   expect(goal).toMatchObject({ request: 'Find out why the import is slow', outcome: 'Import under a minute', acceptanceCriteria: ['Timed run', 'Tests pass'] });
   expect(adopted).toEqual({ expectedRevision: 0, sessionId: 'sess-1', purpose: 'Import under a minute' });

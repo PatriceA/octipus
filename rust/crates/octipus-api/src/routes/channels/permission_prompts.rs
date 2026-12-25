@@ -293,6 +293,7 @@ fn clip(s: &str, max: usize) -> String {
 
 /// The prompt with its details, for the user's own chat.
 fn prompt(r: &PermissionRequestEvent, tool_name: &str) -> String {
+    let place = approvals::in_workspace(r.workspace.as_ref().map(|w| w.name.as_str()));
     if r.tool_id == CLI_QUESTION_TOOL
         && let Some(questions) = r.args["questions"].as_array().filter(|q| !q.is_empty())
     {
@@ -319,7 +320,7 @@ fn prompt(r: &PermissionRequestEvent, tool_name: &str) -> String {
             "questions"
         };
         return format!(
-            "❓ The agent has {what} for you:\n{}\n\nAnswer in the Octipus web app, or reply \"no\" to decline.",
+            "❓ The agent{place} has {what} for you:\n{}\n\nAnswer in the Octipus web app, or reply \"no\" to decline.",
             lines.join("\n")
         );
     }
@@ -340,7 +341,7 @@ fn prompt(r: &PermissionRequestEvent, tool_name: &str) -> String {
         String::new()
     };
     format!(
-        "🔒 Permission required: the agent wants to use \"{tool_name}\".{detail}\n\nReply \"yes\" to allow or \"no\" to deny."
+        "🔒 Permission required{place}: the agent wants to use \"{tool_name}\".{detail}\n\nReply \"yes\" to allow or \"no\" to deny."
     )
 }
 
@@ -506,6 +507,7 @@ mod tests {
             tool_name: "shell".into(),
             args,
             session_id: None,
+            workspace: None,
         }
     }
 

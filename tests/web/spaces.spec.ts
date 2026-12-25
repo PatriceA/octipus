@@ -379,7 +379,7 @@ test('a removed member is switched back to the default workspace and told why', 
 test('a member removed while away is told at the next load', async ({ authenticatedPage: page }) => {
   await page.addInitScript((id) => {
     localStorage.setItem('octipus.activeWorkspace', id);
-    localStorage.setItem('octipus.activeSpace', JSON.stringify({ id, name: 'Launch' }));
+    localStorage.setItem('octipus.activeSpace', JSON.stringify({ userId: 'e2e-user-id', id, name: 'Launch' }));
   }, SPACE_ID);
   await page.goto('/');
   await expect(page.getByTestId('workspace-notice')).toHaveText(/You no longer have access to Launch/);

@@ -52,6 +52,9 @@ pub struct CliSettings {
     /// Antigravity only: [`GOOGLE_CLOUD_SIGN_IN`]. Without it the CLI runs on
     /// its login, or on an API key with `inherit_api_keys`.
     pub sign_in: Option<String>,
+    /// Set by [`super::cap`], never by a row: the policy file caps this run.
+    #[serde(skip)]
+    pub capped: bool,
 }
 
 /// The `signIn` of an Antigravity row that runs on Google Cloud credentials.
@@ -624,7 +627,15 @@ pub fn build(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltCommand, 
             assert_cli_personal_mode(tool_name)?;
         }
     }
-    let req = BuildRequest { prompt, ..req };
+    let lowered = super::cap::current()
+        .map(|cap| super::cap::lower(tool_name, settings, cap))
+        .transpose()?;
+    let settings = lowered.as_ref().unwrap_or(settings);
+    let req = BuildRequest {
+        prompt,
+        settings,
+        ..req
+    };
     match tool_name {
         "Claude Code" => build_claude(env, req),
         "Codex CLI" => build_codex(env, req),
@@ -742,7 +753,9 @@ fn build_claude(env: &BuildEnv<'_>, req: BuildRequest<'_>) -> Result<BuiltComman
     }
     args.extend(["--disallowedTools".into(), merged.join(",")]);
     let guarded = connection.is_some_and(|c| c.shell_guard);
-    if locked(connection) {
+    // Capped too: a settings file of the account or the project can allow
+    // tools past the mode.
+    if locked(connection) || settings.capped {
         args.extend([
             "--setting-sources=".into(),
             "--settings".into(),

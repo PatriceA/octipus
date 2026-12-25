@@ -821,6 +821,16 @@
       "group": "workspaces"
     },
     {
+      "method": "GET",
+      "path": "/api/me/workspaces/overview",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/sessions/{id}/workspace",
+      "group": "workspaces"
+    },
+    {
       "method": "POST",
       "path": "/api/me/workspaces",
       "group": "workspaces"

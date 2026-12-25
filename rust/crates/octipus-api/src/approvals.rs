@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use octipus_agent::hub::NewEvent;
+use octipus_agent::session_workspace::name_workspaces;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tokio::sync::oneshot;
@@ -254,6 +255,11 @@ impl Manager {
             created: Utc::now(),
         };
         let db = state.db()?;
+        // Named before anyone can answer: the event must not follow its own
+        // `approval.resolved`.
+        let mut event = [prompt.public(Audience::Event)];
+        name_workspaces(db, &prompt.user, &mut event).await;
+        let [event] = event;
         sqlx::query(
             "INSERT INTO agent_approvals (id, user_id, session_id, agent_id, boot_id, summary, question, options, created_at)
              VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8::jsonb, $9::timestamptz)",
@@ -286,16 +292,12 @@ impl Manager {
             armed: true,
         };
         if !cancel.is_cancelled() {
-            prompt.emit(
-                state,
-                "agent.approval_required",
-                prompt.public(Audience::Event),
-            );
+            prompt.emit(state, "agent.approval_required", event.clone());
             // `startApprovalPrompts`: posted in the session's chat too.
             crate::routes::channels::approvals::announce(
                 Arc::clone(state),
                 prompt.user.clone(),
-                prompt.public(Audience::Event),
+                event.clone(),
             );
             let notify: Result<String, sqlx::Error> = sqlx::query_scalar(
                 "INSERT INTO notifications (user_id, type, title, body, metadata)
@@ -315,7 +317,7 @@ impl Manager {
             .fetch_one(db)
             .await;
             match notify {
-                Ok(body) => push(state, &prompt, body),
+                Ok(body) => push(state, &prompt, body, &event),
                 Err(err) => tracing::warn!(%err, "Could not save an approval notification"),
             }
         }
@@ -589,13 +591,18 @@ pub(crate) async fn admin_visible(db: &PgPool, session: &str) -> Result<bool, Fa
 
 /// Paired phones get the approval as a push (#51), best effort and off the
 /// waiting path, as Node's `notify` does for `approval_*` notifications.
-fn push(state: &Arc<AppState>, prompt: &Prompt, body: String) {
+/// `event` names the workspace, when the user may open it.
+fn push(state: &Arc<AppState>, prompt: &Prompt, body: String, event: &Value) {
     let state = Arc::clone(state);
     let (user, request, session) = (
         prompt.user.clone(),
         prompt.id.clone(),
         prompt.session.clone(),
     );
+    let workspace: Vec<_> = ["workspaceId", "workspaceName"]
+        .into_iter()
+        .filter_map(|k| Some((k.to_owned(), event.get(k)?.clone())))
+        .collect();
     let body = match prompt.numbered_text() {
         Some(list) => format!("{body}\n\n{list}"),
         None => body,
@@ -604,12 +611,13 @@ fn push(state: &Arc<AppState>, prompt: &Prompt, body: String) {
         let Some(native) = state.native.as_ref() else {
             return;
         };
-        let data = serde_json::Map::from_iter([
+        let mut data = serde_json::Map::from_iter([
             ("requestId".into(), Value::from(request)),
             ("sessionId".into(), Value::from(session)),
             ("kind".into(), Value::from("approval")),
             ("type".into(), Value::from("approval_required")),
         ]);
+        data.extend(workspace);
         crate::routes::devices::send_to_user(native, &user, "Approval Required", &body, &data)
             .await;
     });

@@ -3456,7 +3456,8 @@ async fn pipeline_and_notifications_against_postgres() {
             "metadata",
             "read",
             "deliveredChannels",
-            "createdAt"
+            "createdAt",
+            "workspaceName"
         ]
     );
     assert_eq!(a1["metadata"], json!({"k": [1, "x"]}));

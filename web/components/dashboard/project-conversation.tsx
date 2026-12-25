@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { ClipboardList, Send } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { CompanionAppearance } from '../../../src/shared/companion';
 import { CompanionAvatar } from '@/components/companion/companion-avatar';
+import { useSessionValue } from '@/components/chat/use-session-value';
 import { CompanionSetup } from '@/components/companion/supervision-settings';
 import { SessionLink } from '@/components/desktop/session-link';
 import { Markdown } from '@/components/ui/markdown-renderer';
@@ -19,7 +20,18 @@ export function ProjectConversation({ workspaceId }: { workspaceId: string }) {
   const { data: persona } = useQuery({ queryKey: ['persona', 'me'], queryFn: () => api.get<{ appearance?: CompanionAppearance }>('/persona') });
   const on = !!settings.data?.enabled && !!settings.data.supervisorSessionId;
   const sessionId = settings.data?.supervisorSessionId;
-  const { conversation, messages, text, setText, sending, unsent, stillRunning, error, setError, send } = useCompanionConversation({ workspaceId, sessionId, active: on, limit: 30 });
+  const { conversation, messages, text: message, setText: setMessage, sending, unsent, stillRunning, error: unsentReason, send } = useCompanionConversation({ workspaceId, sessionId, active: on, limit: 30 });
+  // Without Companion the box takes ideas for the to-dos. They are no messages
+  // to it: only turning it on makes one of what is still in the box.
+  const [idea, setIdea] = useSessionValue('project-idea', null, '');
+  const [saveError, setSaveError] = useSessionValue('project-idea-error', null, '');
+  const [text, setText] = on ? [message, setMessage] : [idea, setIdea];
+  useLayoutEffect(() => {
+    if (!on || !idea) return;
+    setMessage(current => current.trim() ? `${idea}\n${current}` : idea);
+    setIdea('');
+  }, [on, idea, setIdea, setMessage]);
+  const error = saveError || (on ? unsentReason : '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const log = useRef<HTMLDivElement>(null);
@@ -40,19 +52,19 @@ export function ProjectConversation({ workspaceId }: { workspaceId: string }) {
   }, [on, last, sending, unsent, stillRunning]);
 
   async function saveForLater() {
-    const idea = text.trim();
-    if (!idea || saving) return;
-    setSaving(true); setSaved(false); setError('');
+    const todo = text.trim();
+    if (!todo || saving) return;
+    setSaving(true); setSaved(false); setSaveError('');
     try {
-      await api.post('/tasks', { title: idea.slice(0, 500), notes: idea.length > 500 ? idea : undefined, priority: 0, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
-      setText(''); setSaved(true);
+      await api.post('/tasks', { title: todo.slice(0, 500), notes: todo.length > 500 ? todo : undefined, priority: 0, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      setText(current => current.trim() === todo ? '' : current); setSaved(true);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setSaveError(reason instanceof Error ? reason.message : String(reason));
     } finally { setSaving(false); }
   }
   function submit() {
     if (!on) return;
-    setSaved(false);
+    setSaved(false); setSaveError('');
     void send();
   }
 

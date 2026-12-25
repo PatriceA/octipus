@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { WorkspaceLink } from '@/components/desktop/session-link';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
@@ -57,7 +58,7 @@ function SupervisionSettingsForm({ initial, models, compact, refresh }: {
     <p className="text-xs text-on-surface-variant">Direct Companion chats use your normal agent budget. Token limits apply only to background monitoring and coordination. Project sessions and pipelines keep their own budgets. A model call already in progress may finish above its estimate. Quiet hours delay app notifications while authorized background work continues.</p></>}
     <button className={field} disabled={busy}>{compact ? "Save Companion model" : "Save supervision settings"}</button>
     {compact && <Link className="ml-3 text-sm underline" href="/companion?view=supervision">Supervision settings · {draft.enabled ? "Enabled" : "Disabled"}</Link>}
-    {initial.supervisorSessionId && <Link className="ml-3 text-sm underline" href={`/chat?session=${initial.supervisorSessionId}`}>Open Companion conversation</Link>}
+    {initial.supervisorSessionId && <WorkspaceLink className="ml-3 text-sm underline" href={`/chat?session=${initial.supervisorSessionId}`}>Open Companion conversation</WorkspaceLink>}
   </form>;
 }
 

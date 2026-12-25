@@ -1329,6 +1329,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::workspaces::list),
         ),
         (
+            route("GET", "/api/me/workspaces/overview", workspaces),
+            get(routes::workspace_overview::overview),
+        ),
+        (
+            route("GET", "/api/me/sessions/{id}/workspace", workspaces),
+            get(routes::workspace_overview::of_session),
+        ),
+        (
             route("POST", "/api/me/workspaces", workspaces),
             post(routes::workspaces::create),
         ),

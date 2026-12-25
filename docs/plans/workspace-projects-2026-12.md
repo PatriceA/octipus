@@ -128,6 +128,11 @@ Needs you, and the browser suite covers desktop, phone and Companion off.
 
 ## Phase 1b: switch workspaces quickly
 
+Status: built. See [Switching workspaces](../WORKSPACE_DESK.md#switching-workspaces)
+and the [API reference](../API.md#workspace-overview). Shared spaces have no
+threads, so their counts are `null`. The overview takes a fixed number of queries
+instead of one, because it reads threads with the code of the thread list.
+
 Used by the web and the mobile app, so the server part comes first.
 
 **Server.**

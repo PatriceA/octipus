@@ -775,6 +775,9 @@ export interface PendingPermission {
   toolName: string;
   args: Record<string, unknown>;
   sessionId?: string;
+  /** The session's workspace; left out when the user cannot open it. */
+  workspaceId?: string;
+  workspaceName?: string;
 }
 
 /** An open root-agent approval, as `agent.approval_required` carries it. */
@@ -796,6 +799,9 @@ export interface PendingApproval {
   summary: string;
   question: string;
   options?: string[];
+  /** The session's workspace; left out when the user cannot open it. */
+  workspaceId?: string;
+  workspaceName?: string;
 }
 
 /**
