@@ -25,12 +25,15 @@ export interface NoteDraftBackup {
 
 const PREFIX = 'octipus.note-draft';
 
+/** Workspaces that went away, and where their drafts are now: a page still closing writes there too. */
+const moved = new Map<string, string>();
+
 /**
  * The storage key of a draft in a workspace: `local` is the note's id, or
  * `new-<random>` for a note not created yet (each new note its own key).
  */
 export function noteDraftKey(workspaceId: string | null | undefined, local: string): string {
-  return `${PREFIX}.${workspaceId ?? 'personal'}.${local}`;
+  return `${PREFIX}.${(workspaceId && moved.get(workspaceId)) ?? workspaceId ?? 'personal'}.${local}`;
 }
 
 /** A fresh `local` key for a note being created. */
@@ -56,6 +59,18 @@ export function latestNewNoteDraft(workspaceId: string | null | undefined): { lo
     if (draft && (!best || draft.savedAt > best.draft.savedAt)) best = { local: key.slice(prefix.length - 4), draft };
   }
   return best;
+}
+
+/** The drafts of a workspace that is gone: kept in the one that is used instead. */
+export function moveNoteDrafts(from: string, to: string): void {
+  const prefix = noteDraftKey(from, '');
+  for (const key of storageKeys().filter((k) => k.startsWith(prefix))) {
+    const draft = readNoteDraft(key);
+    if (!draft) continue;
+    writeNoteDraft(noteDraftKey(to, key.slice(prefix.length)), draft);
+    removeNoteDraft(key);
+  }
+  moved.set(from, to);
 }
 
 /** Remove every note draft kept in this browser (signing out: the next person here must not see them). */

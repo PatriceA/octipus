@@ -122,7 +122,8 @@ labels reflect blast radius, not contract guarantees.
   slug) or handed to someone else, or one that never existed, the server answers
   404 with `code: "workspace_denied"`, as it did for a space you left. Before, it
   quietly used your default workspace, so data could land in the wrong one. The
-  web switches to the default workspace and says so. Scripts: fix the header,
+  web switches to the default workspace, names the one that is gone, and takes
+  unsaved notes and a typed to-do along. Scripts: fix the header,
   leave it out, or send `default`. The message of this error is now `Workspace
   not found`; the code is the same.
 

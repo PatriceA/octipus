@@ -1,7 +1,8 @@
 'use client';
 
 import { CalendarDays, Clock, Flag, Hash, Plus, Repeat, Star, X } from 'lucide-react';
-import { forwardRef, useMemo, useState } from 'react';
+import { forwardRef, useEffect, useMemo, useRef, useState } from 'react';
+import { keepUnsentLine, onUnsentLine } from '@/lib/unsent-line';
 import { cn } from '@/lib/utils';
 import { parseQuickAdd, type ParsedQuickAdd, type QuickAddTokenKind, quickAddDueAt } from '../../../src/shared/tasks/quick-add';
 import { browserTimezone } from './model';
@@ -75,6 +76,15 @@ export const CaptureBar = forwardRef<HTMLInputElement, {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const parsed = useCaptureParse(text, lists);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    const stop = onUnsentLine((kept) => setText((now) => now || kept));
+    return () => {
+      shown.current = false;
+      stop();
+    };
+  }, []);
   const submit = async () => {
     if (!parsed || busy) return;
     setBusy(true);
@@ -83,7 +93,10 @@ export const CaptureBar = forwardRef<HTMLInputElement, {
     try {
       const ok = await onAdd(todoFromCapture(parsed));
       // A failed add (the error shows) puts the line back.
-      if (ok === undefined) setText((now) => now || sent);
+      if (ok === undefined) {
+        if (shown.current) setText((now) => now || sent);
+        else keepUnsentLine(sent);
+      }
     } finally {
       setBusy(false);
     }

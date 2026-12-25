@@ -345,26 +345,89 @@ test('the next account in the same tab sees nothing of the one before', async ({
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('Shared plans');
 });
 
-test('a workspace deleted elsewhere is left for the default one, saying so', async ({ authenticatedPage: page }) => {
-  await setup(page);
-  let deleted = false;
-  const late: string[] = [];
-  await page.route(/\/api\/tasks(\?|$)/, route => {
-    if (deleted && header(route) === 'ws-solar') return json(route, 404, { error: 'Workspace not found', code: 'workspace_denied' });
-    if (deleted) late.push(header(route) ?? 'default');
-    return json(route, 200, { tasks: [], total: 0 });
+/** The server without Solar map from `gone.now` on: what names it is refused, but for the reads a client recovers with. */
+async function losing(page: Page) {
+  const gone = { now: false };
+  const refused: string[] = [];
+  const recovers = /^\/api\/(auth|health|me\/workspaces|me\/orgs|me\/needs-you|me\/sessions|spaces$|remote-spaces$)/;
+  await page.route('**/api/me/workspaces/overview', route => json(route, 200, { workspaces: overview.filter(w => !gone.now || w.id !== 'ws-solar'), warnings: [] }));
+  await page.route('**/api/remote-spaces', route => json(route, 200, { remoteSpaces: [
+    { id: 'far', spaceName: 'Far away', hostBadge: 'other.example', role: 'editor', status: 'active' }] }));
+  await page.route('**/api/me/workspaces', route => gone.now && route.request().method() === 'GET'
+    ? json(route, 200, { workspaces: ['ws-1', 'ws-garden'].map(id => ({ id, slug: id, name: names[id], isDefault: id === 'ws-1' })) })
+    : route.fallback());
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url());
+    if (!gone.now || header(route) !== 'ws-solar' || recovers.test(pathname)) return route.fallback();
+    refused.push(pathname);
+    return json(route, 404, { error: 'Workspace not found', code: 'workspace_denied' });
   });
-  await page.route('**/api/me/workspaces/overview', route => json(route, 200, { workspaces: overview.filter(w => !deleted || w.id !== 'ws-solar'), warnings: [] }));
-  await page.goto('/');
-  await expect(picker(page)).toContainText('Solar map');
-  deleted = true;
+  return { gone, refused };
+}
+const notice = (page: Page) => page.getByTestId('workspace-notice');
+
+test('a workspace deleted while its page is open is left for the default one, and a typed line stays', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const { gone, refused } = await losing(page);
   await page.goto('/tasks');
-  await expect(page.getByTestId('workspace-notice')).toHaveText(/You no longer have access to Solar map/);
-  await expect(picker(page)).toContainText('default');
-  await expect.poll(() => late).toContain('ws-1');
+  await expect(picker(page)).toContainText('Solar map');
+  const line = page.getByRole('textbox', { name: 'Add a to-do' });
+  await line.fill('Buy panels');
+  gone.now = true;
+  await line.press('Enter');
+  await expect(notice(page)).toHaveText(/You no longer have access to Solar map/);
+  await expect(picker(page)).not.toContainText('Solar map');
+  await expect(line).toHaveValue('Buy panels');
+  expect(refused).toContain('/api/tasks');
   await picker(page).click();
   await expect(options(page).filter({ hasText: 'Default' })).toHaveAttribute('aria-current', 'true');
   await expect(options(page).filter({ hasText: 'Solar map' })).toHaveCount(0);
+  await expect(popup(page).getByText('Far away')).toBeVisible();
+});
+
+test('a new note whose workspace is deleted is offered in the default one', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const { gone, refused } = await losing(page);
+  await page.goto('/notes');
+  await expect(picker(page)).toContainText('Solar map');
+  await page.getByTitle('New note').first().click();
+  gone.now = true;
+  await page.locator('.cm-content, textarea').first().click();
+  await page.keyboard.type('Panels on the south side\n');
+  await expect(notice(page)).toHaveText(/You no longer have access to Solar map/);
+  expect(refused).toContain('/api/notes');
+  const kept = () => page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('octipus.note-draft.') && localStorage[k].includes('Panels on the south side')).map(k => k.split('.')[2]));
+  await expect.poll(kept).toEqual(['ws-1']);
+});
+
+test('a workspace deleted while away is named at the next load', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const { gone } = await losing(page);
+  await page.goto('/');
+  await expect(picker(page)).toContainText('Solar map');
+  await page.evaluate(() => localStorage.setItem('octipus.note-draft.ws-solar.new-x', JSON.stringify({ title: '', body: 'Panels', tags: [], noteKind: 'note', savedAt: 1 })));
+  gone.now = true;
+  await page.reload();
+  await expect(notice(page)).toHaveText(/You no longer have access to Solar map/);
+  expect(await page.evaluate(() => localStorage.getItem('octipus.note-draft.ws-1.new-x'))).toContain('Panels');
+});
+
+test('handing a workspace to someone else says nothing about lost access', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  const { gone, refused } = await losing(page);
+  await page.route('**/api/me/workspaces/ws-solar/transfer', route => { gone.now = true; return json(route, 200, { success: true }); });
+  await page.goto('/');
+  await picker(page).click();
+  await popup(page).getByRole('button', { name: /^transfer Solar map/ }).click();
+  const recipient = page.getByPlaceholder('alice');
+  await recipient.fill('bob');
+  await page.getByRole('button', { name: '❯ transfer', exact: true }).click();
+  await expect(picker(page)).not.toContainText('Solar map');
+  await expect(recipient).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(0);
+  expect(refused).toEqual([]);
+  if (!(await popup(page).isVisible())) await picker(page).click();
+  await expect(popup(page).getByText('Far away')).toBeVisible();
 });
 
 /** Answers that a test holds back until it releases them. */

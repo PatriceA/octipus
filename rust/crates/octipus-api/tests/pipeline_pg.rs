@@ -3558,6 +3558,8 @@ async fn pipeline_and_notifications_against_postgres() {
             "/api/me/workspaces",
             "/api/me/workspaces/overview",
             "/api/spaces",
+            "/api/me/orgs",
+            "/api/remote-spaces",
         ] {
             let (s, ..) = w.call("GET", path, &named).await;
             assert_eq!(s, StatusCode::OK, "{path} in {gone}");

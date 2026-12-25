@@ -61,6 +61,9 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
         || path == "/api/me/workspaces"
         || (method == Method::GET
             && (path == "/api/spaces"
+                // The rest of what a picker lists.
+                || path == "/api/me/orgs"
+                || path == "/api/remote-spaces"
                 // Answers about every workspace, whichever is selected.
                 || path == "/api/me/workspaces/overview"
                 || path == "/api/me/needs-you"
@@ -201,7 +204,13 @@ pub(crate) async fn workspace_named(
 ) -> Result<Option<Workspace>, sqlx::Error> {
     Ok(match resolve_header(db, user_id, id).await? {
         Step::Use(ws) => Some(ws),
-        Step::Denied => None,
+        Step::Denied => {
+            tracing::warn!(
+                user_id,
+                "A user is no longer in the workspace their content points at"
+            );
+            None
+        }
     })
 }
 

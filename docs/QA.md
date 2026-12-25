@@ -516,7 +516,8 @@ Use PostgreSQL with a non-superuser application role.
 
 ### 7.13 Vault workspace scoping (Phase 4 follow-up)
 
-1. As alice, store a workspace-scoped secret bound to project-x via
+1. As alice, create `project-x` again (7.12 deleted it) and store a
+   workspace-scoped secret bound to it via
    `POST /api/vault` with `scope: 'workspace'`, `workspaceId:
    '<project-x-uuid>'` (use the admin vault REST endpoint or do it
    via the chat tool).

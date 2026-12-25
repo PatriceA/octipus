@@ -189,6 +189,10 @@ export function WorkspacePicker() {
       await api.post(`/me/workspaces/${transferTarget.id}/transfer`, {
         recipientUsername: transferUsername.trim(),
       });
+      // It is not the user's any more: nothing may name it from here on.
+      const others = workspaces.filter((w) => w.id !== transferTarget.id);
+      const next = others.find((w) => w.isDefault) ?? others[0];
+      if (next) switchWorkspace(next.id);
       await refresh();
       setTransferTarget(null);
       setTransferUsername('');

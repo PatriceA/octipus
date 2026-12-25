@@ -5,7 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from 'react-router-dom';
 import { api, ApiError, WORKSPACE_DENIED_EVENT, type WorkspaceDeniedDetail } from './api';
 import { useAuth } from './auth-context';
-import { lastSpace, rememberSpace } from './last-space';
+import { lastWorkspace, rememberWorkspace } from './last-workspace';
+import { moveNoteDrafts } from './note-drafts';
 import type { RemoteSpace } from './remote-spaces';
 
 export interface Workspace {
@@ -304,10 +305,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         wsRes.workspaces.find((w) => w.isDefault) ??
         wsRes.workspaces[0] ??
         null;
-      // The space selected last time is gone (the user was removed while
-      // away): say so, as a removal during the session does (below).
+      // The workspace selected last time is gone (deleted, or the user was
+      // removed while away): say so, as during the session (below).
       if (firstLoad && stored && !find(stored)) {
-        const last = userId ? lastSpace(userId) : null;
+        if (next) moveNoteDrafts(stored, next.id);
+        const last = userId ? lastWorkspace(userId) : null;
         if (last?.id === stored) setNotice({ kind: 'lost', text: `You no longer have access to ${last.name}` });
       }
       const changed = activeIdRef.current !== null && next?.id !== activeIdRef.current;
@@ -406,9 +408,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       : activeRemote
         ? { kind: 'remote', ...activeRemote, name: activeRemote.spaceName }
         : null;
+  const { id: ownId, name: ownName } = activePersonal ?? activeSpace ?? { id: '', name: '' };
   useEffect(() => {
-    if (userId && activeSpace) rememberSpace(userId, activeSpace);
-  }, [userId, activeSpace]);
+    if (userId && ownId) rememberWorkspace(userId, { id: ownId, name: ownName });
+  }, [userId, ownId, ownName]);
 
   const personalWorkspace = activePersonal ?? workspaces.find((w) => w.isDefault) ?? workspaces[0] ?? null;
   const access = activeSpace
@@ -433,6 +436,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       listsRef.current = { spaces: known.filter((sp) => sp.id !== workspaceId), workspaces: left };
       setWorkspaces(left);
       const fallback = left.find((w) => w.isDefault) ?? left[0] ?? null;
+      if (fallback) moveNoteDrafts(workspaceId, fallback.id);
       select(fallback?.id ?? null);
       queryClient.clear();
       api.get<{ spaces: Space[] }>('/spaces')
