@@ -41,7 +41,6 @@ const pick = (page: Page, id: string, action: string) => page.evaluate(payload =
 test('the tray lists what is waiting and sends the answers picked there', async ({ authenticatedPage: page }) => {
   await desktop(page);
   const gateway = await stubGateway(page);
-  await page.route('**/api/companion/goals', route => json(route, 200, { goals: [] }));
   await page.goto('/chat');
   await expect.poll(async () => (await listed(page))?.total).toBe(0);
   await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
@@ -67,6 +66,29 @@ test('the tray lists what is waiting and sends the answers picked there', async 
   await page.route('**/api/me/sessions/s2/workspace', route => json(route, 200, { sessionId: 's2', sessionKind: 'chat', workspace: { id: 'ws-1', name: 'Default', kind: 'personal', isDefault: true } }));
   await pick(page, 'q1', 'open');
   await expect(page).toHaveURL(/\/chat\?session=s2|\/chat/);
+});
+
+const waitingThread = (over: Record<string, unknown>) => ({
+  kind: 'chat', group: 'needs_you', queued: false, finishedAt: null, updatedAt: '2026-12-20T10:00:00Z', workspaceId: 'ws-garden', sessions: [], ...over,
+});
+
+test('the tray lists the threads that need you in any workspace, once each', async ({ authenticatedPage: page }) => {
+  await desktop(page);
+  const gateway = await stubGateway(page);
+  await page.route('**/api/me/needs-you', route => json(route, 200, { warnings: [], items: [
+    waitingThread({ id: 'chat-1', title: 'Water the plants', activity: 'The last run failed.', sessionId: 'chat-1', sessions: [{ id: 'chat-1', title: 'Water the plants' }] }),
+    waitingThread({ id: 'goal-1', kind: 'goal', title: 'Finish the shed', activity: 'Companion needs your decision.', sessionId: null }),
+  ] }));
+  await page.goto('/chat');
+  await expect.poll(async () => (await listed(page))?.requests).toEqual([
+    { id: 'chat-1', kind: 'thread', title: 'Water the plants', detail: ['The last run failed.'], canApprove: false, canDeny: false, sessionId: 'chat-1', workspaceId: 'ws-garden' },
+    { id: 'goal-1', kind: 'thread', title: 'Finish the shed', detail: ['Companion needs your decision.'], canApprove: false, canDeny: false, workspaceId: 'ws-garden', goalId: 'goal-1' },
+  ]);
+
+  // Its request is there to answer, so the thread is not listed beside it.
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+  gateway.event('permission.request', { requestId: 'p1', toolId: 'shell', action: 'execute', args: {} }, 'chat-1');
+  await expect.poll(async () => (await listed(page))?.requests.map(request => request.id)).toEqual(['p1', 'goal-1']);
 });
 
 test('the tray and quick ask open a session in its own workspace', async ({ authenticatedPage: page }) => {

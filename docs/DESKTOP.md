@@ -158,12 +158,13 @@ or `PATH`, through a login shell on macOS/Linux);
 *Notifications*; *Start at login*; *Keep running when the window closes*;
 *Quick ask* (below); and *Quit Octipus* (the server keeps running — stop it with `octi stop`).
 
-**Waiting for you.** Permission requests, approvals, questions and Companion
-goals that need a decision are listed here (the oldest eight, the rest
+**Waiting for you.** Permission requests, approvals and questions are listed
+here, then the other threads that [need you](API.md#needs-you) in any of your
+workspaces, such as a failed run or a goal's decision (eight entries, the rest
 counted). Each opens to what is asked, with *Approve*, *Deny* and *Open*.
 *Approve* is there only when the entry shows the whole request: at most three
 lines of 80 characters, with no hidden characters. A question, a choice, a key,
-a recovery check or a goal's decision is answered in the app. An answer the
+a recovery check or a thread without a request is answered in the app. An answer the
 server refuses, for a request already answered elsewhere, comes back as a
 notification. The list was tried on Linux under a virtual X display, not yet
 on a real desktop, Windows or macOS.

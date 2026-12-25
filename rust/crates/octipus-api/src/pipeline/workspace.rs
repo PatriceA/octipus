@@ -62,6 +62,7 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
             && (path == "/api/spaces"
                 // Answers about every workspace, whichever is selected.
                 || path == "/api/me/workspaces/overview"
+                || path == "/api/me/needs-you"
                 || under(path, "/api/me/sessions")))
 }
 
@@ -414,6 +415,7 @@ mod tests {
         assert!(!is_denied_exempt(&Method::POST, "/api/spaces"));
         for path in [
             "/api/me/workspaces/overview",
+            "/api/me/needs-you",
             "/api/me/sessions/0f8fad5b-d9cb-469f-a165-70867728950e/workspace",
         ] {
             assert!(is_denied_exempt(&Method::GET, path), "{path}");
