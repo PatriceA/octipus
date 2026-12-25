@@ -22,6 +22,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { compareTimelineEntries } from '../../../src/shared/timeline-order';
 import { agentCompletionLabel, type AgentCompletionReason } from '../../../src/shared/agent-completion';
 import type { ToolInputPreview, ToolResultPreview } from '../../../src/shared/work-stream';
+import { inlineUiFallbackText } from '../../../src/shared/inline-ui/fence';
 import { type InlineUiViewAction, type JsonObject, valueToText } from '../../../src/shared/inline-ui/view';
 import { CompanionAvatar, type CompanionState } from '@/components/companion/companion-avatar';
 import DiffView from '@/components/chat/diff-view';
@@ -29,7 +30,7 @@ import { TurnMediaList } from '@/components/chat/turn-media';
 import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
 import { type SelfChange, SelfChangeLine } from '@/components/chat/self-change-line';
-import { Markdown } from '@/components/ui/markdown-renderer';
+import { CopyButton, Markdown } from '@/components/ui/markdown-renderer';
 import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@/lib/spend-budgets';
 import { initials } from '@/lib/rooms';
 import type { TurnMedia } from '@/lib/turn-media';
@@ -433,6 +434,9 @@ function MessageBubble({ message, sessionId, untrusted, onOpenFile, companionNam
 
         {/* Metadata bar */}
         <div className="flex items-center gap-2 px-1 flex-wrap">
+          {content.trim() && !metadata?.limit && (
+            <CopyButton text={inlineUiFallbackText(content)} label="Copy answer" className="text-[11px] text-on-surface-variant" />
+          )}
           <span className="text-[10px] text-on-surface-variant/60 opacity-0 group-hover:opacity-100 transition-opacity">
             {timeStr}
           </span>
@@ -923,9 +927,36 @@ interface FileChangeGroup {
 export interface TranscriptPosition {
   top: number;
   following: boolean;
+  /** The message at the top edge and how far its top is from it. */
+  anchor?: MessageAnchor;
+}
+
+interface MessageAnchor {
+  id: string;
+  offset: number;
+}
+
+/** The first message reaching below the top edge of the transcript. */
+function anchorAt(scroller: HTMLElement): MessageAnchor | undefined {
+  const edge = scroller.getBoundingClientRect().top;
+  for (const row of scroller.querySelectorAll<HTMLElement>('[data-message-id]')) {
+    const box = row.getBoundingClientRect();
+    if (box.bottom > edge) return { id: row.dataset.messageId!, offset: box.top - edge };
+  }
+}
+
+/** Scroll `anchor` back to where it was; false when its message is not there. */
+function scrollToAnchor(scroller: HTMLElement, anchor: MessageAnchor): boolean {
+  const row = scroller.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchor.id)}"]`);
+  if (!row) return false;
+  scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+  return true;
 }
 
 interface MessageTimelineProps {
+  /** Whether older messages can be loaded above these; absent when there are none. */
+  older?: 'more' | 'loading' | 'failed';
+  onLoadOlder?: () => void;
   transcriptPositions?: Map<string, TranscriptPosition>;
   historyReady?: boolean;
   separateActivity?: boolean;
@@ -993,6 +1024,8 @@ export default function MessageTimeline({
   sessionId,
   transcriptPositions,
   historyReady,
+  older,
+  onLoadOlder,
   separateActivity = false,
   avatarMotionPaused,
   emptyLabel = 'Start a conversation',
@@ -1010,7 +1043,11 @@ export default function MessageTimeline({
   const savedPosition = sessionId ? transcriptPositions?.get(sessionId) : undefined;
   const [showScrollBtn, setShowScrollBtn] = useState(savedPosition?.following === false);
   const isNearBottomRef = useRef(savedPosition?.following ?? true);
-  const pendingTop = useRef(savedPosition?.following === false ? savedPosition.top : null);
+  const pending = useRef(savedPosition?.following === false ? savedPosition : null);
+  const olderRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef(savedPosition?.anchor);
+  const firstId = messages[0]?.id;
+  const shownFirstId = useRef(firstId);
   const [localMotionPaused, setMotionPaused] = useState(false);
   const motionPaused = avatarMotionPaused ?? localMotionPaused;
 
@@ -1104,8 +1141,10 @@ export default function MessageTimeline({
     }
 
     entries.sort(compareTimelineEntries);
-    return entries;
-  }, [messages, trackedAgents, teams, fileChanges, selfChanges]);
+    // Work from before the oldest loaded message comes with the messages around it.
+    const start = older ? entries.findIndex(entry => entry.kind === 'message') : 0;
+    return start > 0 ? entries.slice(start) : entries;
+  }, [messages, trackedAgents, teams, fileChanges, selfChanges, older]);
 
   // Keep the viewport pinned while history, agents, streaming text and media
   // settle. User scrolling up stops following until they return to the bottom.
@@ -1117,13 +1156,23 @@ export default function MessageTimeline({
   const restorePosition = useCallback(() => {
     const el = scrollRef.current;
     if (!el?.clientHeight) return;
-    if (pendingTop.current !== null && (historyReady || el.scrollHeight - el.clientHeight >= pendingTop.current)) {
-      el.scrollTop = pendingTop.current;
-      pendingTop.current = null;
+    const saved = pending.current;
+    const grew = shownFirstId.current !== firstId;
+    shownFirstId.current = firstId;
+    if (saved) {
+      if (saved.anchor && scrollToAnchor(el, saved.anchor)) {
+        if (historyReady) pending.current = null;
+      } else if (saved.anchor ? historyReady && (!older || older === 'failed') : historyReady || el.scrollHeight - el.clientHeight >= saved.top) {
+        el.scrollTop = saved.top;
+        pending.current = null;
+      }
+      // Otherwise the message is on an older page: the transcript waits at the top, which loads it.
     } else if (isNearBottomRef.current) {
       scrollToBottom();
+    } else if (grew && anchorRef.current) {
+      scrollToAnchor(el, anchorRef.current);
     }
-  }, [historyReady, scrollToBottom]);
+  }, [historyReady, older, firstId, scrollToBottom]);
 
   useLayoutEffect(restorePosition, [timeline, streamingText, isLoading, restorePosition]);
 
@@ -1136,20 +1185,32 @@ export default function MessageTimeline({
     return () => observer.disconnect();
   }, [restorePosition]);
 
+  // Reaching the top loads the page before it. The observer starts again for
+  // each page, so a page too short to scroll is followed by the next one.
+  useEffect(() => {
+    if (older !== 'more' || !onLoadOlder || !olderRef.current) return;
+    const observer = new IntersectionObserver(seen => {
+      if (seen.some(entry => entry.isIntersecting)) onLoadOlder();
+    }, { root: scrollRef.current, rootMargin: '300px 0px 0px' });
+    observer.observe(olderRef.current);
+    return () => observer.disconnect();
+  }, [older, onLoadOlder, firstId]);
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
-    if (!el?.clientHeight || pendingTop.current !== null) return;
+    if (!el?.clientHeight || pending.current) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom < 120;
     isNearBottomRef.current = nearBottom;
-    if (sessionId) transcriptPositions?.set(sessionId, { top: el.scrollTop, following: nearBottom });
+    anchorRef.current = nearBottom ? undefined : anchorAt(el);
+    if (sessionId) transcriptPositions?.set(sessionId, { top: el.scrollTop, following: nearBottom, anchor: anchorRef.current });
     setShowScrollBtn(!nearBottom);
   }, [sessionId, transcriptPositions]);
 
   function jumpToLatest() {
     const el = scrollRef.current;
     if (!el?.clientHeight) return;
-    pendingTop.current = null;
+    pending.current = null;
     isNearBottomRef.current = true;
     scrollToBottom();
     if (sessionId) transcriptPositions?.set(sessionId, { top: el.scrollTop, following: true });
@@ -1170,6 +1231,16 @@ export default function MessageTimeline({
           <CompanionAvatar own={ownCompanion} appearance={companionAppearance} size={64} state={connected ? 'idle' : 'interrupted'} animated={connected && !motionPaused} />
           <span className="text-sm font-medium">{companionName}</span>
           <p className="text-sm">{emptyLabel}</p>
+        </div>
+      )}
+
+      {older && (
+        <div ref={olderRef} role="status" className="flex justify-center py-2 text-xs text-on-surface-variant">
+          {older === 'loading' ? 'Loading older messages…' : (
+            <button type="button" className="rounded px-2 py-1 underline hover:text-on-surface" onClick={onLoadOlder}>
+              {older === 'failed' ? 'Older messages could not be loaded. Try again' : 'Load older messages'}
+            </button>
+          )}
         </div>
       )}
 
@@ -1236,8 +1307,8 @@ export default function MessageTimeline({
         ref={scrollRef}
         data-testid="chat-timeline"
         onScroll={handleScroll}
-        onWheel={() => { pendingTop.current = null; }}
-        onPointerDown={() => { pendingTop.current = null; }}
+        onWheel={() => { pending.current = null; }}
+        onPointerDown={() => { pending.current = null; }}
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-4 py-4"
       >
         {transcript}

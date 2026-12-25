@@ -115,7 +115,37 @@ interface SessionState {
   trackedAgents: Map<string, TrackedAgent>;
   /** Cumulative wall-clock across all completed swarm nodes (ms). */
   fileChanges: FileChange[];
+  /** The messages before the ones loaded; `null` when there are none, absent before the first load. */
+  older?: { cursor: string; state: 'more' | 'loading' | 'failed' } | null;
 }
+
+/** A stored message as the history route sends it. */
+interface HistoryRow {
+  id: string;
+  role: string;
+  content: string;
+  createdAt: string;
+  metadata?: {
+    kind?: string;
+    trigger?: string;
+    limit?: MessageMetadata['limit'];
+    inlineUiProvenance?: { id: string };
+    inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>;
+    attachments?: unknown;
+  } | null;
+}
+
+/** `messages` is oldest first; `hasMore` says there are older ones before them. */
+interface HistoryPage {
+  messages: HistoryRow[];
+  hasMore?: boolean;
+}
+
+/** The most messages the history route gives per page. */
+const HISTORY_PAGE = 100;
+
+const historyPath = (sessionId: string, before?: string) =>
+  `/sessions/${sessionId}/messages?roles=user,assistant,system&page=true&limit=${HISTORY_PAGE}${before ? `&before=${before}` : ''}`;
 
 /**
  * When an agent reaches a terminal state, no more tool results will arrive —
@@ -164,6 +194,26 @@ function welcomeMessage(): ChatMessageData {
     role: 'system',
     content: 'What would you like to accomplish? Describe the outcome, and follow the plan and results here.',
     timestamp: new Date(),
+  };
+}
+
+function historyMessage(m: HistoryRow): ChatMessageData {
+  return {
+    id: m.id,
+    role: m.role as ChatMessageData['role'],
+    content: m.content,
+    timestamp: new Date(m.createdAt),
+    ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
+    ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
+    ...(isMonitorWake(m.role, m.content, m.metadata?.trigger) && { monitorWake: true }),
+    // Sent from an interactive answer's suggestion: its chip.
+    ...((m.metadata?.inlineUiProvenance || m.metadata?.inlineUiAction) && { fromInlineUi: true }),
+    // An answer from a view's button: its values under the bubble.
+    ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
+    // The answer's images and speech (generate_image, speak).
+    ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
+    // What the person attached: shown as files, not as text.
+    ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
   };
 }
 
@@ -466,9 +516,7 @@ export default function ChatPage() {
     const revision = (messageLoadsRef.current.get(sessionId) ?? 0) + 1;
     messageLoadsRef.current.set(sessionId, revision);
     try {
-      const data = await api.get<{ messages: Array<{ id: string; role: string; content: string; createdAt: string; metadata?: { kind?: string; trigger?: string; limit?: MessageMetadata['limit']; inlineUiProvenance?: { id: string }; inlineUiAction?: Pick<InlineUiViewAction, 'blockId' | 'name' | 'context'>; attachments?: unknown } | null }> }>(
-        `/sessions/${sessionId}/messages?roles=user,assistant,system&limit=10000`, { retryRateLimit: false }
-      ).catch((error: unknown) => {
+      const data = await api.get<HistoryPage>(historyPath(sessionId), { retryRateLimit: false }).catch((error: unknown) => {
         if (api.getWorkspaceId() === workspaceId && error instanceof ApiError && (error.status === 404 || error.status === 410)) clearPendingDraft(sessionId);
         throw error;
       });
@@ -479,29 +527,23 @@ export default function ChatPage() {
       });
       if (data?.messages?.some(message => message.role === 'user' || message.role === 'assistant')) clearPendingDraft(sessionId);
       const msgs = data?.messages?.length
-        ? data.messages.map((m) => ({
-            id: m.id,
-            role: m.role as ChatMessageData['role'],
-            content: m.content,
-            timestamp: new Date(m.createdAt),
-            ...(m.metadata?.kind === 'progress' && { activityOnly: true }),
-            ...(m.metadata?.limit && { metadata: { limit: m.metadata.limit } }),
-            ...(isMonitorWake(m.role, m.content, m.metadata?.trigger) && { monitorWake: true }),
-            // Sent from an interactive answer's suggestion: its chip.
-            ...((m.metadata?.inlineUiProvenance || m.metadata?.inlineUiAction) && { fromInlineUi: true }),
-            // An answer from a view's button: its values under the bubble.
-            ...(m.metadata?.inlineUiAction && { inlineUiAction: m.metadata.inlineUiAction }),
-            // The answer's images and speech (generate_image, speak).
-            ...withMedia(mediaFromAttachments(m.metadata?.attachments)),
-            // What the person attached: shown as files, not as text.
-            ...(m.role === 'user' && userMessageView(m.content, m.metadata?.attachments)),
-          }))
+        ? data.messages.map(historyMessage)
         : [welcomeMessage()];
 
       updateSessionState(sessionId, prev => {
         if (revision < (appliedMessageLoadsRef.current.get(sessionId) ?? 0)) return prev;
         appliedMessageLoadsRef.current.set(sessionId, revision);
-        return { ...prev, messages: reconcileChatMessages(msgs, prev.messages) };
+        const first = data?.hasMore ? data.messages[0] : undefined;
+        const page = new Set(msgs.map(message => message.id));
+        // More than a page arrived since the last load: what is shown would
+        // leave a hole, so start again from this page.
+        const hole = !!first && prev.older !== undefined && !prev.messages.some(message => page.has(message.id));
+        const from = hole ? new Date(first.createdAt).getTime() : 0;
+        return {
+          ...prev,
+          messages: reconcileChatMessages(msgs, hole ? prev.messages.filter(message => new Date(message.timestamp).getTime() >= from) : prev.messages),
+          older: prev.older === undefined || hole ? (first ? { cursor: first.id, state: 'more' } : null) : prev.older,
+        };
       });
 
       // Restore agent activity and file changes for this session
@@ -724,6 +766,33 @@ export default function ChatPage() {
       }
     }
   }, [updateSessionState, clearPendingDraft]);
+
+  /** Put the page before the oldest loaded message above it. */
+  const older = activeState?.older;
+  const loadOlderMessages = useCallback(async () => {
+    if (!activeSessionId || !older || older.state === 'loading') return;
+    const workspaceId = api.getWorkspaceId();
+    const { cursor } = older;
+    // Only while the transcript still starts where this page ends.
+    const apply = (change: (prev: SessionState) => Partial<SessionState>) => {
+      if (api.getWorkspaceId() !== workspaceId) return;
+      updateSessionState(activeSessionId, prev => prev.older?.cursor === cursor ? { ...prev, ...change(prev) } : prev);
+    };
+    apply(() => ({ older: { cursor, state: 'loading' } }));
+    try {
+      const page = await api.get<HistoryPage>(historyPath(activeSessionId, cursor), { retryRateLimit: false });
+      apply(prev => {
+        const shown = new Set(prev.messages.map(message => message.id));
+        return {
+          messages: [...page.messages.filter(row => !shown.has(row.id)).map(historyMessage), ...prev.messages],
+          older: page.hasMore && page.messages.length ? { cursor: page.messages[0].id, state: 'more' } : null,
+        };
+      });
+    } catch (error) {
+      console.error('Loading older messages failed', error);
+      apply(() => ({ older: { cursor, state: 'failed' } }));
+    }
+  }, [activeSessionId, older, updateSessionState]);
 
   useEffect(() => {
     const timers = monitorHistoryTimersRef.current;
@@ -2224,6 +2293,8 @@ export default function ChatPage() {
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
             historyReady={!!activeSessionId && appliedMessageLoadsRef.current.has(activeSessionId)}
+            older={older?.state}
+            onLoadOlder={loadOlderMessages}
             separateActivity
             avatarMotionPaused
           />
@@ -2320,7 +2391,7 @@ export default function ChatPage() {
         {tool === 'plan' && <WorkPlanPanel sessionId={activeSessionId} running={isLoading} onPlanMode={enabled => { void sendMessage(enabled ? '/plan on' : '/plan off'); }} />}
         {tool === 'skills' && <SkillUsage sessionId={activeSessionId} running={isLoading} />}
         {tool === 'monitor' && <MonitorPanel sessionId={activeSessionId} />}
-        {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} workspaceKind={activeWorkspace?.kind}
+        {tool === 'handover' && <HandOver key={activeSessionId} sessionId={activeSessionId} messages={messages} hasOlder={!!older} workspaceKind={activeWorkspace?.kind}
           running={isLoading} onSend={text => { closeTools(); void sendMessage(text); }} />}
         {tool === 'learning' && <>
           <DistillNudge key={activeSessionId} sessionId={activeSessionId} refreshKey={distillNudgeRefresh[activeSessionId] ?? 0} hidden={isLoading} />
