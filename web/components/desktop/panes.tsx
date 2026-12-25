@@ -504,7 +504,9 @@ function Tile({ pane, hidden, floating, primaryIsDesk }: {
 
   function move(href: string, replace: boolean) {
     const next = new URL(href, url);
-    if (next.origin !== url.origin) { window.location.assign(href); return; }
+    // `next/link` renders another site as a plain anchor, so only pages come
+    // here. Never load what is not one: it could be a `javascript:` address.
+    if (next.origin !== url.origin) throw new Error('A pane opens pages of this app only');
     const destination = next.pathname + next.search + next.hash;
     if (destination === current) return;
     if (desktop.openCurrent(destination, replace)) return;
