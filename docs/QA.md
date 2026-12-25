@@ -493,10 +493,10 @@ Use PostgreSQL with a non-superuser application role.
    ```bash
    curl -s -H "Authorization: Bearer $BOB" \
      -H "X-Octipus-Workspace: <alice-project-x-uuid>" \
-     http://localhost:3015/api/me/workspaces | jq .
+     http://localhost:3015/api/sessions | jq .
    ```
-   **Expect:** bob sees ONLY his own default workspace. The
-   resolver collapsed the cross-tenant UUID to bob's default.
+   **Expect:** 404 `workspace_denied`, as for a workspace that does not
+   exist. `/api/me/workspaces` still answers, with bob's own only.
 
 ### 7.12 Workspace deletion = user-level fallback
 

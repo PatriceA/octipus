@@ -221,8 +221,8 @@ class ApiClient {
           }
         }
         const error = await response.json().catch(() => ({ error: 'Request failed' }));
-        // The selected workspace is a space the caller is no longer a member
-        // of (the server answers every request so). The workspace context
+        // The selected workspace is gone, or a space the caller is no longer a
+        // member of (the server answers every request so). The workspace context
         // switches to the default workspace and says why.
         if (response.status === 404 && error.code === 'workspace_denied' && headers['X-Octipus-Workspace'] && typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent<WorkspaceDeniedDetail>(WORKSPACE_DENIED_EVENT, {

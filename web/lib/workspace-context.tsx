@@ -417,18 +417,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ? accessFor({ role: activeRemote.role, archivedAt: null })
       : PERSONAL_ACCESS;
 
-  // A space the caller is no longer a member of: the server answers 404
-  // `workspace_denied` to any request naming it (lib/api.ts raises the
-  // event). Back to the default workspace, saying why, and the list re-read.
+  // A workspace that is gone (deleted, handed on), or a space the caller is no
+  // longer a member of: the server answers 404 `workspace_denied` to any
+  // request naming it (lib/api.ts raises the event). Back to the default
+  // workspace, saying why, and the space list re-read.
   useEffect(() => {
     const onDenied = (e: Event) => {
       const { workspaceId } = (e as CustomEvent<WorkspaceDeniedDetail>).detail;
       if (workspaceId !== activeIdRef.current) return;
       const { spaces: known, workspaces: own } = listsRef.current;
-      const lost = known.find((sp) => sp.id === workspaceId);
-      setNotice({ kind: 'lost', text: `You no longer have access to ${lost?.name ?? 'that space'}` });
+      const lost = known.find((sp) => sp.id === workspaceId) ?? own.find((w) => w.id === workspaceId);
+      setNotice({ kind: 'lost', text: `You no longer have access to ${lost?.name ?? 'that workspace'}` });
       setSpaces((prev) => prev.filter((sp) => sp.id !== workspaceId));
-      const fallback = own.find((w) => w.isDefault) ?? own[0] ?? null;
+      const left = own.filter((w) => w.id !== workspaceId);
+      listsRef.current = { spaces: known.filter((sp) => sp.id !== workspaceId), workspaces: left };
+      setWorkspaces(left);
+      const fallback = left.find((w) => w.isDefault) ?? left[0] ?? null;
       select(fallback?.id ?? null);
       queryClient.clear();
       api.get<{ spaces: Space[] }>('/spaces')

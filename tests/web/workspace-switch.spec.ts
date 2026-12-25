@@ -345,6 +345,28 @@ test('the next account in the same tab sees nothing of the one before', async ({
   expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('Shared plans');
 });
 
+test('a workspace deleted elsewhere is left for the default one, saying so', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  let deleted = false;
+  const late: string[] = [];
+  await page.route(/\/api\/tasks(\?|$)/, route => {
+    if (deleted && header(route) === 'ws-solar') return json(route, 404, { error: 'Workspace not found', code: 'workspace_denied' });
+    if (deleted) late.push(header(route) ?? 'default');
+    return json(route, 200, { tasks: [], total: 0 });
+  });
+  await page.route('**/api/me/workspaces/overview', route => json(route, 200, { workspaces: overview.filter(w => !deleted || w.id !== 'ws-solar'), warnings: [] }));
+  await page.goto('/');
+  await expect(picker(page)).toContainText('Solar map');
+  deleted = true;
+  await page.goto('/tasks');
+  await expect(page.getByTestId('workspace-notice')).toHaveText(/You no longer have access to Solar map/);
+  await expect(picker(page)).toContainText('default');
+  await expect.poll(() => late).toContain('ws-1');
+  await picker(page).click();
+  await expect(options(page).filter({ hasText: 'Default' })).toHaveAttribute('aria-current', 'true');
+  await expect(options(page).filter({ hasText: 'Solar map' })).toHaveCount(0);
+});
+
 /** Answers that a test holds back until it releases them. */
 function held() {
   let release!: () => void;

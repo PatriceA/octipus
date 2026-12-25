@@ -177,12 +177,15 @@ for that request.
   agent or a pipeline, a follow-up message, resuming or approving a pipeline
   — runs personal, where a space's session is not found; a space principal
   is refused there outright.
-- **Not a member.** A header naming a space you are not a member of (or no
-  longer are) answers 404 on every `/api` and `/v1` route, except
+- **Not a member, or gone.** A header naming a space you are not a member of
+  (or no longer are), or a workspace that does not exist or is not yours,
+  answers 404 on every `/api` and `/v1` route, except
   `/api/auth/*`, `/api/health`, `/api/me/workspaces` and `GET /api/spaces`,
   so a removed member's client can recover. The body is
-  `{"error": "Space not found", "code": "workspace_denied"}`; the code tells
-  a client its selected workspace went away, not a missing resource.
+  `{"error": "Workspace not found", "code": "workspace_denied"}`; the code tells
+  a client its selected workspace went away, not a missing resource. Nothing
+  falls back to the default workspace; leave the header out, or send
+  `default`, for that one.
 - **The access layer.** The backend uses the authenticated principal's workspace and space role. Space queries filter by workspace ID; writes stamp the space and the member as author
   (`user_id`, attribution only) and check the role: viewers read, commenters
   also comment on tasks, editors and owners write. Opening a chat, posting

@@ -117,6 +117,15 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **A request for a workspace that is gone is refused.** When the
+  `X-Octipus-Workspace` header names a workspace that was deleted, renamed (by
+  slug) or handed to someone else, or one that never existed, the server answers
+  404 with `code: "workspace_denied"`, as it did for a space you left. Before, it
+  quietly used your default workspace, so data could land in the wrong one. The
+  web switches to the default workspace and says so. Scripts: fix the header,
+  leave it out, or send `default`. The message of this error is now `Workspace
+  not found`; the code is the same.
+
 - **Protection levels need a local model, and use it better.** The module can only
   be turned on when a local model that calls tools is set up; Settings → Modules
   says what is missing and where to add it, and lets you choose the local model
