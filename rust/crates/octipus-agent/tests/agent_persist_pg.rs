@@ -1432,6 +1432,44 @@ async fn permission_tables(pool: &PgPool) -> Vec<Value> {
         .collect()
 }
 
+/// The name of the workspace is worth a short wait, not the request: with
+/// `workspaces` locked, or unreadable, it goes out without. The lock is held
+/// until the request has arrived, however long that takes.
+#[tokio::test]
+async fn a_permission_request_does_not_wait_for_the_name_of_its_workspace() {
+    let (_pg, pool) = migrated().await;
+    let pm = PermissionManager::new(pool.clone());
+    let named: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let seen = Arc::clone(&named);
+    pm.on_request(Arc::new(move |r| {
+        seen.lock()
+            .unwrap()
+            .push(r.workspace.as_ref().map(|w| w.name.clone()));
+    }));
+    let ask = async || {
+        let request = ApprovalRequest {
+            user_id: U1.into(),
+            agent_id: "agent-a".into(),
+            tool_id: "shell".into(),
+            action: "execute".into(),
+            session_id: Some(S.into()),
+            ..ApprovalRequest::default()
+        };
+        pm.request_approval(request).await.unwrap();
+        named.lock().unwrap().pop().unwrap()
+    };
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workspaces IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert_eq!(ask().await, None);
+    lock.rollback().await.unwrap();
+    assert_eq!(ask().await.as_deref(), Some("A"));
+    exec(&pool, "ALTER TABLE workspaces RENAME COLUMN name TO gone").await;
+    assert_eq!(ask().await, None);
+}
+
 #[tokio::test]
 async fn permission_round_trip_matches_node() {
     let want = saved::saved("permissions", "round trip");
@@ -1564,11 +1602,13 @@ async fn permission_round_trip_matches_node() {
 
     // The hub carries the event bridge's shapes (event-bridge.ts).
     let hub_events: Vec<Value> = published.lock().unwrap().iter().map(|e| json!({"type": e.kind(), "source": e.event.source, "userId": e.event.user_id, "sessionId": e.event.session_id, "payload": e.event.payload})).collect();
+    assert_eq!(hub_events[0]["payload"]["workspaceId"], W);
     let hub_events = canon_permission(&Value::Array(hub_events), &mut ids);
     assert_eq!(
         hub_events[0],
         json!({"type": "permission.request", "source": "agent:agent-a", "userId": U1, "sessionId": S,
-        "payload": {"requestId": "<req:1>", "toolId": "shell", "action": "execute", "toolName": "run_command", "args": {"command": "ls"}}})
+        "payload": {"requestId": "<req:1>", "toolId": "shell", "action": "execute", "toolName": "run_command", "args": {"command": "ls"},
+            "workspaceId": hub_events[0]["payload"]["workspaceId"], "workspaceName": "A"}})
     );
     assert_eq!(
         hub_events[1],

@@ -13,8 +13,9 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::args::{
-    BuildEnv, BuildRequest, BuiltCommand, CLI_BRIDGE_TOOL_TIMEOUT_SECONDS, CliConnection, hex,
-    hex_random, io_error, mkdir_private, write_private,
+    BuildEnv, BuildRequest, BuiltCommand, CLI_BRIDGE_TOOL_TIMEOUT_SECONDS, CliConnection,
+    extra_value, hex, hex_random, io_error, mkdir_private, validate_scoped_extra_args,
+    write_private,
 };
 use super::toml_js;
 
@@ -424,6 +425,171 @@ pub fn vibe_answer(stdout: &str) -> String {
             }),
         _ => fallback(),
     }
+}
+
+// ---- Copilot ----------------------------------------------------------------
+
+/// Name of Copilot's managed custom agent.
+pub const COPILOT_MANAGED_AGENT: &str = "octipus-managed";
+
+/// What of Copilot's `config.json` a run reads: who is signed in. The rest
+/// names plugins and trusted folders, which would load code.
+const COPILOT_LOGIN_KEYS: [&str; 3] = ["lastLoggedInUser", "loggedInUsers", "copilotTokens"];
+
+/// The login of the Copilot home `source`, or `{}` when nobody has signed in.
+fn copilot_login(source: &Path) -> Result<Value, String> {
+    let file = source.join("config.json");
+    let text = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(format!("Cannot read {}: {e}", file.display())),
+    };
+    // Copilot writes `//` comment lines above the object.
+    let body: String = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let config: Value =
+        serde_json::from_str(&body).map_err(|e| format!("Cannot read {}: {e}", file.display()))?;
+    let login: Map<String, Value> = COPILOT_LOGIN_KEYS
+        .iter()
+        .filter_map(|k| Some(((*k).to_owned(), config.get(k)?.clone())))
+        .collect();
+    Ok(Value::Object(login))
+}
+
+/// GitHub Copilot over ACP. It gets a home of its own per run and starts in
+/// an empty directory: it runs the hooks of the repository it starts in, even
+/// one nobody trusted. Its model sees the Octipus server's tools only.
+///
+/// # Errors
+/// A missing bridge, settings that would add other tools, and file errors.
+pub fn build_copilot(env: &BuildEnv<'_>, req: &BuildRequest<'_>) -> Result<BuiltCommand, String> {
+    let Some(c) = req.connection else {
+        return Err("Copilot requires the scoped Octipus tool bridge".into());
+    };
+    let s = req.settings;
+    if s.mcp_config_path.as_ref().is_some_and(|p| !p.is_empty())
+        || s.allowed_tools.as_ref().is_some_and(|t| !t.is_empty())
+    {
+        return Err(
+            "Copilot uses only this session’s Octipus tools; configure tools on the topic.".into(),
+        );
+    }
+    let mut extra = s.extra_args.clone().unwrap_or_default();
+    if let Some(effort) = s.effort.as_ref().filter(|e| !e.is_empty()) {
+        extra.extend(["--reasoning-effort".into(), effort.clone()]);
+    }
+    validate_scoped_extra_args("Copilot", &extra)?;
+    let instructions = if req.system_messages.is_empty() {
+        req.system_prompt.unwrap_or_default().to_owned()
+    } else {
+        req.system_messages.join("\n\n")
+    };
+    let workspace = c.working_directory.as_deref().map_or_else(
+        || std::env::current_dir().unwrap_or_default(),
+        PathBuf::from,
+    );
+    let source = resolve(
+        &env.var("COPILOT_HOME")
+            .map_or_else(|| env.home.join(".copilot"), PathBuf::from),
+    );
+    let mut hasher = Sha256::new();
+    hasher.update(source.as_os_str().as_encoded_bytes());
+    hasher.update(b"\0");
+    hasher.update(resolve(&workspace).as_os_str().as_encoded_bytes());
+    let state = env
+        .home
+        .join(".octipus")
+        .join("copilot")
+        .join(hex(&hasher.finalize()));
+    let cwd = state.join("work");
+    // Session history outlives the run, for resume.
+    let sessions = state.join("session-state");
+    let login = copilot_login(&source)?;
+    let fail = io_error("Cannot prepare the isolated Copilot runtime");
+    mkdir_private(&cwd.join(".git")).map_err(&fail)?;
+    mkdir_private(&sessions).map_err(&fail)?;
+    let root = env.cli_dir();
+    mkdir_private(&root).map_err(&fail)?;
+    let home = mkdtemp(&root, "copilot-").map_err(&fail)?;
+    let definition = format!(
+        "---\nname: {COPILOT_MANAGED_AGENT}\ndescription: Execute work using the scoped Octipus tools\ntools: [\"octipus/*\"]\n---\n{instructions}\n"
+    );
+    let written = mkdir_private(&home.join("agents"))
+        .and_then(|()| {
+            write_private(
+                &home
+                    .join("agents")
+                    .join(format!("{COPILOT_MANAGED_AGENT}.agent.md")),
+                &definition,
+            )
+        })
+        .and_then(|()| write_private(&home.join("config.json"), &stringify(&login)))
+        .and_then(|()| {
+            write_private(
+                &home.join("settings.json"),
+                &stringify(&json!({ "memory": false })),
+            )
+        })
+        .and_then(|()| std::os::unix::fs::symlink(&sessions, home.join("session-state")));
+    if let Err(e) = written {
+        let _ = fs::remove_dir_all(&home);
+        return Err(fail(e));
+    }
+    let mut args: Vec<String> = [
+        "--acp",
+        "--no-auto-update",
+        "--no-custom-instructions",
+        "--disable-builtin-mcps",
+        "--available-tools=octipus",
+        // Octipus's tools ask their own questions through the bridge.
+        "--allow-tool=octipus",
+        "--agent",
+        COPILOT_MANAGED_AGENT,
+    ]
+    .map(String::from)
+    .to_vec();
+    if let Some(model) = env.model(s, &["COPILOT_MODEL"]) {
+        args.extend(["--model".into(), model]);
+    }
+    if let Some(effort) = extra_value(&extra, "--reasoning-effort") {
+        args.extend(["--reasoning-effort".into(), effort]);
+    }
+    let server = json!([{ "name": "octipus", "command": env.mcp.command, "args": env.mcp.args,
+        "env": [{ "name": "OCTIPUS_AGENT_URL", "value": c.url },
+            { "name": "OCTIPUS_AGENT_KEY", "value": c.key },
+            // Copilot gives up on a tool call after 3 minutes.
+            { "name": "OCTIPUS_AGENT_CALL_LIMIT_SECONDS",
+                "value": super::acp::CALL_LIMIT.as_secs().to_string() }] }]);
+    Ok(BuiltCommand {
+        binary: "copilot".into(),
+        args,
+        env: vec![
+            ("COPILOT_HOME".into(), home.to_string_lossy().into_owned()),
+            ("COPILOT_AUTO_UPDATE".into(), "false".into()),
+        ],
+        cwd: Some(cwd.clone()),
+        cleanup_paths: vec![home],
+        acp: Some(super::acp::AcpLaunch {
+            flavor: &super::acp::COPILOT,
+            resume: req.resume.filter(|r| !r.is_first_run).map(|r| r.id.clone()),
+            session: [
+                ("cwd".to_owned(), json!(cwd)),
+                ("mcpServers".to_owned(), server),
+            ]
+            .into_iter()
+            .collect(),
+            auth_method: None,
+            // Copilot takes both as flags; it offers no option to set them.
+            model: None,
+            effort: None,
+            prompt: req.prompt.clone(),
+            open_limit: Some(super::codex_app::OPEN_LIMIT),
+        }),
+        ..BuiltCommand::default()
+    })
 }
 
 // ---- Muse Code --------------------------------------------------------------

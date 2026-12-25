@@ -1,10 +1,13 @@
 'use client';
 
-import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { loginPathReturningTo } from '../../src/shared/return-to';
 import { isPublicPath } from './public-routes';
 import { api, ApiError } from './api';
+import { forgetSpace } from './last-space';
+import { clearChatDrafts } from './chat-drafts';
 import { clearNoteDrafts } from './note-drafts';
 
 interface User {
@@ -46,17 +49,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const userId = useRef<string | null>(null);
+  /** What was read for one account is never shown to the next one in this tab. */
+  const become = useCallback((next: User | null) => {
+    if (userId.current !== (next?.id ?? null)) queryClient.clear();
+    userId.current = next?.id ?? null;
+    setUser(next);
+  }, [queryClient]);
 
   const clearSession = useCallback(() => {
-    setUser(null);
     setToken(null);
     api.setToken(null);
+    become(null);
     localStorage.removeItem('assistant-user');
-  }, []);
+  }, [become]);
 
   const logout = useCallback(() => {
-    // Unsaved note drafts kept in this browser belong to the account leaving.
+    // Drafts kept in this browser belong to the account leaving.
     clearNoteDrafts();
+    clearChatDrafts();
+    forgetSpace();
     clearSession();
     router.push('/login');
   }, [clearSession, router]);
@@ -81,9 +94,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(newToken);
       api.setToken(newToken);
     }
-    setUser(newUser);
+    become(newUser);
     localStorage.setItem('assistant-user', JSON.stringify(newUser));
-  }, []);
+  }, [become]);
 
   // Validate token on mount
   useEffect(() => {
@@ -100,7 +113,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const data = await api.get<User>('/auth/me');
         if (cancelled) return;
-        setUser({ id: data.id, username: data.username, isAdmin: data.isAdmin, installModels: data.installModels });
+        become({ id: data.id, username: data.username, isAdmin: data.isAdmin, installModels: data.installModels });
         setIsLoading(false);
       } catch (error) {
         if (cancelled) return;
@@ -117,7 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     void validate();
     return () => { cancelled = true; clearTimeout(retryTimer); };
-  }, []);
+  }, [become]);
 
   return (
     <AuthContext.Provider value={{ user, token, isAuthenticated: !!user, isLoading, login, logout }}>

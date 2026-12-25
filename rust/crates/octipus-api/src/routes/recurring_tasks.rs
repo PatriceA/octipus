@@ -312,6 +312,9 @@ pub(crate) async fn update(
         }
     };
     let keys: Vec<&str> = SERVER_KEYS.to_vec();
+    if enabled == Some(true) {
+        octipus_tools::resume_schedule(db, &id).await?;
+    }
     let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "UPDATE hooks AS h SET
            name = CASE WHEN $2 THEN $3 ELSE h.name END,

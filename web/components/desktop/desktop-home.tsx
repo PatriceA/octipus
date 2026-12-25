@@ -78,7 +78,7 @@ export function DesktopHome() {
         {canChat && <button type="button" onClick={openSessionsLauncher}>
           <MessageSquare size={15} aria-hidden />Browse sessions
         </button>}
-        <Link href="/?view=project"><BookOpen size={15} aria-hidden />Project desk</Link>
+        <Link href="/?view=project"><BookOpen size={15} aria-hidden />Project home</Link>
       </div>
       {personal && <div className="mt-5 text-on-surface empty:hidden [&>p>a]:text-[#c2e0db]">
         <OnboardingGuide variant="home" />

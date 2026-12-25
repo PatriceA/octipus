@@ -25,7 +25,7 @@ use tower::ServiceExt;
 
 const ALICE: &str = "11111111-1111-4111-8111-111111111111";
 const WS: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
-const CONFLICT: &str = "Choose an API or local text model with tools for the supervisor. Project sessions use your topic routing.";
+const CONFLICT: &str = "Choose an API or local text model with tools, or a CLI that runs with Octipus tools only (Antigravity, Copilot, Muse Code or Grok Build), for the supervisor. Project sessions use your topic routing.";
 
 async fn call(
     app: &Router,
@@ -73,7 +73,8 @@ async fn seed(pool: &PgPool) {
            ('Ctrl', 'openai', 'gpt-ctrl', true, true),
            ('Thinker', 'openai', 'deepseek-reasoner', true, true),
            ('NoTools', 'openai', 'gpt-plain', true, false),
-           ('Embedder', 'ollama', 'nomic-embed-text', true, true);"
+           ('Embedder', 'ollama', 'nomic-embed-text', true, true),
+           ('ClaudeCli', 'cli', 'cli/claude', true, false);"
     )))
     .execute(pool)
     .await
@@ -141,6 +142,8 @@ async fn companion_settings_bodies_and_paths_stay_native() {
         json!({ "enabled": true, "modelName": "Thinker" }),
         json!({ "modelName": "NoTools" }),
         json!({ "modelName": "Embedder" }),
+        // A CLI with its own shell and file tools cannot be the supervisor.
+        json!({ "modelName": "ClaudeCli" }),
     ] {
         let (status, body, kind) = put(settings.clone(), 0).await;
         assert_eq!(

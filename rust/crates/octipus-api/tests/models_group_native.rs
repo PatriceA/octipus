@@ -204,7 +204,7 @@ async fn chunk_b_groups_answer_without_node() {
     let (s, admin_setup) = g("/api/onboarding/", A).await;
     assert_eq!(s, StatusCode::OK, "{admin_setup}");
     assert_eq!(admin_setup["isAdmin"], true);
-    assert_eq!(admin_setup["cliTools"].as_array().unwrap().len(), 8);
+    assert_eq!(admin_setup["cliTools"].as_array().unwrap().len(), 9);
     assert_ne!(
         admin_setup["workspaces"][0]["id"],
         member_setup["workspaces"][0]["id"]
@@ -590,7 +590,7 @@ async fn chunk_b_groups_answer_without_node() {
         "No custom endpoints registered"
     );
     assert_eq!(b["health"]["scheduler"]["status"], "not_configured");
-    assert_eq!(b["cliExecutables"].as_array().unwrap().len(), 5);
+    assert_eq!(b["cliExecutables"].as_array().unwrap().len(), 6);
     assert_eq!(g("/api/health/models", M).await.0, StatusCode::FORBIDDEN);
     let (s, b) = g("/api/health/models", A).await;
     assert_eq!(s, StatusCode::OK, "{b}");
@@ -758,7 +758,7 @@ async fn chunk_b2_models_answer_without_node() {
         .execute(&pool).await.unwrap();
     let (s, b) = g("/api/models/cli/quota".into(), A).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(b["quotas"].as_array().unwrap().len(), 8);
+    assert_eq!(b["quotas"].as_array().unwrap().len(), 9);
     assert_eq!(
         b["quotas"][0],
         json!({"provider":"claude-code","hasQuota":false,"exhausted":true,"resetsAt":"2026-12-17T10:00:00.000Z"})

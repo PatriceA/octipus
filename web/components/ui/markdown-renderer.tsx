@@ -1,10 +1,11 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { AuthedImage } from '@/components/ui/authed-image';
+import { copyText } from '@/lib/clipboard';
 import { remarkWikilink } from '@/lib/remark-wikilink';
 import { remarkTodoMarker } from '@/lib/remark-todo-marker';
 import { pointsHere, remoteImage } from '@/lib/remote-content';
@@ -22,28 +23,42 @@ import { cn } from '@/lib/utils';
 // fences route through CodeBlock so the copy button stays consistent.
 // ---------------------------------------------------------------------------
 
-export function CodeBlock({ language, code }: { language: string; code: string }) {
-  const [copied, setCopied] = useState(false);
+/** Copies `text` and says whether that worked. */
+export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
+  const [copy, setCopy] = useState<'copied' | 'failed' | null>(null);
+
+  useEffect(() => {
+    if (!copy) return;
+    const timer = setTimeout(() => setCopy(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copy]);
 
   const handleCopy = useCallback(() => {
-    navigator.clipboard.writeText(code).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }, [code]);
+    copyText(text).then(
+      () => setCopy('copied'),
+      (error: unknown) => { console.error(`${label} failed`, error); setCopy('failed'); },
+    );
+  }, [text, label]);
 
   return (
-    <div className="relative my-3 rounded-xs bg-surface-container-lowest text-gray-100 overflow-hidden">
+    <button
+      type="button"
+      onClick={handleCopy}
+      className={cn('flex items-center gap-1 hover:text-on-surface transition-colors', className)}
+      aria-label={label}
+    >
+      {copy === 'copied' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      <span role="status">{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</span>
+    </button>
+  );
+}
+
+export function CodeBlock({ language, code }: { language: string; code: string }) {
+  return (
+    <div className="relative my-3 rounded-xs bg-surface-container-lowest text-on-surface overflow-hidden">
       <div className="flex items-center justify-between px-4 py-1.5 bg-surface-container-low text-xs text-on-surface-variant">
         <span>{language || 'text'}</span>
-        <button
-          onClick={handleCopy}
-          className="flex items-center gap-1 hover:text-on-surface transition-colors"
-          aria-label="Copy code"
-        >
-          {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-          {copied ? 'Copied' : 'Copy'}
-        </button>
+        <CopyButton text={code} label="Copy code" />
       </div>
       <pre className="p-4 overflow-x-auto text-sm leading-relaxed">
         <code>{code}</code>

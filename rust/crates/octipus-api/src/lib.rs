@@ -52,6 +52,7 @@ mod pipeline_tools;
 mod plugin_git;
 mod plugin_runtime;
 pub mod plugin_ticks;
+pub mod policy;
 mod project_folder;
 mod protection_policy;
 pub mod reminders;
@@ -69,6 +70,7 @@ mod schedule_guard;
 mod schedule_watch;
 mod secret_refs;
 mod secret_requests;
+mod self_changes;
 mod settings_registry;
 mod skill_script;
 mod skill_tools;
@@ -1327,6 +1329,18 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
             get(routes::workspaces::list),
         ),
         (
+            route("GET", "/api/me/workspaces/overview", workspaces),
+            get(routes::workspace_overview::overview),
+        ),
+        (
+            route("GET", "/api/me/sessions/{id}/workspace", workspaces),
+            get(routes::workspace_overview::of_session),
+        ),
+        (
+            route("GET", "/api/me/needs-you", workspaces),
+            get(routes::workspace_overview::needs_you),
+        ),
+        (
             route("POST", "/api/me/workspaces", workspaces),
             post(routes::workspaces::create),
         ),
@@ -1345,6 +1359,14 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
         (
             route("POST", "/api/me/workspaces/{id}/transfer", workspaces),
             post(routes::workspaces::transfer),
+        ),
+        (
+            route("GET", "/api/companion/threads", companion),
+            get(routes::companion::threads::list),
+        ),
+        (
+            route("POST", "/api/companion/threads/{id}/reviewed", companion),
+            post(routes::companion::threads::reviewed),
         ),
         (
             route("GET", "/api/companion/settings", companion),
@@ -1961,6 +1983,7 @@ fn native_routes() -> Vec<(NativeRoute, MethodRouter<Arc<AppState>>)> {
     .chain(routes::channels::mount())
     .chain(routes::documents::mount())
     .chain(routes::scan_folders::mount())
+    .chain(routes::agent_packages::mount())
     .chain(routes::media::mount())
     .chain(routes::mail::mount())
     .chain(routes::email::mount())
@@ -2454,6 +2477,12 @@ const CUTOVER_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/api/sessions/{id}/changes/diff", "sessions"),
     ("POST", "/api/sessions/{id}/attachments", "sessions"),
     ("GET", "/api/sessions/{id}/distill-nudge", "sessions"),
+    ("GET", "/api/sessions/{id}/self-changes", "sessions"),
+    (
+        "POST",
+        "/api/sessions/{id}/self-changes/{changeId}/undo",
+        "sessions",
+    ),
     (
         "POST",
         "/api/sessions/{id}/distill-nudge/{messageId}",
@@ -2785,6 +2814,14 @@ fn dark_api_routes(state: &AppState) -> Vec<(&'static str, MethodRouter<Arc<AppS
                 ("/api/sessions/{id}/changes/diff", get(s::change_diff)),
                 ("/api/sessions/{id}/attachments", post(s::attachments)),
                 ("/api/sessions/{id}/distill-nudge", get(s::distill_nudge)),
+                (
+                    "/api/sessions/{id}/self-changes",
+                    get(crate::self_changes::list),
+                ),
+                (
+                    "/api/sessions/{id}/self-changes/{changeId}/undo",
+                    post(crate::self_changes::undo),
+                ),
                 (
                     "/api/sessions/{id}/distill-nudge/{messageId}",
                     post(s::distill_decide),

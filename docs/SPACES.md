@@ -797,8 +797,9 @@ the install's MCP servers). The web hides the matching pages
 
 ## In the web
 
-- **Picker** (the header's workspace button): "my workspaces" (your own,
-  with transfer) and "shared spaces" (with your role as a badge, the member
+- **Picker** (the header's workspace button, see
+  [Switching workspaces](WORKSPACE_DESK.md#switching-workspaces)): "my workspaces"
+  (your own; rename and transfer are below the list) and "shared spaces" (with your role as a badge, the member
   count, and a gear to the space's settings); "new shared space…" creates one
   and switches to it. Switching sends the space's id in `X-Octipus-Workspace`.
 - **Space settings** `/spaces/<id>/settings`: name, members (role, remove;

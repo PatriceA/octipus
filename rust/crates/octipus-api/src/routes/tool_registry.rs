@@ -122,6 +122,9 @@ pub(crate) fn modules_on(listed: &[String]) -> HashSet<&'static str> {
 
 /// `isToolOn`: a core tool, or one whose module is on.
 pub(crate) fn is_tool_on(tool: &str, on: &HashSet<&str>) -> bool {
+    if matches!(tool, "browser" | "browser-ext") && crate::policy::current().browser_off {
+        return false;
+    }
     SNAPSHOT
         .modules
         .iter()

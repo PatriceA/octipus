@@ -44,6 +44,7 @@ export function validCliModel(value: string): boolean {
 export function cliEfforts(adapter: string): readonly string[] {
   if (adapter === 'Codex CLI') return ['minimal', 'low', 'medium', 'high', 'xhigh'];
   if (adapter === 'Claude Code' || adapter === 'Antigravity') return ['low', 'medium', 'high', 'xhigh', 'max'];
+  if (adapter === 'Copilot') return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   if (adapter === 'Muse Code') return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
   return [];
 }

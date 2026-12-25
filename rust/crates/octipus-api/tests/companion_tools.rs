@@ -287,6 +287,28 @@ async fn owner_turn_writes_record_the_quoted_basis() {
     .await
     .unwrap();
     assert_eq!(retired["state"], "retired");
+    // Both writes are listed on the conversation, each to be taken back.
+    let listed: Vec<(String, String)> = sqlx::query_as(
+        "SELECT kind, summary FROM self_changes WHERE session_id::text = $1 ORDER BY created_at",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        listed,
+        [
+            (
+                "instruction_saved",
+                "Saved an instruction: ask before deploys"
+            ),
+            (
+                "instruction_retired",
+                "Removed an instruction: ask before deploys"
+            ),
+        ]
+        .map(|(k, s)| (k.to_owned(), s.to_owned()))
+    );
 
     pool.close().await;
     drop(pg);

@@ -470,6 +470,58 @@ fn antigravity_agent_definition_launches_native_mcp_without_node_arguments() {
     assert_eq!(definition["tools"], serde_json::json!([]));
 }
 
+/// Copilot gets a home that says who is signed in and nothing else of the
+/// user's, and starts in an empty directory, not in the project.
+#[test]
+fn copilot_starts_apart_from_the_users_configuration_and_the_project() {
+    let root = tempfile::tempdir().unwrap();
+    let user = root.path().join("home/.copilot");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("config.json"),
+        "// managed\n{\"lastLoggedInUser\":{\"login\":\"me\"},\"trustedFolders\":[\"/w\"],\n\"installedPlugins\":[{\"name\":\"p\"}]}",
+    )
+    .unwrap();
+    let (built, command) = native_launch(root.path(), "Copilot");
+    let home = &built.cleanup_paths[0];
+    let login: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join("config.json")).unwrap()).unwrap();
+    assert_eq!(
+        login,
+        serde_json::json!({ "lastLoggedInUser": { "login": "me" } })
+    );
+    let agent = std::fs::read_to_string(home.join("agents/octipus-managed.agent.md")).unwrap();
+    assert!(agent.contains(r#"tools: ["octipus/*"]"#), "{agent}");
+    assert!(
+        built.args.contains(&"--available-tools=octipus".to_owned()),
+        "{:?}",
+        built.args
+    );
+    let cwd = built.cwd.clone().unwrap();
+    assert_ne!(cwd, root.path());
+    let entries: Vec<_> = std::fs::read_dir(&cwd)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, [".git"]);
+    let acp = built.acp.unwrap();
+    assert_eq!(acp.session["cwd"], serde_json::json!(cwd));
+    assert_eq!(acp.session["mcpServers"][0]["command"], command);
+    assert_eq!(acp.resume, None);
+    // History is kept beside the empty directory, so a later run can load it.
+    assert_eq!(
+        std::fs::read_link(home.join("session-state")).unwrap(),
+        cwd.parent().unwrap().join("session-state")
+    );
+
+    let settings = CliSettings {
+        allowed_tools: Some(vec!["bash".into()]),
+        ..CliSettings::default()
+    };
+    let (refused, _) = launch(root.path(), "Copilot", &settings, &|_| None);
+    assert!(refused.unwrap_err().contains("only this session"));
+}
+
 /// More than any pipe buffer, so a writer to a CLI that never reads blocks.
 fn oversized() -> String {
     "x".repeat(4 * 1024 * 1024) + "\n"

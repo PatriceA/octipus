@@ -1993,7 +1993,27 @@ impl Tools {
             }
             return self.ask_user_approval(&self.agent_id(), &args).await;
         }
+        // A turn that writes to the persona is shown in the chat (`self_changes`).
+        let persona = match group {
+            Some(g)
+                if g.id() == "profiles"
+                    && [
+                        "update_profile",
+                        "add_fact",
+                        "remove_fact",
+                        "delete_profile",
+                    ]
+                    .contains(&name) =>
+            {
+                Some(crate::self_changes::persona_row(&self.db, &self.turn.user_id).await)
+            }
+            _ => None,
+        };
         let out = self.call_raw(group, name, args, false).await;
+        if let (Ok(_), Some(before)) = (&out, persona) {
+            let (user, session) = (&self.turn.user_id, &self.turn.session_id);
+            crate::self_changes::record_persona(&self.db, user, session, before).await;
+        }
         if let (Ok(_), Some(group)) = (&out, group) {
             crate::context_turns::note_tool_use(
                 &self.turn.session_id,

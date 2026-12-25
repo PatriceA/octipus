@@ -93,6 +93,7 @@ runs; a crashed run frees its key after 15 minutes.
 |--------|----------|-------------|
 | GET | `/api/sessions` | List sessions |
 | GET | `/api/sessions/:id` | Get session details |
+| PATCH | `/api/sessions/:id` | Change `title`, `status`, `context`, `metadata`, `pinned`, or [set it aside](#snooze-and-settle): `snoozedUntil`, `settled` |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
 | GET | `/api/sessions/:id/files?path=…` | One file of the session's folders. `type` is `text`, `image`, `audio`, `pdf`, `binary` or `too-large`; media come as `dataUrl`. `view=preview` answers a small copy of an image, `view=download` any file up to 10 MB as `type: download` |
@@ -268,9 +269,9 @@ filesystem or shell isolation.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | `/api/notifications` | List notifications (paginated) |
-| POST | `/api/notifications/:id/read` | Mark notification as read |
-| POST | `/api/notifications/read-all` | Mark all notifications read |
+| GET | `/api/notifications` | List notifications (paginated): those of the active workspace and of none. `?workspace=all` lists every workspace's. Each has `workspaceId` and `workspaceName`, both `null` when it belongs to no workspace you can open |
+| POST | `/api/notifications/:id/read` | Mark notification as read. `?workspace=all` finds it in every workspace, as the list does |
+| POST | `/api/notifications/read-all` | Mark all notifications of the active workspace and of none read; with `?workspace=all`, those of every workspace you can open |
 
 ## Chat
 
@@ -290,6 +291,18 @@ stays on its bound model. After the turn the session is compacted to fit the mod
 one turn on a model with a small context window can summarize a long
 conversation for good. Compare models in fresh sessions (no `sessionId`).
 
+A turn that did not succeed is also answered with `200`: `response` says why, and
+`outcome` is `failed` or `cancelled`. `notStarted: true` says that nothing of it ran.
+A success has neither field. When the model ran, the answer is in the conversation;
+some refusals, such as a used-up session budget, leave nothing there.
+
+Send an `Idempotency-Key` header to retry safely after a lost connection. The turn
+goes on without its client, runs once, and the same key gets its answer for a day
+(`Idempotent-Replayed: true`), also when it failed: to run it again, use a new key.
+While it still runs, the retry waits up to 20 seconds and then gets
+`409 { code: "idempotency_in_progress" }`. A request answered with an error status
+leaves its key free.
+
 Three booleans add facts about the finished turn, its child agents included
 (`octipus eval` reads them). Without them a turn runs no extra query.
 
@@ -308,6 +321,34 @@ counted: pipelines, compaction, failed model calls, the closing summary of a
 run that reached its iteration limit, and model calls a tool makes itself
 (vision, embeddings, image generation). `toolErrors` counts calls that failed,
 not answers that report a problem (a missing parameter, a command's exit code).
+
+## Companion threads
+
+The project home's list, for the active personal workspace
+(`X-Octipus-Workspace`). A thread is a Companion goal with its linked sessions,
+or a personal chat that belongs to no goal. Companion's own sessions are never
+listed.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/companion/threads?limit=` | The threads, grouped. `limit` (1 to 200, default 50) counts goals and chats separately |
+| POST | `/api/companion/threads/:id/reviewed` | The owner has seen a goal's results: `{ through }`, the thread's `finishedAt`. Returns `{ id, reviewedAt }`. The mark never moves back. Chats have none: `404` |
+
+`GET` answers `{ observedAt, threads, total, limit, warnings }`. A thread has:
+
+| Field | Meaning |
+|---|---|
+| `id`, `kind`, `title` | The goal's (`goal`) or the session's (`chat`) |
+| `group` | `needs_you`, `review`, `working`, `paused`, `idle` or `done`. The [first rule that matches](WORKSPACE_DESK.md#project-home) decides; threads come sorted in this order, newest first |
+| `queued` | Accepted, but waiting to start. The group is `working` |
+| `activity` | One sentence on why it is in this group |
+| `sessionId`, `sessions` | The session that decided it, and all of them (`{ id, title }`). `sessionId` is `null` when the goal itself decided, such as a decision it needs: open the goal (`/companion?goal=<id>`) |
+| `finishedAt`, `updatedAt` | The end of the last finished run, and the last change |
+
+`warnings` name what could not be read, such as pending requests.
+
+The [workspace overview](#workspace-overview) counts the same groups for every
+workspace at once.
 
 ## Documents
 
@@ -730,12 +771,50 @@ for someone else.
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/api/me/workspaces` | My personal workspaces (the default one is created on first access); spaces are listed under `/api/spaces` |
+| GET | `/api/me/workspaces/overview` | What waits and works in every workspace and space I can open: see [below](#workspace-overview) |
+| GET | `/api/me/needs-you` | The threads of all my workspaces that need me: see [below](#needs-you) |
+| GET | `/api/me/sessions/:id/workspace` | Where a session is that I can open: `{ sessionId, sessionKind, workspace: { id, name, kind, isDefault } }`, `sessionKind` being `chat` or `room`. Everything else is the same `404`, whether it exists or not |
 | POST | `/api/me/workspaces` | Create one: `{slug, name, isDefault?}` (201) |
 | PATCH | `/api/me/workspaces/:id` | Rename: `{name}`; turn [full traces](OBSERVABILITY.md#full-traces) on or off for a personal workspace of mine: `{fullTrace}` (either or both). Without a [shell sandbox](OBSERVABILITY.md#full-traces) on the server, agents of other users can read the traces |
 | POST | `/api/me/workspaces/:id/default` | Make it my default workspace |
 | DELETE | `/api/me/workspaces/:id` | Delete one of my workspaces |
 | POST | `/api/me/workspaces/:id/transfer` | Give it to another user: `{recipientUserId}` or `{recipientUsername}`; its content moves with it |
 | GET | `/api/me/orgs` | My organization memberships |
+
+#### Workspace overview
+
+`GET /api/me/workspaces/overview` answers `{ workspaces, warnings }`, whichever
+workspace is active. Archived workspaces and spaces are left out.
+
+| Field | Meaning |
+|---|---|
+| `id`, `name`, `kind`, `isDefault` | `kind` is `personal` or `shared` |
+| `needsYou`, `working` | The sizes of these groups in the workspace's [threads](#companion-threads), without the `limit` of that list. `null` for a shared space: threads are personal, so nothing is known there, which is not the same as none |
+| `lastActivity` | The last change to one of your goals or chats there, without Companion's own conversation and group chat threads; in a space also to a room you can enter. `null` when there is none |
+
+`warnings` name what could not be read, as in the thread list. The counts may then
+be too low.
+
+#### Needs you
+
+`GET /api/me/needs-you` answers `{ items, warnings }`, whichever workspace is
+active: every [thread](#companion-threads) of my personal workspaces that is in
+the `needs_you` group, newest first, each with its `workspaceId`. A warning
+means the list may be short. Today, the bell and the desktop tray show this
+list.
+
+#### Snooze and settle
+
+`PATCH /api/sessions/:id` with `{ snoozedUntil }` (a time to come, or `null`)
+sets a session aside until then; `{ settled: true }` says you are done with it,
+`false` takes that back. Setting one clears the other. A new message ends
+`settled`; a snooze ends at its time. A snoozed or settled chat leaves the
+`needs_you` group, except while it waits for an answer. The retention sweep
+(`sessions.retentionDays`) counts a snoozed session as idle only from the end of
+its snooze.
+
+In the session list, a session that is not kept and has nothing going on is
+shown as settled after 7 days without a change.
 
 ## Spaces
 
@@ -1238,7 +1317,10 @@ Events of note for clients (`event.type`): `chat.response`, `chat.delta`,
 delivery to `webchat:<your id>`), `permission.request` / `permission.resolved`,
 `agent.approval_required` / `approval.resolved`, `document.*`,
 `model.install_progress`, `voice.speak`, `swarm.*`, `agent.*`,
-`tasks.changed` (one of your personal to-dos changed: `{taskId}`). A refused
+`tasks.changed` (one of your personal to-dos changed: `{taskId}`). Permission
+requests and approvals carry the `workspaceId` and `workspaceName` of their
+session, also in `permission.pending`, over REST and in the data of a push
+message. Both are left out when you can no longer open that workspace. A refused
 `approval.respond` answers `error` `APPROVAL_NOT_FOUND` (unknown, someone
 else's, or already answered) or `APPROVAL_EXPIRED`.
 

@@ -1162,6 +1162,7 @@ impl Companion {
             .iter()
             .find(|(_, q, g)| *q == quote && *g == goal)
             .map(|(i, ..)| i.clone());
+        let mut inserted = false;
         let saved = if let (Some(same), None) = (same, &replaces) {
             same
         } else {
@@ -1187,6 +1188,7 @@ impl Companion {
                     .await
                     .map_err(sqlx_err)?;
             }
+            inserted = true;
             sqlx::query_scalar(
                 "INSERT INTO companion_instructions (user_id, workspace_id, goal_id, text, quote, source_message_id, replaces_id, valid_until)
                  VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7::uuid, $8::timestamptz) RETURNING id::text",
@@ -1211,6 +1213,23 @@ impl Companion {
         .await
         .map_err(sqlx_err)?;
         tx.commit().await.map_err(sqlx_err)?;
+        if inserted {
+            let verb = if replaces.is_some() {
+                "Updated an instruction"
+            } else {
+                "Saved an instruction"
+            };
+            crate::self_changes::record(
+                self.pool()?,
+                &ctx.user_id,
+                &ctx.session_id,
+                "instruction_saved",
+                &saved,
+                &json!({ "replaced": replaces }),
+                &format!("{verb}: {note}"),
+            )
+            .await;
+        }
         serde_json::from_str(&row).map_err(|e| failed(e.to_string()))
     }
 
@@ -1239,14 +1258,27 @@ impl Companion {
             true,
         )
         .await?;
-        value(
+        let retired = value(
             routes::retire_instruction(
                 State(Arc::clone(&self.front.state)),
                 Extension(p),
-                Path(id),
+                Path(id.clone()),
             )
             .await,
-        )
+        )?;
+        if let Some(text) = retired["text"].as_str() {
+            crate::self_changes::record(
+                self.pool()?,
+                &ctx.user_id,
+                &ctx.session_id,
+                "instruction_retired",
+                &id,
+                &json!({}),
+                &format!("Removed an instruction: {text}"),
+            )
+            .await;
+        }
+        Ok(retired)
     }
 }
 

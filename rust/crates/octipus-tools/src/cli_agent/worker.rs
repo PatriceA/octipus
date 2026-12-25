@@ -172,7 +172,7 @@ pub struct CliTool {
 const CLAUDE_QUOTA: &str =
     "rate.?limit|quota|exceeded|too many|hit your .{0,20}limit|usage limit|limit reached";
 
-static CLI_TOOLS: [CliTool; 8] = [
+static CLI_TOOLS: [CliTool; 9] = [
     CliTool {
         name: "Claude Code",
         adapter: "Claude Code",
@@ -190,6 +190,15 @@ static CLI_TOOLS: [CliTool; 8] = [
         octipus_tools_only: true,
         patterns: &["cli/antigravity", "cli/agy", "cli/gemini", "cli/gemini-cli"],
         quota: "rate.?limit|quota|exceeded|resource.?exhausted",
+    },
+    CliTool {
+        name: "Copilot",
+        adapter: "Copilot",
+        quota_provider: "copilot",
+        model_provider: "github",
+        octipus_tools_only: true,
+        patterns: &["cli/copilot", "cli/github-copilot"],
+        quota: "rate.?limit|quota|exceeded|premium request|limit reached|usage limit",
     },
     // isProviderQuotaMessage || the adapter's own pattern.
     CliTool {
@@ -257,6 +266,32 @@ pub fn cli_tool_for(model_id: &str) -> Option<&'static CliTool> {
             .iter()
             .any(|p| model_id == *p || model_id.strip_prefix(p).is_some_and(|r| r.starts_with('/')))
     })
+}
+
+/// Can this CLI model be the Companion model? Only an adapter whose every
+/// action goes through the run's Octipus tools (`octipus_tools_only`): there
+/// Companion's restricted toolbox is the whole of what the CLI can do. The
+/// web picker keeps the same model ids in `src/shared/cli-capabilities.ts`
+/// (`OCTIPUS_TOOLS_ONLY_CLI_MODELS`).
+#[must_use]
+pub fn companion_capable(model_id: &str) -> bool {
+    cli_tool_for(model_id).is_some_and(|t| t.octipus_tools_only)
+}
+
+/// The adapters [`companion_capable`] admits, in table order: "Antigravity,
+/// Copilot, Muse Code or Grok Build".
+#[must_use]
+pub fn companion_capable_names() -> String {
+    let names: Vec<&str> = CLI_TOOLS
+        .iter()
+        .filter(|t| t.octipus_tools_only)
+        .map(|t| t.name)
+        .collect();
+    match names.split_last() {
+        None => String::new(),
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+    }
 }
 
 impl CliTool {
@@ -369,14 +404,26 @@ pub fn build_child_env(
         "mistral" => &["MISTRAL_API_KEY"],
         "meta" => &["META_API_KEY"],
         "grok" => &["XAI_API_KEY"],
+        // Not `GH_TOKEN` or `GITHUB_TOKEN`: those are Octipus's own or a
+        // repository's, and Copilot would sign in with them.
+        "github" => &["COPILOT_GITHUB_TOKEN"],
         _ => &[],
     };
-    if model_provider == "google" {
-        pass(&mut env, "ANTIGRAVITY_GEMINI_DIR");
-    }
-    if model_provider == "grok" {
-        pass(&mut env, "GROK_HOME");
-        pass(&mut env, "GROK_AUTH_PATH");
+    // Where the CLI's own login is found.
+    let login: &[&str] = match model_provider {
+        "google" => &["ANTIGRAVITY_GEMINI_DIR"],
+        "grok" => &["GROK_HOME", "GROK_AUTH_PATH"],
+        // The keychain that holds `copilot login`, and an enterprise's host.
+        "github" => &[
+            "DBUS_SESSION_BUS_ADDRESS",
+            "XDG_RUNTIME_DIR",
+            "COPILOT_GH_HOST",
+            "GH_HOST",
+        ],
+        _ => &[],
+    };
+    for k in login {
+        pass(&mut env, k);
     }
     if inherit_api_keys {
         for k in auth {
@@ -1558,7 +1605,8 @@ impl Invocation {
                         self.tool.model_provider,
                         "anthropic" | "zai" | "moonshot" | "grok"
                     );
-                    let aggregate = messages_usage || self.tool.adapter == "Antigravity";
+                    let aggregate =
+                        messages_usage || matches!(self.tool.adapter, "Antigravity" | "Copilot");
                     let n = |k: &str| int(stats.get(k)).unwrap_or(0);
                     let input = n("inputTokens")
                         + if messages_usage {
@@ -1643,7 +1691,7 @@ impl Invocation {
             }
             CliSignal::TokenUsage(t) => {
                 let n = |k: &str| int(t.get(k)).unwrap_or(0);
-                if self.tool.adapter == "Antigravity" {
+                if matches!(self.tool.adapter, "Antigravity" | "Copilot") {
                     self.usage = Usage {
                         input_tokens: self.usage.input_tokens + n("input"),
                         output_tokens: self.usage.output_tokens + n("output"),
@@ -2570,6 +2618,7 @@ impl CliWorker {
             "Codex CLI" => var("CODEX_MODEL"),
             "Antigravity" => var("ANTIGRAVITY_MODEL").or_else(|| var("GEMINI_MODEL")),
             "Muse Code" => var("MUSE_MODEL"),
+            "Copilot" => var("COPILOT_MODEL"),
             _ => None,
         };
         let override_model = settings
@@ -3601,6 +3650,69 @@ mod tests {
     }
 
     #[test]
+    fn only_clis_with_octipus_tools_only_can_be_the_companion_model() {
+        for id in [
+            "cli/antigravity",
+            "cli/agy",
+            "cli/gemini-cli",
+            "cli/copilot",
+            "cli/github-copilot/gpt-6",
+            "cli/muse",
+            "cli/muse/large",
+            "cli/grok-build",
+            "cli/grok",
+        ] {
+            assert!(companion_capable(id), "{id}");
+        }
+        for id in [
+            "cli/claude",
+            "cli/claude-code",
+            "cli/codex",
+            "cli/vibe",
+            "cli/glm",
+            "cli/kimi",
+            "cli/musex",
+            "gpt-4o",
+        ] {
+            assert!(!companion_capable(id), "{id}");
+        }
+        assert_eq!(
+            companion_capable_names(),
+            "Antigravity, Copilot, Muse Code or Grok Build"
+        );
+    }
+
+    /// The web picker's copy of the model ids must match the table.
+    #[test]
+    fn the_web_picker_lists_the_same_cli_model_ids() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../src/shared/cli-capabilities.ts"
+        );
+        let source = std::fs::read_to_string(path).unwrap();
+        let start = source
+            .find("OCTIPUS_TOOLS_ONLY_CLI_MODELS")
+            .expect("the constant exists");
+        // The array literal after `= [`, not the `string[]` of its type.
+        let list = &source[start..];
+        let list = &list[list.find("= [").unwrap() + 3..];
+        let list = &list[..list.find(']').unwrap()];
+        let mut web: Vec<&str> = list
+            .split(',')
+            .map(|s| s.trim().trim_matches('\''))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut table: Vec<&str> = CLI_TOOLS
+            .iter()
+            .filter(|t| t.octipus_tools_only)
+            .flat_map(|t| t.patterns.iter().copied())
+            .collect();
+        web.sort_unstable();
+        table.sort_unstable();
+        assert_eq!(web, table);
+    }
+
+    #[test]
     fn tool_table_effort_and_reset() {
         assert_eq!(
             cli_tool_for("cli/claude-code/opus").map(|t| t.name),
@@ -3623,5 +3735,27 @@ mod tests {
             provider_reset_at("limit. Try again at 2026-12-01T00:00:00Z.").as_deref(),
             Some("2026-12-01T00:00:00.000Z")
         );
+    }
+
+    /// Copilot signs in with `GH_TOKEN` or `GITHUB_TOKEN` if it sees one.
+    #[test]
+    fn copilot_gets_only_the_token_meant_for_it() {
+        let set = |k: &str| (k.to_owned(), "x".to_owned());
+        let process = vec![
+            set("GH_TOKEN"),
+            set("GITHUB_TOKEN"),
+            set("COPILOT_GITHUB_TOKEN"),
+            set("XDG_RUNTIME_DIR"),
+        ];
+        // Of those, what the child gets; it gets a few things of its own too.
+        let keys = |inherit: bool| -> Vec<String> {
+            let env = build_child_env("github", &Vec::new(), inherit, &process);
+            env.into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| process.iter().any(|(set, _)| set == k))
+                .collect()
+        };
+        assert_eq!(keys(false), ["XDG_RUNTIME_DIR"]);
+        assert_eq!(keys(true), ["XDG_RUNTIME_DIR", "COPILOT_GITHUB_TOKEN"]);
     }
 }

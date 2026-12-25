@@ -266,9 +266,10 @@ pub(crate) async fn v1_models(
 // ── CLI quota tracker (src/models/quota-tracker.ts over the shared cache) ──
 
 /// `getAllStatuses`' providers.
-pub(crate) const CLI_QUOTA_PROVIDERS: [&str; 8] = [
+pub(crate) const CLI_QUOTA_PROVIDERS: [&str; 9] = [
     "claude-code",
     "antigravity",
+    "copilot",
     "codex-cli",
     "mistral-vibe",
     "muse-code",

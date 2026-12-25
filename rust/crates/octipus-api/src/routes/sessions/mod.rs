@@ -53,6 +53,7 @@ use sqlx::{AssertSqlSafe, PgPool};
 
 use super::notifications::query_map;
 use super::spaces::{Out, Refusal, can as role_can, done, iso, refuse};
+use super::work_state::Evidence;
 use crate::AppState;
 use crate::monitor_events::canonical;
 use crate::pipeline::workspace::is_uuid;
@@ -71,8 +72,11 @@ pub(crate) fn session_json(s: &str) -> String {
           'title', {s}.title, 'status', {s}.status, 'context', {s}.context,
           'nativeConversation', {s}.native_conversation, 'metadata', {s}.metadata,
           'messageCount', {s}.message_count, 'tokenCount', {s}.token_count, 'pinned', {s}.pinned,
+          'snoozedUntil', {}, 'settledAt', {},
           'flowLabel', {s}.flow_label, 'protectionLevel', {s}.protection_level,
           'createdAt', {}, 'updatedAt', {}, 'completedAt', {})::text",
+        iso(&format!("{s}.snoozed_until")),
+        iso(&format!("{s}.settled_at")),
         iso(&format!("{s}.created_at")),
         iso(&format!("{s}.updated_at")),
         iso(&format!("{s}.completed_at")),
@@ -668,7 +672,7 @@ async fn update_scoped(
             "status" => "::session_status",
             "context" | "metadata" => "::jsonb",
             "pinned" => "::boolean",
-            "completed_at" => "::timestamptz",
+            "completed_at" | "snoozed_until" | "settled_at" => "::timestamptz",
             _ => "",
         });
     }
@@ -708,6 +712,48 @@ pub(crate) fn sessions_removed(state: &AppState, ids: &[String]) {
     }
 }
 
+fn timestamp(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// The columns `snoozedUntil` (a time to come, or null) and `settled` set.
+/// Setting one aside clears the other.
+fn lifecycle_changes(
+    b: &Map<String, Value>,
+) -> Result<Vec<(&'static str, Option<String>)>, Failure> {
+    let invalid = || Failure::Validation("body".into());
+    let snooze = match b.get("snoozedUntil") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(at)) => {
+            let at = chrono::DateTime::parse_from_rfc3339(at).map_err(|_| invalid())?;
+            if at <= chrono::Utc::now() {
+                return Err(invalid());
+            }
+            Some(Some(timestamp(at.to_utc())))
+        }
+        Some(_) => return Err(invalid()),
+    };
+    let settle = match b.get("settled") {
+        None => None,
+        Some(Value::Bool(v)) => Some(v.then(|| timestamp(chrono::Utc::now()))),
+        Some(_) => return Err(invalid()),
+    };
+    Ok(match (snooze, settle) {
+        (None, None) => vec![],
+        (Some(Some(_)), Some(Some(_))) => return Err(invalid()),
+        (Some(until), None) if until.is_some() => {
+            vec![("snoozed_until", until), ("settled_at", None)]
+        }
+        (None, Some(at)) if at.is_some() => vec![("settled_at", at), ("snoozed_until", None)],
+        (snooze, settle) => snooze
+            .map(|v| ("snoozed_until", v))
+            .into_iter()
+            .chain(settle.map(|v| ("settled_at", v)))
+            .collect(),
+    })
+}
+
 /// `PATCH /api/sessions/{id}`.
 pub(crate) async fn update(
     State(state): State<Arc<AppState>>,
@@ -723,6 +769,7 @@ pub(crate) async fn update(
         Some(Value::Bool(v)) => Some(*v),
         Some(_) => return Err(Failure::Validation("body".into())),
     };
+    let lifecycle = lifecycle_changes(&b)?;
     done(
         async {
             user_of(&p)?;
@@ -771,6 +818,7 @@ pub(crate) async fn update(
             if let Some(v) = pinned {
                 set.push(("pinned", Some(v.to_string())));
             }
+            set.extend(lifecycle);
             let row = update_scoped(&state, &p, &id, &set)
                 .await?
                 .ok_or_else(not_found)?;
@@ -1397,6 +1445,7 @@ pub(crate) fn cli_efforts(adapter: &str) -> &'static [&'static str] {
     match adapter {
         "Codex CLI" => &["minimal", "low", "medium", "high", "xhigh"],
         "Claude Code" | "Antigravity" => &["low", "medium", "high", "xhigh", "max"],
+        "Copilot" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
         "Muse Code" => &[
             "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
         ],
@@ -2519,11 +2568,8 @@ pub(crate) async fn desk(
     )
 }
 
-/// Compact workspace view for the dock. Runtime candidates and pipeline rows
-/// both pass the same owner and workspace filter as the session list.
-async fn live_desk(state: &AppState, p: &Principal, user: &str, observed_at: &str) -> Out<Reply> {
-    let db = state.db()?;
-    let (owner, workspace, shared) = binds(p, false);
+/// The user's sessions with a running turn or worker, and how many turns wait.
+pub(crate) fn live_activity(state: &AppState, user: &str) -> HashMap<String, (bool, usize)> {
     // The agent service owns chat reservations. The gateway dispatcher also
     // has a queue, but socket and HTTP chat execution use the service's.
     let mut activity = state
@@ -2543,8 +2589,16 @@ async fn live_desk(state: &AppState, p: &Principal, user: &str, observed_at: &st
             }
         }
     }
+    activity
+}
 
-    let mut warnings = Vec::new();
+/// The user's sessions with a request or question that waits for an answer.
+/// What could not be read is said in `warnings`.
+pub(crate) async fn pending_sessions(
+    db: &PgPool,
+    user: &str,
+    warnings: &mut Vec<&'static str>,
+) -> HashSet<String> {
     let mut pending: HashSet<String> =
         match octipus_agent::permissions::PermissionManager::new(db.clone())
             .pending_requests(user)
@@ -2574,6 +2628,17 @@ async fn live_desk(state: &AppState, p: &Principal, user: &str, observed_at: &st
             warnings.push("Pending approvals could not be checked.");
         }
     }
+    pending
+}
+
+/// Compact workspace view for the dock. Runtime candidates and pipeline rows
+/// both pass the same owner and workspace filter as the session list.
+async fn live_desk(state: &AppState, p: &Principal, user: &str, observed_at: &str) -> Out<Reply> {
+    let db = state.db()?;
+    let (owner, workspace, shared) = binds(p, false);
+    let activity = live_activity(state, user);
+    let mut warnings = Vec::new();
+    let pending = pending_sessions(db, user, &mut warnings).await;
     let ids: Vec<&str> = activity
         .keys()
         .chain(pending.iter())
@@ -2645,64 +2710,17 @@ fn project_desk(
     let blocked = step(StepStatus::Blocked);
     let next = step(StepStatus::Pending);
     let done_step = plan.and_then(|p| p.steps.iter().rev().find(|s| s.status == StepStatus::Done));
-    let session_status = s["status"].as_str().unwrap_or_default();
-    let pipe = pipeline.map(|p| p.1.as_str());
-    let run_status = latest.and_then(|r| r["status"].as_str());
-    let (state, activity) = if session_status == "paused" {
-        ("paused", "This session is paused.".to_owned())
-    } else if pending || pipe == Some("awaiting_approval") {
-        (
-            "needs_you",
-            "A pending request needs your answer.".to_owned(),
-        )
-    } else if live {
-        (
-            "working",
-            current.map_or_else(
-                || "An agent is working in this session.".to_owned(),
-                |c| c.title.clone(),
-            ),
-        )
-    } else if !available {
-        (
-            "unknown",
-            "Current activity could not be confirmed.".to_owned(),
-        )
-    } else if matches!(pipe, Some("paused" | "stopped")) {
-        (
-            "paused",
-            "The saved pipeline is paused or stopped.".to_owned(),
-        )
-    } else if pipe == Some("failed")
-        || session_status == "failed"
-        || blocked.is_some()
-        || run_status == Some("failed")
-    {
-        (
-            "blocked",
-            blocked.map_or_else(
-                || "The last recorded work needs investigation.".to_owned(),
-                |b| b.title.clone(),
-            ),
-        )
-    } else if run_status == Some("running") || matches!(pipe, Some("running" | "planning")) {
-        (
-            "unknown",
-            "Saved work says running, but no live worker was confirmed.".to_owned(),
-        )
-    } else if run_status == Some("stopped") {
-        (
-            "paused",
-            "The last run stopped. Open the session for its reason.".to_owned(),
-        )
-    } else if run_status == Some("completed") || session_status == "completed" {
-        (
-            "updated",
-            "The last run finished. Its result is in the session.".to_owned(),
-        )
-    } else {
-        ("idle", "No active run is recorded.".to_owned())
+    let evidence = Evidence {
+        session: s["status"].as_str().unwrap_or_default(),
+        pending,
+        live,
+        pipeline: pipeline.map(|p| p.1.as_str()),
+        run: latest.and_then(|r| r["status"].as_str()),
+        current_step: current.map(|c| c.title.as_str()),
+        blocked_step: blocked.map(|b| b.title.as_str()),
     };
+    let found = evidence.desk(available);
+    let (state, activity) = (found.desk_state(), evidence.text(found));
     let mut events: Vec<Value> = runs
         .iter()
         .take(4)
@@ -2755,6 +2773,7 @@ pub(crate) mod idempotent {
     use crate::pipeline::{Failure, Reply};
 
     const IN_PROGRESS_TTL: i64 = 600;
+    const RENEW: Duration = Duration::from_secs(150);
     const DONE_TTL: i64 = 86_400;
     const JOIN_WAIT: Duration = Duration::from_secs(20);
     const MAX_KEY: usize = 255;
@@ -2779,6 +2798,23 @@ pub(crate) mod idempotent {
         body.as_object().is_some_and(|o| {
             o.contains_key("error") || o.get("success") == Some(&Value::Bool(false))
         })
+    }
+
+    /// `work`, with its claim on `key` kept alive however long it takes.
+    async fn held<T>(db: &PgPool, key: &str, work: impl Future<Output = T>) -> T {
+        tokio::pin!(work);
+        let mut renew = tokio::time::interval(RENEW);
+        renew.tick().await;
+        loop {
+            tokio::select! {
+                out = &mut work => return out,
+                _ = renew.tick() => {
+                    if let Err(err) = octipus_db::kv::expire(db, key, IN_PROGRESS_TTL).await {
+                        tracing::warn!(%err, "A running request's idempotency claim was not renewed");
+                    }
+                }
+            }
+        }
     }
 
     /// Run `handler` once per (user, scope, key); a retry replays its result.
@@ -2820,7 +2856,13 @@ pub(crate) mod idempotent {
             let claim =
                 json!({ "s": "p", "t": uuid::Uuid::new_v4().to_string(), "f": print }).to_string();
             if octipus_db::kv::set_if_absent(db, &k, &claim, IN_PROGRESS_TTL).await? {
-                let res = handler().await?.into_response();
+                let res = match held(db, &k, Box::pin(handler())).await {
+                    Ok(reply) => reply.into_response(),
+                    Err(failure) => {
+                        octipus_db::kv::delete(db, &k).await?;
+                        return Err(failure);
+                    }
+                };
                 let (status, body) = capture(res).await;
                 if status.as_u16() < 400 && !fails(&body) {
                     let done = json!({ "s": "d", "f": print, "v": { "status": status.as_u16(), "body": body } });

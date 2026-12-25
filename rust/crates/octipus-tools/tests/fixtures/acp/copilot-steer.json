@@ -1,0 +1,296 @@
+[
+ {
+  "dir": "out",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": 1,
+    "clientCapabilities": {},
+    "clientInfo": {
+     "name": "octipus",
+     "version": "0"
+    }
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {
+    "protocolVersion": 1,
+    "agentCapabilities": {
+     "auth": {
+      "logout": {}
+     },
+     "loadSession": true,
+     "mcpCapabilities": {
+      "http": true,
+      "sse": true
+     },
+     "promptCapabilities": {
+      "image": true,
+      "audio": false,
+      "embeddedContext": true
+     },
+     "sessionCapabilities": {
+      "close": {},
+      "list": {}
+     }
+    },
+    "agentInfo": {
+     "name": "Copilot",
+     "title": "Copilot",
+     "version": "1.0.129"
+    },
+    "authMethods": [
+     {
+      "id": "copilot-login",
+      "name": "Log in with Copilot CLI",
+      "description": "Run `copilot login` in the terminal"
+     }
+    ],
+    "_meta": {
+     "steering": {
+      "supported": true
+     },
+     "github.com/copilot": {
+      "approveReadOnlyShellCommands": false
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "out",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "method": "session/new",
+   "params": {
+    "cwd": "<ROOT>/work",
+    "mcpServers": [
+     {
+      "name": "octipus",
+      "command": "/usr/bin/python3",
+      "args": [
+       "-I",
+       "<ROOT>/acp/mcp_3s.py"
+      ],
+      "env": []
+     }
+    ]
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 3,
+   "result": {
+    "models": {
+     "availableModels": [
+      {
+       "modelId": "auto",
+       "name": "Auto",
+       "description": "Let Copilot pick the best model"
+      },
+      {
+       "modelId": "fake-model",
+       "name": "fake-model",
+       "description": "fake-model",
+       "_meta": {
+        "copilotUsage": "1x",
+        "copilotEnablement": "enabled"
+       }
+      }
+     ],
+     "currentModelId": "fake-model"
+    },
+    "sessionId": "00000000-0000-4000-8000-000000000000"
+   }
+  }
+ },
+ {
+  "dir": "out",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 4,
+   "method": "session/prompt",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "prompt": [
+     {
+      "type": "text",
+      "text": "FIRST"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "update": {
+     "sessionUpdate": "session_info_update",
+     "title": "FIRST",
+     "updatedAt": "2026-12-25T14:35:49.415Z"
+    }
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 1937,
+     "size": 128000
+    }
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "update": {
+     "sessionUpdate": "tool_call",
+     "toolCallId": "call_1",
+     "title": "octipus-echo",
+     "kind": "other",
+     "status": "pending",
+     "rawInput": {
+      "text": "hi"
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "out",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 5,
+   "method": "_session/steering",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "prompt": [
+     {
+      "type": "text",
+      "text": "STEER"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 5,
+   "result": {
+    "outcome": "injected"
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "update": {
+     "sessionUpdate": "tool_call_update",
+     "toolCallId": "call_1",
+     "status": "completed",
+     "content": [
+      {
+       "type": "content",
+       "content": {
+        "type": "text",
+        "text": "echoed hi"
+       }
+      }
+     ],
+     "rawOutput": {
+      "content": "echoed hi",
+      "detailedContent": "echoed hi",
+      "contents": [
+       {
+        "type": "text",
+        "text": "echoed hi"
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "update": {
+     "sessionUpdate": "usage_update",
+     "used": 1955,
+     "size": 128000
+    }
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "method": "session/update",
+   "params": {
+    "sessionId": "00000000-0000-4000-8000-000000000000",
+    "update": {
+     "sessionUpdate": "agent_message_chunk",
+     "content": {
+      "type": "text",
+      "text": "All done."
+     },
+     "messageId": "aa2fe621-8d24-462b-8cae-033d663994f2"
+    }
+   }
+  }
+ },
+ {
+  "dir": "in",
+  "message": {
+   "jsonrpc": "2.0",
+   "id": 4,
+   "result": {
+    "stopReason": "end_turn",
+    "usage": {
+     "inputTokens": 200,
+     "outputTokens": 14,
+     "totalTokens": 214,
+     "cachedReadTokens": 80,
+     "cachedWriteTokens": 0
+    }
+   }
+  }
+ }
+]

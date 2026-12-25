@@ -634,8 +634,10 @@ pub(crate) async fn put_companion(
     let c = ctx(&state).await?;
     let written = c.store(COMPANION, runtime.clone(), user).await;
     c.settle().await;
-    if written.is_err() {
-        return Ok(bad_request(COMPANION_REFUSED));
+    match written {
+        Ok(Ok(())) => {}
+        Ok(Err(refused)) => return Ok(bad_request(refused)),
+        Err(_) => return Ok(bad_request(COMPANION_REFUSED)),
     }
     let details = json!({
         "enabled": runtime["enabled"], "roots": runtime["roots"], "hostServices": runtime["hostServices"],

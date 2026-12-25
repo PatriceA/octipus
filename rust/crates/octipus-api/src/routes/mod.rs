@@ -4,6 +4,7 @@ pub(crate) mod admin_lifecycle;
 pub(crate) mod admin_orgs;
 pub(crate) mod admin_rest;
 pub(crate) mod admin_users;
+pub(crate) mod agent_packages;
 pub(crate) mod agents;
 pub(crate) mod agents_views;
 pub(crate) mod artifact_client;
@@ -88,7 +89,9 @@ pub(crate) mod vault;
 pub(crate) mod vault_connection;
 pub(crate) mod verification;
 pub(crate) mod voice;
+pub(crate) mod work_state;
 pub(crate) mod workspace;
+pub(crate) mod workspace_overview;
 pub(crate) mod workspaces;
 
 use axum::body::{Body, Bytes, to_bytes};

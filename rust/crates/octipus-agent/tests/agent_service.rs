@@ -1740,6 +1740,47 @@ async fn an_internal_turn_whose_before_start_fails_never_starts() {
     assert!(rig.store.rows().is_empty());
 }
 
+/// A briefing is private: a view of the user's work must not show it, but a
+/// message waiting behind it still counts as waiting.
+#[tokio::test]
+async fn a_running_briefing_is_not_the_users_activity() {
+    let rig = Arc::new(Rig::new(ScriptedFactory(Scripted::default()), 4));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    for briefing in [true, false] {
+        let turns = rig.service.turns.clone();
+        let log = Arc::clone(&seen);
+        let look: octipus_agent::service::BeforeStart = Arc::new(move || {
+            let (turns, log) = (turns.clone(), Arc::clone(&log));
+            Box::pin(async move {
+                let alone = turns.activity_for(USER).get(SESSION).copied();
+                let _mine = turns.reserve(
+                    SESSION,
+                    TurnOptions {
+                        owner: Some(USER.into()),
+                        ..TurnOptions::default()
+                    },
+                );
+                let behind = turns.activity_for(USER).get(SESSION).copied();
+                log.lock().unwrap().push((alone, behind));
+                Err("seen".to_owned())
+            })
+        });
+        let mut opts = internal(false, Some(look));
+        opts.internal.briefing = briefing.then(|| octipus_agent::service::Briefing {
+            model: "m".into(),
+            budget: 1,
+        });
+        rig.service
+            .handle_message(SESSION, USER, "look", opts)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [(None, Some((false, 1))), (Some((true, 0)), Some((true, 1)))]
+    );
+}
+
 #[tokio::test]
 async fn an_observation_turn_is_monitor_triggered_and_its_rows_are_private() {
     let model = Scripted {

@@ -7,6 +7,9 @@ import type { GatewayMessage } from './gateway';
 export interface PermissionRequest {
   requestId: string;
   sessionId?: string;
+  /** Where the session is; left out when the server could not tell. */
+  workspaceId?: string;
+  workspaceName?: string;
   skillId: string;
   action: string;
   args?: Record<string, unknown>;
@@ -81,10 +84,10 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
       // Authoritative: a reconnect drops entries resolved while it was down.
       setPermissions(message.requests
         .filter((r) => !resolved.current.has(r.requestId))
-        .map((r) => ({ requestId: r.requestId, sessionId: r.sessionId, skillId: r.toolId, action: r.action || r.toolName, args: r.args })));
+        .map((r) => ({ requestId: r.requestId, sessionId: r.sessionId, skillId: r.toolId, action: r.action || r.toolName, args: r.args, workspaceId: r.workspaceId, workspaceName: r.workspaceName })));
       setApprovals(message.approvals
         .filter((a) => !resolved.current.has(a.requestId))
-        .map((a) => ({ requestId: a.requestId, sessionId: a.sessionId, summary: a.summary, question: a.question, options: a.options, kind: a.kind, secret: a.secret })));
+        .map((a) => ({ requestId: a.requestId, sessionId: a.sessionId, summary: a.summary, question: a.question, options: a.options, kind: a.kind, secret: a.secret, workspaceId: a.workspaceId, workspaceName: a.workspaceName })));
       return;
     }
     if (message.type === 'error') {
@@ -96,11 +99,16 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     const requestId = typeof payload.requestId === 'string' ? payload.requestId : '';
     if (!requestId) return;
+    const place = {
+      workspaceId: typeof payload.workspaceId === 'string' ? payload.workspaceId : undefined,
+      workspaceName: typeof payload.workspaceName === 'string' ? payload.workspaceName : undefined,
+    };
     switch (event.type) {
       case 'permission.request': {
         const request: PermissionRequest = {
           requestId,
           sessionId: event.sessionId ?? (typeof payload.sessionId === 'string' ? payload.sessionId : undefined),
+          ...place,
           skillId: String(payload.toolId ?? ''),
           action: String(payload.action ?? payload.toolName ?? ''),
           args: payload.args as Record<string, unknown> | undefined,
@@ -116,6 +124,7 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
         const approval: ApprovalRequest = {
           requestId,
           sessionId: event.sessionId ?? (typeof payload.sessionId === 'string' ? payload.sessionId : undefined),
+          ...place,
           kind: payload.kind === 'question' || payload.kind === 'secret' ? payload.kind : 'gate',
           secret: payload.kind === 'secret' ? payload.secret as ApprovalRequest['secret'] : undefined,
           summary: String(payload.summary ?? ''),

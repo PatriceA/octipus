@@ -1,28 +1,29 @@
 import { expect, test } from './fixtures/auth';
 
-const desk = () => ({ observedAt: new Date().toISOString(), total: 1, warnings: [], sessions: [{ id: 'sess-1', title: 'Current work', state: 'working', activity: 'Running release checks', outcome: null, next: null, updatedAt: new Date().toISOString(), plan: null, pipelineId: null, events: [] }] });
-test('unavailable workspace status is not displayed as zero or idle; retry recovers', async ({ authenticatedPage: page }) => {
-  let failing = true;
-  await page.route('**/api/sessions/desk', route => route.fulfill({ status: failing ? 503 : 200, json: failing ? { error: 'Status unavailable' } : desk() }));
-  await page.goto('/?view=project');
-  await expect(page.getByText('Workspace status is unavailable.', { exact: true })).toBeVisible();
-  await expect(page.getByText('No active run', { exact: true })).toHaveCount(0);
-  failing = false;
-  await page.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Inspect Current work' })).toBeVisible();
+test('settings search finds the canonical CLI destination and back navigation restores overview', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/settings/execution-environments', route => route.fulfill({ json: { environments: [], credentials: [], userId: 'test', machine: 'workstation', account: 'owner', legacy: { sandbox: 'required' } } }));
+  await page.goto('/settings');
+  await page.getByRole('searchbox', { name: 'Find a setting' }).fill('gh');
+  await page.getByRole('link', { name: /Environments/ }).filter({ hasNotText: 'CLI tools' }).click();
+  await expect(page).toHaveURL(/tab=environments/);
+  await page.goBack();
+  await page.getByRole('searchbox', { name: 'Find a setting' }).fill('');
+  await page.getByRole('link', { name: /^Access / }).click();
+  await page.getByRole('link', { name: /^Environments/ }).click();
+  await page.getByRole('link', { name: 'Access', exact: true }).click();
+  await page.getByRole('link', { name: 'All settings', exact: true }).click();
+  await expect(page.getByRole('searchbox', { name: 'Find a setting' })).toHaveValue('');
 });
-test('failed refresh keeps the snapshot but marks its live state unconfirmed', async ({ authenticatedPage: page }) => {
-  await page.clock.install();
-  let failing = false;
-  await page.route('**/api/sessions/desk', route => route.fulfill({ status: failing ? 503 : 200, json: failing ? { error: 'Disconnected' } : desk() }));
-  await page.goto('/?view=project');
-  await page.waitForLoadState('networkidle');
-  await expect(page.locator('.desk-session .desk-state')).toHaveText('Working');
-  failing = true;
-  const response = page.waitForResponse(response => response.url().includes('/sessions/desk') && response.status() === 503);
-  await page.clock.fastForward(30_000); await response;
-  await expect(page.getByText(/Showing a saved snapshot/)).toBeVisible();
-  await expect(page.locator('.desk-session .desk-state')).toHaveText('Status unconfirmed');
+test('mobile Settings selection closes the menu overlay', async ({ authenticatedPage: page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open Octipus launcher' }).click();
+  const launcher = page.getByRole('dialog', { name: 'Octipus launcher' });
+  await launcher.getByRole('searchbox').fill('all settings');
+  await launcher.getByRole('link', { name: 'All settings', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(launcher).toBeHidden();
+  await expect(page.getByRole('searchbox', { name: 'Find a setting' })).toBeVisible();
 });
 test('settings exposes advanced destinations and preserves direct links', async ({ authenticatedPage: page }) => {
   await page.goto('/settings');

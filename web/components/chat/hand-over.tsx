@@ -1,7 +1,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
-import Link from 'next/link';
 import { api } from '@/lib/api';
+import { WorkspaceLink } from '@/components/desktop/session-link';
+import { useLocalWorkspaceId } from '@/lib/workspace-context';
+import { sessionHref } from '@/lib/workspace-links';
 import type { ChatMessageData } from './message-timeline';
 
 const NOTES_LIMIT = 10_000;
@@ -26,16 +28,26 @@ export function todoNotes(request: string, answer: string, link: string): string
 }
 
 /** Turns a conversation into a to-do, a goal or a pipeline without retyping it. */
-export function HandOver({ sessionId, messages, workspaceKind, running, onSend }: {
+export function HandOver({ sessionId, messages, hasOlder, workspaceKind, running, onSend }: {
   sessionId: string;
   messages: ChatMessageData[];
+  /** The chat has messages before these; its first request is read from the server. */
+  hasOlder: boolean;
   workspaceKind?: string;
   running: boolean;
   /** Sends a message in this chat and closes the panel. */
   onSend: (message: string) => void;
 }) {
+  const workspaceId = useLocalWorkspaceId();
   const [kind, setKind] = useState<Kind>('todo');
-  const [request, setRequest] = useState(() => messages.find((m) => m.role === 'user')?.content.trim().slice(0, REQUEST_LIMIT) ?? '');
+  const [edited, setRequest] = useState<string | null>(null);
+  const firstAsked = useQuery({
+    queryKey: ['first-request', workspaceId, sessionId],
+    queryFn: () => api.get<{ messages: Array<{ content: string }> }>(`/sessions/${sessionId}/messages?roles=user&limit=1`),
+    enabled: hasOlder,
+  });
+  const asked = hasOlder ? firstAsked.data?.messages[0] : messages.find((m) => m.role === 'user');
+  const request = edited ?? asked?.content.trim().slice(0, REQUEST_LIMIT) ?? '';
   const [outcome, setOutcome] = useState('');
   const [criteria, setCriteria] = useState('');
   const [template, setTemplate] = useState('');
@@ -56,7 +68,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
       if (kind === 'todo') {
         const task = await api.post<{ id: string }>('/tasks', {
           title: firstLine(request),
-          notes: todoNotes(request, answer, `${window.location.origin}/chat?session=${sessionId}`),
+          notes: todoNotes(request, answer, `${window.location.origin}${sessionHref(sessionId, workspaceId)}`),
         });
         return { text: 'To-do created.', href: `/tasks?task=${task.id}` };
       }
@@ -78,7 +90,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
   if (create.data) {
     return (
       <div role="status" className="space-y-2 text-sm">
-        <p>{create.data.text} <Link href={create.data.href} className="text-primary underline">Open it</Link></p>
+        <p>{create.data.text} <WorkspaceLink href={create.data.href} workspaceId={workspaceId} className="text-primary underline">Open it</WorkspaceLink></p>
         {create.data.warning && <p className="text-error">{create.data.warning}</p>}
       </div>
     );
@@ -105,6 +117,7 @@ export function HandOver({ sessionId, messages, workspaceKind, running, onSend }
       <label className="block">What should be done
         <textarea className={field} rows={4} required maxLength={REQUEST_LIMIT} value={request} onChange={(e) => setRequest(e.target.value)} />
       </label>
+      {hasOlder && firstAsked.error && <p role="alert" className="text-error">This chat’s first request could not be loaded: {firstAsked.error.message}</p>}
       {kind === 'todo' && (
         <p className="text-xs text-on-surface-variant">
           The last answer and a link to this chat go into the notes.{!personal && ' Everyone in this space can read them.'}

@@ -821,6 +821,21 @@
       "group": "workspaces"
     },
     {
+      "method": "GET",
+      "path": "/api/me/workspaces/overview",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/sessions/{id}/workspace",
+      "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/me/needs-you",
+      "group": "workspaces"
+    },
+    {
       "method": "POST",
       "path": "/api/me/workspaces",
       "group": "workspaces"
@@ -844,6 +859,16 @@
       "method": "POST",
       "path": "/api/me/workspaces/{id}/transfer",
       "group": "workspaces"
+    },
+    {
+      "method": "GET",
+      "path": "/api/companion/threads",
+      "group": "companion"
+    },
+    {
+      "method": "POST",
+      "path": "/api/companion/threads/{id}/reviewed",
+      "group": "companion"
     },
     {
       "method": "GET",
@@ -2417,6 +2442,21 @@
     },
     {
       "method": "POST",
+      "path": "/api/agent-packages/export",
+      "group": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent-packages/preview",
+      "group": null
+    },
+    {
+      "method": "POST",
+      "path": "/api/agent-packages/install",
+      "group": null
+    },
+    {
+      "method": "POST",
       "path": "/api/media/images",
       "group": "media"
     },
@@ -3883,6 +3923,16 @@
     {
       "method": "GET",
       "path": "/api/sessions/{id}/distill-nudge",
+      "group": "sessions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/sessions/{id}/self-changes",
+      "group": "sessions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/sessions/{id}/self-changes/{changeId}/undo",
       "group": "sessions"
     },
     {

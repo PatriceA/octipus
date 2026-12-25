@@ -652,6 +652,19 @@ $$;
 
 
 --
+-- Name: unsettle_session(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.unsettle_session() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  NEW.settled_at = NULL;
+  RETURN NEW;
+END $$;
+
+
+--
 -- Name: update_updated_at_column(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1373,6 +1386,7 @@ CREATE TABLE public.companion_goals (
     dependencies jsonb DEFAULT '[]'::jsonb NOT NULL,
     attachments jsonb DEFAULT '[]'::jsonb NOT NULL,
     owner_inputs jsonb DEFAULT '[]'::jsonb NOT NULL,
+    reviewed_at timestamp with time zone,
     CONSTRAINT companion_goals_budget_chk CHECK (((token_budget IS NULL) OR ((token_budget >= 1) AND (token_budget <= 1000000000)))),
     CONSTRAINT companion_goals_priority_chk CHECK (((priority >= 0) AND (priority <= 3))),
     CONSTRAINT companion_goals_protection_chk CHECK (((protection_level >= 1) AND (protection_level <= 4))),
@@ -3231,6 +3245,24 @@ CREATE TABLE public.scan_folders (
 
 
 --
+-- Name: self_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.self_changes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    user_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    kind text NOT NULL,
+    summary text NOT NULL,
+    target_id text NOT NULL,
+    detail jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    undone_at timestamp with time zone,
+    CONSTRAINT self_changes_kind_check CHECK ((kind = ANY (ARRAY['memory_added'::text, 'memory_replaced'::text, 'memory_forgotten'::text, 'instruction_saved'::text, 'instruction_retired'::text, 'persona'::text, 'skill'::text])))
+);
+
+
+--
 -- Name: session_file_products; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3271,6 +3303,8 @@ CREATE TABLE public.sessions (
     room_visibility text,
     protection_level smallint,
     native_conversation jsonb,
+    snoozed_until timestamp with time zone,
+    settled_at timestamp with time zone,
     CONSTRAINT sessions_kind_chk CHECK ((kind = ANY (ARRAY['chat'::text, 'room'::text, 'automation'::text]))),
     CONSTRAINT sessions_protection_level_check CHECK (((protection_level >= 1) AND (protection_level <= 4))),
     CONSTRAINT sessions_room_visibility_chk CHECK ((((kind = 'room'::text) = (room_visibility IS NOT NULL)) AND ((room_visibility IS NULL) OR (room_visibility = ANY (ARRAY['space'::text, 'private'::text])))))
@@ -4946,6 +4980,14 @@ ALTER TABLE ONLY public.scan_folder_files
 
 ALTER TABLE ONLY public.scan_folders
     ADD CONSTRAINT scan_folders_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: self_changes self_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.self_changes
+    ADD CONSTRAINT self_changes_pkey PRIMARY KEY (id);
 
 
 --
@@ -7025,6 +7067,13 @@ CREATE INDEX scan_folders_workspace_idx ON public.scan_folders USING btree (work
 
 
 --
+-- Name: self_changes_session_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX self_changes_session_idx ON public.self_changes USING btree (session_id, created_at);
+
+
+--
 -- Name: session_file_products_cursor_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7610,6 +7659,13 @@ CREATE TRIGGER record_session_file_product AFTER INSERT ON public.agent_events F
 --
 
 CREATE TRIGGER sessions_delete_tool_actions AFTER DELETE ON public.sessions FOR EACH ROW EXECUTE FUNCTION public.delete_session_tool_actions();
+
+
+--
+-- Name: sessions sessions_unsettle; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sessions_unsettle BEFORE UPDATE OF message_count ON public.sessions FOR EACH ROW WHEN ((new.message_count > old.message_count)) EXECUTE FUNCTION public.unsettle_session();
 
 
 --
@@ -9150,6 +9206,22 @@ ALTER TABLE ONLY public.scan_folders
 
 ALTER TABLE ONLY public.scan_folders
     ADD CONSTRAINT scan_folders_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE SET NULL;
+
+
+--
+-- Name: self_changes self_changes_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.self_changes
+    ADD CONSTRAINT self_changes_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: self_changes self_changes_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.self_changes
+    ADD CONSTRAINT self_changes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --

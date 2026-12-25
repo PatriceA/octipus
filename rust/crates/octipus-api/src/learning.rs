@@ -1530,6 +1530,8 @@ async fn file_memory(
     )
     .await
     .map_err(|e| e.to_string())?;
+    let session = job.payload["sessionId"].as_str().unwrap_or_default();
+    crate::self_changes::record_memory(db, &job.user_id, session, &outcomes).await;
     let [one] = outcomes.as_slice() else {
         return Err("Memory judge produced no write outcome".into());
     };

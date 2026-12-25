@@ -1,0 +1,307 @@
+{
+  "observedAt": "now",
+  "total": 14,
+  "sessions": [
+    {
+      "id": "cccccccc-0000-4000-8000-000000000001",
+      "title": "Chat 1",
+      "state": "paused",
+      "activity": "This session is paused.",
+      "outcome": null,
+      "next": "Review the checkpoint when you are ready to continue.",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": null,
+      "events": [
+        {
+          "at": "2026-01-02T01:00:00.000Z",
+          "text": "general run started"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000002",
+      "title": "Chat 2",
+      "state": "needs_you",
+      "activity": "A pending request needs your answer.",
+      "outcome": "Recorded in plan: First",
+      "next": "Open the session to review the request and its impact.",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": "cccccccc-0000-4000-8000-000000000002",
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:00:00.000Z",
+          "text": "general run started"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000003",
+      "title": "Chat 3",
+      "state": "paused",
+      "activity": "The saved pipeline is paused or stopped.",
+      "outcome": "Recorded in plan: First",
+      "next": "Review the checkpoint when you are ready to continue.",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": "cccccccc-0000-4000-8000-000000000003",
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run finished"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000004",
+      "title": "Chat 4",
+      "state": "paused",
+      "activity": "The saved pipeline is paused or stopped.",
+      "outcome": "Recorded in plan: First",
+      "next": "Review the checkpoint when you are ready to continue.",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": "cccccccc-0000-4000-8000-000000000004",
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run failed"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000005",
+      "title": "Chat 5",
+      "state": "blocked",
+      "activity": "The last recorded work needs investigation.",
+      "outcome": "Recorded in plan: First",
+      "next": "Third",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": "cccccccc-0000-4000-8000-000000000005",
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run finished"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000006",
+      "title": "Chat 6",
+      "state": "blocked",
+      "activity": "The last recorded work needs investigation.",
+      "outcome": null,
+      "next": null,
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": null,
+      "events": []
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000007",
+      "title": "Chat 7",
+      "state": "blocked",
+      "activity": "Needs a login",
+      "outcome": null,
+      "next": null,
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run failed"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000008",
+      "title": "Chat 8",
+      "state": "unknown",
+      "activity": "Saved work says running, but no live worker was confirmed.",
+      "outcome": null,
+      "next": null,
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": null,
+      "events": [
+        {
+          "at": "2026-01-02T01:00:00.000Z",
+          "text": "general run started"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000009",
+      "title": "Chat 9",
+      "state": "unknown",
+      "activity": "Saved work says running, but no live worker was confirmed.",
+      "outcome": "Recorded in plan: First",
+      "next": "Third",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": "cccccccc-0000-4000-8000-000000000009",
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": []
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000010",
+      "title": "Chat 10",
+      "state": "paused",
+      "activity": "The last run stopped. Open the session for its reason.",
+      "outcome": "Recorded in plan: First",
+      "next": "Review the checkpoint when you are ready to continue.",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": "cccccccc-0000-4000-8000-000000000010",
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run stopped"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000011",
+      "title": "Chat 11",
+      "state": "updated",
+      "activity": "The last run finished. Its result is in the session.",
+      "outcome": null,
+      "next": null,
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": null,
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run finished"
+        }
+      ]
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000012",
+      "title": "Chat 12",
+      "state": "updated",
+      "activity": "The last run finished. Its result is in the session.",
+      "outcome": null,
+      "next": null,
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": null,
+      "events": []
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000013",
+      "title": "Chat 13",
+      "state": "needs_you",
+      "activity": "A pending request needs your answer.",
+      "outcome": null,
+      "next": "Open the session to review the request and its impact.",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": null,
+      "events": []
+    },
+    {
+      "id": "cccccccc-0000-4000-8000-000000000014",
+      "title": "Chat 14",
+      "state": "unknown",
+      "activity": "Current activity could not be confirmed.",
+      "outcome": null,
+      "next": "Later",
+      "updatedAt": "2026-01-02T00:00:00.000Z",
+      "pipelineId": null,
+      "plan": {
+        "title": "Plan",
+        "revision": 3,
+        "updatedAt": "2026-01-02T00:00:00.000Z",
+        "changes": [
+          {
+            "at": "2026-01-02T00:00:00.000Z",
+            "summary": "Started"
+          }
+        ]
+      },
+      "events": [
+        {
+          "at": "2026-01-02T01:30:00.000Z",
+          "text": "general run finished"
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    "A saved pipeline state is unavailable."
+  ]
+}

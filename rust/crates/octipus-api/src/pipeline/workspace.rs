@@ -58,7 +58,12 @@ pub(crate) fn is_denied_exempt(method: &Method, path: &str) -> bool {
     under(path, "/api/auth")
         || under(path, "/api/health")
         || path == "/api/me/workspaces"
-        || (method == Method::GET && path == "/api/spaces")
+        || (method == Method::GET
+            && (path == "/api/spaces"
+                // Answers about every workspace, whichever is selected.
+                || path == "/api/me/workspaces/overview"
+                || path == "/api/me/needs-you"
+                || under(path, "/api/me/sessions")))
 }
 
 pub(crate) fn is_uuid(s: &str) -> bool {
@@ -408,6 +413,15 @@ mod tests {
         assert!(is_denied_exempt(&Method::POST, "/api/me/workspaces"));
         assert!(is_denied_exempt(&Method::GET, "/api/spaces"));
         assert!(!is_denied_exempt(&Method::POST, "/api/spaces"));
+        for path in [
+            "/api/me/workspaces/overview",
+            "/api/me/needs-you",
+            "/api/me/sessions/0f8fad5b-d9cb-469f-a165-70867728950e/workspace",
+        ] {
+            assert!(is_denied_exempt(&Method::GET, path), "{path}");
+            assert!(!is_denied_exempt(&Method::POST, path), "{path}");
+        }
+        assert!(!is_denied_exempt(&Method::GET, "/api/me/sessionsx"));
         assert!(!is_denied_exempt(&Method::GET, "/api/notifications"));
     }
 

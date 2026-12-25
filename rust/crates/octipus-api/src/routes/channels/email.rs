@@ -148,14 +148,10 @@ impl Config {
     }
 
     /// The live config, when the channel may run (`isEnabled` plus the
-    /// channels and mail modules and `OCTIPUS_CHANNELS`).
+    /// channels and mail modules, `OCTIPUS_CHANNELS` and the policy file).
     async fn live(state: &AppState) -> Option<Self> {
         let native = state.native.as_ref()?;
-        // ponytail: same rule as channels.rs `external_enabled` (private there).
-        let external = state
-            .env()
-            .get("OCTIPUS_CHANNELS")
-            .is_none_or(|v| !v.trim().eq_ignore_ascii_case("off"));
+        let external = super::external_enabled(state.env());
         let modules = crate::routes::tool_registry::enabled_modules(native).await;
         let settings = native.settings().current().await?;
         let cfg = Self::from_service(|k| settings.service.get(k).cloned());

@@ -16,6 +16,8 @@ import { iconDataUrl, iconPngBytes } from './companion-icon';
 import { useGatewayMessages, useGatewayStatus } from './gateway-context';
 import { isDesktop } from './tauri-backend';
 import { notifyDesktop, updateTray } from './tauri-companion';
+import { useTrayRequests } from './tray-requests';
+import { sessionHref } from './workspace-links';
 
 /**
  * The companion outside the chat page. Follows every conversation of the user
@@ -142,7 +144,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
     const notification = new Notification(title, { body, tag, icon });
     notification.onclick = () => {
       window.focus();
-      router.push(sessionId ? `/chat?session=${encodeURIComponent(sessionId)}` : '/chat');
+      router.push(sessionId ? sessionHref(sessionId, null) : '/chat');
       notification.close();
     };
   }, [appearance, router]);
@@ -202,6 +204,7 @@ export function CompanionPresenceProvider({ children }: { children: ReactNode })
 
   useTabIcon(prefs.tabIcon && isAuthenticated ? state : null, appearance, unseen);
   useTray(isAuthenticated ? state : null, appearance, label);
+  useTrayRequests(isAuthenticated);
 
   const requestPermission = useCallback(async () => {
     if (browserPermission() === 'unsupported' || isDesktop()) return browserPermission();

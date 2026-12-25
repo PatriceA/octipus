@@ -395,9 +395,12 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     for t in [&mut got, &mut want] {
         t.iter_mut().for_each(mask_clocks);
     }
+    // Columns added after Node's rows were saved.
+    assert!(got[0]["snoozed_until"].is_null() && got[0]["settled_at"].is_null());
+    let added = ["snoozed_until", "settled_at"];
     assert_eq!(
-        normalize(&got, &labels, &[]),
-        normalize(&want, &labels, &[])
+        normalize(&got, &labels, &added),
+        normalize(&want, &labels, &added)
     );
 
     // The root swarm node: equal, tokens included.

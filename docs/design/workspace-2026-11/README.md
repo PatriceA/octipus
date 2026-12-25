@@ -1,7 +1,7 @@
 # Workspace, navigation, and settings design studies
 
 The approved Project Desk v2 direction is now implemented in the application.
-See [Project Desk and settings](../../WORKSPACE_DESK.md) for the actual data
+See [Project home and settings](../../WORKSPACE_DESK.md) for the actual data
 sources, state meanings, settings destinations, and validation. The standalone
 preview below remains illustrative and isolated from live data.
 

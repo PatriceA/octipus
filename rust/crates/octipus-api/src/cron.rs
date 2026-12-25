@@ -305,7 +305,8 @@ async fn maybe_cleanup_sessions(state: &crate::AppState, now: DateTime<Utc>) {
 /// webchat sessions idle for 7 days (`cleanupOldWebchatSessions`), then,
 /// when `sessions.retentionDays` is above 0, delete sessions idle past it
 /// (`deleteExpired`): never a pinned or supervised one, one with a running
-/// agent, a pending monitor or open channel work. Each candidate is locked,
+/// agent, a pending monitor or open channel work. A snoozed session is idle
+/// only from the end of its snooze. Each candidate is locked,
 /// checked again and deleted in one transaction that also holds settings
 /// writes off until commit. An unreadable or invalid
 /// retention policy deletes nothing. Returns `(archived, deleted)`.
@@ -322,7 +323,7 @@ pub async fn cleanup_sessions(
     let archived: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "UPDATE sessions s SET status = 'completed', completed_at = $1::timestamptz, updated_at = $1::timestamptz \
           WHERE s.status = 'active' AND s.channel_type = 'webchat' AND s.pinned = false \
-            AND {NOT_SUPERVISED} AND s.updated_at < $1::timestamptz - interval '7 days' RETURNING s.id::text"
+            AND {NOT_SUPERVISED} AND greatest(s.updated_at, s.snoozed_until) < $1::timestamptz - interval '7 days' RETURNING s.id::text"
     )))
     .bind(now.to_rfc3339())
     .fetch_all(db)
@@ -351,7 +352,7 @@ pub async fn cleanup_sessions(
     if retention_days > 0 {
         let cutoff = now - chrono::Duration::days(retention_days);
         let expired = format!(
-            "s.pinned = false AND {NOT_SUPERVISED} AND s.updated_at < $1::timestamptz \
+            "s.pinned = false AND {NOT_SUPERVISED} AND greatest(s.updated_at, s.snoozed_until) < $1::timestamptz \
              AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.session_id = s.id AND a.status = 'running') \
              AND NOT EXISTS (SELECT 1 FROM monitors m WHERE m.session_id = s.id AND m.status IN ('armed', 'paused', 'ready', 'delivering')) \
              AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.source = 'channel' AND t.status IN ('open', 'in_progress') AND t.source_ref->>'sessionId' = s.id::text)"

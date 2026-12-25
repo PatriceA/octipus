@@ -40,23 +40,27 @@ Updated 2026-12-24. The table says per item what is built and what is open.
 | A3 schedule gates | Done | Watch probing, `command` checks, closing lines, pause after failures, optional daily limit (`octipus-api/src/schedule_watch.rs`, `schedule_guard.rs`; [HOOKS.md](../HOOKS.md#watch)). A per-task wake gate (`command`/`http`) exists in the background task queue (`octipus-api/src/task_queue.rs:114-200`), unused by schedules |
 | B1 avatar | Built, within what the artwork allows | Beats, blink, per-state motion, lean toward the pointer and an off-screen pause (`web/components/companion/companion-motion.ts`). Not built: moving eyes (they are part of the pictures, so the whole avatar leans) and a custom picture per state (there is no custom picture to extend). Each avatar has one timer instead of a shared clock. Idle CPU not measured |
 | B2 quick-ask panel | Built, tried on Linux only | `web/src-tauri/src/quick_ask.rs`, `web/components/quick-ask/`. Differs from the scope below: the window is opaque, takes the keyboard while you type, and replies are not spoken. Open: a try on Windows and macOS, a configurable shortcut |
-| B3 approvals from the tray | Partial | Animated tray icon (`web/src-tauri/src/companion.rs`), no approvals in its menu; the in-window companion is not always on top |
+| B3 approvals from the tray | Built, without the desk pet | Tray submenu and quick-ask card (`web/lib/pending-requests.ts`, `web/lib/tray-requests.ts`, `web/src-tauri/src/companion.rs`). Not built: the always-on-top desk pet. The menu was tried on Linux under a virtual display only |
 | B4 look-around | Built | `octipus-api/src/companion_supervisor/lookaround.rs`, `web/components/companion/look-around.tsx`. One call with no tools instead of a read-only tool set. Calendar and mail are not read. Not tried with a real model |
-| B5–B6 | Not started | The away digest exists (`web/components/dashboard/away-digest.tsx`) |
+| B5 self-changes and salvage | Built | The chat line with View and Undo (`octipus-api/src/self_changes.rs`), the journal line per closed goal and keeping decisions through consolidation |
+| B6 Companion improvements | Not started | The away digest exists (`web/components/dashboard/away-digest.tsx`) |
 | C1 sign-in to remote MCP servers | Built | `octipus-api/src/mcp_oauth.rs`, `web/components/mcp/sign-in.tsx`. One sign-in per server, not per workspace, because servers belong to the install; it is on the MCP page. Not tried with a real vendor yet |
 | C2 catalog of hosted MCP servers | Built | `src/shared/mcp-catalog.json` (42 entries), `web/components/mcp/catalog.tsx`, weekly probe in `.github/workflows/mcp-catalog.yml`. It ships with Octipus instead of the marketplace repository: it runs no code, so it needs no signature and no release with the marketplace key, and it works offline |
-| C3, C4, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
+| C4 packages, G7 trial | Built, without the marketplace | `octipus-api/src/routes/agent_packages.rs`, `web/components/skills/agent-package.tsx`; [AGENT-PACKAGES.md](../AGENT-PACKAGES.md). Open: publishing through the marketplace with signatures, plugin packages in it |
+| C3, C7 | Not started | Inline UI exists for C3 (`web/components/chat/inline-ui/`); no ICS feed, Discord or Mattermost |
 | C5 request card, secret references | Built | `request_secret` (`octipus-api/src/secret_requests.rs`, `web/components/secret-request-form.tsx`; [AUTHENTICATED-CONNECTIONS.md](../AUTHENTICATED-CONNECTIONS.md#an-agent-asks-for-a-key)). 1Password and Bitwarden references: `octipus-api/src/secret_refs.rs` ([how to](../AUTHENTICATED-CONNECTIONS.md#keep-the-value-in-1password-or-bitwarden)). The tools `op` and `bws` are not in the Docker image, and no real account was tried yet |
 | C6 links and Try skill | Web part done | `/chat?new=1&prompt=&skill=` and a Try skill button (`web/lib/prompt-link.ts`). Open: the `octipus://` address of the desktop app, `role` and `workspace` in a link, `example-prompt:` in skills (needs a column in `skills`) |
-| D1 "Needs you" and lifecycle | Partial | Pin (`migration 0120_session_pinned.sql`) and a "Needs you" status (`web/components/chat/session-list.tsx:25`); no snooze, settle or shared list |
+| D1 "Needs you" and lifecycle | Partial | One list for Today, the bell and the tray (`GET /api/me/needs-you`, the project home's grouping). Keep, snooze and settle in the session list; idle sessions settle after 7 days. Not built: settling on a merged PR (no link from a session to a PR) and the optional per-project settle actions |
 | D2, D3 | Not started | Plan-usage meters still zai and Moonshot only (`octipus-api/src/routes/models_cli.rs`); a side question exists (`gateway/handlers/side_question.rs`) |
-| E1, E2, E3, E5 | Not started | |
+| E2 managed policy | Built | `octipus-api/src/policy.rs`, `octi policy check`; [POLICY.md](../POLICY.md). Locks settings, turns off chat bots and browser tools, caps vendor CLIs' permission mode. No relay switch |
+| E1, E3, E5 | Not started | |
 | E4 report a problem | Done | Account menu → draft issue, redacted and editable, submitted by the person on GitHub (`web/components/report-problem.tsx`, `web/lib/problem-report.ts`) |
 | F2 Codex app-server | Live messages done; limits, login and the end of `codex exec` open | `octipus-tools/src/cli_agent/codex_app.rs`; what is left is in [steering v2](steering-v2-2026-11.md), S3 |
-| F3 generic ACP adapter | Built, with one agent | `octipus-tools/src/cli_agent/acp.rs`: session, resume, model and effort, tokens, live messages, permission answers. Differs from the scope below: a request for a tool that is not from Octipus is refused, not shown as an approval, because the agents run without native tools. Open: Cursor, Copilot, OpenCode; a version check at start |
+| F3 generic ACP adapter | Built, with two agents | `octipus-tools/src/cli_agent/acp.rs`: session, resume, model and effort, tokens, live messages, permission answers. Differs from the scope below: a request for a tool that is not from Octipus is refused, not shown as an approval, because the agents run without native tools. Copilot added 2026-12-25: live messages (`_session/steering`), `session/load`, only Octipus tools; tested against a local model provider, not a subscription. Open: Cursor, OpenCode; a version check at start |
 | F4 Antigravity on ACP | Built, off by default | `OCTIPUS_ANTIGRAVITY_TRANSPORT=acp`. `agy` 1.6.3 ends every tool call after 3 minutes over ACP, with no setting against it, so stream-json stays the default and step 6 waits. The sign-in picker (step 4) is built: Google account, Gemini API key, Google Cloud. Open: a run with a real Google account |
 | F5 shared logins | Built, except the optional sign-in per person | `web/lib/subscription-login.ts`, `web/components/models/subscription-login.tsx`, notes in the My models form. The Claude token path with a second account is still untested |
 | F6 Claude on the CLI | Done (unchanged) | `claude -p … --output-format stream-json` (`args.rs:628-632`) |
+| F9 CLI as Companion model | Built | Every adapter with `octipus_tools_only` (Antigravity, Copilot, Muse Code, Grok Build): `companion_capable` in `octipus-tools/src/cli_agent/worker.rs`, used by the binding (`routes/companion.rs`), the run (`agent_host.rs`) and the web picker (`src/shared/cli-capabilities.ts`). Open: a live run on each CLI |
 | F7, F8 | Built | Info button and warning on Models, warning on Users, same-login note on Topics, `docs/CLI-AGENTS.md`. The setup wizard asks for no CLI login, so the link is in `docs/ONBOARDING.md`. Personal rows show the note in the add form only |
 | G1 proposed schedules | Done | `propose_schedule` in `octipus-tools/src/scheduling.rs` stores the offer switched off; the card is `web/components/chat/schedule-proposal.tsx`. The tool permission `propose` turns offers off |
 | G2 first real task | Done | `src/shared/onboarding/first-tasks.ts`, offered at the end of the guide as chat drafts |
@@ -795,6 +799,72 @@ and Python Agent SDKs cannot run in the Rust backend anyway; their docs remain
 the reference for the control requests (`interrupt`, `priority`,
 `set_model`) that the raw protocol leaves undocumented.
 
+### F9. CLIs with Octipus tools only as the Companion model
+
+Decided 2026-12-25: every CLI adapter that runs with Octipus tools only may be
+the Companion model. Today these are Antigravity, Muse Code and Grok Build
+(`octipus_tools_only: true` in the adapter table,
+`octipus-tools/src/cli_agent/worker.rs`).
+
+**Until now** every CLI model was refused:
+- when it is bound: `is_controller_model` required `provider != "cli"`
+  (`octipus-api/src/routes/companion.rs`);
+- when Companion runs: "The Companion supervisor requires an API or local text
+  model" (`octipus-api/src/agent_host.rs`);
+- in the web picker: `canSupervise` excluded `provider === 'cli'`
+  (`web/components/companion/supervision-settings.tsx`).
+
+The reason holds for the other CLIs. Companion's restricted toolbox can be
+enforced only when every tool call goes through Octipus, and Claude Code,
+Codex, Vibe, GLM and Kimi bring their own shell and file tools.
+
+**Why these qualify:**
+- **Muse Code:** `run.toolset` lists only the bridge tools; Muse's approvals
+  are off; its workspace is an empty directory.
+- **Antigravity:** the private `octipus-managed` agent has `tools: []` in both
+  transports; over ACP a request for a tool that is not from Octipus ends the
+  run.
+- **Grok Build:** marked the same way in the adapter table.
+
+**The toolbox holds on a CLI as well.** The Companion turn's tool list is
+filtered to its controller toolbox before the model sees it
+(`octipus-agent/src/service/compose.rs`). The CLI bridge offers exactly that
+list, and refuses any other name with `TOOL_NOT_REGISTERED_FOR_AGENT`
+(`octipus-tools/src/cli_agent/bridge.rs`). Approvals resolve as on the native
+path (`attended` falls back to the root, `octipus-tools/src/middleware.rs`).
+
+**Change:**
+
+1. **One rule, in the shared crate:** a CLI row may be the Companion model when
+   its adapter is `octipus_tools_only`. It must also serve text and not be a
+   reasoner, but `supports_tools` is not required: it describes API function
+   calling, and CLI rows are saved with it off.
+2. **Applied in all three places:**
+   - the binding check;
+   - the run-time check;
+   - the web picker, through the model patterns of those adapters in
+     `src/shared/cli-capabilities.ts`.
+
+   A Rust test keeps the patterns in step with the adapter table.
+3. **Refusals.** Other CLIs are refused with a message naming the CLIs that
+   are allowed.
+4. **Maintenance stays on API or local models.** It runs in the maintenance
+   runtime with host access.
+5. **Budgets.** The turn's token budget and iteration limit apply as for any
+   Companion turn, and usage reported by the CLI counts toward them.
+6. **Picker note.** CLI choices are labelled "runs with Octipus tools only".
+   The picker says that background check-ins draw on that CLI's login, which
+   is install-wide (see F5).
+7. **Docs.** `docs/COMPANION-SUPERVISION.md` says which CLIs qualify and why.
+
+**Acceptance:**
+- Binding an Antigravity, Muse Code or Grok Build row succeeds; Claude Code,
+  Codex, Vibe, GLM and Kimi rows are refused with the new message.
+- A supervisor turn on such a row is offered only the controller toolbox.
+- Maintenance on a CLI row is still refused.
+
+Effort: low–medium.
+
 ---
 
 ## G. From Hermes Agent (checked 2026-11-28)
@@ -981,7 +1051,8 @@ extensions they need are in their own plan:
    promote actions.
 4. **Runtimes:** F2 (with steering S3), then F3, then F4.
 5. **Connectors:** C1, C2, C5.
-6. **Companion:** B1, B2, B4, B5, then B3.
+6. **Companion:** F9 (CLIs with Octipus tools only as the Companion model), B1,
+   B2, B4, B5, then B3.
 7. **Packages and business:** C4 with G7, E2, E3; E1 after an owner decision.
 8. **Later:** C3, D1, D2, D3, B6, C7, G5, G6.
 

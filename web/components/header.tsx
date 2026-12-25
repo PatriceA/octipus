@@ -19,6 +19,8 @@ import { useWorkspaceId } from '@/lib/workspace-context';
 import { usePageOn } from '@/lib/modules';
 import { openQuickAddTodo } from './todos/quick-add-dialog';
 import { localDay } from './todos/model';
+import { useNeedsYou } from '@/lib/needs-you';
+import { NeedsYouList } from './needs-you-list';
 import { Portal } from './ui/portal';
 
 interface SearchResult {
@@ -98,6 +100,12 @@ export function Header() {
   const fetchNotifications = useCallback(() => {
     refetchNotifications();
   }, [refetchNotifications]);
+  const needsYou = useNeedsYou();
+  const waiting = needsYou.data?.items ?? [];
+  const badge = [
+    waiting.length > 0 && `${waiting.length} ${waiting.length === 1 ? 'needs' : 'need'} you`,
+    unreadCount > 0 && `${unreadCount} unread`,
+  ].filter(Boolean).join(', ');
 
   // Seed local notification state from each server fetch. Local state is
   // mutated in place by pushed events and mark-read actions between fetches;
@@ -328,14 +336,16 @@ export function Header() {
 
         <div className="relative" ref={notifRef}>
           <button
-            onClick={() => { setIsNotifOpen(!isNotifOpen); if (!isNotifOpen) fetchNotifications(); }}
-            aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+            onClick={() => { setIsNotifOpen(!isNotifOpen); if (!isNotifOpen) { fetchNotifications(); void needsYou.refetch(); } }}
+            aria-label={`Notifications${badge ? ` (${badge})` : ''}`}
             className="relative p-1.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded-lg transition-colors cursor-pointer"
           >
             <Bell className="w-4 h-4" />
-            {unreadCount > 0 && (
-              <span className="absolute top-0.5 right-0.5 min-w-[15px] h-3.5 bg-primary text-on-primary text-[9px] font-bold rounded-lg flex items-center justify-center px-1 leading-none">
-                {unreadCount > 99 ? '99+' : unreadCount}
+            {badge && (
+              // What waits for you counts before what is only unread.
+              <span className={cn('absolute top-0.5 right-0.5 min-w-[15px] h-3.5 text-[9px] font-bold rounded-lg flex items-center justify-center px-1 leading-none',
+                waiting.length > 0 ? 'bg-error text-on-error' : 'bg-primary text-on-primary')}>
+                {(waiting.length || unreadCount) > 99 ? '99+' : waiting.length || unreadCount}
               </span>
             )}
           </button>
@@ -354,6 +364,12 @@ export function Header() {
                 )}
               </div>
               <div className="overflow-y-auto flex-1">
+                {waiting.length > 0 && (
+                  <section aria-label="Needs you" className="border-b border-outline-variant/60">
+                    <p className="section-label px-3 pt-2 text-[10px]">needs you</p>
+                    <NeedsYouList items={waiting} onOpen={() => setIsNotifOpen(false)} />
+                  </section>
+                )}
                 {notifications.length === 0 ? (
                   <div className="px-3 py-8 text-center text-[12px] text-on-surface-variant">
                     -- no notifications --

@@ -16,6 +16,7 @@ pub mod acp;
 pub mod agent_run;
 pub mod args;
 pub mod bridge;
+pub mod cap;
 pub mod codex_app;
 pub mod codex_context;
 pub mod command;

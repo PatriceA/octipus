@@ -31,7 +31,7 @@ const PROVIDERS: [(&str, &str); 10] = [
     ("meta", "meta_api_key"),
 ];
 
-const CLI: [(&str, &str, &str, &str); 8] = [
+const CLI: [(&str, &str, &str, &str); 9] = [
     (
         "Claude Code",
         "cli/claude",
@@ -43,6 +43,12 @@ const CLI: [(&str, &str, &str, &str); 8] = [
         "cli/antigravity",
         "cliModels.antigravityCli.binaryPath",
         "agy",
+    ),
+    (
+        "Copilot",
+        "cli/copilot",
+        "cliModels.copilotCli.binaryPath",
+        "copilot",
     ),
     (
         "Codex CLI",

@@ -12,11 +12,13 @@ import { antigravitySignIn } from '@/lib/subscription-login';
 import { Portal } from '@/components/ui/portal';
 import type { CLITool, Model } from '@/lib/types/models';
 
-type CliKind = 'claude' | 'antigravity' | 'codex' | 'vibe' | 'muse' | 'glm' | 'kimi' | 'grok' | null;
+type CliKind = 'claude' | 'antigravity' | 'codex' | 'vibe' | 'muse' | 'glm' | 'kimi' | 'grok' | 'copilot' | null;
 
 function fallbackCliKind(modelId: string): CliKind {
   const id = modelId.toLowerCase();
   if (id.startsWith('cli/grok')) return 'grok';
+  // Before the model names below: a Copilot model id may name any of them.
+  if (id.startsWith('cli/copilot') || id.startsWith('cli/github-copilot')) return 'copilot';
   if (id.includes('claude')) return 'claude';
   if (id.includes('antigravity') || id.includes('agy') || id.includes('gemini')) return 'antigravity';
   if (id.includes('codex')) return 'codex';
@@ -41,6 +43,7 @@ function cliKindForTool(tool: CLITool | undefined, modelId: string): CliKind {
     case 'zai': return 'glm';
     case 'moonshot': return 'kimi';
     case 'grok': return 'grok';
+    case 'github': return 'copilot';
     default: return fallbackCliKind(modelId);
   }
 }
@@ -133,7 +136,7 @@ export function EditModelModal({ model, onClose, onSave, loading }: EditModelMod
   const supportsModelOverride = cliKind !== 'vibe';
   const supportsApiKeyInheritance = cliKind !== 'glm' && cliKind !== 'kimi';
   // Managed Muse, Grok and Antigravity runs use only Octipus tools and approvals.
-  const supportsPermissionMode = cliKind !== 'muse' && cliKind !== 'grok' && cliKind !== 'antigravity';
+  const supportsPermissionMode = cliKind !== 'muse' && cliKind !== 'grok' && cliKind !== 'antigravity' && cliKind !== 'copilot';
   const preservedNativePermission = formData.cliPermissionMode && !SHARED_PERMISSION_MODES.has(formData.cliPermissionMode)
     ? formData.cliPermissionMode
     : null;
@@ -642,9 +645,9 @@ export function EditModelModal({ model, onClose, onSave, loading }: EditModelMod
                 <p className="text-xs text-on-surface-variant mt-1">
                   Octipus translates this level to the CLI&apos;s native permission controls.
                 </p>
-              </div> : cliKind === 'grok' || cliKind === 'antigravity' ? (
+              </div> : cliKind === 'grok' || cliKind === 'antigravity' || cliKind === 'copilot' ? (
                 <p className="text-sm text-on-surface-variant">
-                  {cliKind === 'grok' ? 'Grok Build' : 'Antigravity'} uses this session’s Octipus tools and approvals. Access is managed in Environments &amp; Access.
+                  {cliKind === 'grok' ? 'Grok Build' : cliKind === 'copilot' ? 'Copilot' : 'Antigravity'} uses this session’s Octipus tools and approvals. Access is managed in Environments &amp; Access.
                 </p>
               ) : (
                 <p className="text-xs text-on-surface-variant">

@@ -226,12 +226,57 @@ labels reflect blast radius, not contract guarantees.
 
 ### Added
 
+- **Managed policy file.** An operator can lock settings and turn off the chat
+  bots or the browser tools, and cap the permission mode of vendor CLIs, with
+  `/etc/octipus/policy.toml`; nobody can lift these from inside Octipus. Check a
+  file with `octi policy check`. See
+  [Managed policy file](docs/POLICY.md).
+
+- **A workspace opens as a project.** A personal workspace other than your default
+  one now opens on its project home: the Companion conversation, and your goals
+  and chats grouped by what they need, such as Needs you, Working and Ready for
+  review. On a phone these are two tabs. Mark a goal reviewed once you have seen
+  its result. With Companion off, one card sets it up and the list still works.
+  It replaces the Project desk with its state filters and session inspector. See
+  [Project home](docs/WORKSPACE_DESK.md#project-home).
+
+- **Switch workspaces quickly.** The workspace button lists the workspaces you used
+  last first, with how many threads need you or are working in each, and shows a
+  number when something needs you elsewhere. Ctrl+Shift+O (Cmd+Shift+O on Mac)
+  opens it with the search ready, and the launcher finds workspaces by name. A
+  link or request from another workspace now opens there and says that it switched;
+  one you cannot open says so. The Activity page still lists the notifications of
+  the selected workspace. Text you did not send on the project home stays with its
+  workspace, and sending a message again does not run it twice, also when the
+  connection was lost after you left the page. For integrators:
+  `GET /api/me/workspaces/overview`, `GET /api/me/sessions/:id/workspace`,
+  `?workspace=all` to list notifications and to mark them read, and `workspaceId`
+  and `workspaceName` on notifications, permission requests, approvals and push
+  messages. See
+  [Switching workspaces](docs/WORKSPACE_DESK.md#switching-workspaces).
+
+- **Agent packages.** Share a persona, roles, skills, the connectors they need,
+  repeating tasks and sample tasks as one file, under Skills → Packages. You
+  review all of it before installing; schedules arrive switched off, connectors
+  are never added for you, and no memory or keys are included. See
+  [Agent packages](docs/AGENT-PACKAGES.md).
+
+- **What a turn changed, with Undo.** When a turn saves or changes a memory, a
+  standing instruction, the persona or a skill, the conversation now says so in
+  one line, with View and Undo. Undo leaves alone anything that has changed
+  again since. See [docs/RAG.md](docs/RAG.md#seeing-and-undoing-changes).
+
 - **Companion suggestions.** Turn on look-around on the Companion page and twice a
   day your Companion model proposes up to five things to ask it, from your open
   goals, to-dos and recent conversation titles. They appear on Today; one click
   sends the request shown, or drops it for good. It is off by default. See
   [docs/COMPANION-SUPERVISION.md](docs/COMPANION-SUPERVISION.md#look-around-suggestions).
 
+- **Answer approvals without opening the window.** The desktop tray menu lists
+  what is waiting for you, and the quick-ask panel shows one request, with
+  Approve and Deny. Approve is offered only where the whole request is on
+  screen; anything longer opens in the app. See
+  [docs/DESKTOP.md](docs/DESKTOP.md).
 - **The companion moves with what it is doing.** It hops when work is done,
   shakes when something was interrupted, tilts when it needs you and bobs while
   it works. It leans toward the pointer in the appearance preview and the setup
@@ -404,6 +449,10 @@ labels reflect blast radius, not contract guarantees.
 - **Attached documents and recordings arrive as text.** The model gets the text
   of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
   your message. Before, it was told that the file is binary.
+- **Decisions stay, and closed goals are written down.** Consolidating lesson
+  notes no longer rewrites away or expires a line saying something was
+  decided, approved or rejected. Each completed or cancelled Companion goal
+  adds one line to today's daily note.
 
 - **The terminal app asks how sensitive an attached image is.** While protection
   levels are on, a picker opens when you send the message and says which model
@@ -411,6 +460,25 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- Markdown code blocks, file diffs, and chat tool output use readable colors in light and dark mode.
+- Onboarding uses a light canvas in light mode, with clearer setup choices and a visible primary action.
+
+- On a phone, a permission or approval request shows what it asks above its
+  buttons; the buttons covered the text.
+
+- Signing in with another account in the same tab no longer shows the
+  notifications and counts of the one before.
+
+- **A message to Companion is no longer lost or done twice.** When a turn was
+  refused or failed, the box was emptied and nothing was said. Now the text comes
+  back with the reason, and sending it again after a lost connection does not run it
+  twice. `POST /api/chat` tells a turn that did not succeed with `outcome` and
+  `notStarted`, and a turn goes on when its client is gone.
+- **A private Companion briefing no longer shows its session as working.**
+
+- **Switching a schedule back on no longer runs it at once.** A repeating
+  schedule that was off past its time, also a proposed one accepted late, waits
+  for its next time instead of running the missed one.
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
 
 - **Results of subagents are no longer lost when an agent answers too early.** An
@@ -553,6 +621,20 @@ labels reflect blast radius, not contract guarantees.
 
 - The Docker image can read the text of PDFs: it now has `pdftotext`. An install
   without it says so, instead of calling every PDF a scan.
+- **Copying works when Octipus is opened over plain http**, for example at a LAN
+  address. Copy on code blocks, the pairing code, API tokens, invite links and
+  other copy buttons did nothing there, without a word. A code block now says
+  "Could not copy" when the browser refuses.
+
+- **Long chats open quickly in the web and desktop app.** They load their newest
+  100 messages, and older ones when you scroll up. Before, up to 10,000 messages
+  were loaded at once and again at every refresh, and a longer chat did not show
+  its newest messages.
+
+- **An unsent message survives a reload** in the web and desktop app, per chat, on
+  this device. Signing out removes it. Attached files are not kept.
+
+- Each answer in the web chat has a **Copy** button for all of it, as Markdown.
 
 ### Rust port
 

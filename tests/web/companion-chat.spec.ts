@@ -84,7 +84,8 @@ test('delayed initial workspace resolution preserves an explicit Companion outsi
     ] });
   });
   await page.goto(`/chat?session=${controller}`);
-  await expect(page.locator(`[data-chat-session="${controller}"]`)).toBeVisible();
+  // The session may be in another workspace: nothing opens before that is known.
+  await expect(page.getByRole('main', { name: 'Page content' })).toHaveText('Opening…');
   expect(historyScopes).toEqual([]);
   resolveWorkspace();
   await expect(page.getByText('Companion history restored', { exact: true })).toBeVisible();

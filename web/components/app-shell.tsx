@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { loginPathReturningTo } from '../../src/shared/return-to';
+import { useHomeView } from '@/hooks/useHomeView';
 import { useAuth } from '@/lib/auth-context';
 import { isPublicPath } from '@/lib/public-routes';
 import { cn } from '@/lib/utils';
@@ -15,6 +16,7 @@ import { ImpersonationBanner } from './impersonation-banner';
 import { ModuleGate } from './module-gate';
 import { QuickAskOpener } from './quick-ask/opener';
 import { SpendBudgetBanner } from './spend-budget-banner';
+import { WorkspaceGate } from './workspace-gate';
 import { WorkspaceBanner } from './workspace-banner';
 import { QuickAddTodo } from './todos/quick-add-dialog';
 import { TimezoneSync } from './todos/timezone-sync';
@@ -30,7 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const params = useSearchParams();
   const search = params.toString();
-  const desktopHome = pathname === '/' && params.get('view') !== 'project' && hash !== '#budgets';
+  const { onDesktop: desktopHome, onProjectHome } = useHomeView();
   const { isAuthenticated, isLoading, user } = useAuth();
   const isPublicRoute = isPublicPath(pathname);
 
@@ -63,7 +65,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   if (pathname === '/onboarding' || pathname === '/link-account') return <>{children}</>;
   const fullBleed = desktopHome || isFullBleedPage(pathname);
 
-  const page = (
+  const page = <WorkspaceGate>
     <main
       tabIndex={pathname === '/chat' ? undefined : 0}
       aria-label="Page content"
@@ -86,7 +88,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       )}
     </main>
-  );
+  </WorkspaceGate>;
 
   const shell = (
     <div className="workspace-shell flex h-dvh flex-col overflow-hidden font-sans text-on-surface">
@@ -103,14 +105,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {!fullBleed && <GlobalPermissionBanner />}
       </div>
       <WorkspaceDock />
-      <DesktopCompanion />
+      {/* The project home has the conversation itself. */}
+      {!onProjectHome && <DesktopCompanion />}
       {/* Q opens quick capture from any page. */}
       <QuickAddTodo />
       <TimezoneSync />
       <QuickAskOpener />
     </div>
   );
-  return <ChatMemoryProvider key={user?.id}>
+  return <ChatMemoryProvider key={user?.id} userId={user?.id}>
     <DesktopPanesProvider>{shell}</DesktopPanesProvider>
   </ChatMemoryProvider>;
 }

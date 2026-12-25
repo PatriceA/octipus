@@ -30,6 +30,9 @@ use crate::AppState;
 use crate::companion_repo::incidents;
 use crate::host_schema::{self as z, Field, Issue, Parsed, S};
 use crate::pipeline::{Failure, Principal, Reply, Workspace};
+use crate::routes::notes_write;
+
+pub(crate) mod threads;
 
 type Tx<'a> = Transaction<'a, Postgres>;
 
@@ -589,6 +592,15 @@ fn row(text: &str) -> R<Value> {
         .map_err(|e| internal(&e.to_string()))
 }
 
+/// A goal's row. When its results were reviewed is the thread list's.
+fn goal_row(text: &str) -> R<Value> {
+    let mut g = row(text)?;
+    if let Some(g) = g.as_object_mut() {
+        g.remove("reviewedAt");
+    }
+    Ok(g)
+}
+
 fn rows(texts: &[String]) -> R<Vec<Value>> {
     texts.iter().map(|t| row(t)).collect()
 }
@@ -681,7 +693,7 @@ async fn goal(tx: &mut Tx<'_>, s: &Scope, id: &str, lock: bool) -> R<Value> {
         .fetch_optional(&mut **tx)
         .await?;
     match found {
-        Some(t) => row(&t),
+        Some(t) => goal_row(&t),
         None => Err(fail("not_found", "Companion goal not found")),
     }
 }
@@ -732,7 +744,7 @@ async fn protect(tx: &mut Tx<'_>, s: &Scope, id: &str) -> R<Value> {
     .bind(&s.ws)
     .fetch_one(&mut **tx)
     .await?;
-    row(&t)
+    goal_row(&t)
 }
 
 /// `readSettings` (after `assertScope`).
@@ -1096,11 +1108,16 @@ async fn controller_model(db: &sqlx::PgPool, user: &str, name: &str) -> R<String
         octipus_models::resolve::resolve_by_name(&registry, &|_| false, who, user, name).await?;
     match row {
         Some(r) if is_controller_model(&r) => Ok(r.name),
-        _ => Err(fail(
-            "conflict",
-            "Choose an API or local text model with tools for the supervisor. Project sessions use your topic routing.",
-        )),
+        _ => Err(fail("conflict", &controller_model_refusal())),
     }
+}
+
+/// Why a model cannot be the supervisor: which models can.
+pub(crate) fn controller_model_refusal() -> String {
+    format!(
+        "Choose an API or local text model with tools, or a CLI that runs with Octipus tools only ({}), for the supervisor. Project sessions use your topic routing.",
+        octipus_tools::cli_agent::worker::companion_capable_names()
+    )
 }
 
 /// [`controller_model`] for a tool: the row name, or Node's message.
@@ -1126,7 +1143,10 @@ static NOT_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 static REASONER: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?i-u)reasoner|thinking").ok());
 
-/// `isCompanionControllerModel` (with `canServeText`).
+/// `isCompanionControllerModel` (with `canServeText`). A CLI qualifies only
+/// when every action of its runs goes through Octipus tools
+/// ([`octipus_tools::cli_agent::worker::companion_capable`]); its row's
+/// `supports_tools` describes API function calling, which a CLI row leaves off.
 fn is_controller_model(r: &octipus_models::registry::ModelConfigRow) -> bool {
     let text_topic = |t: &str| {
         let kind_text = ["build", "everyday", "verify", "research", "background"];
@@ -1139,7 +1159,11 @@ fn is_controller_model(r: &octipus_models::registry::ModelConfigRow) -> bool {
     let hit = |re: &Option<Regex>| re.as_ref().is_none_or(|re| re.is_match(&r.model_id));
     let serves_text =
         !hit(&NOT_TEXT) && (topics.is_empty() || topics.iter().any(|t| text_topic(t)));
-    r.provider != "cli" && r.supports_tools && serves_text && !hit(&REASONER)
+    let text = serves_text && !hit(&REASONER);
+    if r.provider == "cli" {
+        return text && octipus_tools::cli_agent::worker::companion_capable(&r.model_id);
+    }
+    r.supports_tools && text
 }
 
 /// `GET /companion/goals`: up to 50, most important and newest first.
@@ -1229,7 +1253,7 @@ pub(crate) async fn create_goal(
             .bind(st(&data, "requestKey"))
             .fetch_one(&mut *tx)
             .await?;
-            let existing = row(&t)?;
+            let existing = goal_row(&t)?;
             // Mutable priority is excluded: a retry must not undo later prioritization.
             let differs = [
                 "title",
@@ -1313,7 +1337,7 @@ pub(crate) async fn create_goal(
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
-        row(&t)
+        goal_row(&t)
     }
     .await)
 }
@@ -1512,7 +1536,7 @@ pub(crate) async fn update_goal(
         .bind(data.get("evidence").map(Value::to_string))
         .fetch_one(&mut *tx)
         .await?;
-        let updated = row(&t)?;
+        let updated = goal_row(&t)?;
         if terminal(&updated) {
             sqlx::query(
                 "UPDATE companion_session_links SET active = false, released_at = now()
@@ -1530,9 +1554,44 @@ pub(crate) async fn update_goal(
             .await?;
         }
         tx.commit().await?;
+        if terminal(&updated) {
+            journal_closed_goal(&state, &s, &updated).await;
+        }
         Ok(updated)
     }
     .await)
+}
+
+/// The closed goal's line in today's daily note, written by code: no model
+/// words it. A goal carrying a protection level or flow label is not named.
+/// A failure is logged; the goal stays closed.
+async fn journal_closed_goal(state: &AppState, s: &Scope, goal: &Value) {
+    let marked = goal["flowLabel"].as_object().is_some_and(|labels| {
+        ["private", "secret", "suspicious"]
+            .iter()
+            .any(|label| labels.contains_key(*label))
+    });
+    let title: String = if marked || int_of(goal, "protectionLevel") > 1 {
+        "(protected goal)".to_owned()
+    } else {
+        let words: Vec<&str> = st(goal, "title").split_whitespace().collect();
+        words.join(" ").chars().take(200).collect()
+    };
+    let line = format!("Companion goal {}: {title}", st(goal, "state"));
+    let Ok(db) = state.db() else { return };
+    let Some(day) = notes_write::normalize_day(None) else {
+        return;
+    };
+    let scope = notes_write::Scope {
+        user: &s.user,
+        ws: Some(&s.ws),
+    };
+    match notes_write::capture_line(db, scope, &day, &line, false).await {
+        Ok(notes_write::Captured::Note(_)) => {}
+        // An archived or refused daily note is the owner's choice.
+        Ok(_) => tracing::debug!("The day's note did not take the goal's journal line"),
+        Err(error) => tracing::warn!(?error, "A closed goal was not written to the daily note"),
+    }
 }
 
 async fn validate_completion(
@@ -1827,7 +1886,7 @@ pub(crate) async fn authorize(
         .fetch_one(&mut *tx)
         .await?;
             tx.commit().await?;
-            row(&t)
+            goal_row(&t)
         }
         .await,
     )
@@ -2910,6 +2969,55 @@ async fn pause_owned_session(state: &AppState, scope: &Scope, session: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn model(
+        provider: &str,
+        model_id: &str,
+        tools: bool,
+        topics: &[&str],
+    ) -> octipus_models::registry::ModelConfigRow {
+        octipus_models::registry::ModelConfigRow {
+            supports_tools: tools,
+            topics: Some(topics.iter().map(|t| (*t).to_owned()).collect()),
+            ..crate::agent_host::raw_row(provider, model_id)
+        }
+    }
+
+    #[test]
+    fn a_cli_supervises_only_with_octipus_tools_only() {
+        // CLI rows from Models → Detected CLI Tools: no API tools, coding/review.
+        let cli = |id| model("cli", id, false, &["coding", "review"]);
+        for id in ["cli/antigravity", "cli/muse", "cli/grok-build"] {
+            assert!(is_controller_model(&cli(id)), "{id}");
+        }
+        for id in ["cli/claude", "cli/codex", "cli/vibe", "cli/glm", "cli/kimi"] {
+            assert!(!is_controller_model(&cli(id)), "{id}");
+        }
+        // A tools-only CLI bound only to a non-text lane is no supervisor.
+        assert!(!is_controller_model(&model(
+            "cli",
+            "cli/muse",
+            false,
+            &["image"]
+        )));
+        // API rows keep their rule: tools, text, no reasoner.
+        assert!(is_controller_model(&model("openai", "gpt-ctrl", true, &[])));
+        assert!(!is_controller_model(&model(
+            "openai",
+            "gpt-plain",
+            false,
+            &[]
+        )));
+        assert!(!is_controller_model(&model(
+            "openai",
+            "deepseek-reasoner",
+            true,
+            &[]
+        )));
+        assert!(
+            controller_model_refusal().contains("Antigravity, Copilot, Muse Code or Grok Build")
+        );
+    }
 
     #[test]
     fn settings_limits_defaults_and_invalid_types() {

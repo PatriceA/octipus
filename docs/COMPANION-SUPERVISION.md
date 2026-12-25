@@ -4,10 +4,14 @@ Companion accepts outcomes, starts or adopts project sessions, monitors committe
 
 Companion chat is optional. Open it from the highlighted card above the chat session list or from the Companion page. Its header identifies the coordinator, fixed model and supervision status; regular sessions remain available for direct work. The saved controller identity determines the distinction, independently of its title or pin.
 
+In a workspace other than your default one, the conversation is also on the [project home](WORKSPACE_DESK.md#project-home), next to your goals and chats grouped by what they need. With Companion off, that page offers the shortest start: choose a model, then **Coordinate**.
+
 ## Start using it
 
 1. Open **Companion** in a personal workspace. Create a goal with its original request, desired outcome and acceptance criteria, or adopt existing work.
-2. Choose a tool-capable API or local model under **Models → Companion model** (also available under **Companion → Background supervision**). This is a fixed General-role binding, independent of topic assignments. Enable observation, coordination or repair. Project sessions Companion starts have no model of their own: like any session you start, each turn takes its model from your topic routing (**Models**), so a model you only use for testing is never chosen unless a topic lane points to it. If you change a lane, an ongoing session picks up the new model on its next turn with the conversation so far. The controller and scoped maintenance sessions run on the Companion model, an API or local model, so their restricted tool boundary can be enforced.
+2. Choose a tool-capable API or local model, or a CLI that runs with Octipus tools only (Antigravity, Copilot, Muse Code or Grok Build), under **Models → Companion model** (also available under **Companion → Background supervision**). This is a fixed General-role binding, independent of topic assignments. Enable observation, coordination or repair. Project sessions Companion starts have no model of their own: like any session you start, each turn takes its model from your topic routing (**Models**), so a model you only use for testing is never chosen unless a topic lane points to it. If you change a lane, an ongoing session picks up the new model on its next turn with the conversation so far. The controller and scoped maintenance sessions run on the Companion model, so their restricted tool boundary can be enforced.
+
+**A CLI as the Companion model.** Most vendor CLIs (Claude Code, Codex, Mistral Vibe, GLM, Kimi) bring their own shell and file tools, which Octipus cannot hold to Companion's toolbox, so they are refused. Antigravity, Copilot, Muse Code and Grok Build run with Octipus tools only: every action goes through the run's Octipus tools, and the CLI bridge offers exactly Companion's toolbox and refuses any other tool name. They can be the Companion model for the controller and its briefings. Maintenance still needs an API or local model, because it runs with host access. A CLI's login on the server is install-wide, so background check-ins on it draw on that login for every account that uses it ([Subscription logins and provider terms](CLI-AGENTS.md#subscription-logins-and-provider-terms)).
 3. Approve the goal's repository execution scope when shell work is needed. This covers new commands, scripts, deployment, cleanup and credential/private-data network use within that goal. Child pipelines can inherit the same profile. Existing policy denials and filesystem boundaries still apply.
 4. For installation or host repairs, an administrator configures **Settings → CLI tools → Companion maintenance runtime**. Approve directory trees and optional host networking, Docker/USB access and the existing SSH-agent socket. Test the saved runtime from the same page. No private key is copied into a repository or conversation.
 
@@ -91,6 +95,13 @@ Interrupted receipts are inspected rather than replayed. Unknown observations re
 
 Full requests and acceptance criteria remain available through bounded source paging. Attached document references are validated against their source scope, retained on the goal and initial action, and forwarded to project workers. Only the named source files are added to delegated file access; their directory is not implicitly opened. Protection levels and flow labels follow the source and subsequent results.
 
+## Journal of closed goals
+
+When a goal is completed or cancelled, one line is added to today's daily note
+(UTC date and time): `Companion goal completed: <title>`. The server writes it,
+not a model. A goal marked private, secret or suspicious appears as
+`(protected goal)`. Nothing is written into an archived daily note.
+
 ## Resource controls
 
 Settings expose concurrent supervised sessions, daily tokens, tokens per background turn, repair strategies and quiet hours. Direct owner-driven Companion chats inherit the normal configured agent token and iteration limits, including an unlimited token budget when configured. Reserved action and wake budgets remain enforced; unattended supervision retains its configured per-turn cap. Goal scheduling supports dependencies and an optional goal budget. Dependencies must belong to the same workspace and cannot form a cycle.
@@ -123,4 +134,4 @@ cargo nextest run -p octipus-api --test r1_companion_native
 The [browser suite](../tests/web/companion-supervision.spec.ts) covers
 Companion workflows. See [Testing](TESTING.md#clients) for its setup.
 
-**Last updated 2026-12-21.** Checked the Rust and browser test entry points. The suites were not run.
+**Last updated 2026-12-25.** Checked against the Rust source. The Companion model rule's unit tests and `r1_companion_native` were run; the browser suite was not.
