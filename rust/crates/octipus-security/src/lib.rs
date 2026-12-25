@@ -10,8 +10,7 @@
 //! responses (`src/api/routes/saml.ts` with samlify).
 //!
 //! Every format is pinned by `contract/fixtures/*.json`; the tests in
-//! `tests/fixtures.rs` read those files, and `conformance/test/security.test.ts`
-//! checks that what this crate produces verifies in the Node code.
+//! `tests/fixtures.rs` read those files.
 //!
 //! Key material never appears in `Debug` output: the types holding it
 //! implement `Debug` by hand.

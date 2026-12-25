@@ -8,7 +8,9 @@
 //! keeps moving while the window is hidden. The menu shows what the companion
 //! is doing and whether the backend server is up, starts a local server when
 //! it is down, and holds the per-computer switches: notifications, start at
-//! login, and keep running when the window closes.
+//! login, and keep running when the window closes. It also lists what is
+//! waiting for the user (`companion_requests`); an answer picked there goes
+//! back to the webview, which sends it (`web/lib/tray-requests.ts`).
 
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -17,9 +19,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::{AppHandle, Emitter as _, Manager, State, Wry};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_notification::NotificationExt as _;
 use tauri_plugin_store::StoreExt as _;
@@ -35,6 +37,14 @@ const QUICK_ASK_KEY: &str = "quickAsk";
 const SERVER_POLL: Duration = Duration::from_secs(10);
 const MAX_FRAMES: usize = 16;
 const MAX_FRAME_BYTES: usize = 256 * 1024;
+const MAX_REQUESTS: usize = 8;
+// What an entry can show (`web/lib/pending-requests.ts` cuts to the same).
+const MAX_TITLE: usize = 80;
+const MAX_LINES: usize = 3;
+const MAX_LINE: usize = 80;
+const NOTHING_WAITING: &str = "Nothing is waiting for you";
+/// Where the list sits in the tray menu: after the status, a separator and Open.
+const WAITING_AT: usize = 3;
 /// Linux tray icons are files handed to the panel; faster flips flicker there.
 #[cfg(target_os = "linux")]
 const MIN_FRAME_MS: u64 = 350;
@@ -48,6 +58,41 @@ pub struct Companion {
     status: MenuItem<Wry>,
     server: MenuItem<Wry>,
     start_server: MenuItem<Wry>,
+    menu: Menu<Wry>,
+}
+
+/// One thing waiting for the user.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiting {
+    id: String,
+    title: String,
+    detail: Vec<String>,
+    can_approve: bool,
+    can_deny: bool,
+}
+
+impl Waiting {
+    /// Approving is offered only while the entry shows the whole request.
+    fn approvable(&self) -> bool {
+        self.can_approve
+            && self.title.chars().count() <= MAX_TITLE
+            && self.detail.len() <= MAX_LINES
+            && self.detail.iter().all(|line| line.chars().count() <= MAX_LINE)
+    }
+}
+
+/// Menu text as written: `&` would mark a shortcut letter and be dropped, and
+/// a tab or newline would move the rest out of the line.
+fn label(text: &str, max: usize) -> String {
+    let plain: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    clip(&plain, max).replace('&', "&&")
+}
+
+/// The request and verb a menu item of the waiting list stands for.
+fn menu_answer(item: &str) -> Option<(&str, &str)> {
+    let (verb, id) = item.strip_prefix("req-")?.split_once(':')?;
+    matches!(verb, "approve" | "deny" | "open").then_some((verb, id))
 }
 
 fn store_flag(app: &AppHandle, key: &str, default: bool) -> bool {
@@ -119,6 +164,7 @@ fn notify(app: &AppHandle, title: &str, body: &str) {
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "Octipus", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Octipus", true, None::<&str>)?;
+    let waiting = Submenu::with_id(app, "waiting", NOTHING_WAITING, false)?;
     let server = MenuItem::with_id(app, "server", "Server: checking…", false, None::<&str>)?;
     let start_server = MenuItem::with_id(app, "start-server", "Start local server", false, None::<&str>)?;
     let notifications = CheckMenuItem::with_id(
@@ -138,6 +184,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         &status,
         &PredefinedMenuItem::separator(app)?,
         &open,
+        &waiting,
         &server,
         &start_server,
         &PredefinedMenuItem::separator(app)?,
@@ -177,7 +224,11 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             },
             "quick-ask" => toggle_quick_ask(app, &quick_ask),
             "quit" => app.exit(0),
-            _ => {}
+            item => {
+                if let Some((verb, id)) = menu_answer(item) {
+                    answer(app, verb, id);
+                }
+            }
         })
         .build(app)?;
 
@@ -193,7 +244,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         }
     }
 
-    app.manage(Companion { generation: AtomicU64::new(0), status, server, start_server });
+    app.manage(Companion { generation: AtomicU64::new(0), status, server, start_server, menu });
     watch_server(app.clone());
     Ok(())
 }
@@ -287,6 +338,64 @@ fn animate(app: AppHandle, images: Vec<Image<'static>>, interval: Duration, loop
             return;
         }
     }
+}
+
+/// Hand an answer picked in the menu to the webview, which holds the
+/// connection that sends it.
+fn answer(app: &AppHandle, verb: &str, id: &str) {
+    if verb == "open" {
+        show_main(app);
+    }
+    if let Err(e) = app.emit_to(MAIN_WINDOW, "tray:answer", serde_json::json!({ "id": id, "action": verb })) {
+        notify(app, "Octipus could not pass your answer on", &e.to_string());
+    }
+}
+
+/// What is waiting for the user, from the webview, oldest first. Each entry is
+/// a submenu showing the request, with the answers it can take from here.
+#[tauri::command]
+pub fn companion_requests(
+    app: AppHandle,
+    companion: State<'_, Companion>,
+    requests: Vec<Waiting>,
+    total: usize,
+) -> Result<(), String> {
+    if requests.len() > MAX_REQUESTS {
+        return Err(format!("expected at most {MAX_REQUESTS} requests, got {}", requests.len()));
+    }
+    list_waiting(&app, &companion.menu, &requests, total).map_err(|e| format!("could not list the requests in the tray: {e}"))
+}
+
+/// The list is built anew and swapped in: renaming a submenu does nothing on
+/// Linux (muda 0.20), so its title cannot be changed in place.
+fn list_waiting(app: &AppHandle, tray_menu: &Menu<Wry>, requests: &[Waiting], total: usize) -> tauri::Result<()> {
+    let title = if total == 0 { NOTHING_WAITING.to_string() } else { format!("Waiting for you ({total})") };
+    let menu = Submenu::with_id(app, "waiting", title, total > 0)?;
+    for request in requests {
+        let id = &request.id;
+        let entry = Submenu::with_id(app, format!("req:{id}"), label(&request.title, MAX_TITLE), true)?;
+        for (i, line) in request.detail.iter().take(MAX_LINES).enumerate() {
+            entry.append(&MenuItem::with_id(app, format!("req-line:{i}:{id}"), label(line, MAX_LINE), false, None::<&str>)?)?;
+        }
+        if !request.detail.is_empty() {
+            entry.append(&PredefinedMenuItem::separator(app)?)?;
+        }
+        if request.approvable() {
+            entry.append(&MenuItem::with_id(app, format!("req-approve:{id}"), "Approve", true, None::<&str>)?)?;
+        }
+        if request.can_deny {
+            entry.append(&MenuItem::with_id(app, format!("req-deny:{id}"), "Deny", true, None::<&str>)?)?;
+        }
+        let open = if request.approvable() { "Open in Octipus" } else { "Open to review" };
+        entry.append(&MenuItem::with_id(app, format!("req-open:{id}"), open, true, None::<&str>)?)?;
+        menu.append(&entry)?;
+    }
+    if total > requests.len() {
+        let more = format!("{} more in Octipus", total - requests.len());
+        menu.append(&MenuItem::with_id(app, "req-more", more, false, None::<&str>)?)?;
+    }
+    tray_menu.remove_at(WAITING_AT)?;
+    tray_menu.insert(&menu, WAITING_AT)
 }
 
 /// A native notification from the webview: a turn finished, failed, or needs an answer.
@@ -462,6 +571,38 @@ mod tests {
     fn local_hosts_are_the_loopback_names() {
         assert!(is_local("localhost") && is_local("127.0.0.1") && is_local("::1"));
         assert!(!is_local("192.168.1.10"));
+    }
+
+    #[test]
+    fn menu_text_is_shown_as_written() {
+        assert_eq!(label("cd a && rm b\tc", 80), "cd a &&&& rm b c");
+        assert_eq!(label("abcdef", 4), "abc…");
+    }
+
+    #[test]
+    fn menu_items_name_their_request() {
+        assert_eq!(menu_answer("req-approve:r:1"), Some(("approve", "r:1")));
+        assert_eq!(menu_answer("req-deny:r"), Some(("deny", "r")));
+        assert_eq!(menu_answer("req-open:r"), Some(("open", "r")));
+        assert_eq!(menu_answer("req-line:0:r"), None);
+        assert_eq!(menu_answer("req:r"), None);
+        assert_eq!(menu_answer("quit"), None);
+    }
+
+    #[test]
+    fn a_request_that_does_not_fit_is_not_approved_from_the_menu() {
+        let mut request = Waiting {
+            id: "r".into(),
+            title: "shell · execute".into(),
+            detail: vec!["command: ls".into()],
+            can_approve: true,
+            can_deny: true,
+        };
+        assert!(request.approvable());
+        request.detail = vec!["x".repeat(MAX_LINE + 1)];
+        assert!(!request.approvable());
+        request.detail = vec!["a".into(); MAX_LINES + 1];
+        assert!(!request.approvable());
     }
 
     #[test]

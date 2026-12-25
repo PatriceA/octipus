@@ -13,5 +13,10 @@
     "save_note": { "effect": "write", "description": "Save an article, or what the reader made of it, as a note of the user's" },
     "create_tasks": { "effect": "write", "description": "Add action items to the user's to-do list, filed under Reading and linked to the article" }
   },
-  "host": ["web:read", "model:complete", "notes:write", "tasks:write"]
+  "host": ["web:read", "model:complete", "notes:write", "tasks:write"],
+  "ui": {
+    "pages": [
+      { "path": "read", "title": "Reader", "icon": "newspaper", "entry": "index.html" }
+    ]
+  }
 }

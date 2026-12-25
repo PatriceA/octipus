@@ -16,6 +16,7 @@ const gateway = vi.hoisted(() => ({
   sendCommand: vi.fn((..._args: unknown[]) => true),
   sendChat: vi.fn((..._args: unknown[]) => true),
   uploadAttachments: vi.fn(),
+  getJson: vi.fn(async (_path: string): Promise<unknown> => ({ enabled: [] })),
   getSessionId: () => undefined as string | null | undefined,
 }));
 vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
@@ -24,6 +25,7 @@ vi.mock('./gateway-adapter', () => ({ GatewayAdapter: class {
   sendCommand = gateway.sendCommand;
   sendChat = gateway.sendChat;
   uploadAttachments = gateway.uploadAttachments;
+  getJson = gateway.getJson;
   getWorkspace() { return null; }
   isConnected() { return true; }
   disconnect() {}
@@ -207,6 +209,7 @@ test('clipboard image is acknowledged with a placeholder, uploaded, and the turn
   t.submit('/attach');
   await vi.waitFor(() => expect(t.text()).toContain('[image1] received: clipboard.png'));
   t.submit('What is in [image1]?');
+  await vi.waitFor(() => expect(gateway.uploadAttachments).toHaveBeenCalled());
   expect(gateway.uploadAttachments).toHaveBeenCalledWith(expect.any(String), [{ name: 'clipboard.png', mimeType: 'image/png', data: 'aW1hZ2U=' }], 'What is in [image1]?');
   await vi.waitFor(() => expect(gateway.sendChat).toHaveBeenCalledWith('created-session',
     'What is in [image1]?', undefined, [{ path: '.octipus/attachments/a/clipboard.png' }], undefined, expect.any(String)));

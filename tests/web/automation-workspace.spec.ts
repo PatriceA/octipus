@@ -1,8 +1,7 @@
-import { FULLSTACK, expect, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 
 test.describe('desktop automation workspace', () => {
-  test.skip(!!FULLSTACK, 'Exercises the desktop views with controlled run and goal fixtures');
 
   test('keeps the selected goal across reports and opens its linked pipeline run', async ({ authenticatedPage: page }) => {
     const goal = {

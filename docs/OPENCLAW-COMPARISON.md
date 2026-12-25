@@ -88,7 +88,7 @@ multi-user platform; OpenClaw's is better for a personal assistant.
 | Failover | Yes (auth-profile rotation, cooldowns) | Yes (circuit breaker, health checker, retry) | Different mechanics, similar outcome |
 | Cost & quota tracking | Partial (usage page) | Yes (`cost-tracker`, `quota-tracker`, per-user quotas) | |
 | Tool-calling shim for weak models | Partial (tool-call-repair pkg) | Yes (tool-call shim, capability gate) | |
-| Provider conformance test suite | Yes (contract shards) | Yes ([conformance suite](../conformance)) | |
+| Provider conformance test suite | Yes (contract shards) | Yes ([provider conformance](EVALUATIONS.md)) | |
 
 ## Tools
 

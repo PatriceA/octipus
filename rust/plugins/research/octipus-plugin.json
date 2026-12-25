@@ -12,5 +12,10 @@
     "research_status": { "effect": "read", "description": "Read a research run: its status, stage and, once done, the cited report" },
     "save_report": { "effect": "write", "description": "Save a finished research report as a document of the user's, or update the one saved before" }
   },
-  "host": ["agent:run", "documents:write"]
+  "host": ["agent:run", "documents:write"],
+  "ui": {
+    "pages": [
+      { "path": "run", "title": "Research", "icon": "telescope", "entry": "index.html" }
+    ]
+  }
 }

@@ -623,6 +623,9 @@ async fn update(
     {
         return Ok(bad_request(e));
     }
+    if body.get("isEnabled") == Some(&Value::Bool(true)) {
+        octipus_tools::resume_schedule(db, &id).await?;
+    }
     Ok(Reply::ok(update_hook(db, &id, &patch).await?))
 }
 
@@ -667,6 +670,9 @@ async fn toggle(
     let db = state.db()?;
     if find(db, user, ws, &id).await?.is_none() {
         return Ok(not_found());
+    }
+    if *enabled {
+        octipus_tools::resume_schedule(db, &id).await?;
     }
     let success =
         sqlx::query(

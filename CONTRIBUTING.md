@@ -23,7 +23,7 @@ If anything in here is wrong, unclear, or out of date, that is itself a bug — 
 
 Use the [development guide](docs/DEVELOPMENT.md) to build the Rust workspace,
 start a local backend and install the client dependencies. See
-[Testing](docs/TESTING.md) for the frozen reference, focused checks and CI gates.
+[Testing](docs/TESTING.md) for focused checks and CI gates.
 
 ## How to add a role or skill
 
@@ -35,7 +35,7 @@ data lives in [`contract/seeds.json`](contract/seeds.json).
 
 Follow an existing group in [`octipus-mcp`](rust/crates/octipus-mcp/src),
 check the schema and group definitions in the [MCP contract](contract/mcp-tools.json),
-and exercise the change with the crate and conformance tests.
+and exercise the change with the crate tests.
 
 ## Commit, branch, PR
 
@@ -60,7 +60,7 @@ There is no template; recent PRs follow this shape:
 - [ ] Affected checks pass locally (see [Testing](docs/TESTING.md))
 - [ ] New code has tests; a bug fix has a test that fails without it
 - [ ] Every bug or failing test found on the way is fixed in its own commit (or is an explained environment gap, or a linked issue)
-- [ ] Changes to HTTP, WebSocket or MCP interfaces are reflected in the corresponding contract and conformance coverage
+- [ ] Changes to HTTP, WebSocket or MCP interfaces are reflected in the corresponding contract and tests
 - [ ] User- or operator-visible changes have an entry under `## Unreleased` in `CHANGELOG.md`, and the affected docs are updated
 - [ ] Routing, prompt, role or tool-selection changes report their eval results (or say why none ran)
 - [ ] Public functions/types have one-line docs where useful (no essays)

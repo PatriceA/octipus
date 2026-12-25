@@ -209,6 +209,16 @@ labels reflect blast radius, not contract guarantees.
 
 **Rust cutover entry updated 2026-12-21.** Checked the merged source and installer scripts.
 
+- The old Node.js backend, kept only to compare the Rust backend with it, is
+  removed from the repository, together with the Node.js versions of the example
+  plugins Reader and Research. The Rust versions in `rust/plugins/` now include
+  their pages. An install from a checkout listed the Node.js versions under
+  **Admin → Plugin packages → Bundled**; build the Rust ones to list them again
+  (see `rust/plugins/README.md`).
+
+- A WebAssembly plugin package may have scripts in its page folder. Before, a
+  package with a `.js` page was refused.
+
 ### Added
 
 - **Agent packages.** Share a persona, roles, skills, the connectors they need,
@@ -217,12 +227,22 @@ labels reflect blast radius, not contract guarantees.
   are never added for you, and no memory or keys are included. See
   [Agent packages](docs/AGENT-PACKAGES.md).
 
+- **What a turn changed, with Undo.** When a turn saves or changes a memory, a
+  standing instruction, the persona or a skill, the conversation now says so in
+  one line, with View and Undo. Undo leaves alone anything that has changed
+  again since. See [docs/RAG.md](docs/RAG.md#seeing-and-undoing-changes).
+
 - **Companion suggestions.** Turn on look-around on the Companion page and twice a
   day your Companion model proposes up to five things to ask it, from your open
   goals, to-dos and recent conversation titles. They appear on Today; one click
   sends the request shown, or drops it for good. It is off by default. See
   [docs/COMPANION-SUPERVISION.md](docs/COMPANION-SUPERVISION.md#look-around-suggestions).
 
+- **Answer approvals without opening the window.** The desktop tray menu lists
+  what is waiting for you, and the quick-ask panel shows one request, with
+  Approve and Deny. Approve is offered only where the whole request is on
+  screen; anything longer opens in the app. See
+  [docs/DESKTOP.md](docs/DESKTOP.md).
 - **The companion moves with what it is doing.** It hops when work is done,
   shakes when something was interrupted, tilts when it needs you and bobs while
   it works. It leans toward the pointer in the appearance preview and the setup
@@ -395,9 +415,20 @@ labels reflect blast radius, not contract guarantees.
 - **Attached documents and recordings arrive as text.** The model gets the text
   of a PDF, Word, Excel or PowerPoint file and the transcript of a recording with
   your message. Before, it was told that the file is binary.
+- **Decisions stay, and closed goals are written down.** Consolidating lesson
+  notes no longer rewrites away or expires a line saying something was
+  decided, approved or rejected. Each completed or cancelled Companion goal
+  adds one line to today's daily note.
+
+- **The terminal app asks how sensitive an attached image is.** While protection
+  levels are on, a picker opens when you send the message and says which model
+  will read the image. Before, the server refused images from the terminal app.
 
 ### Fixed
 
+- **Switching a schedule back on no longer runs it at once.** A repeating
+  schedule that was off past its time, also a proposed one accepted late, waits
+  for its next time instead of running the missed one.
 - Web and desktop chat show monitor wake-ups as a single expandable line, including in an already-open session.
 
 - **Results of subagents are no longer lost when an agent answers too early.** An

@@ -11,7 +11,10 @@
  * override and the enabled models they may use, the Rust gateway's `/model` command).
  */
 import type { FuzzyListItem } from '@/tui-kit/fuzzy-list';
+import { lacksLocalModel, SENSITIVITY_EXAMPLES, sensitivityConsequence } from '@/shared/attachment-sensitivity';
 import type { ModelOption, ModelOptions } from '@/shared/model-options';
+import type { ProtectionStatus } from '@/shared/modules';
+import { PROTECTION_LEVEL_LABELS, PROTECTION_LEVELS, type ProtectionLevel } from '@/shared/protection';
 
 export interface SessionRow { id: string; title: string; updatedAt: string; messages: number; channel?: string }
 
@@ -85,4 +88,18 @@ export function modelItems(list: ModelOptions): FuzzyListItem<ModelPick>[] {
 /** The `/model` argument an entry sends. */
 export function modelCommand(choice: ModelPick): string {
   return choice.kind === 'clear' ? 'clear' : choice.model.name;
+}
+
+/** The levels attached images can be sent at. */
+export function sensitivityItems(status: ProtectionStatus | undefined): FuzzyListItem<ProtectionLevel>[] {
+  return PROTECTION_LEVELS.map(level => ({
+    value: level,
+    label: PROTECTION_LEVEL_LABELS[level],
+    description: `${SENSITIVITY_EXAMPLES[level]}${lacksLocalModel(level, status) ? ' · needs a local model' : ''}`,
+  }));
+}
+
+/** What a level means for the images, or why it cannot be chosen. */
+export function sensitivityPreview(level: ProtectionLevel, status: ProtectionStatus | undefined): string {
+  return lacksLocalModel(level, status) ? status?.missing ?? '' : sensitivityConsequence(level, status);
 }

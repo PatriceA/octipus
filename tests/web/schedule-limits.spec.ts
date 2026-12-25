@@ -1,4 +1,4 @@
-import { FULLSTACK, expect, test } from './fixtures/auth';
+import { expect, test } from './fixtures/auth';
 import { json, stubAllDefaults } from './fixtures/api-stubs';
 
 const hook = {
@@ -8,7 +8,6 @@ const hook = {
 };
 
 test.describe('schedule limits', () => {
-  test.skip(!!FULLSTACK, 'asserts the hooks and executions its own /api stubs serve');
 
   test('an edit keeps the command, the limit and the quiet ending', async ({ authenticatedPage: page }) => {
     await stubAllDefaults(page);

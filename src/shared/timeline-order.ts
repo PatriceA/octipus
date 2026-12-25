@@ -24,7 +24,8 @@ export type TimelineEntryLike =
   | { kind: 'message'; sortKey: number; data: { id: string } }
   | { kind: 'agent'; sortKey: number; data: { id: string } }
   | { kind: 'team'; sortKey: number; data: { teamId: string } }
-  | { kind: 'file_changes'; sortKey: number; data: { agentId: string } };
+  | { kind: 'file_changes'; sortKey: number; data: { agentId: string } }
+  | { kind: 'self_change'; sortKey: number; data: { id: string } };
 
 /** Messages before the agents that respond to them; file-change summaries last. */
 export const TIMELINE_KIND_ORDER: Record<TimelineEntryLike['kind'], number> = {
@@ -32,6 +33,7 @@ export const TIMELINE_KIND_ORDER: Record<TimelineEntryLike['kind'], number> = {
   agent: 1,
   team: 1,
   file_changes: 2,
+  self_change: 3,
 };
 
 /** Stable per-entry id used as the final sort tiebreaker (uuid / swarm nodeId). */
@@ -41,6 +43,7 @@ export function timelineEntryId(e: TimelineEntryLike): string {
     case 'agent': return `a:${e.data.id}`;
     case 'team': return `t:${e.data.teamId}`;
     case 'file_changes': return `f:${e.data.agentId}`;
+    case 'self_change': return `c:${e.data.id}`;
   }
 }
 

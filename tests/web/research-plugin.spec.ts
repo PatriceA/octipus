@@ -6,7 +6,7 @@ import { consentView, HASH, perms, preview, tickAll } from './fixtures/plugin-co
 import { json } from './fixtures/api-stubs';
 
 /**
- * The bundled Research plugin's page (plugins/research/ui, docs/PLUGIN-PACKAGES.md#bundled-plugins),
+ * The bundled Research plugin's page (rust/plugins/research/ui, docs/PLUGIN-PACKAGES.md#bundled-plugins),
  * every /api call stubbed; the page is the plugin's real UI files, served with
  * the headers the server sends (the sandboxing CSP):
  *   - it renders in its sandboxed frame and connects over the bridge's MessagePort;
@@ -21,7 +21,7 @@ import { json } from './fixtures/api-stubs';
  *     what agent:run and documents:write do.
  */
 
-const UI_DIR = join(import.meta.dirname, '..', '..', 'plugins', 'research', 'ui');
+const UI_DIR = join(import.meta.dirname, '..', '..', 'rust', 'plugins', 'research', 'ui');
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
 /** What src/plugins/packages/ui.ts sends with a file. */

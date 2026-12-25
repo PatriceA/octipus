@@ -2,7 +2,7 @@
 //! recorded in `tests/fixtures/fake-provider.json`: status, content type and
 //! body byte for byte, the request log and the unmatched requests.
 //!
-//! Recorded twice with equal results from `conformance/src/fake-provider.ts`
+//! Recorded twice with equal results from the port's TypeScript fake provider
 //! at 1375058221fc9d4b766ced6450cf7d1bac20226f, the server it replaces.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 

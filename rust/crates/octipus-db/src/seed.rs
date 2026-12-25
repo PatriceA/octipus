@@ -3,8 +3,7 @@
 //! order and with the idempotent rules Node's boot applies (src/index.ts).
 //!
 //! The shipped data is `contract/seeds.json`, captured from the Node code by
-//! `contract/scripts/seeds.ts`. A database seeded by either side and then
-//! re-seeded by the other ends in the same state (conformance `npm run seeds`).
+//! its `contract/scripts/seeds.ts`.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;

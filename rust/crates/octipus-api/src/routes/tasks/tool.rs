@@ -3597,11 +3597,10 @@ mod tests {
 
     #[test]
     fn insert_failure_reads_as_drizzle() {
-        let baseline: Value = serde_json::from_str(include_str!(
-            "../../../../../../conformance/baseline/35-tasks-native.json"
+        let want: String = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/node-recordings/35-task-insert-error.json"
         ))
         .unwrap();
-        let want = baseline["http"][119]["response"]["error"].as_str().unwrap();
         let data = json!({ "title": "a\u{0}b", "notes": null, "priority": 0, "category": null,
             "repeat": null, "dueAt": null, "remindAt": null, "estimate": null, "parentId": null,
             "blockedBy": [], "source": "user" });

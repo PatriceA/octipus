@@ -118,9 +118,7 @@ Browser · desktop · terminal · messaging channels
 
 The [Rust workspace](rust/Cargo.toml) contains the server, agent runtime, and standalone
 `octipus-mcp` server. The web client uses React and Vite. SQL migrations live
-with the [database crate](rust/crates/octipus-db/migrations/). The
-[conformance suite](conformance/README.md) uses the frozen Node backend as a
-reference for compatibility tests.
+with the [database crate](rust/crates/octipus-db/migrations/).
 
 ## Community
 

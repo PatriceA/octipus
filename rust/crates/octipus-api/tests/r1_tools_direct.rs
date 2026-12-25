@@ -2,7 +2,7 @@
 //! every group a native turn builds, gated by module like Node's
 //! `registry.findTool` (src/api/routes/tools.ts), with no 503 refusal. The
 //! Node upstream is `127.0.0.1:1`, so a hand-over would come back proxied.
-//! Answers are the ones recorded in conformance/baseline/26-mcp-tools.json.
+//! Answers are the ones recorded in the recording `26-mcp-tools`.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 
 mod common;

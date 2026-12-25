@@ -1,9 +1,8 @@
 import { MODULES } from '../../src/modules';
-import { expect, FULLSTACK, STUB_USER, test } from './fixtures/auth';
+import { expect, STUB_USER, test } from './fixtures/auth';
 import { json } from './fixtures/api-stubs';
 
 test.describe('desktop settings and administration', () => {
-  test.skip(!!FULLSTACK, 'Exercises role, module and plugin combinations with browser fixtures');
 
   test('browses one category at a time and searches directly to a scoped setting', async ({ authenticatedPage: page }) => {
     await page.goto('/settings');

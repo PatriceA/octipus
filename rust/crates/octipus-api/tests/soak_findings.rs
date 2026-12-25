@@ -1,4 +1,4 @@
-//! Differences the Phase 6 soak (plan item 2e2e9836, `conformance/soak/soak.py`)
+//! Differences the Phase 6 soak (plan item 2e2e9836)
 //! found between Node and Rust on a copy of a real database, pinned on an
 //! isolated, migrated `PostgreSQL` database.
 #![allow(clippy::unwrap_used, clippy::expect_used)]

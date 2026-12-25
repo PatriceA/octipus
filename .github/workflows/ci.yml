@@ -17,9 +17,8 @@ permissions:
 jobs:
   # The backend is the Rust workspace under rust/ (cutover 6b). These are the
   # gates AGENTS.md requires on every commit, split so lint and the test
-  # shards run side by side. The parity tests run their Node side from the
-  # frozen reference worktree (conformance/scripts/node-reference.sh), which
-  # checks out a pinned commit, hence the full history.
+  # shards run side by side. Neither needs Node: the tests run through
+  # rust/scripts/without-node.sh, which fails if one starts it (D14).
   rust:
     name: Rust backend (fmt · clippy · deny)
     runs-on: ubuntu-latest
@@ -73,15 +72,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      # The parity fixtures were recorded against Node 26: Node 24 words some
-      # errors differently (EISDIR without the path), so the reference must
-      # run on the same major.
-      - name: Setup Node (frozen reference only)
-        uses: actions/setup-node@v7
-        with:
-          node-version: '26.15.1'
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.96
@@ -104,18 +94,21 @@ jobs:
       # user namespaces, which the offline embedded test and the sandbox tests
       # create.
       - name: Test prerequisites
+        env:
+          # The build Playwright 1.66.1 uses. Its sha256 goes with the version.
+          CHROMIUM: 161.0.8219.4
+          CHROMIUM_SHA256: bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends ffmpeg poppler-utils
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          # Not --with-deps: the runner has Chromium's libraries, and the extra
-          # fonts it adds took 7 and 22 minutes from a slow mirror.
-          npx -y playwright@1.66.1 install chromium
-          chrome=$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome | head -n1)
-          echo "OCTIPUS_TEST_CHROMIUM=$chrome" >> "$GITHUB_ENV"
-
-      - name: Prepare the frozen Node reference
-        run: bash conformance/scripts/node-reference.sh
+          # The runner already has the libraries Chromium needs.
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/chromium.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CHROMIUM/linux64/chrome-linux64.zip"
+          echo "$CHROMIUM_SHA256  $RUNNER_TEMP/chromium.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP"
+          rm "$RUNNER_TEMP/chromium.zip"
+          echo "OCTIPUS_TEST_CHROMIUM=$RUNNER_TEMP/chrome-linux64/chrome" >> "$GITHUB_ENV"
 
       # No debug info: two compiles of octipus-api run side by side and one
       # 16 GB machine ran out of memory with it. Also a third less to write.
@@ -123,7 +116,7 @@ jobs:
         env:
           CARGO_PROFILE_DEV_DEBUG: '0'
           CARGO_PROFILE_TEST_DEBUG: '0'
-        run: cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
+        run: scripts/without-node.sh cargo nextest run --workspace --no-fail-fast --partition slice:${{ matrix.shard }}/4
         working-directory: rust
 
   # Builds rust/Dockerfile and starts it on empty volumes: migrate, seed,

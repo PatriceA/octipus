@@ -9,8 +9,8 @@ From `rust/`, run `cargo fmt --all --check`,
 `cargo clippy --all-targets --all-features -- -D warnings` and
 `cargo deny check`. Use `cargo nextest run -p octipus-api` for focused API
 tests or `cargo nextest run --workspace --no-fail-fast` for the workspace gate.
-Prepare the frozen reference with `bash conformance/scripts/node-reference.sh`
-from the repository root before running reference-dependent tests.
+The tests need no Node: `scripts/without-node.sh <command>` runs a command and
+fails if a test starts it, as CI does.
 
 
 ### Test isolation and gate records
@@ -38,8 +38,8 @@ See [pipeline_walk.rs](rust/crates/octipus-agent/src/pipeline_walk.rs) and
 
 Respect each item's declared file scope. Put handoffs in
 `docs/handoffs/<item-id-prefix>.md` and leave shared plan files to the
-coordinator. Change conformance baselines only when the item explicitly
-owns them. Keep build artifacts in the lane worktree.
+coordinator. Change saved Node answers (`tests/fixtures/node-answers`,
+`node-recordings`) only when the item explicitly owns them. Keep build artifacts in the lane worktree.
 
 Add a follow-up item only for a prerequisite that blocks an acceptance
 criterion. Record other findings in the handoff and link existing items
@@ -50,7 +50,7 @@ before opening duplicates.
 Every test and every stage cleans up what it starts, also when it is cancelled or times out.
 
 - Docker containers and networks created by tests carry the label `octipus-rust-test=1` and, when `OCTIPUS_LANE_ID` is set, also `octipus.lane=$OCTIPUS_LANE_ID`. Remove them in the test's teardown; do not rely on `Drop` alone.
-- Processes a test starts (Node backends, Chromium, fake providers, `tail -F` log followers) are killed when the test ends, including on panic and timeout.
+- Processes a test starts (servers, Chromium, fake providers, `tail -F` log followers) are killed when the test ends, including on panic and timeout.
 - Before a stage reports, check that it left nothing running: `docker ps -a --filter label=octipus.lane=$OCTIPUS_LANE_ID` must be empty and no process may still reference this worktree.
 
 ## No Node.js, ever (D14, user decision 15 Dec 2026)
@@ -60,6 +60,6 @@ The port exists for security. Nothing may stay in Node.js, and nothing may fall 
 - "Keep it in Node", "stay proxied", "hand over to Node per request" and "close on what is native and leave the rest in Node" are **not valid outcomes** for any item, question or partial close. Do not offer them as options.
 - Every route, WS frame, tool, runner and background job must be served natively in Rust before 6b. A partial close may only move unfinished scope to a named Rust owner item; the scope must still end native.
 - Per-request hand-overs (`to_node`, space-scope or bodyless-POST fallbacks, `not_ported` answers that proxy) count as unfinished scope, not as done. 6b removes the proxy and every hand-over path; after 6b no code path may reach a Node process.
-- No Node.js runtime dependency in the Rust backend or its Docker image (no `node` binary, no npm package called at runtime). Node stays only as the conformance reference in `conformance/` and is not shipped.
+- No Node.js runtime dependency in the Rust backend or its Docker image (no `node` binary, no npm package called at runtime). No test runs Node either: the old backend was removed on 24 Dec 2026, and its saved answers in `rust/` are what is left of it.
 
-**Last updated 2026-12-21.** Checked CI, nextest configuration and the retained D14 rule. Test gates were not rerun.
+**Last updated 2026-12-24.** Checked CI, nextest configuration and the D14 rule.

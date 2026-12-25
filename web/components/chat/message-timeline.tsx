@@ -28,6 +28,7 @@ import DiffView from '@/components/chat/diff-view';
 import { TurnMediaList } from '@/components/chat/turn-media';
 import { UserAttachments } from '@/components/chat/user-attachments';
 import { AssistantContent, StreamingContent } from '@/components/chat/inline-ui/content';
+import { type SelfChange, SelfChangeLine } from '@/components/chat/self-change-line';
 import { Markdown } from '@/components/ui/markdown-renderer';
 import { fmtUsd, type LimitRefusal, periodWord, resetLabel, scopeLabel } from '@/lib/spend-budgets';
 import { initials } from '@/lib/rooms';
@@ -941,6 +942,8 @@ interface MessageTimelineProps {
   trackedAgents: Map<string, TrackedAgent>;
   teams?: Map<string, TeamState>;
   fileChanges?: FileChange[];
+  /** What turns changed about the assistant itself; needs `sessionId`. */
+  selfChanges?: SelfChange[];
   isLoading: boolean;
   statusMessage: string | null;
   /** Reply text streamed so far; shown in place of the spinner label while the turn runs. */
@@ -972,7 +975,8 @@ type TimelineEntry =
   | { kind: 'message'; data: ChatMessageData; sortKey: number }
   | { kind: 'agent'; data: TrackedAgent; sortKey: number }
   | { kind: 'team'; data: { teamId: string; members: TrackedAgent[]; status: string; durationMs?: number }; sortKey: number }
-  | { kind: 'file_changes'; data: FileChangeGroup; sortKey: number };
+  | { kind: 'file_changes'; data: FileChangeGroup; sortKey: number }
+  | { kind: 'self_change'; data: SelfChange; sortKey: number };
 
 const NO_TEAMS = new Map<string, TeamState>();
 
@@ -981,6 +985,7 @@ export default function MessageTimeline({
   trackedAgents,
   teams = NO_TEAMS,
   fileChanges,
+  selfChanges,
   isLoading,
   statusMessage,
   streamingText,
@@ -1094,9 +1099,13 @@ export default function MessageTimeline({
       }
     }
 
+    for (const change of selfChanges ?? []) {
+      entries.push({ kind: 'self_change', data: change, sortKey: new Date(change.createdAt).getTime() });
+    }
+
     entries.sort(compareTimelineEntries);
     return entries;
-  }, [messages, trackedAgents, teams, fileChanges]);
+  }, [messages, trackedAgents, teams, fileChanges, selfChanges]);
 
   // Keep the viewport pinned while history, agents, streaming text and media
   // settle. User scrolling up stops following until they return to the bottom.
@@ -1185,6 +1194,8 @@ export default function MessageTimeline({
             );
           case 'file_changes':
             return <MemoFileChangesInline key={`files-${entry.data.agentId}`} group={entry.data} />;
+          case 'self_change':
+            return sessionId ? <SelfChangeLine key={`change-${entry.data.id}`} change={entry.data} sessionId={sessionId} /> : null;
         }
       })}
 
