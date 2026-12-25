@@ -317,7 +317,10 @@ pub async fn complete(req: OneShot<'_>) -> Result<OneShotAnswer, String> {
                 tool.name
             ));
         }
-        _ if !req.allow_cli_tools => return Err(no_toolless(tool)),
+        // These run with tools no cap reaches, so a capped server has none.
+        _ if !req.allow_cli_tools || super::cap::current().is_some() => {
+            return Err(no_toolless(tool));
+        }
         "Codex CLI" => {
             let dir = fresh_dir(req.tmp_dir)?;
             let cwd = dir.0.clone();

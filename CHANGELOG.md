@@ -222,8 +222,9 @@ labels reflect blast radius, not contract guarantees.
 ### Added
 
 - **Managed policy file.** An operator can lock settings and turn off the chat
-  bots or the browser tools with `/etc/octipus/policy.toml`; nobody can lift
-  these from inside Octipus. Check a file with `octi policy check`. See
+  bots or the browser tools, and cap the permission mode of vendor CLIs, with
+  `/etc/octipus/policy.toml`; nobody can lift these from inside Octipus. Check a
+  file with `octi policy check`. See
   [Managed policy file](docs/POLICY.md).
 
 - **A workspace opens as a project.** A personal workspace other than your default
